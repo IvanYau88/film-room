@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+:root {
+  --chalk: #f3f6f1;
+  --surface: #ffffff;
+  --surface-2: #eaf0e8;
+  --ink: #14231a;
+  --ink-soft: #4a5b50;
+  --line: #d5dfd2;
+  --turf: #1b6b45;
+  --turf-ink: #ffffff;
+  --positive: #1b8a4b;
+  --negative: #c93a2e;
+  --coaching: #b87a10;
+  --positive-bg: #e1f3e8;
+  --negative-bg: #fbe6e3;
+  --coaching-bg: #fbf0d8;
+  --focus: #2457d6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --chalk: #0f1a14;
+    --surface: #17261d;
+    --surface-2: #1f3226;
+    --ink: #e8f0ea;
+    --ink-soft: #9db1a3;
+    --line: #2c4234;
+    --turf: #4fc38a;
+    --turf-ink: #0b1a11;
+    --positive: #4fc38a;
+    --negative: #ff7b6e;
+    --coaching: #f0b44a;
+    --positive-bg: #17352a;
+    --negative-bg: #3a1f1d;
+    --coaching-bg: #3a2f14;
+    --focus: #8fb0ff;
+  }
+}
+
+@theme inline {
+  --color-chalk: var(--chalk);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-turf: var(--turf);
+  --color-turf-ink: var(--turf-ink);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-coaching: var(--coaching);
+  --color-positive-bg: var(--positive-bg);
+  --color-negative-bg: var(--negative-bg);
+  --color-coaching-bg: var(--coaching-bg);
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+html {
+  color-scheme: light dark;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--chalk);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  min-height: 100dvh;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

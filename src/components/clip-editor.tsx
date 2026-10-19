@@ -1,0 +1,123 @@
+"use client";
+
+import { useState } from "react";
+import { formatTime, parseTime } from "@/lib/clip-range";
+import { CLIP_TAGS, TAG_LABELS, type ClipStatus, type ClipTag, type Player, type UnresolvedMention } from "@/lib/types";
+import { PlayerPicker } from "./player-picker";
+import { btn, btnPrimary, field, TAG_STYLES } from "./ui";
+
+export interface ClipFormValue {
+  startSec: number;
+  endSec: number;
+  tag: ClipTag;
+  note: string;
+  playerIds: string[];
+}
+
+/** Fields a clip can be changed by from the side list. */
+export type ClipPatch = Partial<ClipFormValue> & { status?: ClipStatus; unresolved?: UnresolvedMention[] };
+
+interface Props {
+  initial: ClipFormValue;
+  roster: Player[];
+  /** Current video time, for the "use current time" buttons. */
+  getTime?: () => number;
+  saveLabel?: string;
+  busy?: boolean;
+  onSave: (value: ClipFormValue) => void;
+  onCancel: () => void;
+}
+
+export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy, onSave, onCancel }: Props) {
+  const [start, setStart] = useState(formatTime(initial.startSec));
+  const [end, setEnd] = useState(formatTime(initial.endSec));
+  const [tag, setTag] = useState<ClipTag>(initial.tag);
+  const [note, setNote] = useState(initial.note);
+  const [playerIds, setPlayerIds] = useState(initial.playerIds);
+
+  const startSec = parseTime(start);
+  const endSec = parseTime(end);
+  const timesValid = startSec !== null && endSec !== null && endSec > startSec;
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (timesValid) onSave({ startSec, endSec, tag, note: note.trim(), playerIds });
+      }}
+    >
+      <div className="grid grid-cols-2 gap-3">
+        {(
+          [
+            ["Start", start, setStart],
+            ["End", end, setEnd],
+          ] as const
+        ).map(([label, value, set]) => (
+          <label key={label} className="block text-sm font-medium">
+            {label}
+            <div className="mt-1 flex gap-1.5">
+              <input
+                className={`${field} tnum font-mono`}
+                inputMode="numeric"
+                value={value}
+                onChange={(e) => set(e.target.value)}
+                aria-invalid={parseTime(value) === null}
+              />
+              {getTime && (
+                <button type="button" className={`${btn} px-2.5`} title={`Use current video time for ${label.toLowerCase()}`} onClick={() => set(formatTime(getTime()))}>
+                  Now
+                </button>
+              )}
+            </div>
+          </label>
+        ))}
+      </div>
+      {!timesValid && <p className="text-sm text-negative">End must be after start, like 1:23.</p>}
+
+      <fieldset>
+        <legend className="mb-1 text-sm font-medium">Tag</legend>
+        <div className="grid grid-cols-3 gap-1.5">
+          {CLIP_TAGS.map((t) => (
+            <button
+              key={t}
+              type="button"
+              aria-pressed={tag === t}
+              onClick={() => setTag(t)}
+              className={`min-h-10 rounded-lg border px-2 text-sm font-medium transition-colors ${
+                tag === t ? `border-transparent ${TAG_STYLES[t].bg} ${TAG_STYLES[t].text} ring-2 ring-current` : "border-line bg-surface hover:bg-surface-2"
+              }`}
+            >
+              {TAG_LABELS[t]}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      <label className="block text-sm font-medium">
+        Note
+        <textarea
+          className={`${field} mt-1 min-h-20 py-2`}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="What should the player take from this?"
+          maxLength={2000}
+        />
+      </label>
+
+      <div>
+        <p className="mb-1 text-sm font-medium">Players</p>
+        <PlayerPicker roster={roster} selected={playerIds} onChange={setPlayerIds} />
+      </div>
+
+      <div className="flex gap-2">
+        <button type="submit" className={btnPrimary} disabled={!timesValid || busy}>
+          {saveLabel}
+        </button>
+        <button type="button" className={btn} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}

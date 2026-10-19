@@ -1,0 +1,264 @@
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { uniqueSlug } from "@/lib/slug";
+import type {
+  Clip,
+  ClipSource,
+  ClipStatus,
+  ClipTag,
+  ClipWithFilm,
+  Film,
+  Player,
+  PlayerSummary,
+  SummaryContent,
+  UnresolvedMention,
+} from "@/lib/types";
+import { clipsFingerprint } from "@/summary/fingerprint";
+import type { Db } from "./connect";
+import { clipPlayers, clips, films, playerSummaries, players } from "./schema";
+
+type ClipRow = typeof clips.$inferSelect;
+type FilmRow = typeof films.$inferSelect;
+
+export interface NewClip {
+  startSec: number;
+  endSec: number;
+  tag: ClipTag;
+  note?: string;
+  status?: ClipStatus;
+  source?: ClipSource;
+  transcript?: string | null;
+  unresolved?: UnresolvedMention[];
+  playerIds?: string[];
+}
+
+export type ClipPatch = Partial<Omit<NewClip, "source">>;
+
+const toFilm = (r: FilmRow): Film => ({
+  id: r.id,
+  title: r.title,
+  youtubeId: r.youtubeId,
+  filmedOn: r.filmedOn,
+  durationSec: r.durationSec,
+});
+
+const toClip = (r: ClipRow, playerIds: string[]): Clip => ({
+  id: r.id,
+  filmId: r.filmId,
+  startSec: r.startSec,
+  endSec: r.endSec,
+  tag: r.tag,
+  note: r.note,
+  status: r.status,
+  source: r.source,
+  transcript: r.transcript,
+  unresolved: r.unresolved,
+  playerIds,
+  createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
+});
+
+export function createRepo(db: Db) {
+  async function withPlayers(rows: ClipRow[]): Promise<Clip[]> {
+    if (rows.length === 0) return [];
+    const links = await db
+      .select()
+      .from(clipPlayers)
+      .where(inArray(clipPlayers.clipId, rows.map((r) => r.id)));
+    const byClip = new Map<string, string[]>();
+    for (const l of links) byClip.set(l.clipId, [...(byClip.get(l.clipId) ?? []), l.playerId]);
+    return rows.map((r) => toClip(r, byClip.get(r.id) ?? []));
+  }
+
+  async function setClipPlayers(clipId: string, playerIds: string[]) {
+    await db.delete(clipPlayers).where(eq(clipPlayers.clipId, clipId));
+    if (playerIds.length) {
+      await db
+        .insert(clipPlayers)
+        .values([...new Set(playerIds)].map((playerId) => ({ clipId, playerId })))
+        .onConflictDoNothing();
+    }
+  }
+
+  const repo = {
+    // ---- roster ----
+    async listPlayers(): Promise<Player[]> {
+      const rows = await db.select().from(players).orderBy(asc(sql`lower(${players.name})`));
+      return rows.map(({ id, slug, name }) => ({ id, slug, name }));
+    },
+
+    async getPlayerBySlug(slug: string): Promise<Player | null> {
+      const [row] = await db.select().from(players).where(eq(players.slug, slug));
+      return row ? { id: row.id, slug: row.slug, name: row.name } : null;
+    },
+
+    async acceptedClipCounts(): Promise<Record<string, number>> {
+      const rows = await db
+        .select({ playerId: clipPlayers.playerId, n: count() })
+        .from(clipPlayers)
+        .innerJoin(clips, eq(clips.id, clipPlayers.clipId))
+        .where(eq(clips.status, "accepted"))
+        .groupBy(clipPlayers.playerId);
+      return Object.fromEntries(rows.map((r) => [r.playerId, r.n]));
+    },
+
+    async createPlayer(name: string): Promise<Player> {
+      const taken = new Set((await db.select({ slug: players.slug }).from(players)).map((r) => r.slug));
+      const [row] = await db
+        .insert(players)
+        .values({ name: name.trim(), slug: uniqueSlug(name, taken) })
+        .returning();
+      return { id: row!.id, slug: row!.slug, name: row!.name };
+    },
+
+    async renamePlayer(id: string, name: string): Promise<Player | null> {
+      const [row] = await db.update(players).set({ name: name.trim() }).where(eq(players.id, id)).returning();
+      return row ? { id: row.id, slug: row.slug, name: row.name } : null;
+    },
+
+    async deletePlayer(id: string): Promise<boolean> {
+      const rows = await db.delete(players).where(eq(players.id, id)).returning({ id: players.id });
+      return rows.length > 0;
+    },
+
+    // ---- films ----
+    async listFilms(): Promise<Array<Film & { clipCount: number; createdAt: string }>> {
+      const counts = await db
+        .select({ filmId: clips.filmId, n: count() })
+        .from(clips)
+        .where(eq(clips.status, "accepted"))
+        .groupBy(clips.filmId);
+      const byFilm = new Map(counts.map((c) => [c.filmId, c.n]));
+      const rows = await db.select().from(films).orderBy(desc(films.filmedOn), desc(films.createdAt));
+      return rows.map((r) => ({ ...toFilm(r), clipCount: byFilm.get(r.id) ?? 0, createdAt: r.createdAt.toISOString() }));
+    },
+
+    async getFilm(id: string): Promise<Film | null> {
+      const [row] = await db.select().from(films).where(eq(films.id, id));
+      return row ? toFilm(row) : null;
+    },
+
+    async createFilm(data: { title: string; youtubeId: string; filmedOn: string }): Promise<Film> {
+      const [row] = await db.insert(films).values(data).returning();
+      return toFilm(row!);
+    },
+
+    async updateFilm(
+      id: string,
+      patch: Partial<{ title: string; filmedOn: string; durationSec: number }>,
+    ): Promise<Film | null> {
+      if (Object.keys(patch).length === 0) return repo.getFilm(id);
+      const [row] = await db.update(films).set(patch).where(eq(films.id, id)).returning();
+      return row ? toFilm(row) : null;
+    },
+
+    async deleteFilm(id: string): Promise<boolean> {
+      const rows = await db.delete(films).where(eq(films.id, id)).returning({ id: films.id });
+      return rows.length > 0;
+    },
+
+    // ---- clips ----
+    async listFilmClips(filmId: string): Promise<Clip[]> {
+      const rows = await db.select().from(clips).where(eq(clips.filmId, filmId)).orderBy(asc(clips.startSec), asc(clips.createdAt));
+      return withPlayers(rows);
+    },
+
+    async getClip(id: string): Promise<Clip | null> {
+      const [row] = await db.select().from(clips).where(eq(clips.id, id));
+      return row ? (await withPlayers([row]))[0]! : null;
+    },
+
+    async createClip(filmId: string, data: NewClip): Promise<Clip> {
+      const [row] = await db
+        .insert(clips)
+        .values({
+          filmId,
+          startSec: data.startSec,
+          endSec: data.endSec,
+          tag: data.tag,
+          note: data.note ?? "",
+          status: data.status ?? "accepted",
+          source: data.source ?? "manual",
+          transcript: data.transcript ?? null,
+          unresolved: data.unresolved ?? [],
+        })
+        .returning();
+      await setClipPlayers(row!.id, data.playerIds ?? []);
+      return (await repo.getClip(row!.id))!;
+    },
+
+    async updateClip(id: string, patch: ClipPatch): Promise<Clip | null> {
+      const { playerIds, ...fields } = patch;
+      const [row] = await db
+        .update(clips)
+        .set({ ...fields, updatedAt: new Date() })
+        .where(eq(clips.id, id))
+        .returning();
+      if (!row) return null;
+      if (playerIds) await setClipPlayers(id, playerIds);
+      return repo.getClip(id);
+    },
+
+    async deleteClip(id: string): Promise<boolean> {
+      const rows = await db.delete(clips).where(eq(clips.id, id)).returning({ id: clips.id });
+      return rows.length > 0;
+    },
+
+    async latestClip(filmId: string, opts?: { voiceOnly?: boolean }): Promise<Clip | null> {
+      const [row] = await db
+        .select()
+        .from(clips)
+        .where(and(eq(clips.filmId, filmId), opts?.voiceOnly ? eq(clips.source, "voice") : undefined))
+        .orderBy(desc(clips.createdAt))
+        .limit(1);
+      return row ? (await withPlayers([row]))[0]! : null;
+    },
+
+    /** Accepted clips of a player across films, newest film first, each film in playback order. */
+    async listPlayerClips(playerId: string): Promise<ClipWithFilm[]> {
+      const rows = await db
+        .select({ clip: clips, film: films })
+        .from(clipPlayers)
+        .innerJoin(clips, eq(clips.id, clipPlayers.clipId))
+        .innerJoin(films, eq(films.id, clips.filmId))
+        .where(and(eq(clipPlayers.playerId, playerId), eq(clips.status, "accepted")))
+        .orderBy(desc(films.filmedOn), desc(films.createdAt), asc(clips.startSec));
+      const withIds = await withPlayers(rows.map((r) => r.clip));
+      return withIds.map((clip, i) => ({ ...clip, film: toFilm(rows[i]!.film) }));
+    },
+
+    // ---- summaries ----
+    async getSummary(playerId: string, currentClips: ClipWithFilm[]): Promise<PlayerSummary | null> {
+      const [row] = await db.select().from(playerSummaries).where(eq(playerSummaries.playerId, playerId));
+      if (!row) return null;
+      return {
+        content: row.content,
+        model: row.model,
+        clipCount: row.clipCount,
+        generatedAt: row.generatedAt.toISOString(),
+        stale: row.clipsFingerprint !== clipsFingerprint(currentClips),
+      };
+    },
+
+    async saveSummary(
+      playerId: string,
+      content: SummaryContent,
+      model: string,
+      sourceClips: ClipWithFilm[],
+    ): Promise<void> {
+      const values = {
+        content,
+        model,
+        clipCount: sourceClips.length,
+        clipsFingerprint: clipsFingerprint(sourceClips),
+        generatedAt: new Date(),
+      };
+      await db
+        .insert(playerSummaries)
+        .values({ playerId, ...values })
+        .onConflictDoUpdate({ target: playerSummaries.playerId, set: values });
+    },
+  };
+  return repo;
+}
+
+export type Repo = ReturnType<typeof createRepo>;
