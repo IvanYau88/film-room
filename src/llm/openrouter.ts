@@ -3,6 +3,7 @@ import { LlmConfigError, type Env, type GenerateRequest, type LlmClient } from "
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const DEFAULT_OPENROUTER_MODEL = "openai/gpt-oss-120b:free";
+export const OPENROUTER_TIMEOUT_MS = 20_000;
 
 interface ChatCompletion {
   choices?: Array<{ message?: { content?: string | null } }>;
@@ -45,7 +46,7 @@ export function createOpenRouterClient(
             json_schema: { name: request.task, strict: true, schema: jsonSchema },
           },
         }),
-        signal: AbortSignal.timeout(50_000),
+        signal: AbortSignal.timeout(OPENROUTER_TIMEOUT_MS),
       });
 
       const body = (await res.json().catch(() => ({}))) as ChatCompletion;
