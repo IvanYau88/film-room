@@ -4,7 +4,7 @@ Ultimate frisbee film review.
 Paste a YouTube link, talk through the plays while you watch, and every player gets their own page of clips to watch back.
 
 - **Review screen.** Embeds the YouTube video, with a timeline strip showing every clip and a side list to accept, edit, delete and jump to clips.
-- **Voice tagging.** Your microphone is streamed to Deepgram while you review. A small LangGraph agent turns what you say into draft clips that you confirm in the side list.
+- **Voice tagging.** Your microphone is transcribed while you review, by default by Whisper running inside your browser (free, no account or key), or optionally by Deepgram. A small LangGraph agent turns what you say into draft clips that you confirm in the side list.
 - **Hotkeys.** `S` marks a start, `E` marks the end and opens a new clip, so everything works without voice.
 - **Team catalog.** Pick a name, see that player's clips grouped by film, and click one to play it in place.
 - **Player summary.** "Summarize" reads all of a player's clips and writes strengths, recurring issues and coaching points. Each point links to the clips it came from.
@@ -28,17 +28,50 @@ To use the real services, fill in `.env.local`:
 
 | Variable | Used for |
 | --- | --- |
-| `DATABASE_URL` | Postgres connection string. Unset in development uses the embedded database. Required in production. |
-| `DEEPGRAM_API_KEY` | Streaming speech-to-text. The server only uses it to mint short-lived browser tokens, the key never reaches the browser. |
+| `DATABASE_URL` | Postgres connection string, in production the Supabase pooled one (see [Database](#database-supabase)). Unset in development uses the embedded database. Required in production. |
+| `DATABASE_CA_CERT` | Optional. The Supabase CA certificate (PEM), so the database connection is verified and not only encrypted. |
 | `OPENROUTER_API_KEY` | The LLM behind the voice agent and player summaries, called through [OpenRouter](https://openrouter.ai). |
 | `LLM_PROVIDER` | `openrouter` (default), `anthropic` or `mock`. |
 | `LLM_MODEL` | Optional model id for the selected provider. Default `openai/gpt-oss-120b:free` on OpenRouter, `claude-opus-5-5` on Anthropic. |
 | `ANTHROPIC_API_KEY` | Only with `LLM_PROVIDER=anthropic`. |
 | `LLM_EFFORT` | Optional reasoning effort, Anthropic only, default `low`. |
+| `SPEECH_PROVIDER` | `whisper` (default) or `deepgram`. See [Speech-to-text](#speech-to-text). |
+| `WHISPER_MODEL` | Optional Hugging Face model id for in-browser Whisper. Default `Xenova/whisper-base.en`. |
+| `DEEPGRAM_API_KEY` | Optional. Turns on Deepgram as an alternative to in-browser Whisper. The server only uses it to mint short-lived browser tokens, the key never reaches the browser. |
 
 `LLM_PROVIDER=mock` answers from keyword rules with no network, so you can click through the app offline.
 Its tags and summaries are not real analysis.
-Without a Deepgram key, the "Or type it" box in the voice panel feeds the same agent pipeline.
+The "Or type it" box in the voice panel feeds the same agent pipeline as speech.
+
+## Speech-to-text
+
+Speech goes through a small provider seam in `src/voice/`.
+A provider turns the microphone into words that are already placed on the video clock, and the voice hook sends them to the agent.
+The agent, `/api/agent/turn` and the clip pipeline do not know which provider produced the words.
+
+| Provider | Cost | Where it runs |
+| --- | --- | --- |
+| In-browser Whisper (default) | Free | Your browser, in a Web Worker, using [transformers.js](https://huggingface.co/docs/transformers.js). No key and no server. |
+| Deepgram (optional) | Paid | Deepgram's servers, streamed over a WebSocket. Better with names and noisy rooms, and instant. |
+
+**Choosing a provider.**
+Whisper is used unless you opt in.
+Set `DEEPGRAM_API_KEY` to offer Deepgram: a "Speech recognition" picker then appears in the voice panel, and the choice is remembered in that browser.
+Also set `SPEECH_PROVIDER=deepgram` to make it the default for everyone.
+`SPEECH_PROVIDER=deepgram` without a key falls back to Whisper.
+
+**What to expect from Whisper.**
+- The first time you start voice tagging, the browser downloads the model (about 80 MB for the default) and shows its progress.
+  The browser caches it, so later starts take a few seconds.
+- The model and its runtime come from Hugging Face and the jsDelivr CDN, so the browser needs to reach those hosts the first time.
+- It needs a recent Chrome, Edge, Firefox or Safari with WebAssembly and AudioWorklet.
+  Otherwise the panel says so and the typed-note box still works.
+- Audio is transcribed in chunks of a few seconds, cut at a pause in your speech where possible, so text appears in bursts and a turn is sent to the agent after you pause.
+- It is less reliable than Deepgram on unusual names.
+  Names that do not match the roster are never guessed: they come back as "Who is it?" in the side list.
+- Set `WHISPER_MODEL` to trade accuracy for speed.
+  `Xenova/whisper-tiny.en` is faster and smaller, `Xenova/whisper-small.en` is more accurate and heavier.
+  Models without word timestamps, such as Moonshine (`onnx-community/moonshine-base-ONNX`), work too: words are spread evenly over each chunk.
 
 ### Scripts
 
@@ -49,25 +82,91 @@ Without a Deepgram key, the "Or type it" box in the voice panel feeds the same a
 | `npm run db:generate` | Generate a SQL migration after editing `src/db/schema.ts`. |
 | `npm run db:migrate` | Apply migrations to `DATABASE_URL` and seed the roster if it is empty. |
 
+## Database (Supabase)
+
+Production uses a Postgres database on [Supabase](https://supabase.com).
+Local development keeps using the embedded PGlite database, so none of this is needed to run the app on your machine.
+
+1. In the Supabase dashboard, create a project and choose a strong database password.
+2. Open the project's **Connect** dialog and copy the **Transaction pooler** connection string (port `6543`, host `*.pooler.supabase.com`).
+   Replace `[YOUR-PASSWORD]` with the password, percent-encoding any special characters (`@` becomes `%40`).
+   This is your `DATABASE_URL`.
+   The **Session pooler** string (port `5432`) also works.
+   Do not use the *Direct connection* host (`db.<ref>.supabase.co`): it is IPv6 only, and Vercel builds and functions need IPv4.
+3. Create the tables and seed the roster by running the migration once from your machine:
+
+   ```bash
+   DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres' npm run db:migrate
+   ```
+
+   It applies everything in `drizzle/`, then seeds the 22-name roster only if the roster table is empty.
+   Running it again is safe.
+   The Vercel build runs the same command (see below), so this step is only needed to set up the database before the first deploy, or to check the connection.
+
+How the app connects (`src/db/connect.ts`):
+
+- SSL is always on, except for `localhost`.
+  By default the connection is encrypted but the server certificate is not verified, because Supabase's poolers use a certificate signed by Supabase's own CA, which Node does not trust.
+  The app logs one warning at startup while this is the case for a non-local host.
+  An `sslmode=` in the connection string is honoured (`disable`, `verify-full`) but never lets `pg` switch to its stricter default.
+- Optional: verify the server certificate.
+  1. In the Supabase dashboard open **Database settings, SSL Configuration** and download the CA certificate (`prod-ca-2021.crt` or its successor).
+     It is a public certificate, but keep it out of the repo anyway: put it in the environment.
+  2. Set `DATABASE_CA_CERT` to its contents, for example `DATABASE_CA_CERT="$(cat prod-ca-2021.crt)"` locally, or paste the whole PEM into the Vercel environment variable (a literal `\n` is accepted for newlines).
+  The connection is then verified (`rejectUnauthorized: true`) and the warning goes away.
+  Setting it is never required.
+- No prepared statements are used, which the transaction pooler requires.
+  Do not add `.prepare()` calls in `src/db/repo.ts`.
+- The pool is small (5 connections per function instance) and gives up on a connection after 10 seconds.
+- Every table has row level security enabled with no policies (`drizzle/0001_enable_rls.sql`).
+  Supabase exposes the `public` schema through its Data API, and its `anon` key is public, so without this anyone could read and write your tables over that API.
+  The app connects as the `postgres` role, which bypasses row level security, so it is unaffected.
+  If you connect with a different role, give it `BYPASSRLS` or add policies.
+
+Schema changes: edit `src/db/schema.ts`, run `npm run db:generate` and commit the new SQL in `drizzle/`.
+The next deploy applies it.
+
 ## Deploy to Vercel
 
-1. Create a Postgres database on [Neon](https://neon.tech) or [Supabase](https://supabase.com) and copy its pooled connection string.
-2. Import this repository in Vercel.
-3. Add `DATABASE_URL`, `DEEPGRAM_API_KEY` and `OPENROUTER_API_KEY` as environment variables.
-4. Deploy.
-   The `vercel-build` script applies migrations and seeds the roster (only into an empty table) before building, so the first deploy sets up the database.
-5. Turn on Vercel Deployment Protection in the project settings (Settings, then Deployment Protection) before sharing the URL.
-   The app has no login yet, so this protection is what keeps strangers out.
+The app deploys as a standard Next.js project.
+No `vercel.json` is needed: Vercel detects Next.js, uses the `vercel-build` script from `package.json` as the build command, and the two routes that call the LLM set their own `maxDuration` (60 seconds) in their route files.
 
-Preview deployments run the same migrations.
-Point previews at a separate database if you do not want them touching production data.
+1. Set up the Supabase database as described above and keep the pooled `DATABASE_URL`.
+2. Push this repository to GitHub (or GitLab or Bitbucket).
+3. In Vercel choose **Add New, Project** and import the repository.
+   Leave the framework preset as Next.js and the build and output settings as detected.
+   Node 22 or newer is used, from `engines` in `package.json`.
+4. Under **Environment Variables** add these for Production, and for Preview if you use preview deployments:
+
+   | Variable | Value |
+   | --- | --- |
+   | `DATABASE_URL` | The Supabase pooled connection string. **Required**: the build runs the migration and fails without it. |
+   | `OPENROUTER_API_KEY` | Your OpenRouter key. **Required** with the default `LLM_PROVIDER`. |
+   | `LLM_MODEL` | Recommended: an OpenRouter model id. The free default is rate limited and can return malformed JSON. |
+   | `SPEECH_PROVIDER` | Optional. Leave unset for in-browser Whisper. `deepgram` makes Deepgram the default. |
+   | `DEEPGRAM_API_KEY` | Optional. Only if you want Deepgram offered as an alternative. |
+   | `DATABASE_CA_CERT` | Optional. Supabase CA certificate, to verify the database connection. |
+   | `WHISPER_MODEL` | Optional. Hugging Face model id for in-browser Whisper. |
+
+5. Click **Deploy**.
+   The `vercel-build` script runs `npm run db:migrate` and then `next build`, so each deploy applies new migrations before the new code goes live and seeds the roster into an empty database.
+6. Before sharing the URL, open **Settings, Deployment Protection** and make sure it is **enabled** for the project (Vercel Authentication, at least for Production and Preview).
+   The app has no login yet, so this protection is what keeps strangers out.
+   See [Privacy and access](#privacy-and-access).
+
+Preview deployments run the same migration against whatever `DATABASE_URL` they are given.
+Point previews at a separate Supabase project, or accept that they share production data and schema.
+
+Vercel applies a changed environment variable only to new deployments, so redeploy after changing one.
 
 ## How the voice agent works
 
-1. The browser records the mic and streams it to Deepgram with a short-lived token from `/api/voice/token`.
-   Roster names are sent as keyterms so names like "Adusei" and "Sureyya" are heard correctly.
+1. The browser records the mic and gives it to the chosen speech provider (see [Speech-to-text](#speech-to-text)).
+   Whisper cuts the audio into chunks of a few seconds and transcribes each in a Web Worker.
+   Deepgram gets a short-lived token from `/api/voice/token` and streams the audio, with roster names sent as keyterms so names like "Adusei" and "Sureyya" are heard correctly.
 2. While recording, the player's `currentTime` is sampled alongside the audio clock.
    Each transcribed word is placed on the **video clock** (`src/lib/video-clock.ts`), so pausing, rewinding and seeking while you talk do not break the timestamps.
+   Both providers hand the voice hook the same thing: final words with video times, plus a signal when you pause.
 3. After a pause in speech, the words are sent to `/api/agent/turn`, which runs the graph in `src/agent/graph.ts`:
 
    | Node | What it does |
@@ -97,7 +196,7 @@ Until team login ships, the deployment **must have Vercel Deployment Protection 
 The captain turns this on in the Vercel dashboard.
 
 The API routes are intentionally unauthenticated and rely on that protection.
-Without it, anyone with the URL can open any player's page, add or change films, clips and the roster, and trigger voice and summary requests that use your Deepgram and OpenRouter keys.
+Without it, anyone with the URL can open any player's page, add or change films, clips and the roster, and trigger voice and summary requests that use your OpenRouter key (and Deepgram's, if you enabled it).
 Player URLs use a name-based slug, so they are easy to guess.
 Do not post the deployment URL publicly, and do not disable Deployment Protection, until team login lands.
 

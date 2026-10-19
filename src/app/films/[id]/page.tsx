@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { getRepo } from "@/db";
 import { ReviewClient } from "@/components/review-client";
+import { resolveSpeechConfig } from "@/voice/config";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,7 @@ export default async function FilmPage({ params }: { params: Promise<{ id: strin
   const film = await repo.getFilm(id);
   if (!film) notFound();
   const [clips, roster] = await Promise.all([repo.listFilmClips(id), repo.listPlayers()]);
-  return <ReviewClient film={film} initialClips={clips} roster={roster} />;
+  return <ReviewClient film={film} initialClips={clips} roster={roster} speech={resolveSpeechConfig(process.env)} />;
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {

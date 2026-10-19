@@ -8,7 +8,7 @@ async function open(): Promise<Repo> {
   if (url) return createRepo(connectPostgres(url).db);
 
   if (process.env.NODE_ENV === "production") {
-    throw new Error("DATABASE_URL is not set. Point it at a Neon or Supabase Postgres database.");
+    throw new Error("DATABASE_URL is not set. Point it at your Supabase pooled connection string.");
   }
   // Local development without a database: embedded Postgres in .data/pglite.
   const handle: DbHandle = await connectPglite(".data/pglite");
