@@ -5,6 +5,7 @@ import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
 import { completeMark, formatTime } from "@/lib/clip-range";
 import type { Clip, Film, Player } from "@/lib/types";
+import type { SpeechConfig } from "@/voice/config";
 import { useVoiceAgent, type TurnResult } from "@/voice/use-voice-agent";
 import { ClipCard } from "./clip-card";
 import { ClipEditor, type ClipFormValue, type ClipPatch } from "./clip-editor";
@@ -18,11 +19,12 @@ interface Props {
   film: Film;
   initialClips: Clip[];
   roster: Player[];
+  speech: SpeechConfig;
 }
 
 const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.localeCompare(b.createdAt);
 
-export function ReviewClient({ film: initialFilm, initialClips, roster }: Props) {
+export function ReviewClient({ film: initialFilm, initialClips, roster, speech }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [film, setFilm] = useState(initialFilm);
   const [clips, setClips] = useState(initialClips);
@@ -52,11 +54,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster }: Props)
     [showEvents],
   );
 
-  const voice = useVoiceAgent({ filmId: film.id, roster, getVideoTime: getTime, onTurn });
+  const voice = useVoiceAgent({ filmId: film.id, roster, speech, getVideoTime: getTime, onTurn });
   const { status: voiceStatus, start: startVoice, stop: stopVoice } = voice;
   const toggleVoice = useCallback(
-    () => (voiceStatus === "listening" ? stopVoice() : void startVoice()),
+    () => (voiceStatus === "idle" ? void startVoice() : stopVoice()),
     [voiceStatus, startVoice, stopVoice],
+  );
+
+  const providers = useMemo(
+    () => [
+      { id: "whisper" as const, label: "In-browser Whisper (free)" },
+      ...(speech.deepgramAvailable ? [{ id: "deepgram" as const, label: "Deepgram" }] : []),
+    ],
+    [speech.deepgramAvailable],
   );
 
   const pending = useMemo(() => clips.filter((c) => c.status === "pending").sort(byStart), [clips]);
@@ -165,7 +175,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster }: Props)
             onPlayClip={playClip}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <MicButton status={voice.status} onToggle={toggleVoice} compact />
+            <MicButton
+              status={voice.status}
+              loadPercent={voice.loadPercent}
+              disabled={voice.unsupported !== null}
+              onToggle={toggleVoice}
+              compact
+            />
             <button type="button" className={btn} onClick={markIn} title="Mark start (S)">
               Mark start
               <kbd className="hidden rounded border border-line px-1 font-mono text-xs text-soft sm:inline">S</kbd>
@@ -182,10 +198,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster }: Props)
           status={voice.status}
           error={voice.error}
           interim={voice.interim}
+          loadPercent={voice.loadPercent}
           processing={voice.processing}
           heard={voice.heard}
           activity={activity}
           roster={roster}
+          provider={voice.provider}
+          providers={providers}
+          unsupported={voice.unsupported}
+          onSelectProvider={voice.selectProvider}
           onToggle={toggleVoice}
           onSendText={voice.sendText}
           onDismissError={voice.clearError}

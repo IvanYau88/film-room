@@ -29,7 +29,7 @@ export const players = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("players_name_lower_idx").on(sql`lower(${t.name})`)],
-);
+).enableRLS();
 
 export const films = pgTable("films", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -38,7 +38,7 @@ export const films = pgTable("films", {
   filmedOn: date("filmed_on", { mode: "string" }).notNull(),
   durationSec: doublePrecision("duration_sec"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}).enableRLS();
 
 export const clips = pgTable(
   "clips",
@@ -59,7 +59,7 @@ export const clips = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("clips_film_start_idx").on(t.filmId, t.startSec)],
-);
+).enableRLS();
 
 export const clipPlayers = pgTable(
   "clip_players",
@@ -72,7 +72,7 @@ export const clipPlayers = pgTable(
       .references(() => players.id, { onDelete: "cascade" }),
   },
   (t) => [primaryKey({ columns: [t.clipId, t.playerId] }), index("clip_players_player_idx").on(t.playerId)],
-);
+).enableRLS();
 
 export const playerSummaries = pgTable("player_summaries", {
   playerId: uuid("player_id")
@@ -83,4 +83,4 @@ export const playerSummaries = pgTable("player_summaries", {
   clipCount: integer("clip_count").notNull(),
   model: text("model").notNull(),
   generatedAt: timestamp("generated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}).enableRLS();

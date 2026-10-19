@@ -10,13 +10,15 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## Film Room
 
-Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres, a LangGraph voice agent, Deepgram speech-to-text.
-`README.md` has setup, env vars and deploy steps; `.env.example` lists every variable.
+Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase in production), a LangGraph voice agent, in-browser Whisper speech-to-text (Deepgram optional).
+`README.md` has setup, env vars, Supabase and Vercel deploy steps; `.env.example` lists every variable.
 
 - Checks: `npm run lint`, `npm run typecheck`, `npm test` (all must stay clean).
 - Local dev needs no database or keys: leave `DATABASE_URL` unset (embedded PGlite in `.data/`) and set `LLM_PROVIDER=mock`.
 - Schema lives in `src/db/schema.ts`; after changing it run `npm run db:generate` and commit the SQL in `drizzle/`.
-- Pure logic with colocated tests: `src/lib/` (clip ranges, roster matching, video clock), `src/agent/` (graph, segmentation, commands), `src/summary/`.
+  Keep `.enableRLS()` on every table (Supabase exposes `public` through its Data API) and never use `.prepare()`: the transaction pooler forbids prepared statements. Connection options live in `poolConfigFor` (`src/db/connect.ts`).
+- Pure logic with colocated tests: `src/lib/` (clip ranges, roster matching, video clock), `src/agent/` (graph, segmentation, commands), `src/summary/`, `src/voice/` (speech providers, Whisper chunking).
+- Speech providers implement `SpeechProvider` (`src/voice/provider.ts`) and hand the hook final words already on the video clock; the agent never sees provider details. Whisper runs in a Web Worker behind the `WhisperEngine` interface, which tests fake.
 - The agent graph is `src/agent/graph.ts`. The LLM is only reached through `LlmClient` (`src/llm/`), so tests pass a fake; keep it that way.
 - Drafted clips are stored as `pending` and only count on player pages once the reviewer accepts them. Names the agent cannot resolve go in `clips.unresolved`; never guess them.
 - Out of scope for v1 (planned follow-ups): pen/drawing layer, team login, video upload and export.
