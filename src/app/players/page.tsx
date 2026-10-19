@@ -1,0 +1,43 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { getRepo } from "@/db";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Team" };
+
+export default async function PlayersPage() {
+  const repo = await getRepo();
+  const [players, counts] = await Promise.all([repo.listPlayers(), repo.acceptedClipCounts()]);
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <div className="mb-4 flex items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Team</h1>
+          <p className="mt-1 text-soft">Pick your name to watch your clips.</p>
+        </div>
+        <Link href="/roster" className="rounded-lg px-3 py-2 text-sm font-medium text-soft underline underline-offset-2 hover:text-ink">
+          Edit roster
+        </Link>
+      </div>
+      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+        {players.map((p) => {
+          const n = counts[p.id] ?? 0;
+          return (
+            <li key={p.id}>
+              <Link
+                href={`/players/${p.slug}`}
+                className="flex min-h-16 flex-col justify-center rounded-xl border border-line bg-surface px-3.5 py-2.5 transition-colors hover:border-turf hover:bg-surface-2"
+              >
+                <span className="text-lg font-semibold tracking-tight">{p.name}</span>
+                <span className={`text-sm ${n ? "text-soft" : "text-soft/70"}`}>
+                  {n} {n === 1 ? "clip" : "clips"}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

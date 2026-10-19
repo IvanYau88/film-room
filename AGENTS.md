@@ -1,0 +1,29 @@
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+## Film Room
+
+Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres, a LangGraph voice agent, Deepgram speech-to-text.
+`README.md` has setup, env vars and deploy steps; `.env.example` lists every variable.
+
+- Checks: `npm run lint`, `npm run typecheck`, `npm test` (all must stay clean).
+- Local dev needs no database or keys: leave `DATABASE_URL` unset (embedded PGlite in `.data/`) and set `LLM_PROVIDER=mock`.
+- Schema lives in `src/db/schema.ts`; after changing it run `npm run db:generate` and commit the SQL in `drizzle/`.
+- Pure logic with colocated tests: `src/lib/` (clip ranges, roster matching, video clock), `src/agent/` (graph, segmentation, commands), `src/summary/`.
+- The agent graph is `src/agent/graph.ts`. The LLM is only reached through `LlmClient` (`src/llm/`), so tests pass a fake; keep it that way.
+- Drafted clips are stored as `pending` and only count on player pages once the reviewer accepts them. Names the agent cannot resolve go in `clips.unresolved`; never guess them.
+- Out of scope for v1 (planned follow-ups): pen/drawing layer, team login, video upload and export.
+
+## Maintaining this file
+
+Keep this file for knowledge useful to almost every future agent session in this project.
+Do not repeat what the codebase already shows; point to the authoritative file or command instead.
+Prefer rewriting or pruning existing entries over appending new ones.
+When updating this file, preserve this bar for all agents and keep entries concise.
