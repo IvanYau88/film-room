@@ -30,10 +30,11 @@ To use the real services, fill in `.env.local`:
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string. Unset in development uses the embedded database. Required in production. |
 | `DEEPGRAM_API_KEY` | Streaming speech-to-text. The server only uses it to mint short-lived browser tokens, the key never reaches the browser. |
-| `ANTHROPIC_API_KEY` | The LLM behind the voice agent and player summaries. |
-| `LLM_PROVIDER` | `anthropic` (default) or `mock`. |
-| `LLM_MODEL` | Optional model override, default `claude-opus-5-5`. |
-| `LLM_EFFORT` | Optional reasoning effort for Anthropic models, default `low`. |
+| `OPENROUTER_API_KEY` | The LLM behind the voice agent and player summaries, called through [OpenRouter](https://openrouter.ai). |
+| `LLM_PROVIDER` | `openrouter` (default), `anthropic` or `mock`. |
+| `LLM_MODEL` | Optional model id for the selected provider. Default `openai/gpt-oss-120b:free` on OpenRouter, `claude-opus-5-5` on Anthropic. |
+| `ANTHROPIC_API_KEY` | Only with `LLM_PROVIDER=anthropic`. |
+| `LLM_EFFORT` | Optional reasoning effort, Anthropic only, default `low`. |
 
 `LLM_PROVIDER=mock` answers from keyword rules with no network, so you can click through the app offline.
 Its tags and summaries are not real analysis.
@@ -52,9 +53,11 @@ Without a Deepgram key, the "Or type it" box in the voice panel feeds the same a
 
 1. Create a Postgres database on [Neon](https://neon.tech) or [Supabase](https://supabase.com) and copy its pooled connection string.
 2. Import this repository in Vercel.
-3. Add `DATABASE_URL`, `DEEPGRAM_API_KEY` and `ANTHROPIC_API_KEY` as environment variables.
+3. Add `DATABASE_URL`, `DEEPGRAM_API_KEY` and `OPENROUTER_API_KEY` as environment variables.
 4. Deploy.
    The `vercel-build` script applies migrations and seeds the roster (only into an empty table) before building, so the first deploy sets up the database.
+5. Turn on Vercel Deployment Protection in the project settings (Settings, then Deployment Protection) before sharing the URL.
+   The app has no login yet, so this protection is what keeps strangers out.
 
 Preview deployments run the same migrations.
 Point previews at a separate database if you do not want them touching production data.
@@ -81,15 +84,22 @@ It never describes what happened on the field beyond your words.
 Commands in the same burst of speech as a comment are applied before the comment is drafted.
 `undo` only removes clips the voice agent made, and a clip's "longer" adds 3 seconds on each side.
 
-To swap the LLM provider, add a file in `src/llm/` that returns an `LlmClient` and one case in `src/llm/index.ts`.
+The default provider is OpenRouter, which uses the OpenAI-compatible chat completions API with structured JSON output.
+Free-tier models are rate limited and vary in how well they follow the output schema, so set `LLM_MODEL` to a stronger model if drafts or summaries come back malformed.
+`LLM_PROVIDER=anthropic` calls the Anthropic API directly instead.
+To add another provider, add a file in `src/llm/` that returns an `LlmClient` and one case in `src/llm/index.ts`.
 The agent and the summaries only depend on that interface, which is also how the tests mock them.
 
 ## Privacy and access
 
 There is no login in v1.
-Anyone with a link can open a player's page, and anyone who can reach the site can add or change films, clips and the roster, and can trigger voice and summary requests that use your Deepgram and Anthropic keys.
+Until team login ships, the deployment **must have Vercel Deployment Protection enabled**.
+The captain turns this on in the Vercel dashboard.
+
+The API routes are intentionally unauthenticated and rely on that protection.
+Without it, anyone with the URL can open any player's page, add or change films, clips and the roster, and trigger voice and summary requests that use your Deepgram and OpenRouter keys.
 Player URLs use a name-based slug, so they are easy to guess.
-Treat the deployment URL as semi-private and do not post it publicly until team login lands.
+Do not post the deployment URL publicly, and do not disable Deployment Protection, until team login lands.
 
 ## Planned follow-ups
 

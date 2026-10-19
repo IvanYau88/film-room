@@ -15,6 +15,8 @@ export interface LlmClient {
   generate<T>(request: GenerateRequest<T>): Promise<T>;
 }
 
+export type Env = Record<string, string | undefined>;
+
 export class LlmConfigError extends Error {
   constructor(message: string) {
     super(message);

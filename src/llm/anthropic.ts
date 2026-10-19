@@ -1,12 +1,12 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { LlmConfigError, type GenerateRequest, type LlmClient } from "./types";
+import { LlmConfigError, type Env, type GenerateRequest, type LlmClient } from "./types";
 
 export const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5";
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 const EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
 
-export function createAnthropicClient(env: NodeJS.ProcessEnv = process.env): LlmClient {
+export function createAnthropicClient(env: Env = process.env): LlmClient {
   if (!env.ANTHROPIC_API_KEY) {
     throw new LlmConfigError("ANTHROPIC_API_KEY is not set. Add it to your environment to use the voice agent and summaries.");
   }
