@@ -35,27 +35,20 @@ from film_room_tracker.gpu import MAX_LEASE_SEC, LeaseHeld
 from film_room_tracker.jobs.backend import LOG_FILE
 from film_room_tracker.jobs.models import JobStatus, new_job_id
 from film_room_tracker.jobs.store import JobNotFound
+from film_room_tracker.pipeline import SourceOptions
 from film_room_tracker.service import SubmitOptions, TrackerService
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
 _UPLOAD_CHUNK = 8 << 20
 
 
-class JobOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    film_id: str | None = None
-    youtube_id: str | None = None
-    youtube_offset_sec: float = 0.0
+class JobOptions(SourceOptions):
     profile: str | None = None
     overrides: dict[str, Any] = Field(default_factory=dict)
     detector: str | None = None
     variant: str | None = None
     device: str | None = None
     precision: str | None = None
-    start_sec: float = Field(default=0.0, ge=0)
-    end_sec: float | None = Field(default=None, gt=0)
-    roi: list[tuple[float, float]] | None = None
 
     def to_submit(self) -> SubmitOptions:
         return SubmitOptions(**self.model_dump(include=set(JobOptions.model_fields)))
@@ -144,7 +137,9 @@ def create_app(service: TrackerService, run_doctor: bool = True) -> FastAPI:
         try:
             opts = JobOptions.model_validate_json(options) if options else JobOptions()
         except ValidationError as e:
-            raise HTTPException(status_code=422, detail=e.errors()) from e
+            raise HTTPException(
+                status_code=422, detail=e.errors(include_url=False, include_context=False)
+            ) from e
         safe = _SAFE_NAME.sub("_", Path(filename).name).strip() or "upload.mp4"
         job_id = new_job_id()
         dest_dir = service.upload_dir(job_id)
@@ -169,8 +164,11 @@ def create_app(service: TrackerService, run_doctor: bool = True) -> FastAPI:
             if written == 0:
                 raise HTTPException(status_code=400, detail="empty upload")
             job = service.submit(dest, opts.to_submit(), uploaded=True, job_id=job_id)
+        except ValueError as e:
+            shutil.rmtree(service.runner.job_dir(job_id), ignore_errors=True)
+            raise HTTPException(status_code=400, detail=str(e)) from e
         except BaseException:
-            shutil.rmtree(dest_dir, ignore_errors=True)
+            shutil.rmtree(service.runner.job_dir(job_id), ignore_errors=True)
             raise
         return job.public()
 

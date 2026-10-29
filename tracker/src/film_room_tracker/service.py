@@ -109,6 +109,7 @@ class TrackerService:
             job_id=job_id,
             source_path=str(source),
             backend="local",
+            rate_usd_per_hour=self.backend.rate_usd_per_hour,
             film_id=options.film_id,
             youtube_id=options.youtube_id,
             youtube_offset_sec=options.youtube_offset_sec,
@@ -150,7 +151,7 @@ class TrackerService:
         return self.settings.jobs_dir / job_id / RESULT_DIR
 
     def upload_dir(self, job_id: str) -> Path:
-        return self.settings.data_dir / "uploads" / job_id
+        return self.runner.job_dir(job_id) / "upload"
 
     # -- GPU sharing ----------------------------------------------------------------------------
 

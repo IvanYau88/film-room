@@ -169,36 +169,46 @@ class JobStore:
     def transition(self, job_id: str, target: JobStatus, **fields: Any) -> Job:
         """Move a job to `target` if the state machine allows it, setting other fields in the same write."""
         with self._tx() as db:
-            row = db.execute("SELECT status, started_at FROM jobs WHERE id = ?", (job_id,)).fetchone()
-            if row is None:
-                raise JobNotFound(job_id)
-            current = JobStatus(row["status"])
-            if current == target and not target.finished:
-                pass  # repeated progress phase; only the other fields change
-            elif not can_transition(current, target):
-                raise InvalidTransition(job_id, current, target)
-            now = time.time()
-            fields["status"] = target
-            fields["updated_at"] = now
-            if target in ACTIVE and row["started_at"] is None:
-                fields["started_at"] = now
-            if target.finished:
-                fields["finished_at"] = now
-            values = _to_row(fields)
-            sets = ", ".join(f"{k} = :{k}" for k in values)
-            db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", {**values, "id": job_id})
+            self._transition(db, job_id, target, fields)
         return self.get(job_id)
+
+    @staticmethod
+    def _transition(db: sqlite3.Connection, job_id: str, target: JobStatus, fields: dict[str, Any]) -> None:
+        row = db.execute("SELECT status, started_at FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None:
+            raise JobNotFound(job_id)
+        current = JobStatus(row["status"])
+        if current == target and not target.finished:
+            pass  # repeated progress phase; only the other fields change
+        elif not can_transition(current, target):
+            raise InvalidTransition(job_id, current, target)
+        now = time.time()
+        fields["status"] = target
+        fields["updated_at"] = now
+        if target in ACTIVE and row["started_at"] is None:
+            fields["started_at"] = now
+        if target.finished:
+            fields["finished_at"] = now
+        values = _to_row(fields)
+        sets = ", ".join(f"{k} = :{k}" for k in values)
+        db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", {**values, "id": job_id})
 
     def request_cancel(self, job_id: str) -> Job:
         """Queued jobs are cancelled at once; active ones are flagged and stopped by the runner."""
-        job = self.get(job_id)
-        if job.status.finished:
-            return job
-        if job.status == JobStatus.QUEUED:
-            return self.transition(
-                job_id, JobStatus.CANCELLED, cancel_requested=True, message="cancelled before start"
-            )
-        return self.update(job_id, cancel_requested=True)
+        with self._tx() as db:
+            row = db.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if row is None:
+                raise JobNotFound(job_id)
+            current = JobStatus(row["status"])
+            if current == JobStatus.QUEUED:
+                fields = {"cancel_requested": True, "message": "cancelled before start"}
+                self._transition(db, job_id, JobStatus.CANCELLED, fields)
+            elif not current.finished:
+                db.execute(
+                    "UPDATE jobs SET cancel_requested = 1, updated_at = ? WHERE id = ?",
+                    (time.time(), job_id),
+                )
+        return self.get(job_id)
 
     def recover_after_restart(self) -> list[Job]:
         """Fail jobs that were active when the server stopped; their process is gone or orphaned."""

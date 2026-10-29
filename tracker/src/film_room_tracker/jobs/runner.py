@@ -44,6 +44,10 @@ def path_between(current: JobStatus, target: JobStatus) -> list[JobStatus]:
     raise InvalidTransition("?", current, target)
 
 
+def _runner_error(e: Exception) -> str:
+    return f"tracker error: {type(e).__name__}: {e}"
+
+
 class CostLog:
     """Append-only JSON lines, one per finished job: what ran where, for how long, at what cost."""
 
@@ -142,7 +146,7 @@ class JobRunner:
             self._run(job)
         except Exception as e:
             log.exception("job %s: runner error", job.id)
-            self._finish_failed(job.id, f"tracker error: {type(e).__name__}: {e}")
+            self._finish_failed(job.id, _runner_error(e))
         finally:
             self.current = None
             self.current_status = None
@@ -160,18 +164,28 @@ class JobRunner:
             self.store.transition(job_id, step)
         return self.store.transition(job_id, target, **fields)
 
-    def _finish_failed(self, job_id: str, error: str) -> None:
-        job = self.store.get(job_id)
-        if not job.status.finished:
-            self.store.transition(job_id, JobStatus.FAILED, error=error, message="failed")
+    def _finish_failed(
+        self, job_id: str, error: str, cost: CostRecord | None = None, message: str = "failed"
+    ) -> None:
+        if self.store.get(job_id).status.finished:
+            return
+        cost = cost or CostRecord(self.backend.name, None, 0.0, 0.0, self.backend.rate_usd_per_hour, 0.0)
+        job = self.store.transition(
+            job_id,
+            JobStatus.FAILED,
+            error=error,
+            message=message,
+            cost_usd=cost.cost_usd,
+            wall_sec=cost.wall_sec,
+        )
+        self.cost_log.append(job, cost, JobStatus.FAILED)
 
     def _run(self, job: Job) -> None:
         estimate = self.backend.estimate_cost_usd(job)
         if self.max_usd_per_job is not None and estimate is not None and estimate > self.max_usd_per_job:
-            self.store.transition(
+            self._finish_failed(
                 job.id,
-                JobStatus.FAILED,
-                error=f"estimated cost ${estimate:.2f} is over the per-job cap (${self.max_usd_per_job:.2f})",
+                f"estimated cost ${estimate:.2f} is over the per-job cap (${self.max_usd_per_job:.2f})",
                 message="refused: over the cost cap",
             )
             return
@@ -182,15 +196,23 @@ class JobRunner:
         try:
             self.store.update(job.id, handle={**handle.data, "job_dir": str(job_dir)})
             status = self._watch(job.id, handle)
+        except Exception as e:
+            log.exception("job %s: runner error", job.id)
+            self._finish_failed(job.id, _runner_error(e), self._collect_after_error(job.id, handle))
+            return
         except BaseException:
-            # Never leave a job process running after the runner gives up on it.
-            try:
-                self.backend.collect(handle)
-            except Exception:
-                log.exception("job %s: could not clean up after a runner error", job.id)
+            self._collect_after_error(job.id, handle)
             raise
         cost = self.backend.collect(handle)
         self._complete(job.id, status, cost)
+
+    def _collect_after_error(self, job_id: str, handle: BackendHandle) -> CostRecord | None:
+        """Never leave a job process running after the runner gives up on it."""
+        try:
+            return self.backend.collect(handle)
+        except Exception:
+            log.exception("job %s: could not clean up after a runner error", job_id)
+            return None
 
     def _watch(self, job_id: str, handle: BackendHandle) -> BackendStatus:
         cancel_sent = False

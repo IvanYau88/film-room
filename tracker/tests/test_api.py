@@ -183,3 +183,42 @@ def test_health_reports_gpu_and_ollama_state(client: TestClient) -> None:
     assert health["ok"] and health["backends"] == ["local"] and health["gpu_sharing"] == "exclusive"
     assert health["gpu_busy"] is False and health["current_job"] is None
     assert health["ollama"]["reachable"] is False
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"film_id": "10-26-practice"},
+        {"roi": [[0, 0], [1920, 0], [1920, 1080]]},
+        {"start_sec": 60, "end_sec": 30},
+    ],
+)
+def test_bad_options_are_refused_at_submit(client: TestClient, media: Path, options: dict[str, Any]) -> None:
+    by_path = client.post("/v1/jobs", json={"source_path": str(media / "game.mp4"), **options}, headers=AUTH)
+    assert by_path.status_code == 422
+    upload = client.post(
+        "/v1/jobs/upload",
+        params={"filename": "game.mp4", "options": json.dumps(options)},
+        content=(media / "game.mp4").read_bytes(),
+        headers=AUTH,
+    )
+    assert upload.status_code == 422
+    assert client.get("/v1/jobs", headers=AUTH).json()["jobs"] == []
+    jobs_dir: Path = client.service.settings.jobs_dir  # type: ignore[attr-defined]
+    assert list(jobs_dir.glob("*")) == []
+
+
+def test_retention_removes_the_uploaded_video(client: TestClient, media: Path) -> None:
+    service = client.service  # type: ignore[attr-defined]
+    r = client.post(
+        "/v1/jobs/upload",
+        params={"filename": "game.mp4", "options": json.dumps({"overrides": FAKE_OVERRIDES})},
+        content=(media / "game.mp4").read_bytes(),
+        headers=AUTH,
+    )
+    job_id = r.json()["job_id"]
+    assert _wait(client, job_id)["status"] == "succeeded"
+    uploaded = Path(service.store.get(job_id).source_path)
+    assert uploaded.is_file()
+    assert service.runner.cleanup(time.time() + 1) == [job_id]
+    assert not uploaded.exists()

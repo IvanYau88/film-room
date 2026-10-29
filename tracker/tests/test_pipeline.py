@@ -99,3 +99,35 @@ def test_cancel_stops_the_run(synthetic_video: Path, fake_profile: FootageProfil
             Hooks(should_cancel=should_cancel),
         )
     assert not (tmp_path / "out" / "result.json.gz").exists()
+
+
+def test_header_cost_uses_the_backend_rate(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    # $3600/h is $1 per second of wall time.
+    spec = _spec(synthetic_video, fake_profile, tmp_path, rate_usd_per_hour=3600.0)
+    job = run_pipeline(spec, tmp_path / "out").header["job"]
+    assert job["cost_usd"] > 0
+    assert job["cost_usd"] == pytest.approx(job["wall_sec"], abs=0.006)
+
+
+@pytest.mark.parametrize(
+    ("options", "problem"),
+    [
+        ({"film_id": "10-26-practice"}, "film_id"),
+        ({"roi": [(0, 0), (1920, 0), (1920, 1080)]}, "roi"),
+        ({"roi": [(0, 0), (1, 1)]}, "roi"),
+        ({"start_sec": 30.0, "end_sec": 30.0}, "end_sec"),
+    ],
+)
+def test_spec_refuses_values_the_result_header_would_reject(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, options: dict, problem: str
+) -> None:
+    with pytest.raises(ValueError, match=problem):
+        PipelineSpec(
+            job_id="trk_test",
+            source_path=str(synthetic_video),
+            profile=fake_profile,
+            models_dir=str(tmp_path / "models"),
+            **options,
+        )

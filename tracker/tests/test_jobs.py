@@ -346,3 +346,59 @@ def test_a_runner_error_still_cleans_up_the_job(store: JobStore, tmp_path: Path)
     assert backend.collected  # the job's processes were ended
     failed = store.get(job.id)
     assert failed.status == S.FAILED and "PermissionError" in (failed.error or "")
+
+
+def test_cost_cap_refusal_is_in_the_cost_log(store: JobStore, tmp_path: Path) -> None:
+    backend = ScriptedBackend([BackendStatus(done=True, ok=True)], estimate=12.0)
+    job = make_job(store)
+    runner = _runner(store, backend, tmp_path, max_usd_per_job=5.0)
+    runner.run_next()
+    [entry] = runner.cost_log.read()
+    assert entry["job_id"] == job.id and entry["status"] == "failed" and entry["cost_usd"] == 0.0
+
+
+def test_a_job_that_cannot_start_is_in_the_cost_log(store: JobStore, tmp_path: Path) -> None:
+    backend = ScriptedBackend([BackendStatus(done=True, ok=True)], fail_on_start=True)
+    job = make_job(store)
+    runner = _runner(store, backend, tmp_path)
+    runner.run_next()
+    [entry] = runner.cost_log.read()
+    assert entry["job_id"] == job.id and entry["status"] == "failed" and entry["wall_sec"] == 0.0
+
+
+def test_a_runner_error_records_the_collected_cost(store: JobStore, tmp_path: Path) -> None:
+    backend = ScriptedBackend(
+        [BackendStatus(phase="running")], rate_usd_per_hour=3600.0, estimate=None, elapsed_per_poll=1.0
+    )
+    original_poll = backend.poll
+
+    def poll_then_break(handle: BackendHandle) -> BackendStatus:
+        if backend.polls == 2:
+            raise PermissionError("file briefly locked")
+        return original_poll(handle)
+
+    backend.poll = poll_then_break  # type: ignore[method-assign]
+    job = make_job(store)
+    runner = _runner(store, backend, tmp_path)
+    runner.run_next()
+    [entry] = runner.cost_log.read()
+    assert entry["job_id"] == job.id and entry["status"] == "failed" and entry["wall_sec"] == 2.0
+    assert store.get(job.id).cost_usd == entry["cost_usd"] == 2.0
+
+
+def test_cancel_while_preparing_is_finished_by_the_runner(store: JobStore, tmp_path: Path) -> None:
+    job = make_job(store)
+    backend = ScriptedBackend([BackendStatus(phase="preparing")])
+    original_start = backend.start
+
+    def cancel_then_start(job_arg: Job, job_dir: Path) -> BackendHandle:
+        flagged = store.request_cancel(job.id)
+        assert flagged.status == S.PREPARING and flagged.cancel_requested
+        return original_start(job_arg, job_dir)
+
+    backend.start = cancel_then_start  # type: ignore[method-assign]
+    runner = _runner(store, backend, tmp_path)
+    runner.run_next()
+    assert backend.cancelled and store.get(job.id).status == S.CANCELLED
+    [entry] = runner.cost_log.read()
+    assert entry["status"] == "cancelled"

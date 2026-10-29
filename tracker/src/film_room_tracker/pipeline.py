@@ -11,11 +11,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 import cv2
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from film_room_tracker import __version__, output, postprocess, teams, tiling, video
 from film_room_tracker.detection import RFDETR_VARIANTS, BoxFilter
@@ -31,25 +31,45 @@ log = logging.getLogger(__name__)
 MIN_COLOR_BOX_PX = 14.0
 
 
-class PipelineSpec(BaseModel):
-    """Everything a job needs, resolved at submit time and stored with the job (spec.json)."""
+# Same as the app's z.uuid() (tracking schema v1, video.film_id).
+FILM_ID_PATTERN = (
+    "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
+    "|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+)
+_Unit = Annotated[float, Field(ge=0, le=1)]
+
+
+class SourceOptions(BaseModel):
+    """Per-job options that end up in the result header, checked against schema v1 at submit."""
 
     model_config = ConfigDict(extra="forbid")
+
+    film_id: Annotated[str, Field(pattern=FILM_ID_PATTERN)] | None = None
+    youtube_id: str | None = None
+    youtube_offset_sec: float = 0.0
+    start_sec: float = Field(default=0.0, ge=0)
+    end_sec: float | None = Field(default=None, gt=0)
+    roi: Annotated[list[tuple[_Unit, _Unit]], Field(min_length=3)] | None = None  # normalized polygon
+
+    @model_validator(mode="after")
+    def _window(self) -> Self:
+        if self.end_sec is not None and self.end_sec <= self.start_sec:
+            raise ValueError(f"end_sec ({self.end_sec}) must be after start_sec ({self.start_sec})")
+        return self
+
+
+class PipelineSpec(SourceOptions):
+    """Everything a job needs, resolved at submit time and stored with the job (spec.json)."""
 
     job_id: str
     source_path: str
     backend: Literal["local", "remote"] = "local"
-    film_id: str | None = None
-    youtube_id: str | None = None
-    youtube_offset_sec: float = 0.0
+    rate_usd_per_hour: float = Field(default=0.0, ge=0)
     profile: FootageProfile
     detector: Literal["rfdetr", "fake"] = "rfdetr"
     variant: str = Field(default="medium", pattern="^(" + "|".join(RFDETR_VARIANTS) + ")$")
     device: DeviceRequest = "auto"
     precision: PrecisionRequest = "auto"
-    start_sec: float = Field(default=0.0, ge=0)
-    end_sec: float | None = Field(default=None, gt=0)
-    roi: list[tuple[float, float]] | None = None  # normalized polygon
     models_dir: str
     sha256: str | None = None  # skip hashing when the caller already knows it
     chunk_sec: float = Field(default=output.DEFAULT_CHUNK_SEC, gt=0)
@@ -298,7 +318,7 @@ def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) 
             "device": opened.choice.label,
             "worker_version": __version__,
             "wall_sec": round(wall, 2),
-            "cost_usd": 0.0,
+            "cost_usd": round(wall / 3600 * spec.rate_usd_per_hour, 4),
         },
         "video": {
             "source_name": path.name,
