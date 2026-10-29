@@ -1,0 +1,337 @@
+import { z } from "zod";
+
+/**
+ * Tracking result schema, version 1: the single source of truth.
+ *
+ * The tracker worker (`tracker/`, Python) writes these documents and validates them against JSON Schemas
+ * exported from here (`npm run tracking:schema` writes `tracker/src/film_room_tracker/schema/`).
+ * The app parses them with `parseTrackingDocument` and friends.
+ *
+ * - Times are seconds from the first frame of the source file. YouTube time is `t + youtube_offset_sec`.
+ * - Boxes are `[x, y, w, h]`, top-left corner, normalized 0 to 1 against the frame size.
+ * - Team labels are per track and always an estimate.
+ *
+ * Adding an optional field keeps version 1 (the app ignores fields it does not know). Renaming,
+ * removing or changing the meaning of a field bumps the version, and the app refuses versions it
+ * does not know with a clear error.
+ */
+
+export const TRACKING_SCHEMA = "film-room.tracking";
+export const TRACKING_CHUNK_SCHEMA = "film-room.tracking.chunk";
+export const TRACKING_SCHEMA_VERSION = 1;
+
+const unit = z.number().min(0).max(1);
+const seconds = z.number().min(0);
+const positiveInt = z.int().min(1);
+const nonNegativeInt = z.int().min(0);
+
+export const boxSchema = z.tuple([unit, unit, unit, unit]).describe("[x, y, w, h], top-left, normalized 0 to 1");
+
+export const detectionSchema = z.object({
+  track_id: positiveInt,
+  box: boxSchema,
+  conf: unit.nullable().describe("Detector confidence; null for an interpolated box"),
+  interp: z.literal(true).optional().describe("Present when the box was filled in across a short gap"),
+});
+
+export const frameSchema = z.object({
+  i: nonNegativeInt.describe("Source frame index"),
+  t: seconds.describe("Seconds from the first frame of the source file"),
+  dets: z.array(detectionSchema),
+});
+
+export const teamEstimateSchema = z.object({
+  label: z.enum(["A", "B", "unknown"]).describe("A is the lighter shirt group, B the darker"),
+  color_rgb: z.tuple([z.int().min(0).max(255), z.int().min(0).max(255), z.int().min(0).max(255)]),
+  confidence: unit,
+  estimate: z.literal(true),
+});
+
+export const trackSchema = z.object({
+  track_id: positiveInt.describe("Unique within this run only"),
+  first_t: seconds,
+  last_t: seconds,
+  frames: positiveInt.describe("Frames with a box for this track, interpolated ones included"),
+  mean_conf: unit.describe("Mean detector confidence over detected (not interpolated) boxes"),
+  team: teamEstimateSchema.nullable(),
+});
+
+export const jobSchema = z.object({
+  id: z.string().min(1),
+  backend: z.enum(["local", "remote"]),
+  device: z.string().min(1).describe('The device actually used, e.g. "rocm:0 AMD Radeon RX 7800 XT" or "cpu"'),
+  worker_version: z.string().min(1),
+  wall_sec: seconds,
+  cost_usd: z.number().min(0),
+});
+
+export const videoSchema = z.object({
+  source_name: z.string().min(1).describe("File name only; the full path stays on the worker"),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  film_id: z.uuid().nullable(),
+  youtube_id: z.string().nullable(),
+  width: positiveInt,
+  height: positiveInt,
+  fps: z.number().positive(),
+  time_base: z.string().min(1),
+  frame_count: nonNegativeInt,
+  duration_sec: seconds,
+});
+
+export const syncSchema = z.object({
+  youtube_offset_sec: z
+    .number()
+    .describe("youtube_t = t + youtube_offset_sec. Initial value; the app's per-film setting is authoritative"),
+});
+
+export const pipelineSchema = z.object({
+  footage_profile: z.object({
+    name: z.string().min(1),
+    expected_player_px: z.tuple([z.number().positive(), z.number().positive()]),
+    reference_height_px: positiveInt,
+    expected_players_on_field: positiveInt,
+  }),
+  detector: z.object({
+    name: z.string().min(1),
+    variant: z.string().min(1),
+    package: z.string().min(1),
+    package_version: z.string().min(1),
+    weights_sha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    license: z.string().min(1),
+    classes: z.array(z.string()).min(1),
+    conf_threshold: unit,
+    input_px: positiveInt,
+    precision: z.enum(["fp16", "fp32"]),
+    runtime: z.string().min(1),
+  }),
+  tiling: z.object({
+    tile_px: positiveInt,
+    overlap: z.number().min(0).lt(1),
+    scale: z.number().positive().describe("Resize factor applied to frames before tiling"),
+    tiles_per_frame: positiveInt,
+    merge: z.literal("whole-first-nms"),
+    merge_iou: unit,
+    roi: z
+      .array(z.tuple([unit, unit]))
+      .min(3)
+      .nullable()
+      .describe("Optional polygon (normalized); boxes whose feet fall outside are dropped"),
+  }),
+  filters: z.object({
+    min_box_h_px: z.number().min(0),
+    max_box_h_px: z.number().positive(),
+    min_aspect: z.number().positive(),
+    max_aspect: z.number().positive(),
+  }),
+  tracker: z.object({
+    name: z.enum(["botsort", "bytetrack"]),
+    package: z.string().min(1),
+    package_version: z.string().min(1),
+    params: z.record(z.string(), z.unknown()),
+  }),
+  postprocess: z.object({
+    stitch_max_gap_sec: seconds,
+    stitch_max_dist_box_h: z.number().min(0),
+    interpolate_max_gap_sec: seconds,
+    min_track_sec: seconds,
+  }),
+  team_clustering: z
+    .object({ method: z.string().min(1), k: positiveInt, version: positiveInt, min_samples: positiveInt })
+    .nullable(),
+  process_fps: z.number().positive().describe("Rate actually processed; frame_stride 2 on 29.97 fps is 14.985"),
+  frame_stride: positiveInt,
+  window: z
+    .object({ start_sec: seconds, end_sec: seconds.nullable() })
+    .describe("Part of the source that was processed; end_sec null means to the end"),
+});
+
+export const statsSchema = z.object({
+  frames_processed: nonNegativeInt,
+  detections: nonNegativeInt.describe("Boxes after tiling merge and filters, before tracking"),
+  raw_tracks: nonNegativeInt,
+  stitched_joins: nonNegativeInt,
+  dropped_short_tracks: nonNegativeInt,
+  interpolated_boxes: nonNegativeInt,
+});
+
+const headerShape = {
+  schema: z.literal(TRACKING_SCHEMA),
+  schema_version: z.literal(TRACKING_SCHEMA_VERSION),
+  generated_at: z.iso.datetime({ offset: true }),
+  job: jobSchema,
+  video: videoSchema,
+  sync: syncSchema,
+  pipeline: pipelineSchema,
+  stats: statsSchema,
+  scene_cuts: z
+    .array(seconds)
+    .optional()
+    .describe("Times where a new shot starts (the file joins several flights); track IDs never continue across one"),
+  tracks: z.array(trackSchema),
+};
+
+/** The whole result in one document (`result.json.gz`). */
+export const trackingDocumentSchema = z.object({ ...headerShape, frames: z.array(frameSchema) });
+
+export const chunkRefSchema = z.object({
+  index: nonNegativeInt,
+  start_t: seconds,
+  end_t: seconds,
+  frames: nonNegativeInt,
+  dets: nonNegativeInt,
+});
+
+/** Everything but the frames (`header.json`), plus the list of frame chunks, for bounded-memory ingest. */
+export const trackingHeaderSchema = z.object({
+  ...headerShape,
+  chunks: z.object({ window_sec: z.number().positive(), items: z.array(chunkRefSchema) }),
+});
+
+/** A window of frames (`chunks/NNNN.json.gz`): frames with start_t <= t < end_t. */
+export const trackingChunkSchema = z.object({
+  schema: z.literal(TRACKING_CHUNK_SCHEMA),
+  schema_version: z.literal(TRACKING_SCHEMA_VERSION),
+  job_id: z.string().min(1),
+  index: nonNegativeInt,
+  start_t: seconds,
+  end_t: seconds,
+  frames: z.array(frameSchema),
+});
+
+export type TrackingBox = z.infer<typeof boxSchema>;
+export type TrackingDetection = z.infer<typeof detectionSchema>;
+export type TrackingFrame = z.infer<typeof frameSchema>;
+export type TrackingTrack = z.infer<typeof trackSchema>;
+export type TrackingDocument = z.infer<typeof trackingDocumentSchema>;
+export type TrackingHeader = z.infer<typeof trackingHeaderSchema>;
+export type TrackingChunk = z.infer<typeof trackingChunkSchema>;
+
+export class TrackingSchemaError extends Error {
+  constructor(
+    message: string,
+    readonly issues: string[] = [],
+  ) {
+    super(issues.length ? `${message}: ${issues.slice(0, 5).join("; ")}` : message);
+    this.name = "TrackingSchemaError";
+  }
+}
+
+/** Box edges may overshoot 1 by rounding to 4 decimals. */
+const EDGE_TOLERANCE = 1e-3;
+
+function checkVersion(input: unknown, expectedSchema: string): void {
+  if (typeof input !== "object" || input === null) throw new TrackingSchemaError("Tracking data is not a JSON object");
+  const { schema, schema_version: version } = input as Record<string, unknown>;
+  if (schema !== expectedSchema) {
+    throw new TrackingSchemaError(`Not a tracking file: expected schema "${expectedSchema}", got ${JSON.stringify(schema)}`);
+  }
+  if (version !== TRACKING_SCHEMA_VERSION) {
+    const newer = typeof version === "number" && version > TRACKING_SCHEMA_VERSION;
+    throw new TrackingSchemaError(
+      newer
+        ? `Tracking schema version ${version} is newer than this app supports (${TRACKING_SCHEMA_VERSION}); update the app`
+        : `Unsupported tracking schema version ${JSON.stringify(version)} (this app reads version ${TRACKING_SCHEMA_VERSION})`,
+    );
+  }
+}
+
+function formatIssues(error: z.ZodError): string[] {
+  return error.issues.map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`);
+}
+
+/** Frame-level invariants zod cannot express: order, known track IDs, boxes inside the frame. */
+function frameIssues(frames: TrackingFrame[], trackIds: Set<number> | null, previous?: TrackingFrame): string[] {
+  const issues: string[] = [];
+  let prev = previous;
+  for (const [n, frame] of frames.entries()) {
+    if (prev && !(frame.t > prev.t && frame.i > prev.i)) {
+      issues.push(`frames.${n}: frames must be in strictly increasing order of i and t`);
+    }
+    const seen = new Set<number>();
+    for (const [d, det] of frame.dets.entries()) {
+      if (trackIds && !trackIds.has(det.track_id)) issues.push(`frames.${n}.dets.${d}: unknown track_id ${det.track_id}`);
+      if (seen.has(det.track_id)) issues.push(`frames.${n}.dets.${d}: track_id ${det.track_id} appears twice in one frame`);
+      seen.add(det.track_id);
+      const [x, y, w, h] = det.box;
+      if (x + w > 1 + EDGE_TOLERANCE || y + h > 1 + EDGE_TOLERANCE) {
+        issues.push(`frames.${n}.dets.${d}: box extends past the frame`);
+      }
+    }
+    prev = frame;
+  }
+  return issues;
+}
+
+function trackIssues(tracks: TrackingTrack[]): string[] {
+  const issues: string[] = [];
+  const ids = new Set<number>();
+  for (const [n, track] of tracks.entries()) {
+    if (ids.has(track.track_id)) issues.push(`tracks.${n}: duplicate track_id ${track.track_id}`);
+    ids.add(track.track_id);
+    if (track.last_t < track.first_t) issues.push(`tracks.${n}: last_t is before first_t`);
+  }
+  return issues;
+}
+
+function parseWith<T>(schema: z.ZodType<T>, input: unknown, what: string): T {
+  const result = schema.safeParse(input);
+  if (!result.success) throw new TrackingSchemaError(`Invalid tracking ${what}`, formatIssues(result.error));
+  return result.data;
+}
+
+/** Parse and check a whole tracking document. Throws TrackingSchemaError with readable issues. */
+export function parseTrackingDocument(input: unknown): TrackingDocument {
+  checkVersion(input, TRACKING_SCHEMA);
+  const doc = parseWith(trackingDocumentSchema, input, "document");
+  const issues = [...trackIssues(doc.tracks), ...frameIssues(doc.frames, new Set(doc.tracks.map((t) => t.track_id)))];
+  if (issues.length) throw new TrackingSchemaError("Invalid tracking document", issues);
+  return doc;
+}
+
+export function parseTrackingHeader(input: unknown): TrackingHeader {
+  checkVersion(input, TRACKING_SCHEMA);
+  const header = parseWith(trackingHeaderSchema, input, "header");
+  const issues = trackIssues(header.tracks);
+  for (const [n, chunk] of header.chunks.items.entries()) {
+    if (chunk.index !== n) issues.push(`chunks.items.${n}: chunk indexes must be 0, 1, 2, ...`);
+    if (chunk.end_t <= chunk.start_t) issues.push(`chunks.items.${n}: end_t must be after start_t`);
+  }
+  if (issues.length) throw new TrackingSchemaError("Invalid tracking header", issues);
+  return header;
+}
+
+/** Parse one chunk; pass the header to also check its track IDs and window. */
+export function parseTrackingChunk(input: unknown, header?: TrackingHeader): TrackingChunk {
+  checkVersion(input, TRACKING_CHUNK_SCHEMA);
+  const chunk = parseWith(trackingChunkSchema, input, "chunk");
+  const trackIds = header ? new Set(header.tracks.map((t) => t.track_id)) : null;
+  const issues = frameIssues(chunk.frames, trackIds);
+  for (const [n, frame] of chunk.frames.entries()) {
+    if (frame.t < chunk.start_t || frame.t >= chunk.end_t) issues.push(`frames.${n}: t is outside the chunk window`);
+  }
+  if (header) {
+    if (chunk.job_id !== header.job.id) issues.push(`job_id ${chunk.job_id} does not match the header (${header.job.id})`);
+    if (!header.chunks.items[chunk.index]) issues.push(`chunk ${chunk.index} is not listed in the header`);
+  }
+  if (issues.length) throw new TrackingSchemaError("Invalid tracking chunk", issues);
+  return chunk;
+}
+
+/** YouTube playback time for a file time, and back. */
+export function toYoutubeTime(fileSec: number, offsetSec: number): number {
+  return fileSec + offsetSec;
+}
+
+export function toFileTime(youtubeSec: number, offsetSec: number): number {
+  return youtubeSec - offsetSec;
+}
+
+/** JSON Schemas for the worker, generated from the zod schemas above (draft-07, strict objects). */
+export function trackingJsonSchemas(): Record<"document" | "header" | "chunk", Record<string, unknown>> {
+  const options = { target: "draft-7", io: "output" } as const;
+  return {
+    document: z.toJSONSchema(trackingDocumentSchema, options),
+    header: z.toJSONSchema(trackingHeaderSchema, options),
+    chunk: z.toJSONSchema(trackingChunkSchema, options),
+  };
+}

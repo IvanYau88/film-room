@@ -8,12 +8,15 @@
     "build": "next build",
     "vercel-build": "tsx scripts/migrate.ts && next build",
     "start": "next start",
-    "lint": "eslint .",
+    "lint": "eslint . && npm run -s tracker:lint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run && npm run -s tracker:test",
     "test:watch": "vitest",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx scripts/migrate.ts"
+    "db:migrate": "tsx scripts/migrate.ts",
+    "tracking:schema": "tsx scripts/export-tracking-schema.ts",
+    "tracker:lint": "tracker/scripts/uv.sh run --locked ruff check && tracker/scripts/uv.sh run --locked ruff format --check",
+    "tracker:test": "tracker/scripts/uv.sh run --locked pytest -q"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",

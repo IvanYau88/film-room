@@ -11,3 +11,12 @@ next-env.d.ts
 .vercel
 npm-debug.log*
 coverage
+
+# tracker/ (Python): virtualenv, pinned uv, uv-managed Python, caches
+tracker/.venv
+tracker/.tools
+tracker/.cache
+tracker/.data
+__pycache__/
+.pytest_cache/
+.ruff_cache/

@@ -1,0 +1,267 @@
+"""RF-DETR person detector (Apache-2.0 sizes only), on PyTorch or on ONNX Runtime.
+
+PyTorch serves ROCm (AMD's Windows wheels) and CUDA GPUs. ONNX Runtime serves DirectML and CPU: the
+ONNX model is exported once from the PyTorch weights and cached next to them. Both paths share the
+weights, the preprocessing (ImageNet normalization) and the person-only decoding, so they agree.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata
+import logging
+import os
+import warnings
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from film_room_tracker.detection import (
+    RFDETR_LICENSE,
+    RFDETR_VARIANTS,
+    DetectorInfo,
+    Precision,
+    TileDetections,
+)
+
+log = logging.getLogger(__name__)
+# AMD's PyTorch warns on every attention call that its faster kernels are experimental and need
+# TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1. That is an opt-in tuning choice (see the README), not a fault.
+warnings.filterwarnings("ignore", message=r".*TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL.*")
+
+_CLASS_NAMES = {
+    "nano": "RFDETRNano",
+    "small": "RFDETRSmall",
+    "medium": "RFDETRMedium",
+    "large": "RFDETRLarge",
+}
+_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+# The pretrained checkpoints use COCO's 91-slot category layout, where slot 1 is "person".
+_PERSON_SLOT = 1
+
+
+def check_variant(variant: str) -> str:
+    if variant not in RFDETR_VARIANTS:
+        raise ValueError(
+            f"RF-DETR variant {variant!r} is not allowed; use one of {', '.join(RFDETR_VARIANTS)} "
+            "(the other sizes are under Roboflow's non-open PML licence)"
+        )
+    return variant
+
+
+def rfdetr_version() -> str:
+    return importlib.metadata.version("rfdetr")
+
+
+def _file_sha256(path: Path) -> str:
+    sidecar = path.with_name(path.name + ".sha256")
+    stat = path.stat()
+    stamp = f"{stat.st_size}:{stat.st_mtime_ns}"
+    if sidecar.is_file():
+        cached_stamp, _, digest = sidecar.read_text().strip().partition(" ")
+        if cached_stamp == stamp and digest:
+            return digest
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    digest = h.hexdigest()
+    sidecar.write_text(f"{stamp} {digest}\n")
+    return digest
+
+
+def _load_torch_model(variant: str, models_dir: Path) -> tuple[Any, Path]:
+    """Build the RF-DETR model with its weights cached in models_dir (downloaded on first use)."""
+    models_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["RF_HOME"] = str(models_dir)
+    import rfdetr
+
+    # rf-detr sets up its own logger on import. Its INFO and WARNING lines at load time ("not loading
+    # DINOv2 backbone weights", which is expected for the pretrained detector) only mislead in job logs.
+    logging.getLogger("rf-detr").setLevel(logging.ERROR)
+    cls = getattr(rfdetr, _CLASS_NAMES[check_variant(variant)])
+    weights = models_dir / f"rf-detr-{variant}.pth"
+    if not weights.is_file():
+        log.info("downloading RF-DETR %s weights into %s", variant, models_dir)
+    model = cls(pretrain_weights=str(weights))
+    return model, weights
+
+
+def _normalize_batch(tiles: list[np.ndarray]) -> np.ndarray:
+    batch = np.stack(tiles).astype(np.float32) / 255.0
+    batch = (batch - _MEAN) / _STD
+    return np.ascontiguousarray(batch.transpose(0, 3, 1, 2))
+
+
+def _decode(dets: np.ndarray, logits: np.ndarray, input_px: int, threshold: float) -> list[TileDetections]:
+    """Person boxes from raw outputs: dets (B, Q, 4) normalized cxcywh, logits (B, Q, C)."""
+    out: list[TileDetections] = []
+    scores = 1.0 / (1.0 + np.exp(-logits[:, :, _PERSON_SLOT]))
+    for b in range(dets.shape[0]):
+        keep = scores[b] >= threshold
+        cxcywh = dets[b][keep] * input_px
+        xyxy = np.stack(
+            [
+                cxcywh[:, 0] - cxcywh[:, 2] / 2,
+                cxcywh[:, 1] - cxcywh[:, 3] / 2,
+                cxcywh[:, 0] + cxcywh[:, 2] / 2,
+                cxcywh[:, 1] + cxcywh[:, 3] / 2,
+            ],
+            axis=1,
+        ).clip(0, input_px)
+        out.append(TileDetections(xyxy.astype(np.float32), scores[b][keep].astype(np.float32)))
+    return out
+
+
+class RfDetrTorchDetector:
+    """RF-DETR on PyTorch: ROCm or CUDA GPU (FP16 autocast or FP32), or CPU (FP32)."""
+
+    def __init__(
+        self,
+        variant: str,
+        models_dir: Path,
+        device: str,
+        device_label: str,
+        precision: Precision,
+        batch_size: int = 32,
+    ) -> None:
+        import torch
+
+        if precision == "fp16" and not device.startswith("cuda"):
+            raise ValueError("FP16 needs a GPU; use fp32 on CPU")
+        model, weights = _load_torch_model(variant, models_dir)
+        self._torch = torch
+        self._device = torch.device(device)
+        # RF-DETR's own wrapper keeps the nn.Module here; we call it directly to get raw outputs.
+        self._module = model.model.model.to(self._device).eval()
+        self._precision = precision
+        self.batch_size = batch_size
+        input_px = int(model.model_config.resolution)
+        self._mean = torch.tensor(_MEAN, device=self._device).view(1, 3, 1, 1)
+        self._std = torch.tensor(_STD, device=self._device).view(1, 3, 1, 1)
+        self.info = DetectorInfo(
+            name="rf-detr",
+            variant=variant,
+            package="rfdetr",
+            package_version=rfdetr_version(),
+            weights_sha256=_file_sha256(weights),
+            license=RFDETR_LICENSE,
+            input_px=input_px,
+            precision=precision,
+            runtime=f"torch {torch.__version__}",
+            device=device_label,
+        )
+
+    def detect(self, tiles: list[np.ndarray], threshold: float) -> list[TileDetections]:
+        torch = self._torch
+        out: list[TileDetections] = []
+        for start in range(0, len(tiles), self.batch_size):
+            chunk = np.stack(tiles[start : start + self.batch_size])
+            with torch.inference_mode():
+                x = torch.from_numpy(chunk).to(self._device, non_blocking=True)
+                x = x.permute(0, 3, 1, 2).float().div_(255.0)
+                x = (x - self._mean) / self._std
+                if self._precision == "fp16":
+                    with torch.autocast(device_type="cuda", dtype=torch.float16):
+                        res = self._module(x)
+                else:
+                    res = self._module(x)
+                dets = res["pred_boxes"].float().cpu().numpy()
+                logits = res["pred_logits"].float().cpu().numpy()
+            out.extend(_decode(dets, logits, self.info.input_px, threshold))
+        return out
+
+    def close(self) -> None:
+        torch = self._torch
+        del self._module
+        if self._device.type == "cuda":
+            torch.cuda.empty_cache()
+
+    def pause(self) -> None:
+        """Give cached device memory back while tracking is paused for another GPU user."""
+        if self._device.type == "cuda":
+            self._torch.cuda.empty_cache()
+
+
+def onnx_model_path(variant: str, models_dir: Path) -> Path:
+    return models_dir / "onnx" / f"rf-detr-{variant}-{rfdetr_version()}-dynbatch.onnx"
+
+
+def export_onnx(variant: str, models_dir: Path) -> Path:
+    """Export the PyTorch weights to ONNX (dynamic batch, opset 17) once; reuse the cached file after."""
+    target = onnx_model_path(variant, models_dir)
+    if target.is_file():
+        return target
+    model, _ = _load_torch_model(variant, models_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = target.parent / f".export-{variant}-{os.getpid()}"
+    with warnings.catch_warnings():
+        # torch.jit tracing warns about every shape-dependent branch in the model; harmless for export.
+        warnings.simplefilter("ignore")
+        exported = Path(
+            model.export(output_dir=str(tmp_dir), verbose=False, dynamic_batch=True, batch_size=4)
+        )
+    exported.replace(target)
+    for leftover in tmp_dir.glob("*"):
+        leftover.unlink()
+    tmp_dir.rmdir()
+    return target
+
+
+class RfDetrOnnxDetector:
+    """RF-DETR on ONNX Runtime: DirectML on any DirectX 12 GPU, or the CPU provider."""
+
+    def __init__(
+        self,
+        variant: str,
+        models_dir: Path,
+        provider: str,
+        device_label: str,
+        batch_size: int | None = None,
+    ) -> None:
+        import onnxruntime as ort
+
+        path = export_onnx(variant, models_dir)
+        # Only errors: on Windows the provider-assignment notices arrive as unreadable UTF-16 on stderr.
+        ort.set_default_logger_severity(3)
+        opts = ort.SessionOptions()
+        if provider == "DmlExecutionProvider":
+            # DirectML needs these (ONNX Runtime DirectML EP docs) and one Run call at a time per session.
+            opts.enable_mem_pattern = False
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        self._session = ort.InferenceSession(str(path), sess_options=opts, providers=[provider])
+        if self._session.get_providers()[0] != provider:
+            raise RuntimeError(f"ONNX Runtime did not activate {provider}: {self._session.get_providers()}")
+        inp = self._session.get_inputs()[0]
+        self._input_name = inp.name
+        # Measured with `tracker bench`: DirectML is fastest with a whole frame of tiles per call, the CPU
+        # provider with one tile per call.
+        self.batch_size = batch_size or (32 if provider == "DmlExecutionProvider" else 1)
+        self.info = DetectorInfo(
+            name="rf-detr",
+            variant=variant,
+            package="rfdetr",
+            package_version=rfdetr_version(),
+            weights_sha256=_file_sha256(models_dir / f"rf-detr-{variant}.pth"),
+            license=RFDETR_LICENSE,
+            input_px=int(inp.shape[-1]),
+            precision="fp32",
+            runtime=f"onnxruntime {ort.__version__} {provider}",
+            device=device_label,
+        )
+
+    def detect(self, tiles: list[np.ndarray], threshold: float) -> list[TileDetections]:
+        out: list[TileDetections] = []
+        for start in range(0, len(tiles), self.batch_size):
+            batch = _normalize_batch(tiles[start : start + self.batch_size])
+            dets, logits = self._session.run(None, {self._input_name: batch})[:2]
+            out.extend(_decode(dets, logits, self.info.input_px, threshold))
+        return out
+
+    def close(self) -> None:
+        del self._session
+
+    def pause(self) -> None:
+        pass

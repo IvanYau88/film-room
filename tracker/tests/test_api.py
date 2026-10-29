@@ -1,0 +1,185 @@
+"""The HTTP job API: submit, poll, cancel, fetch, plus auth, path allow-list, uploads and GPU leases."""
+
+import gzip
+import json
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from film_room_tracker.api import create_app
+from film_room_tracker.config import ConfigError, Settings
+from film_room_tracker.jobs.models import JobStatus
+from film_room_tracker.output import validate
+from film_room_tracker.service import TrackerService
+
+from .test_jobs import make_job
+
+TOKEN = "test-token"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+# The fake detector and the synthetic video need the profile scaled down (see conftest.fake_profile).
+FAKE_OVERRIDES = {
+    "footage.expected_player_px": [20, 40],
+    "footage.reference_height_px": 192,
+    "tiling.target_player_px": 30,
+    "tiling.overlap": 0.6,
+    "tracker.cmc": False,
+    "postprocess.min_track_sec": 0.5,
+    "teams.min_samples": 3,
+}
+
+
+@pytest.fixture
+def media(tmp_path: Path, synthetic_video: Path) -> Path:
+    root = tmp_path / "media"
+    root.mkdir()
+    synthetic_video.rename(root / "game.mp4")
+    return root
+
+
+@pytest.fixture
+def client(tmp_path: Path, media: Path) -> Iterator[TestClient]:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        api_token=TOKEN,
+        media_roots=(media,),
+        detector="fake",
+        ollama_base_url="http://127.0.0.1:9",
+    )
+    service = TrackerService(settings, poll_sec=0.05)
+    with TestClient(create_app(service, run_doctor=False)) as c:
+        c.service = service  # type: ignore[attr-defined]
+        yield c
+
+
+def _wait(client: TestClient, job_id: str, timeout: float = 60) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = client.get(f"/v1/jobs/{job_id}", headers=AUTH).json()
+        if job["status"] in ("succeeded", "failed", "cancelled"):
+            return job
+        time.sleep(0.1)
+    raise AssertionError(f"job {job_id} did not finish")
+
+
+def test_every_route_needs_the_token(client: TestClient) -> None:
+    assert client.get("/v1/health").status_code == 401
+    assert client.get("/v1/jobs", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.post("/v1/gpu/lease", json={"holder": "x"}).status_code == 401
+    assert client.get("/v1/health", headers=AUTH).status_code == 200
+
+
+def test_refuses_to_start_without_a_token(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="TRACKER_API_TOKEN"):
+        create_app(TrackerService(Settings(data_dir=tmp_path)), run_doctor=False)
+
+
+def test_paths_outside_the_media_roots_are_refused(client: TestClient, tmp_path: Path) -> None:
+    outside = tmp_path / "elsewhere.mp4"
+    outside.write_bytes(b"x")
+    r = client.post("/v1/jobs", json={"source_path": str(outside)}, headers=AUTH)
+    assert r.status_code == 400 and "outside TRACKER_MEDIA_ROOTS" in r.json()["detail"]
+    sneaky = client.post(
+        "/v1/jobs", json={"source_path": str(tmp_path / "media" / ".." / "elsewhere.mp4")}, headers=AUTH
+    )
+    assert sneaky.status_code == 400
+
+
+def test_submit_poll_and_fetch_the_result(client: TestClient, media: Path) -> None:
+    r = client.post(
+        "/v1/jobs",
+        json={
+            "source_path": str(media / "game.mp4"),
+            "film_id": "3c1b7a52-6f0e-4d1e-9a0e-2b9d5c7e8f10",
+            "youtube_offset_sec": 1.5,
+            "overrides": FAKE_OVERRIDES,
+        },
+        headers=AUTH,
+    )
+    assert r.status_code == 202
+    submitted = r.json()
+    assert submitted["status"] == "queued" and submitted["source_name"] == "game.mp4"
+    job = _wait(client, submitted["job_id"])
+    assert job["status"] == "succeeded", job
+    assert job["device"] == "cpu (fake detector)" and job["cost_usd"] == 0 and job["wall_sec"] > 0
+    assert job["progress"]["frames_done"] == job["progress"]["frames_total"]
+
+    result = client.get(f"/v1/jobs/{job['job_id']}/result", headers=AUTH)
+    assert result.status_code == 200 and result.headers["content-type"] == "application/gzip"
+    doc = json.loads(gzip.decompress(result.content))
+    validate("document", doc)
+    assert doc["job"]["id"] == job["job_id"] and doc["sync"]["youtube_offset_sec"] == 1.5
+    assert len(doc["tracks"]) == 4
+
+    header = client.get(f"/v1/jobs/{job['job_id']}/result/header", headers=AUTH).json()
+    validate("header", header)
+    chunk = client.get(f"/v1/jobs/{job['job_id']}/result/chunks/0", headers=AUTH)
+    validate("chunk", json.loads(gzip.decompress(chunk.content)))
+    assert client.get(f"/v1/jobs/{job['job_id']}/result/chunks/99", headers=AUTH).status_code == 404
+
+    assert "tracking game.mp4" in client.get(f"/v1/jobs/{job['job_id']}/log", headers=AUTH).text
+    costs = client.get("/v1/costs", headers=AUTH).json()["entries"]
+    assert costs[-1]["job_id"] == job["job_id"] and costs[-1]["status"] == "succeeded"
+    assert [j["job_id"] for j in client.get("/v1/jobs", headers=AUTH).json()["jobs"]] == [job["job_id"]]
+
+
+def test_result_is_409_until_the_job_succeeded(client: TestClient) -> None:
+    store = client.service.store  # type: ignore[attr-defined]
+    job = make_job(store)
+    store.transition(job.id, JobStatus.FAILED, error="x")
+    assert client.get(f"/v1/jobs/{job.id}/result", headers=AUTH).status_code == 409
+    assert client.get("/v1/jobs/trk_nope", headers=AUTH).status_code == 404
+
+
+def test_upload_runs_and_sanitizes_the_name(client: TestClient, media: Path) -> None:
+    body = (media / "game.mp4").read_bytes()
+    options = json.dumps({"overrides": FAKE_OVERRIDES})
+    r = client.post(
+        "/v1/jobs/upload",
+        params={"filename": "../../evil name?.mp4", "options": options},
+        content=body,
+        headers=AUTH,
+    )
+    assert r.status_code == 202, r.text
+    assert r.json()["source_name"] == "evil name_.mp4"
+    assert _wait(client, r.json()["job_id"])["status"] == "succeeded"
+    assert (
+        client.post("/v1/jobs/upload", params={"filename": "a.mp4"}, content=b"", headers=AUTH).status_code
+        == 400
+    )
+
+
+def test_cancel_a_queued_job(client: TestClient) -> None:
+    service = client.service  # type: ignore[attr-defined]
+    service.runner.stop()  # keep the job queued
+    job = make_job(service.store)
+    r = client.delete(f"/v1/jobs/{job.id}", headers=AUTH)
+    assert r.status_code == 200
+    assert r.json()["status"] == "cancelled" and r.json()["cancel_requested"] is True
+    assert client.delete("/v1/jobs/trk_nope", headers=AUTH).status_code == 404
+
+
+def test_gpu_lease_round_trip(client: TestClient) -> None:
+    r = client.post(
+        "/v1/gpu/lease", json={"holder": "vision-hints", "ttl_sec": 30, "wait_sec": 0}, headers=AUTH
+    )
+    assert r.status_code == 200
+    lease = r.json()
+    assert lease["ready"] is True and lease["paused_job_id"] is None
+    assert client.get("/v1/health", headers=AUTH).json()["gpu_lease"]["holder"] == "vision-hints"
+    other = client.post("/v1/gpu/lease", json={"holder": "someone-else"}, headers=AUTH)
+    assert other.status_code == 409
+    assert client.delete(f"/v1/gpu/lease/{lease['lease_id']}", headers=AUTH).json() == {"released": True}
+    assert (
+        client.post("/v1/gpu/lease", json={"holder": "x", "ttl_sec": 9999}, headers=AUTH).status_code == 422
+    )
+
+
+def test_health_reports_gpu_and_ollama_state(client: TestClient) -> None:
+    health = client.get("/v1/health", headers=AUTH).json()
+    assert health["ok"] and health["backends"] == ["local"] and health["gpu_sharing"] == "exclusive"
+    assert health["gpu_busy"] is False and health["current_job"] is None
+    assert health["ollama"]["reachable"] is False
