@@ -13,6 +13,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import av
+import av.logging
 import numpy as np
 
 
@@ -39,6 +40,19 @@ class UnsupportedVideo(ValueError):
     pass
 
 
+def _open(path: Path, mode: str = "r") -> av.container.Container:
+    """Open a container with PyAV's Python log callback switched off.
+
+    With the callback on, FFmpeg's decoder threads call into Python to log while closing a decoder early
+    (the end of a window) waits on those threads with the GIL held: a deadlock. AMD's torchvision build
+    for Windows switches the callback on when it is imported, so it is switched off again before every
+    open; FFmpeg's own messages are not needed.
+    """
+    if av.logging.get_level() is not None:
+        av.logging.set_level(None)
+    return av.open(str(path), mode)
+
+
 def _first_frame_rotation(container: av.container.InputContainer, stream: av.video.stream.VideoStream) -> int:
     for frame in container.decode(stream):
         return round(frame.rotation) % 360
@@ -46,7 +60,7 @@ def _first_frame_rotation(container: av.container.InputContainer, stream: av.vid
 
 
 def probe(path: Path) -> VideoInfo:
-    with av.open(str(path)) as container:
+    with _open(path) as container:
         if not container.streams.video:
             raise ValueError(f"{path.name} has no video stream")
         s = container.streams.video[0]
@@ -90,7 +104,7 @@ def iter_frames(
     """Every `stride`-th decoded frame (by source index) with start_sec <= t < end_sec."""
     if stride < 1:
         raise ValueError("stride must be >= 1")
-    with av.open(str(path)) as container:
+    with _open(path) as container:
         s = container.streams.video[0]
         s.thread_type = "AUTO"
         tb = s.time_base
@@ -127,7 +141,7 @@ def cut(src: Path, dest: Path, start_sec: float, duration_sec: float) -> float:
 
     Returns the actual start time in the source (the keyframe), so callers can map times back.
     """
-    with av.open(str(src)) as inp, av.open(str(dest), "w") as out:
+    with _open(src) as inp, _open(dest, "w") as out:
         vin = inp.streams.video[0]
         vout = out.add_stream_from_template(vin)
         ain = inp.streams.audio[0] if inp.streams.audio else None
