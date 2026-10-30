@@ -310,8 +310,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_bench(args: argparse.Namespace) -> int:
-    from film_room_tracker.gpu import GpuGate, LeaseFile, OllamaClient
     from film_room_tracker.bench import format_table, run_bench
+    from film_room_tracker.gpu import GpuGate, LeaseFile, OllamaClient
     from film_room_tracker.profiles import load_profile
 
     settings = Settings.from_env()

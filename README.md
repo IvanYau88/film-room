@@ -211,14 +211,7 @@ Without it, anyone with the URL can open any player's page, add or change films,
 Player URLs use a name-based slug, so they are easy to guess.
 Do not post the deployment URL publicly, and do not disable Deployment Protection, until team login lands.
 
-Who receives game footage or frames:
-
-| Service | Receives | When |
-| --- | --- | --- |
-| The tracker (`tracker/`) on the coach's machine | The original video file, read from local disk or uploaded over `localhost` | Only when the coach runs tracking. Results stay on that machine until the app fetches them. |
-| YouTube | Nothing new | |
-
-No footage or frames go to any remote service.
+For tracking footage handling and local service access, see [What leaves the machine](tracker/README.md#what-leaves-the-machine).
 
 ## Planned follow-ups
 

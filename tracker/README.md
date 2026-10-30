@@ -149,12 +149,13 @@ The first GPU run compiles MIOpen kernels for a few minutes; they are cached und
 ## Sharing the GPU with Ollama
 
 Ollama and the tracker share the same 16 GB GPU.
-With `TRACKER_GPU_SHARING=exclusive` (default) they never run at the same time:
+With `TRACKER_GPU_SHARING=exclusive` (default), GPU work is coordinated through the same `TRACKER_DATA_DIR`; use that directory for the service and direct commands:
 
-- Before a GPU job starts, and every few seconds while it runs, the job asks Ollama what is loaded (`GET /api/ps`).
-  If a model is resident, the job pauses in `waiting_for_gpu`, or unloads it first when `TRACKER_UNLOAD_OLLAMA=true`.
-- Vision hints (a later step) take a GPU lease from the tracker before calling Ollama: `POST /v1/gpu/lease` pauses the running job between frames and returns `ready: true` once it has paused; `DELETE` gives the GPU back.
-  Leases expire on their own (at most 5 minutes).
+- GPU jobs, direct `track`, `bench`, and `doctor` (including the startup check) wait before allocating the detector when a lease is held or Ollama has a resident model (`GET /api/ps`).
+  Tracking and benchmarks check leases between frames and poll Ollama at `TRACKER_OLLAMA_CHECK_SEC` intervals; jobs report `waiting_for_gpu` while blocked. `TRACKER_UNLOAD_OLLAMA=true` requests unloading instead of waiting for models to be removed manually. Explicit CPU work bypasses this gate.
+- Before calling Ollama, take a lease with `POST /v1/gpu/lease` (`holder`, optional `ttl_sec` and `wait_sec`). Only start the request after `ready: true`, which means active GPU work has yielded and the lease is still current and unexpired. `ready: false` does not authorize GPU use.
+  Finish within the lease lifetime (at most 5 minutes), then release it with `DELETE /v1/gpu/lease/{id}`. Requests that outlive a lease can overlap resumed tracking.
+- Benchmark processing times exclude waits for GPU access. The service completes its startup device check before starting queued jobs.
 - `/v1/health` reports `gpu_busy`, so the app can say "tracking is using the GPU" instead of queueing a hint.
 
 With `shared`, both run at once and the tracker only logs that it is sharing: leases are still issued, with `ready: true` at once, but never pause tracking.
@@ -245,6 +246,7 @@ The job ID, job record and result format do not change.
 
 ## What leaves the machine
 
-Nothing.
-The tracker reads the video from local disk (or from an upload on the same machine), and results stay in `TRACKER_DATA_DIR` until the app fetches them.
-It only talks to Ollama on `127.0.0.1` to ask what is loaded.
+No footage or frames are sent to remote providers.
+The tracker reads the video from local disk (or from an upload on the same machine), and results stay in `TRACKER_DATA_DIR` until a client fetches them.
+Ollama receives status requests and, when enabled, unload requests at `OLLAMA_BASE_URL` (localhost by default), with no footage attached. Setup downloads dependencies and model weights.
+Keep the API bound to localhost for local-only uploads and result access.

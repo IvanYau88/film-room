@@ -1,15 +1,7 @@
-"""Sharing the GPU with Ollama.
+"""GPU ownership and pause handoff; usage contract: tracker/README.md, Sharing the GPU with Ollama.
 
-Ollama (vision hints) and the tracker can sit on the same GPU. With `TRACKER_GPU_SHARING=exclusive`
-(the default) they never run at the same time:
-
-- Before a GPU job starts and between frames, the tracker asks Ollama which models are loaded
-  (`GET /api/ps`). If one is resident, the job waits in `waiting_for_gpu`, or with
-  `TRACKER_UNLOAD_OLLAMA=true` asks Ollama to unload it (`keep_alive: 0`).
-- Vision hints take a short GPU lease from the tracker before calling Ollama (`POST /v1/gpu/lease`).
-  While a lease is held the running job pauses between frames and hands back cached GPU memory.
-
-With `shared`, both run at once; the tracker only logs that it is sharing, and leases pause nothing.
+The activity lock must remain held through inference and cached-memory release so a lease cannot
+report readiness while detector work still owns the GPU. Coordination is scoped to one data directory.
 """
 
 from __future__ import annotations
