@@ -56,7 +56,6 @@ class TrackerService:
                 "ollama_check_sec": settings.ollama_check_sec,
                 "lease_path": str(settings.lease_path),
             },
-            rate_usd_per_hour=settings.local_usd_per_hour,
             exit_grace_sec=settings.child_exit_grace_sec,
         )
         self.runner = JobRunner(

@@ -240,9 +240,9 @@ function formatIssues(error: z.ZodError): string[] {
 }
 
 /** Frame-level invariants zod cannot express: order, known track IDs, boxes inside the frame. */
-function frameIssues(frames: TrackingFrame[], trackIds: Set<number> | null, previous?: TrackingFrame): string[] {
+function frameIssues(frames: TrackingFrame[], trackIds: Set<number> | null): string[] {
   const issues: string[] = [];
-  let prev = previous;
+  let prev: TrackingFrame | undefined;
   for (const [n, frame] of frames.entries()) {
     if (prev && !(frame.t > prev.t && frame.i > prev.i)) {
       issues.push(`frames.${n}: frames must be in strictly increasing order of i and t`);

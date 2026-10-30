@@ -1,7 +1,8 @@
 """Video access through PyAV (bundled FFmpeg, no system install).
 
 Timestamps come from each frame's presentation timestamp, measured from the first frame, so they stay
-right on variable-frame-rate files and line up with playback time of the same file.
+right on variable-frame-rate files and line up with playback time of the same file. Frames and sizes
+are upright: a file's rotation metadata is already applied, so boxes need no further correction.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import numpy as np
 @dataclass(frozen=True)
 class VideoInfo:
     path: Path
-    width: int
+    width: int  # upright, after rotation metadata
     height: int
     fps: float
     time_base: str
@@ -33,7 +34,7 @@ class VideoInfo:
 class Frame:
     index: int  # source frame index (0-based, counting every decoded frame)
     t: float  # seconds from the first frame
-    rgb: np.ndarray  # H x W x 3 uint8
+    rgb: np.ndarray  # H x W x 3 uint8, upright
 
 
 class UnsupportedVideo(ValueError):
@@ -53,9 +54,17 @@ def _open(path: Path, mode: str = "r") -> av.container.Container:
     return av.open(str(path), mode)
 
 
-def _first_frame_rotation(container: av.container.InputContainer, stream: av.video.stream.VideoStream) -> int:
+def _quarter_turns(frame: av.VideoFrame) -> int:
+    """Counter-clockwise quarter turns that bring a decoded frame upright, from its display matrix."""
+    turns, rest = divmod(round(frame.rotation), 90)
+    if rest:
+        raise UnsupportedVideo(f"a {frame.rotation} degree rotation flag is not a quarter turn")
+    return turns % 4
+
+
+def _first_frame_turns(container: av.container.InputContainer, stream: av.video.stream.VideoStream) -> int:
     for frame in container.decode(stream):
-        return round(frame.rotation) % 360
+        return _quarter_turns(frame)
     return 0
 
 
@@ -76,13 +85,8 @@ def probe(path: Path) -> VideoInfo:
         w, h = s.codec_context.width, s.codec_context.height
         codec = s.codec_context.name
         time_base = str(s.time_base)
-        rotation = _first_frame_rotation(container, s)
-        if rotation:
-            # Drone files are stored upright. Rather than guess the display-matrix sign convention,
-            # refuse rotated files clearly; re-export them upright first.
-            raise UnsupportedVideo(
-                f"{path.name} carries a {rotation} degree rotation flag; rotated videos are not supported"
-            )
+        if _first_frame_turns(container, s) % 2:
+            w, h = h, w
         return VideoInfo(
             path=path,
             width=w,
@@ -120,7 +124,11 @@ def iter_frames(
                 break
             if t < start_sec or index % stride:
                 continue
-            yield Frame(index=index, t=t, rgb=frame.to_ndarray(format="rgb24"))
+            rgb = frame.to_ndarray(format="rgb24")
+            turns = _quarter_turns(frame)
+            if turns:
+                rgb = np.rot90(rgb, turns).copy()
+            yield Frame(index=index, t=t, rgb=rgb)
 
 
 def sha256_file(path: Path, on_progress: Callable[[int, int], None] | None = None) -> str:

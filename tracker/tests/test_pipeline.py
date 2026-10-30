@@ -10,7 +10,14 @@ from film_room_tracker.output import read_document, validate
 from film_room_tracker.pipeline import Cancelled, Hooks, PipelineSpec, run_pipeline
 from film_room_tracker.profiles import FootageProfile
 
-from .conftest import DARK, DEFAULT_PLAYERS, LIGHT
+from .conftest import (
+    DARK,
+    DEFAULT_PLAYERS,
+    LIGHT,
+    Player,
+    set_mp4_rotation,
+    write_synthetic_video,
+)
 
 
 def _spec(video: Path, profile: FootageProfile, tmp_path: Path, **kw: object) -> PipelineSpec:
@@ -102,6 +109,34 @@ def test_a_file_with_no_reported_duration_is_still_tracked(
     assert doc["video"]["duration_sec"] == pytest.approx(doc["frames"][-1]["t"], abs=0.5)
     assert doc["video"]["frame_count"] > 0
     validate("document", doc)
+
+
+def test_boxes_are_normalized_after_rotation_metadata(fake_profile: FootageProfile, tmp_path: Path) -> None:
+    # Upright, the film is 320 x 192 and shows these two players; the file stores it turned on its side.
+    upright = [Player(40, 30, 30, 10, 12, 30, LIGHT), Player(220, 110, -20, 5, 12, 30, DARK)]
+    stored = [Player(p.y0, 320 - p.x0 - p.w, p.vy, -p.vx, p.h, p.w, p.color) for p in upright]
+    path = write_synthetic_video(tmp_path / "rotated.mp4", stored, size=(192, 320))
+    set_mp4_rotation(path, 90, (192, 320))
+
+    result = run_pipeline(_spec(path, fake_profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    validate("document", doc)
+
+    assert (doc["video"]["width"], doc["video"]["height"]) == (320, 192)
+    assert len(doc["tracks"]) == 2
+    checked = 0
+    for frame in doc["frames"]:
+        for det in frame["dets"]:
+            expected = [
+                (x0 / 320, y0 / 192, w / 320, h / 192)
+                for x0, y0, w, h in (
+                    (p.x0 + p.vx * frame["t"], p.y0 + p.vy * frame["t"], p.w, p.h) for p in upright
+                )
+            ]
+            nearest = min(expected, key=lambda e: abs(e[0] - det["box"][0]) + abs(e[1] - det["box"][1]))
+            assert det["box"] == pytest.approx(nearest, abs=0.03)
+            checked += 1
+    assert checked > 50
 
 
 def test_gpu_is_reported_held_from_before_loading_until_the_detector_closes(

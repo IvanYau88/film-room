@@ -121,23 +121,22 @@ class _Child:
 
 class LocalBackend:
     name = "local"
+    rate_usd_per_hour = 0.0
 
     def __init__(
         self,
         runtime: dict[str, Any],
-        rate_usd_per_hour: float = 0.0,
         exit_grace_sec: float = 10.0,
         command: list[str] | None = None,
     ) -> None:
         self.runtime = runtime  # GPU-sharing settings handed to each job process
-        self.rate_usd_per_hour = rate_usd_per_hour
         self.exit_grace_sec = exit_grace_sec
         # The job directory is appended to this command.
         self.command = command or [sys.executable, "-m", "film_room_tracker.worker"]
         self._children: dict[str, _Child] = {}
 
     def estimate_cost_usd(self, job: Job) -> float | None:
-        return 0.0 if self.rate_usd_per_hour == 0 else None
+        return 0.0
 
     def prepare(self, job: Job, job_dir: Path) -> None:
         if not Path(job.source_path).is_file():
@@ -239,13 +238,12 @@ class LocalBackend:
         child.log.close()
         wall = time.monotonic() - child.started
         done = read_json(handle.job_dir / DONE_FILE, retries=10) or {}
-        cost = round(wall / 3600 * self.rate_usd_per_hour, 4)
         return CostRecord(
-            self.name, done.get("device"), round(wall, 2), round(wall, 2), self.rate_usd_per_hour, cost
+            self.name, done.get("device"), round(wall, 2), round(wall, 2), self.rate_usd_per_hour, 0.0
         )
 
     def running_cost_usd(self, status: BackendStatus) -> float:
-        return status.elapsed_sec / 3600 * self.rate_usd_per_hour
+        return 0.0
 
     @staticmethod
     def _kill(child: _Child) -> None:

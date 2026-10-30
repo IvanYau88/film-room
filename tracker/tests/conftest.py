@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import struct
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -68,6 +69,22 @@ def write_synthetic_video(
         for packet in stream.encode():
             out.mux(packet)
     return path
+
+
+def set_mp4_rotation(path: Path, clockwise: int, size: tuple[int, int]) -> None:
+    """Write a phone-style rotation into the MP4 track header: viewers see the file turned clockwise."""
+    w, h = size
+    one = 1 << 16
+    a, b, c, d, x, y = {
+        90: (0, one, -one, 0, h * one, 0),
+        180: (-one, 0, 0, -one, w * one, h * one),
+        270: (0, -one, one, 0, 0, w * one),
+    }[clockwise]
+    data = bytearray(path.read_bytes())
+    tkhd = data.index(b"tkhd")
+    assert data[tkhd + 4] == 0, "expected a version 0 track header"
+    data[tkhd + 44 : tkhd + 80] = struct.pack(">9i", a, b, 0, c, d, 0, x, y, 1 << 30)
+    path.write_bytes(data)
 
 
 DEFAULT_PLAYERS = [

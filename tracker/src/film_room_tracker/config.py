@@ -72,7 +72,6 @@ class Settings:
     ollama_check_sec: float = 5.0
     retention_days: float = 30.0
     max_upload_gb: float = 200.0
-    local_usd_per_hour: float = 0.0
     max_usd_per_job: float | None = None
     child_exit_grace_sec: float = 10.0
 
@@ -126,7 +125,6 @@ class Settings:
             ollama_check_sec=_float("TRACKER_OLLAMA_CHECK_SEC", 5.0) or 5.0,
             retention_days=_float("TRACKER_RETENTION_DAYS", 30.0) or 30.0,
             max_upload_gb=_float("TRACKER_MAX_UPLOAD_GB", 200.0) or 200.0,
-            local_usd_per_hour=_float("TRACKER_LOCAL_USD_PER_HOUR", 0.0) or 0.0,
             max_usd_per_job=_float("TRACKER_MAX_USD_PER_JOB", None),
         )
 

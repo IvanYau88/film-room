@@ -91,8 +91,8 @@ The service ends a job's whole process tree when it finishes, is cancelled, or d
 If the service stops, a running job's process notices and exits, and on the next start the job is marked failed.
 
 Every finished job appends a line to `data/costs.jsonl` (backend, device, wall time, cost) and the job record carries the same numbers.
-Local cost is `TRACKER_LOCAL_USD_PER_HOUR` times the wall time (0 by default).
-`TRACKER_MAX_USD_PER_JOB` caps any backend with a rate: a job estimated over the cap is refused, and a job that reaches it is stopped.
+The local backend costs nothing, so its cost is always 0.
+`TRACKER_MAX_USD_PER_JOB` is for a later remote backend: a job estimated over the cap is refused, and a job that reaches it is stopped.
 
 ## Configuration
 
@@ -112,7 +112,7 @@ Local cost is `TRACKER_LOCAL_USD_PER_HOUR` times the wall time (0 by default).
 | `TRACKER_OLLAMA_CHECK_SEC` | `5` | How often a running job asks. |
 | `TRACKER_RETENTION_DAYS` | `30` | Finished jobs and their files are deleted after this, as are uploads cut off by a crash or reboot. |
 | `TRACKER_MAX_UPLOAD_GB` | `200` | Largest accepted upload. |
-| `TRACKER_LOCAL_USD_PER_HOUR`, `TRACKER_MAX_USD_PER_JOB` | `0`, none | Cost rate and per-job cap. |
+| `TRACKER_MAX_USD_PER_JOB` | none | Per-job cost cap for a later remote backend. |
 | `TRACKER_LOG_LEVEL` | `INFO` | Log level. |
 
 ## Footage profiles
@@ -167,7 +167,7 @@ The schema is defined once, in the app: `src/tracking/schema.ts`.
 Shared fixtures in `tests/fixtures/schema/` are checked by both test suites.
 
 - Times are seconds from the first frame of the file (from presentation timestamps), and YouTube time is `t + youtube_offset_sec`.
-- Boxes are `[x, y, w, h]`, top-left, normalized 0 to 1.
+- Boxes are `[x, y, w, h]`, top-left, normalized 0 to 1 after rotation metadata; `video.width` and `video.height` are the upright size.
 - Each track has an optional team estimate from torso colour (`A` lighter shirts, `B` darker, or `unknown`), always marked `estimate: true`.
 - Short gaps inside a track are filled in and marked `interp: true` with `conf: null`.
 
