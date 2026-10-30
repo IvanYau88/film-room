@@ -292,3 +292,43 @@ def test_release_cannot_delete_a_concurrent_renewal(tmp_path: Path, monkeypatch:
         assert release.result(timeout=5)
         new = renewal.result(timeout=5)
     assert LeaseFile(path).read() == new
+
+
+@pytest.mark.parametrize("change", ["expire", "renew", "release"])
+def test_lease_must_remain_current_while_waiting_for_gpu(
+    service: TrackerService, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    now = [time.time()]
+    monkeypatch.setattr("film_room_tracker.gpu.time.time", lambda: now[0])
+    activity = service.leases.activity_lock()
+    assert activity.acquire()
+    waiting = threading.Event()
+    original_active = service.leases.gpu_active
+
+    def gpu_active() -> bool:
+        active = original_active()
+        if active:
+            waiting.set()
+        return active
+
+    monkeypatch.setattr(service.leases, "gpu_active", gpu_active)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(service.acquire_lease, "vision", 1, 5)
+        try:
+            assert waiting.wait(5)
+            current = service.leases.read()
+            assert current is not None
+            if change == "expire":
+                now[0] += 2
+            elif change == "renew":
+                service.leases.acquire("vision", 30)
+            else:
+                assert service.leases.release(current.lease_id)
+        finally:
+            activity.release()
+        lease, ready, job_id = result.result(timeout=5)
+    assert lease == current
+    assert not ready
+    assert job_id is None

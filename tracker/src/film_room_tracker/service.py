@@ -176,9 +176,14 @@ class TrackerService:
         Returns (lease, ready, job_id of the paused job or None). With shared GPU use nothing pauses.
         """
         lease = self.leases.acquire(holder, ttl_sec)
+
+        def readiness(job_id: str | None) -> tuple[Lease, bool, str | None]:
+            current = self.leases.read()
+            return lease, current == lease and lease.active(), job_id
+
         if self.settings.gpu_sharing == "shared":
             log.info("GPU lease for %s: sharing the GPU, tracking keeps running", holder)
-            return lease, True, None
+            return readiness(None)
         now = time.monotonic()
         deadline = now + wait_sec
         # The runner's view of a job is up to one poll old, so a job that claimed the GPU just before
@@ -193,12 +198,12 @@ class TrackerService:
             active = self.gpu_job()
             if active is None:
                 if self.runner.current is None or time.monotonic() >= settled_at:
-                    return lease, True, None
+                    return readiness(None)
                 time.sleep(0.01)
                 continue
             job_id, status = active
             if status.paused_for == lease.lease_id:
-                return lease, True, job_id
+                return readiness(job_id)
             if time.monotonic() >= deadline:
                 return lease, False, job_id
             time.sleep(0.1)
