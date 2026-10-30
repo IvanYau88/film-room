@@ -6,7 +6,7 @@ Secrets (the API token) only ever come from the environment of the tracker proce
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import get_args
 
@@ -75,7 +75,6 @@ class Settings:
     local_usd_per_hour: float = 0.0
     max_usd_per_job: float | None = None
     child_exit_grace_sec: float = 10.0
-    extra: dict[str, str] = field(default_factory=dict)
 
     @property
     def jobs_dir(self) -> Path:
@@ -118,7 +117,6 @@ class Settings:
             media_roots=roots,
             profile=env.get("TRACKER_PROFILE") or DEFAULT_PROFILE,
             profiles_dir=Path(env["TRACKER_PROFILES_DIR"]) if env.get("TRACKER_PROFILES_DIR") else None,
-            detector=_choice("TRACKER_DETECTOR", "rfdetr", ("rfdetr", "fake")),
             variant=_choice("TRACKER_DETECTOR_VARIANT", "medium", ("nano", "small", "medium", "large")),
             device=_choice("TRACKER_DEVICE", "auto", get_args(DeviceRequest)),  # type: ignore[arg-type]
             precision=_choice("TRACKER_PRECISION", "auto", get_args(PrecisionRequest)),  # type: ignore[arg-type]

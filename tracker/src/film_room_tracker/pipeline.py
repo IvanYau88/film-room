@@ -71,7 +71,6 @@ class PipelineSpec(SourceOptions):
     device: DeviceRequest = "auto"
     precision: PrecisionRequest = "auto"
     models_dir: str
-    sha256: str | None = None  # skip hashing when the caller already knows it
     chunk_sec: float = Field(default=output.DEFAULT_CHUNK_SEC, gt=0)
 
 
@@ -140,12 +139,10 @@ def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) 
 
     hooks.on_phase("preparing", f"reading {path.name}")
     info = video.probe(path)
-    sha = spec.sha256
-    if sha is None:
-        hooks.on_phase("preparing", f"hashing {path.name}")
-        sha = video.sha256_file(
-            path, lambda done, total: hooks.on_progress({"hashed_bytes": done, "total_bytes": total})
-        )
+    hooks.on_phase("preparing", f"hashing {path.name}")
+    sha = video.sha256_file(
+        path, lambda done, total: hooks.on_progress({"hashed_bytes": done, "total_bytes": total})
+    )
     if hooks.should_cancel():
         raise Cancelled
 

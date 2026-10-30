@@ -138,7 +138,6 @@ def _add_job_options(p: argparse.ArgumentParser) -> None:
         metavar="KEY=VALUE",
         help="override a profile setting, e.g. --set tracker.algo=bytetrack",
     )
-    p.add_argument("--detector", choices=["rfdetr", "fake"])
     p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
     p.add_argument("--device", choices=["auto", "rocm", "directml", "cpu"])
     p.add_argument("--precision", choices=["auto", "fp16", "fp32"])
@@ -154,7 +153,6 @@ def _job_options(args: argparse.Namespace) -> dict[str, Any]:
         "youtube_offset_sec": args.youtube_offset_sec,
         "profile": args.profile,
         "overrides": _parse_overrides(args.overrides),
-        "detector": args.detector,
         "variant": args.variant,
         "device": args.device,
         "precision": args.precision,
@@ -335,7 +333,7 @@ def cmd_track(args: argparse.Namespace) -> int:
         youtube_id=opts["youtube_id"],
         youtube_offset_sec=opts["youtube_offset_sec"],
         profile=profile,
-        detector=opts["detector"] or settings.detector,
+        detector=settings.detector,
         variant=opts["variant"] or settings.variant,
         device=opts["device"] or settings.device,
         precision=opts["precision"] or settings.precision,

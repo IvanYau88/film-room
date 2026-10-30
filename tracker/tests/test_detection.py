@@ -1,9 +1,17 @@
+import sys
+
 import numpy as np
 import pytest
 
 from film_room_tracker.detection import BoxFilter, FakeDetector
 from film_room_tracker.detectors.rfdetr import check_variant
-from film_room_tracker.devices import DeviceChoice, DeviceUnavailable, open_detector, resolve_precision
+from film_room_tracker.devices import (
+    DeviceChoice,
+    DeviceUnavailable,
+    open_detector,
+    probe,
+    resolve_precision,
+)
 
 from .conftest import ml_available
 
@@ -68,6 +76,12 @@ def test_named_device_that_is_missing_fails_instead_of_falling_back(tmp_path) ->
         pass
     with pytest.raises(DeviceUnavailable, match="rocm"):
         open_detector("rocm", "rfdetr", "medium", "auto", tmp_path)
+
+
+def test_cpu_is_unavailable_without_onnx_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    with pytest.raises(DeviceUnavailable, match="cpu: ONNX Runtime is not installed"):
+        probe("cpu")
 
 
 @pytest.mark.ml

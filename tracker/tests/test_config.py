@@ -45,6 +45,11 @@ def test_rejects_bad_values(monkeypatch: pytest.MonkeyPatch, key: str, value: st
         Settings.from_env()
 
 
+def test_the_environment_cannot_select_the_fake_detector(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRACKER_DETECTOR", "fake")
+    assert Settings.from_env().detector == "rfdetr"
+
+
 def test_media_path_check(tmp_path: Path) -> None:
     root = tmp_path / "media"
     root.mkdir()

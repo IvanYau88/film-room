@@ -79,13 +79,15 @@ def _probe_directml() -> DeviceChoice:
 
 
 def _probe_cpu() -> DeviceChoice:
-    details: dict[str, object] = {"machine": platform.machine(), "processor": platform.processor() or None}
     try:
         import onnxruntime as ort
-
-        details["onnxruntime"] = ort.__version__
-    except ImportError:
-        pass
+    except ImportError as e:
+        raise DeviceUnavailable("cpu: ONNX Runtime is not installed (install the ml extra)") from e
+    details: dict[str, object] = {
+        "machine": platform.machine(),
+        "processor": platform.processor() or None,
+        "onnxruntime": ort.__version__,
+    }
     return DeviceChoice(kind="cpu", label="cpu", details=details)
 
 
@@ -128,9 +130,7 @@ def build_detector(
         return RfDetrOnnxDetector(variant, models_dir, "DmlExecutionProvider", choice.label)
     if choice.kind == "cpu":
         # ONNX Runtime's CPU provider is about twice as fast as PyTorch on CPU for this model.
-        if "onnxruntime" in choice.details:
-            return RfDetrOnnxDetector(variant, models_dir, "CPUExecutionProvider", choice.label)
-        return RfDetrTorchDetector(variant, models_dir, "cpu", choice.label, "fp32")
+        return RfDetrOnnxDetector(variant, models_dir, "CPUExecutionProvider", choice.label)
     raise ValueError(f"cannot build a detector for {choice.kind}")
 
 

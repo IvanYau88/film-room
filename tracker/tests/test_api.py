@@ -93,6 +93,21 @@ def test_paths_outside_the_media_roots_are_refused(client: TestClient, tmp_path:
     assert sneaky.status_code == 400
 
 
+def test_a_job_cannot_select_the_detector(client: TestClient, media: Path) -> None:
+    by_path = client.post(
+        "/v1/jobs", json={"source_path": str(media / "game.mp4"), "detector": "fake"}, headers=AUTH
+    )
+    assert by_path.status_code == 422
+    upload = client.post(
+        "/v1/jobs/upload",
+        params={"filename": "a.mp4", "options": json.dumps({"detector": "fake"})},
+        content=b"x",
+        headers=AUTH,
+    )
+    assert upload.status_code == 422
+    assert client.get("/v1/jobs", headers=AUTH).json()["jobs"] == []
+
+
 def test_submit_poll_and_fetch_the_result(client: TestClient, media: Path) -> None:
     r = client.post(
         "/v1/jobs",

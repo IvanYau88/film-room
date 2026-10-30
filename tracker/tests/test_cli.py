@@ -12,6 +12,7 @@ from film_room_tracker.cli import (
     cmd_quality,
     cmd_track,
 )
+from film_room_tracker.config import Settings
 from film_room_tracker.output import read_document, validate
 
 from .test_api import FAKE_OVERRIDES
@@ -43,7 +44,8 @@ def test_server_path_keeps_paths_meant_for_another_machine(
 def test_track_and_quality_commands(
     synthetic_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("TRACKER_DATA_DIR", str(tmp_path / "data"))
+    settings = Settings(data_dir=tmp_path / "data", detector="fake")
+    monkeypatch.setattr(Settings, "from_env", staticmethod(lambda: settings))
     sets = [f"{k}={json.dumps(v)}" for k, v in FAKE_OVERRIDES.items()]
     args = build_parser().parse_args(
         [
@@ -51,8 +53,6 @@ def test_track_and_quality_commands(
             str(synthetic_video),
             "-o",
             str(tmp_path / "out"),
-            "--detector",
-            "fake",
             "--job-id",
             "trk_cli",
             *[x for s in sets for x in ("--set", s)],
@@ -68,3 +68,12 @@ def test_track_and_quality_commands(
     assert cmd_quality(build_parser().parse_args(["quality", str(tmp_path / "out")])) == 0
     quality = json.loads(capsys.readouterr().out)
     assert quality["tracks"] == 4 and quality["mid_field_starts"] == 0
+
+
+@pytest.mark.parametrize("argv", [["track", "game.mp4", "-o", "out"], ["submit", "game.mp4"]])
+def test_the_fake_detector_cannot_be_chosen_on_the_command_line(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([*argv, "--detector", "fake"])
+    assert "--detector" in capsys.readouterr().err

@@ -32,7 +32,6 @@ class SubmitOptions:
     youtube_offset_sec: float = 0.0
     profile: str | None = None
     overrides: dict[str, Any] = field(default_factory=dict)  # dotted profile keys, e.g. "tracker.algo"
-    detector: str | None = None
     variant: str | None = None
     device: str | None = None
     precision: str | None = None
@@ -104,9 +103,7 @@ class TrackerService:
 
     # -- jobs -----------------------------------------------------------------------------------
 
-    def submit(
-        self, source: Path, options: SubmitOptions, uploaded: bool = False, job_id: str | None = None
-    ) -> Job:
+    def submit(self, source: Path, options: SubmitOptions, job_id: str | None = None) -> Job:
         s = self.settings
         profile = load_profile(options.profile or s.profile, s.profiles_dir).with_overrides(options.overrides)
         job_id = job_id or new_job_id()
@@ -119,7 +116,7 @@ class TrackerService:
             youtube_id=options.youtube_id,
             youtube_offset_sec=options.youtube_offset_sec,
             profile=profile,
-            detector=options.detector or s.detector,  # type: ignore[arg-type]
+            detector=s.detector,  # type: ignore[arg-type]
             variant=options.variant or s.variant,
             device=options.device or s.device,  # type: ignore[arg-type]
             precision=options.precision or s.precision,  # type: ignore[arg-type]
@@ -139,7 +136,6 @@ class TrackerService:
             source_name=source.name,
             spec=spec.model_dump(mode="json"),
             film_id=options.film_id,
-            uploaded=uploaded,
             message="queued",
         )
         self.store.create(job)

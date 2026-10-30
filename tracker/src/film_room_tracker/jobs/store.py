@@ -24,7 +24,6 @@ CREATE TABLE IF NOT EXISTS jobs (
   source_name TEXT NOT NULL,
   spec TEXT NOT NULL,
   film_id TEXT,
-  uploaded INTEGER NOT NULL DEFAULT 0,
   started_at REAL,
   finished_at REAL,
   device TEXT,
@@ -40,7 +39,7 @@ CREATE INDEX IF NOT EXISTS jobs_status_created ON jobs (status, created_at);
 """
 
 _JSON_FIELDS = ("spec", "progress", "handle")
-_BOOL_FIELDS = ("uploaded", "cancel_requested")
+_BOOL_FIELDS = ("cancel_requested",)
 _COLUMNS = (
     "id",
     "status",
@@ -51,7 +50,6 @@ _COLUMNS = (
     "source_name",
     "spec",
     "film_id",
-    "uploaded",
     "started_at",
     "finished_at",
     "device",

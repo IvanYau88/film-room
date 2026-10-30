@@ -45,7 +45,6 @@ _UPLOAD_CHUNK = 8 << 20
 class JobOptions(SourceOptions):
     profile: str | None = None
     overrides: dict[str, Any] = Field(default_factory=dict)
-    detector: str | None = None
     variant: str | None = None
     device: str | None = None
     precision: str | None = None
@@ -163,7 +162,7 @@ def create_app(service: TrackerService, run_doctor: bool = True) -> FastAPI:
                 f.write(buffer)
             if written == 0:
                 raise HTTPException(status_code=400, detail="empty upload")
-            job = service.submit(dest, opts.to_submit(), uploaded=True, job_id=job_id)
+            job = service.submit(dest, opts.to_submit(), job_id=job_id)
         except ValueError as e:
             shutil.rmtree(service.runner.job_dir(job_id), ignore_errors=True)
             raise HTTPException(status_code=400, detail=str(e)) from e

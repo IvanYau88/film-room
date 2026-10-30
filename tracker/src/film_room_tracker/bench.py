@@ -17,7 +17,15 @@ import numpy as np
 
 from film_room_tracker import tiling, video
 from film_room_tracker.detection import BoxFilter, Detector
-from film_room_tracker.devices import DeviceRequest, DeviceUnavailable, build_detector, probe, warm_up
+from film_room_tracker.devices import (
+    AUTO_ORDER,
+    DeviceChoice,
+    DeviceRequest,
+    DeviceUnavailable,
+    build_detector,
+    probe,
+    warm_up,
+)
 from film_room_tracker.evaluate import detection_agreement
 from film_room_tracker.profiles import FootageProfile
 
@@ -99,6 +107,20 @@ def _run_config(
     )
 
 
+def _probe_requested(devices: list[DeviceRequest]) -> tuple[list[DeviceChoice], list[dict[str, Any]]]:
+    """Probe each request; `auto` takes the first of AUTO_ORDER that works and reports the ones before it."""
+    choices: list[DeviceChoice] = []
+    unavailable: list[dict[str, Any]] = []
+    for device in devices:
+        for kind in AUTO_ORDER if device == "auto" else (device,):
+            try:
+                choices.append(probe(kind))
+                break
+            except DeviceUnavailable as e:
+                unavailable.append({"device": kind, "error": str(e)})
+    return choices, unavailable
+
+
 def run_bench(
     source: Path,
     profile: FootageProfile,
@@ -113,15 +135,10 @@ def run_bench(
 ) -> dict[str, Any]:
     info = video.probe(source)
     frames = sample_frames(source, frame_count, start_sec, end_sec)
-    results: list[dict[str, Any]] = []
+    choices, results = _probe_requested(devices)
     reference: list[tuple[np.ndarray, np.ndarray]] | None = None
     reference_name: str | None = None
-    for device in devices:
-        try:
-            choice = probe(device)
-        except DeviceUnavailable as e:
-            results.append({"device": device, "error": str(e)})
-            continue
+    for choice in choices:
         for precision in precisions:
             if precision == "fp16" and choice.kind != "rocm":
                 continue

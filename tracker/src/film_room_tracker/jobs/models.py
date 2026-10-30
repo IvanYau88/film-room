@@ -79,7 +79,6 @@ class Job:
     source_name: str
     spec: dict[str, Any]
     film_id: str | None = None
-    uploaded: bool = False
     started_at: float | None = None
     finished_at: float | None = None
     device: str | None = None
