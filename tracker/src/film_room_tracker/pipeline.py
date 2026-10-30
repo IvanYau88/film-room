@@ -133,6 +133,14 @@ def _producer(
 
 def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) -> PipelineResult:
     hooks = hooks or Hooks()
+    try:
+        return _run_pipeline(spec, out_dir, hooks)
+    finally:
+        if hooks.gate is not None:
+            hooks.gate.close()
+
+
+def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineResult:
     t_start = time.monotonic()
     path = Path(spec.source_path)
     profile = spec.profile
@@ -156,7 +164,7 @@ def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) 
     if spec.device != "cpu" and spec.detector != "fake":
         hooks.on_gpu(True)
         if hooks.gate is not None:
-            hooks.gate.wait(should_cancel=hooks.should_cancel)
+            hooks.gate.enter(should_cancel=hooks.should_cancel)
     if hooks.should_cancel():
         raise Cancelled
     hooks.on_phase("preparing", "loading the detector")
@@ -165,6 +173,8 @@ def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) 
     hooks.on_gpu(opened.choice.is_gpu)
     detector = opened.detector
     gate = hooks.gate if opened.choice.is_gpu else None
+    if not opened.choice.is_gpu and hooks.gate is not None:
+        hooks.gate.close()
 
     try:
         scale = profile.tile_scale(info.height)
@@ -229,7 +239,7 @@ def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) 
                 if hooks.should_cancel():
                     raise Cancelled
                 if gate is not None:
-                    gate.wait(pause=detector.pause, should_cancel=hooks.should_cancel)
+                    gate.enter(pause=detector.pause, should_cancel=hooks.should_cancel)
                     if hooks.should_cancel():
                         raise Cancelled
 

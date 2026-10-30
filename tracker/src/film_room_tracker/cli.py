@@ -265,10 +265,21 @@ def cmd_health(args: argparse.Namespace) -> int:
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     from film_room_tracker.devices import DeviceUnavailable, open_detector
+    from film_room_tracker.gpu import GpuGate, LeaseFile, OllamaClient
 
     settings = Settings.from_env()
     device = args.device or settings.device
+    gate = GpuGate(
+        mode=settings.gpu_sharing,
+        lease_file=LeaseFile(settings.lease_path),
+        ollama=OllamaClient(settings.ollama_base_url),
+        unload_ollama=settings.unload_ollama,
+        check_interval_sec=settings.ollama_check_sec,
+        on_wait=lambda message, lease: log.info("%s", message),
+    )
     try:
+        if device != "cpu" and settings.detector != "fake":
+            gate.enter()
         opened = open_detector(
             device,
             settings.detector,
@@ -277,12 +288,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             settings.models_dir,
         )
     except DeviceUnavailable as e:
+        gate.close()
         report: dict[str, Any] = {"ok": False, "error": str(e), "requested": device}
         print(json.dumps(report) if args.json else f"device check failed: {e}")
         return 1
+    except BaseException:
+        gate.close()
+        raise
     line = opened.log_line()
     report = {"ok": True, "requested": device, "log_line": line, **opened.as_dict()}
-    opened.detector.close()
+    try:
+        opened.detector.close()
+    finally:
+        gate.close()
     if args.json:
         print(json.dumps(report))
     else:

@@ -185,6 +185,11 @@ class TrackerService:
         # this lease appeared may not show yet.
         settled_at = now + 2 * self.runner.poll_sec
         while True:
+            if self.leases.gpu_active():
+                if time.monotonic() >= deadline:
+                    return lease, False, self.runner.current
+                time.sleep(0.01)
+                continue
             active = self.gpu_job()
             if active is None:
                 if self.runner.current is None or time.monotonic() >= settled_at:
@@ -210,7 +215,8 @@ class TrackerService:
             "backends": [self.backend.name],
             "device": self.device_report,
             "gpu_sharing": self.settings.gpu_sharing,
-            "gpu_busy": active is not None and active[1].phase != "waiting_for_gpu",
+            "gpu_busy": self.leases.gpu_active()
+            or (active is not None and active[1].phase != "waiting_for_gpu"),
             "current_job": (
                 {
                     "job_id": current,

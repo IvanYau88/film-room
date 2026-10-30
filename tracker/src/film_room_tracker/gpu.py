@@ -115,6 +115,17 @@ class LeaseFile:
         finally:
             lock.release()
 
+    def activity_lock(self) -> ProcessLock:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        return ProcessLock(self.path.with_name(self.path.name + ".active"))
+
+    def gpu_active(self) -> bool:
+        lock = self.activity_lock()
+        if not lock.acquire():
+            return True
+        lock.release()
+        return False
+
     def _write(self, lease: Lease) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_json_atomic(self.path, lease.__dict__)
@@ -154,8 +165,36 @@ class GpuGate:
         self._sleep = sleep
         self._clock = clock
         self._last_ollama_check = -float("inf")
+        self._activity: ProcessLock | None = None
         self._warned_shared = False
         self._warned_unreachable = False
+
+    def close(self) -> None:
+        if self._activity is not None:
+            self._activity.release()
+            self._activity = None
+
+    def enter(
+        self, pause: Callable[[], None] | None = None, should_cancel: Callable[[], bool] | None = None
+    ) -> None:
+        def paused() -> None:
+            if pause is not None:
+                pause()
+            self.close()
+
+        while True:
+            self.wait(pause=paused, should_cancel=should_cancel)
+            if self.mode == "shared" or (should_cancel is not None and should_cancel()):
+                return
+            if self._activity is None:
+                activity = self.lease_file.activity_lock()
+                if not activity.acquire():
+                    self._sleep(self.poll_sec)
+                    continue
+                self._activity = activity
+            if self.lease_file.read() is None:
+                return
+            paused()
 
     def _ollama_busy(self, force: bool) -> list[str]:
         if self.ollama is None:
