@@ -109,8 +109,12 @@ def test_direct_track_coordinates_gpu_use(
     ollama.loaded = ["vision"]
     exclusive_gpu = mode == "exclusive" and device == "rocm"
     settings = Settings(
-        data_dir=tmp_path / "data", gpu_sharing=mode, device=device,
-        ollama_base_url=ollama.url, unload_ollama=True, ollama_check_sec=0,
+        data_dir=tmp_path / "data",
+        gpu_sharing=mode,
+        device=device,
+        ollama_base_url=ollama.url,
+        unload_ollama=True,
+        ollama_check_sec=0,
     )
     monkeypatch.setattr(Settings, "from_env", staticmethod(lambda: settings))
     calls = []
@@ -131,10 +135,15 @@ def test_direct_track_coordinates_gpu_use(
 
     monkeypatch.setattr("film_room_tracker.pipeline.open_detector", open_detector)
     sets = [f"{k}={json.dumps(v)}" for k, v in FAKE_OVERRIDES.items()]
-    args = build_parser().parse_args([
-        "track", str(synthetic_video), "-o", str(tmp_path / "out"),
-        *[x for s in sets for x in ("--set", s)],
-    ])
+    args = build_parser().parse_args(
+        [
+            "track",
+            str(synthetic_video),
+            "-o",
+            str(tmp_path / "out"),
+            *[x for s in sets for x in ("--set", s)],
+        ]
+    )
     try:
         assert cmd_track(args) == 0
         assert len(calls) > 1
@@ -213,8 +222,11 @@ def test_startup_doctor_respects_persisted_lease_and_ollama(
     ollama = FakeOllama()
     ollama.loaded = ["vision"]
     settings = Settings(
-        data_dir=tmp_path / "data", device=device, gpu_sharing=mode,
-        ollama_base_url=ollama.url, unload_ollama=True,
+        data_dir=tmp_path / "data",
+        device=device,
+        gpu_sharing=mode,
+        ollama_base_url=ollama.url,
+        unload_ollama=True,
     )
     service = TrackerService(settings)
     lease = service.leases.acquire("vision", 30)

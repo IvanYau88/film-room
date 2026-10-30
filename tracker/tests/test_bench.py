@@ -88,8 +88,11 @@ def test_bench_coordinates_with_service_leases(
     ollama = FakeOllama()
     ollama.loaded = ["vision"]
     settings = Settings(
-        data_dir=tmp_path / "data", gpu_sharing=mode, ollama_base_url=ollama.url,
-        unload_ollama=True, ollama_check_sec=0,
+        data_dir=tmp_path / "data",
+        gpu_sharing=mode,
+        ollama_base_url=ollama.url,
+        unload_ollama=True,
+        ollama_check_sec=0,
     )
     service = TrackerService(settings)
     monkeypatch.setattr(Settings, "from_env", staticmethod(lambda: settings))
@@ -129,10 +132,22 @@ def test_bench_coordinates_with_service_leases(
 
     monkeypatch.setattr("film_room_tracker.bench.build_detector", build)
     sets = [x for k, v in FAKE_OVERRIDES.items() for x in ("--set", f"{k}={json.dumps(v)}")]
-    args = build_parser().parse_args([
-        "bench", "--video", str(synthetic_video), "--devices", device,
-        "--precisions", "fp32", "--batch-sizes", "1", "--frames", "3", *sets,
-    ])
+    args = build_parser().parse_args(
+        [
+            "bench",
+            "--video",
+            str(synthetic_video),
+            "--devices",
+            device,
+            "--precisions",
+            "fp32",
+            "--batch-sizes",
+            "1",
+            "--frames",
+            "3",
+            *sets,
+        ]
+    )
     try:
         with ThreadPoolExecutor(max_workers=1) as pool:
             result = pool.submit(cmd_bench, args)
@@ -165,7 +180,6 @@ def test_bench_coordinates_with_service_leases(
     finally:
         service.stop()
         ollama.close()
-
 
 
 def test_bench_processing_times_exclude_gpu_gate_waits(
@@ -208,10 +222,19 @@ def test_bench_processing_times_exclude_gpu_gate_waits(
     reports = []
     for delay in (0.0, 60.0):
         gate = Gate(delay)
-        reports.append(run_bench(
-            synthetic_video, fake_profile, "M", tmp_path / "models",
-            devices=["rocm"], precisions=["fp32"], batch_sizes=[1], frame_count=3, gate=gate,
-        ))
+        reports.append(
+            run_bench(
+                synthetic_video,
+                fake_profile,
+                "M",
+                tmp_path / "models",
+                devices=["rocm"],
+                precisions=["fp32"],
+                batch_sizes=[1],
+                frame_count=3,
+                gate=gate,
+            )
+        )
         assert gate.entries == 5
     baseline, delayed = reports
     assert baseline["results"][0]["ms_per_frame"] == 400.0
