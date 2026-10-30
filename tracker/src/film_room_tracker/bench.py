@@ -79,7 +79,7 @@ def _run_config(
     _peak_vram_gib(reset=True)
     detections: list[tuple[np.ndarray, np.ndarray]] = []
     detect_sec = 0.0
-    t_all = time.perf_counter()
+    total_sec = 0.0
     for tiles in prepared:
         if gate is not None:
             gate.enter(pause=det.pause)
@@ -90,7 +90,7 @@ def _run_config(
             grid, [(d.xyxy, d.conf) for d in per_tile], profile.tiling.merge_iou
         )
         detections.append(box_filter.apply(boxes, conf))
-    total_sec = time.perf_counter() - t_all
+        total_sec += time.perf_counter() - t0
     n_tiles = len(prepared) * len(grid.tiles)
     return (
         {

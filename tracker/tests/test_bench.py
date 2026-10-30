@@ -165,3 +165,55 @@ def test_bench_coordinates_with_service_leases(
     finally:
         service.stop()
         ollama.close()
+
+
+
+def test_bench_processing_times_exclude_gpu_gate_waits(
+    synthetic_video: Path, tmp_path: Path, fake_profile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from film_room_tracker.bench import run_bench
+    from film_room_tracker.detection import BoxFilter
+    from film_room_tracker.gpu import GpuGate
+
+    clock = [0.0]
+    monkeypatch.setattr("film_room_tracker.bench.time.perf_counter", lambda: clock[0])
+    monkeypatch.setattr("film_room_tracker.bench._peak_vram_gib", lambda **kwargs: None)
+    monkeypatch.setattr("film_room_tracker.bench.probe", lambda kind: DeviceChoice(kind="rocm", label="gpu"))
+    original_filter = BoxFilter.apply
+
+    class Detector(FakeDetector):
+        def detect(self, tiles, threshold):
+            clock[0] += 0.3
+            return super().detect(tiles, threshold)
+
+    def filter_boxes(self, boxes, conf):
+        clock[0] += 0.1
+        return original_filter(self, boxes, conf)
+
+    monkeypatch.setattr(BoxFilter, "apply", filter_boxes)
+    monkeypatch.setattr("film_room_tracker.bench.build_detector", lambda *args: Detector())
+
+    class Gate(GpuGate):
+        def __init__(self, delay: float) -> None:
+            self.delay = delay
+            self.entries = 0
+
+        def enter(self, pause=None, should_cancel=None):
+            self.entries += 1
+            clock[0] += self.delay
+
+        def close(self):
+            pass
+
+    reports = []
+    for delay in (0.0, 60.0):
+        gate = Gate(delay)
+        reports.append(run_bench(
+            synthetic_video, fake_profile, "M", tmp_path / "models",
+            devices=["rocm"], precisions=["fp32"], batch_sizes=[1], frame_count=3, gate=gate,
+        ))
+        assert gate.entries == 5
+    baseline, delayed = reports
+    assert baseline["results"][0]["ms_per_frame"] == 400.0
+    assert delayed["results"] == baseline["results"]
+    assert delayed["estimate"] == baseline["estimate"]
