@@ -1,7 +1,9 @@
 """Job lifecycle: the state machine, the store, and the runner driving a scripted backend."""
 
 import os
+import sqlite3
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -144,7 +146,7 @@ def test_restart_fails_jobs_that_were_running(store: JobStore, tmp_path: Path) -
     waiting = make_job(store)
     store.close()
     reopened = JobStore(tmp_path / "jobs.sqlite")
-    recovered = reopened.recover_after_restart()
+    recovered = reopened.fail_active("the tracker service restarted")
     assert {j.id for j in recovered} == {job.id}
     assert reopened.get(job.id).status == S.FAILED
     assert "restarted" in (reopened.get(job.id).error or "")
@@ -452,4 +454,69 @@ def test_a_job_lost_to_a_restart_logs_the_time_it_ran(store: JobStore, tmp_path:
     assert entry["cost_usd"] == pytest.approx(2.0, abs=0.01)
     recovered = store.get(job.id)
     assert recovered.status == S.FAILED and recovered.cost_usd == entry["cost_usd"]
+    assert "restarted" in (recovered.error or "")
     assert recovered.wall_sec == entry["wall_sec"]
+
+
+def _wait_for(condition: Callable[[], bool], timeout: float = 20) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def test_the_runner_thread_survives_a_store_error_between_jobs(
+    store: JobStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_next_queued = store.next_queued
+    errors = [sqlite3.OperationalError("database or disk is full")]
+
+    def flaky_next_queued() -> Job | None:
+        if errors:
+            raise errors.pop()
+        return real_next_queued()
+
+    monkeypatch.setattr(store, "next_queued", flaky_next_queued)
+    job = make_job(store)
+    runner = _runner(store, ScriptedBackend([BackendStatus(done=True, ok=True)]), tmp_path)
+    runner.start()
+    try:
+        _wait_for(lambda: store.get(job.id).status == S.SUCCEEDED)
+    finally:
+        runner.stop()
+    assert not errors
+
+
+def test_a_job_the_store_could_not_finish_fails_once_the_store_recovers(
+    store: JobStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    disk_full = sqlite3.OperationalError("database or disk is full")
+    real_update, real_transition = store.update, store.transition
+    update_errors, failed_errors = [disk_full], [disk_full, disk_full]
+
+    def flaky_update(job_id: str, **fields: Any) -> Job:
+        if update_errors:
+            raise update_errors.pop()
+        return real_update(job_id, **fields)
+
+    def flaky_transition(job_id: str, target: JobStatus, **fields: Any) -> Job:
+        if target == S.FAILED and failed_errors:
+            raise failed_errors.pop()
+        return real_transition(job_id, target, **fields)
+
+    monkeypatch.setattr(store, "update", flaky_update)
+    monkeypatch.setattr(store, "transition", flaky_transition)
+    stuck = make_job(store, created_at=100.0)
+    later = make_job(store, created_at=200.0)
+    runner = _runner(store, ScriptedBackend([BackendStatus(done=True, ok=True)]), tmp_path)
+    runner.start()
+    try:
+        _wait_for(lambda: store.get(later.id).status == S.SUCCEEDED)
+    finally:
+        runner.stop()
+    failed = store.get(stuck.id)
+    assert failed.status == S.FAILED and "interrupted" in (failed.error or "")
+    assert {e["job_id"]: e["status"] for e in runner.cost_log.read()} == {
+        stuck.id: "failed",
+        later.id: "succeeded",
+    }

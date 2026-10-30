@@ -129,9 +129,19 @@ class JobRunner:
         self._wake.set()
 
     def _loop(self) -> None:
+        interrupted = False
         while not self._stop.is_set():
-            self._maybe_cleanup()
-            if not self.run_next():
+            try:
+                if interrupted:
+                    self._fail_active("a tracker error interrupted this job; see the service log")
+                    interrupted = False
+                self._maybe_cleanup()
+                idle = not self.run_next()
+            except Exception:
+                log.exception("job runner error; trying again")
+                interrupted = True
+                idle = True
+            if idle:
                 self._wake.wait(timeout=2.0)
                 self._wake.clear()
 
@@ -162,7 +172,10 @@ class JobRunner:
 
     def recover_after_restart(self) -> list[Job]:
         """Fail jobs the last service run left active and log the time they used."""
-        recovered = self.store.recover_after_restart()
+        return self._fail_active("the tracker service restarted while this job was running")
+
+    def _fail_active(self, error: str) -> list[Job]:
+        recovered = self.store.fail_active(error)
         rate = self.backend.rate_usd_per_hour
         for job in recovered:
             wall = job.wall_sec or 0.0

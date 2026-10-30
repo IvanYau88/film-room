@@ -224,8 +224,8 @@ class JobStore:
                 )
         return self.get(job_id), finished_now
 
-    def recover_after_restart(self) -> list[Job]:
-        """Fail jobs that were active when the server stopped; their process is gone or orphaned.
+    def fail_active(self, error: str) -> list[Job]:
+        """Fail jobs that no process is running any more.
 
         The runner updates an active job every poll, so its wall time ends at its last update.
         """
@@ -235,7 +235,7 @@ class JobStore:
                 self.transition(
                     job.id,
                     JobStatus.FAILED,
-                    error="the tracker service restarted while this job was running",
+                    error=error,
                     message="failed",
                     wall_sec=round(job.updated_at - (job.started_at or job.updated_at), 2),
                 )
