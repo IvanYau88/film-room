@@ -78,7 +78,8 @@ Also set `SPEECH_PROVIDER=deepgram` to make it the default for everyone.
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Start the dev server. |
-| `npm run lint` / `npm run typecheck` / `npm test` | Checks. All three should be clean. |
+| `npm run lint` / `npm run typecheck` / `npm test` | Checks. All three should be clean. `lint` and `test` also run the tracker's Python checks (`npm run tracker:lint`, `npm run tracker:test`); the first run downloads a pinned `uv` and Python into `tracker/`. |
+| `npm run tracking:schema` | Regenerate the tracker's JSON Schemas after editing `src/tracking/schema.ts`. |
 | `npm run db:generate` | Generate a SQL migration after editing `src/db/schema.ts`. |
 | `npm run db:migrate` | Apply migrations to `DATABASE_URL` and seed the roster if it is empty. |
 
@@ -189,6 +190,16 @@ Free-tier models are rate limited and vary in how well they follow the output sc
 To add another provider, add a file in `src/llm/` that returns an `LlmClient` and one case in `src/llm/index.ts`.
 The agent and the summaries only depend on that interface, which is also how the tests mock them.
 
+## Player tracking (in progress)
+
+An offline tracking pass runs once per game on the original drone video and finds every player's box in every frame, with a track ID that stays with the player.
+It will let the coach tie a clip to a player with one click and play a clip zoomed in on that player.
+
+So far this is the tracking worker only: `tracker/`, a separate Python service with a job API (submit a video, get a job ID, poll, fetch the result), running on the coach's machine and its AMD GPU.
+Nothing in the app uses it yet, and nothing changes for players.
+See [`tracker/README.md`](tracker/README.md) for running it, its settings, measured speed and known weaknesses.
+The result format is tracking schema version 1, defined in `src/tracking/schema.ts`.
+
 ## Privacy and access
 
 There is no login in v1.
@@ -199,6 +210,8 @@ The API routes are intentionally unauthenticated and rely on that protection.
 Without it, anyone with the URL can open any player's page, add or change films, clips and the roster, and trigger voice and summary requests that use your OpenRouter key (and Deepgram's, if you enabled it).
 Player URLs use a name-based slug, so they are easy to guess.
 Do not post the deployment URL publicly, and do not disable Deployment Protection, until team login lands.
+
+For tracking footage handling and local service access, see [What leaves the machine](tracker/README.md#what-leaves-the-machine).
 
 ## Planned follow-ups
 

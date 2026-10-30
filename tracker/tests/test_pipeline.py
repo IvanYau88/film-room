@@ -1,0 +1,234 @@
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from film_room_tracker import pipeline, video
+from film_room_tracker.detection import FakeDetector
+from film_room_tracker.devices import DeviceChoice, OpenedDetector
+from film_room_tracker.output import read_document, validate
+from film_room_tracker.pipeline import Cancelled, Hooks, PipelineSpec, run_pipeline
+from film_room_tracker.profiles import FootageProfile
+
+from .conftest import (
+    DARK,
+    DEFAULT_PLAYERS,
+    LIGHT,
+    Player,
+    set_mp4_rotation,
+    write_synthetic_video,
+)
+
+
+def _spec(video: Path, profile: FootageProfile, tmp_path: Path, **kw: object) -> PipelineSpec:
+    return PipelineSpec(
+        job_id="trk_test",
+        source_path=str(video),
+        profile=profile,
+        detector="fake",
+        film_id="3c1b7a52-6f0e-4d1e-9a0e-2b9d5c7e8f10",
+        youtube_offset_sec=2.5,
+        models_dir=str(tmp_path / "models"),
+        **kw,  # type: ignore[arg-type]
+    )
+
+
+def test_tracks_every_player_with_a_stable_id(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    phases: list[str] = []
+    result = run_pipeline(
+        _spec(synthetic_video, fake_profile, tmp_path),
+        tmp_path / "out",
+        Hooks(on_phase=lambda phase, _msg: phases.append(phase)),
+    )
+    doc = read_document(result.written.result_path)
+    validate("document", doc)
+    assert phases[0] == "preparing" and "running" in phases and phases[-1] == "finalizing"
+
+    assert doc["sync"]["youtube_offset_sec"] == 2.5
+    assert doc["video"]["width"] == 320 and doc["video"]["fps"] == 30
+    assert doc["pipeline"]["frame_stride"] == 2 and doc["pipeline"]["process_fps"] == 15
+    assert len(doc["tracks"]) == len(DEFAULT_PLAYERS)
+    # Each processed frame (after the tracker confirms tracks) shows all four players.
+    full = [f for f in doc["frames"] if len(f["dets"]) == 4]
+    assert len(full) >= len(doc["frames"]) - 2
+    # IDs are persistent: every track spans (almost) the whole 3 s video.
+    assert all(t["last_t"] - t["first_t"] > 2.5 for t in doc["tracks"])
+    # Timestamps are in seconds and strictly increasing.
+    ts = [f["t"] for f in doc["frames"]]
+    assert ts == sorted(ts) and ts[-1] < 3.0
+
+
+def test_team_estimate_follows_shirt_colour(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    result = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    by_start_x = {}
+    for track in doc["tracks"]:
+        first = next(f for f in doc["frames"] if any(d["track_id"] == track["track_id"] for d in f["dets"]))
+        det = next(d for d in first["dets"] if d["track_id"] == track["track_id"])
+        by_start_x[round(det["box"][0] * 320)] = track["team"]["label"]
+    expected = {p.x0: ("A" if p.color == LIGHT else "B") for p in DEFAULT_PLAYERS}
+    assert DARK != LIGHT
+    for x0, label in expected.items():
+        nearest = min(by_start_x, key=lambda x: abs(x - x0))
+        assert by_start_x[nearest] == label
+
+
+def test_window_limits_processing(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    result = run_pipeline(
+        _spec(synthetic_video, fake_profile, tmp_path, start_sec=1.0, end_sec=2.0), tmp_path / "out"
+    )
+    doc = read_document(result.written.result_path)
+    assert doc["pipeline"]["window"] == {"start_sec": 1.0, "end_sec": 2.0}
+    assert all(1.0 <= f["t"] < 2.0 for f in doc["frames"])
+
+
+def test_a_start_past_the_end_fails_instead_of_succeeding_empty(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    with pytest.raises(ValueError, match="no frames"):
+        run_pipeline(_spec(synthetic_video, fake_profile, tmp_path, start_sec=9999.0), tmp_path / "out")
+    assert not (tmp_path / "out" / "result.json.gz").exists()
+
+
+def test_a_file_with_no_reported_duration_is_still_tracked(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_probe = video.probe
+    monkeypatch.setattr(
+        pipeline.video, "probe", lambda path: replace(real_probe(path), duration_sec=0.0, frame_count=0)
+    )
+    result = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    assert doc["frames"] and doc["tracks"]
+    assert doc["video"]["duration_sec"] == pytest.approx(doc["frames"][-1]["t"], abs=0.5)
+    assert doc["video"]["frame_count"] > 0
+    validate("document", doc)
+
+
+def test_boxes_are_normalized_after_rotation_metadata(fake_profile: FootageProfile, tmp_path: Path) -> None:
+    # Upright, the film is 320 x 192 and shows these two players; the file stores it turned on its side.
+    upright = [Player(40, 30, 30, 10, 12, 30, LIGHT), Player(220, 110, -20, 5, 12, 30, DARK)]
+    stored = [Player(p.y0, 320 - p.x0 - p.w, p.vy, -p.vx, p.h, p.w, p.color) for p in upright]
+    path = write_synthetic_video(tmp_path / "rotated.mp4", stored, size=(192, 320))
+    set_mp4_rotation(path, 90, (192, 320))
+
+    result = run_pipeline(_spec(path, fake_profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    validate("document", doc)
+
+    assert (doc["video"]["width"], doc["video"]["height"]) == (320, 192)
+    assert len(doc["tracks"]) == 2
+    checked = 0
+    for frame in doc["frames"]:
+        for det in frame["dets"]:
+            expected = [
+                (x0 / 320, y0 / 192, w / 320, h / 192)
+                for x0, y0, w, h in (
+                    (p.x0 + p.vx * frame["t"], p.y0 + p.vy * frame["t"], p.w, p.h) for p in upright
+                )
+            ]
+            nearest = min(expected, key=lambda e: abs(e[0] - det["box"][0]) + abs(e[1] - det["box"][1]))
+            assert det["box"] == pytest.approx(nearest, abs=0.03)
+            checked += 1
+    assert checked > 50
+
+
+def test_gpu_is_reported_held_from_before_loading_until_the_detector_closes(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[object] = []
+
+    def open_on_gpu(*args: object) -> OpenedDetector:
+        events.append("open_detector")
+        return OpenedDetector(DeviceChoice(kind="rocm", label="rocm:0 test"), FakeDetector(), 1.0)
+
+    monkeypatch.setattr(pipeline, "open_detector", open_on_gpu)
+    hooks = Hooks(
+        on_phase=lambda phase, message: events.append(phase) if phase == "finalizing" else None,
+        on_gpu=events.append,
+    )
+    run_pipeline(
+        _spec(synthetic_video, fake_profile, tmp_path).model_copy(update={"detector": "rfdetr"}),
+        tmp_path / "out",
+        hooks,
+    )
+    assert events == [True, "open_detector", True, False, "finalizing"]
+
+
+def test_a_failed_auto_gpu_load_that_lands_on_cpu_releases_the_gpu(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[bool] = []
+    monkeypatch.setattr(
+        pipeline,
+        "open_detector",
+        lambda *args: OpenedDetector(DeviceChoice(kind="cpu", label="cpu"), FakeDetector(), 1.0),
+    )
+    run_pipeline(
+        _spec(synthetic_video, fake_profile, tmp_path).model_copy(update={"detector": "rfdetr"}),
+        tmp_path / "out",
+        Hooks(on_gpu=events.append),
+    )
+    assert events == [True, False, False]
+
+
+def test_bytetrack_is_selectable(synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path) -> None:
+    profile = fake_profile.with_overrides({"tracker.algo": "bytetrack"})
+    result = run_pipeline(_spec(synthetic_video, profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    assert doc["pipeline"]["tracker"]["name"] == "bytetrack"
+    assert len(doc["tracks"]) == len(DEFAULT_PLAYERS)
+
+
+def test_cancel_stops_the_run(synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path) -> None:
+    calls = {"n": 0}
+
+    def should_cancel() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 5
+
+    with pytest.raises(Cancelled):
+        run_pipeline(
+            _spec(synthetic_video, fake_profile, tmp_path),
+            tmp_path / "out",
+            Hooks(should_cancel=should_cancel),
+        )
+    assert not (tmp_path / "out" / "result.json.gz").exists()
+
+
+def test_header_cost_uses_the_backend_rate(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    # $3600/h is $1 per second of wall time.
+    spec = _spec(synthetic_video, fake_profile, tmp_path, rate_usd_per_hour=3600.0)
+    job = run_pipeline(spec, tmp_path / "out").header["job"]
+    assert job["cost_usd"] > 0
+    assert job["cost_usd"] == pytest.approx(job["wall_sec"], abs=0.006)
+
+
+@pytest.mark.parametrize(
+    ("options", "problem"),
+    [
+        ({"film_id": "10-26-practice"}, "film_id"),
+        ({"roi": [(0, 0), (1920, 0), (1920, 1080)]}, "roi"),
+        ({"roi": [(0, 0), (1, 1)]}, "roi"),
+        ({"start_sec": 30.0, "end_sec": 30.0}, "end_sec"),
+    ],
+)
+def test_spec_refuses_values_the_result_header_would_reject(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, options: dict, problem: str
+) -> None:
+    with pytest.raises(ValueError, match=problem):
+        PipelineSpec(
+            job_id="trk_test",
+            source_path=str(synthetic_video),
+            profile=fake_profile,
+            models_dir=str(tmp_path / "models"),
+            **options,
+        )

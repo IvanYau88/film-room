@@ -1,0 +1,63 @@
+# The brief's original assumption: 4K drone footage with players about 40 to 100 px tall.
+# Every pixel size below is at `reference_height_px` and scales with the real frame height,
+# so the same profile works at any resolution with the same framing.
+name = "drone-night-4k"
+description = "4K night drone footage framed wide, players about 40 to 100 px tall."
+
+[footage]
+# Player height in source pixels at reference_height_px (smallest and largest seen).
+expected_player_px = [40, 100]
+reference_height_px = 2160
+expected_players_on_field = 14
+
+[detector]
+conf_threshold = 0.2
+
+[tiling]
+# Frames are resized so a typical player (geometric mean of expected_player_px) is about
+# target_player_px tall at the detector's input, then cut into overlapping square tiles.
+target_player_px = 64
+min_scale = 0.5
+max_scale = 2.5
+# Overlap must exceed the largest player at model scale so every player is whole in some tile.
+overlap = 0.25
+merge_iou = 0.5
+
+[filters]
+# Keep boxes from expected min x min_height_factor to expected max x max_height_factor tall.
+# Generous at the top: on this footage the drone sometimes flies low and players reach 150 px.
+min_height_factor = 0.5
+max_height_factor = 3.0
+# Height over width. People are taller than wide; long shadows lie flat.
+min_aspect = 0.6
+max_aspect = 6.0
+
+[tracker]
+algo = "botsort"
+process_fps = 15.0
+track_buffer_sec = 2.0
+track_activation_threshold = 0.45
+high_conf_det_threshold = 0.45
+minimum_consecutive_frames = 2
+# Smallest overlap that lets a detection continue a track. BoT-SORT's own default (0.2, IoU x confidence)
+# broke tracks on small, fast players at 15 Hz; 0.1 cut player-sized breaks on the test clip from 17 to 3
+# without visible ID swaps (tracker README, "Choosing defaults").
+min_match_iou = 0.1
+cmc = true
+
+[postprocess]
+stitch_max_gap_sec = 1.5
+# Center distance allowed for stitching, in box heights after projecting the lost track forward.
+stitch_max_dist_box_h = 1.5
+interpolate_max_gap_sec = 1.0
+min_track_sec = 1.0
+
+[scenes]
+# Game files are often several drone flights joined together; tracking starts over at each cut.
+enabled = true
+cut_min_diff = 6.0
+cut_min_ratio = 4.0
+
+[teams]
+enabled = true
+min_samples = 5

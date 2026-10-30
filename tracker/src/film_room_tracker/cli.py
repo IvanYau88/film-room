@@ -1,0 +1,578 @@
+"""`tracker` command line.
+
+Job verbs talk to a running `tracker serve` over HTTP (TRACKER_URL, TRACKER_API_TOKEN):
+    tracker submit FILE [--film ID] [--upload] [--wait]    tracker status JOB    tracker list
+    tracker cancel JOB    tracker result JOB -o out.json.gz    tracker logs JOB    tracker health
+Local tools that need no server:
+    tracker serve    tracker doctor    tracker bench    tracker track FILE -o DIR
+    tracker cut SRC -o DEST --start S --duration D    tracker render RESULT --video SRC -o out.mp4
+    tracker quality RESULT
+
+Every command ends with a forced exit: PyTorch's ROCm build on Windows can keep a finished
+process alive.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import logging
+import os
+import sys
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from film_room_tracker import __version__
+from film_room_tracker.config import ConfigError, Settings
+from film_room_tracker.logs import setup_logging
+
+log = logging.getLogger("film_room_tracker.cli")
+
+
+class CliError(RuntimeError):
+    pass
+
+
+# -- HTTP client --------------------------------------------------------------------------------
+
+
+class Client:
+    def __init__(self, base_url: str, token: str | None) -> None:
+        if not token:
+            raise CliError("TRACKER_API_TOKEN is not set")
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        data: Any = None,
+        headers: dict[str, str] | None = None,
+        raw: bool = False,
+    ) -> Any:
+        hdrs = {"Authorization": f"Bearer {self.token}", **(headers or {})}
+        payload = data
+        if body is not None:
+            payload = json.dumps(body).encode()
+            hdrs["Content-Type"] = "application/json"
+        req = urllib.request.Request(self.base_url + path, data=payload, method=method, headers=hdrs)
+        try:
+            with urllib.request.urlopen(req, timeout=None if data is not None else 60) as resp:
+                content = resp.read()
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")
+            with contextlib.suppress(ValueError):
+                detail = json.loads(detail).get("detail", detail)
+            raise CliError(f"{method} {path}: HTTP {e.code}: {detail}") from None
+        except urllib.error.URLError as e:
+            raise CliError(f"cannot reach the tracker at {self.base_url}: {e.reason}") from None
+        return content if raw else json.loads(content or b"{}")
+
+
+def _client(args: argparse.Namespace) -> Client:
+    return Client(
+        args.url or os.environ.get("TRACKER_URL") or "http://127.0.0.1:8765",
+        os.environ.get("TRACKER_API_TOKEN"),
+    )
+
+
+def _print_json(data: Any) -> None:
+    print(json.dumps(data, indent=2))
+
+
+def _job_line(job: dict[str, Any]) -> str:
+    p = job.get("progress") or {}
+    done, total = p.get("frames_done"), p.get("frames_total")
+    pct = f" {100 * done / total:.0f}%" if done is not None and total else ""
+    eta = f" eta {p['eta_sec']:.0f}s" if p.get("eta_sec") else ""
+    dev = f" on {job['device']}" if job.get("device") else ""
+    msg = f" - {job['message']}" if job.get("message") else ""
+    err = f"\n  error: {job['error']}" if job.get("error") else ""
+    return f"{job['job_id']} {job['status']}{pct}{eta}{dev}{msg}{err}"
+
+
+# -- option helpers -----------------------------------------------------------------------------
+
+
+def _parse_overrides(pairs: list[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for pair in pairs:
+        key, sep, raw = pair.partition("=")
+        if not sep:
+            raise CliError(f"--set expects key=value, got {pair!r}")
+        try:
+            out[key] = json.loads(raw)
+        except ValueError:
+            out[key] = raw
+    return out
+
+
+def _parse_roi(raw: str | None) -> list[tuple[float, float]] | None:
+    if not raw:
+        return None
+    pts = [tuple(float(v) for v in p.split(",")) for p in raw.split(";")]
+    if len(pts) < 3 or any(len(p) != 2 for p in pts):
+        raise CliError("--roi expects at least three x,y points separated by ';' (normalized 0 to 1)")
+    return pts  # type: ignore[return-value]
+
+
+def _add_job_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--film", dest="film_id", help="Film Room film id this video belongs to")
+    p.add_argument("--youtube-id")
+    p.add_argument(
+        "--offset", dest="youtube_offset_sec", type=float, default=0.0, help="youtube_t = t + offset"
+    )
+    p.add_argument("--profile", help="footage profile name or .toml path")
+    p.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="override a profile setting, e.g. --set tracker.algo=bytetrack",
+    )
+    p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
+    p.add_argument("--device", choices=["auto", "rocm", "directml", "cpu"])
+    p.add_argument("--precision", choices=["auto", "fp16", "fp32"])
+    p.add_argument("--start", dest="start_sec", type=float, default=0.0, help="process from this file time")
+    p.add_argument("--end", dest="end_sec", type=float, help="process up to this file time")
+    p.add_argument("--roi", help="field polygon, normalized: 'x,y;x,y;x,y;...'")
+
+
+def _job_options(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "film_id": args.film_id,
+        "youtube_id": args.youtube_id,
+        "youtube_offset_sec": args.youtube_offset_sec,
+        "profile": args.profile,
+        "overrides": _parse_overrides(args.overrides),
+        "variant": args.variant,
+        "device": args.device,
+        "precision": args.precision,
+        "start_sec": args.start_sec,
+        "end_sec": args.end_sec,
+        "roi": _parse_roi(args.roi),
+    }
+
+
+# -- commands -----------------------------------------------------------------------------------
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from film_room_tracker.api import create_app
+    from film_room_tracker.service import TrackerService
+
+    settings = Settings.from_env()
+    host = args.host or settings.host
+    port = args.port or settings.port
+    service = TrackerService(settings)
+    app = create_app(service, run_doctor=not args.no_doctor)
+    log.info("tracker %s serving on http://%s:%d (data in %s)", __version__, host, port, settings.data_dir)
+    uvicorn.run(app, host=host, port=port, log_config=None, access_log=False)
+    return 0
+
+
+def cmd_submit(args: argparse.Namespace) -> int:
+    client = _client(args)
+    opts = _job_options(args)
+    if args.upload:
+        path = Path(args.file)
+        size = path.stat().st_size
+        query = urllib.parse.urlencode({"filename": path.name, "options": json.dumps(opts)})
+        with path.open("rb") as f:
+            job = client.request(
+                "POST",
+                f"/v1/jobs/upload?{query}",
+                data=f,
+                headers={"Content-Type": "application/octet-stream", "Content-Length": str(size)},
+            )
+    else:
+        job = client.request("POST", "/v1/jobs", body={"source_path": _server_path(args.file), **opts})
+    print(job["job_id"])
+    if args.wait:
+        return _wait(client, job["job_id"])
+    return 0
+
+
+def _server_path(raw: str) -> str:
+    """The service reads the path, so only make it absolute when it is a file on this machine.
+
+    Anything else (for example a Windows path typed in WSL for a service on Windows) goes as given.
+    """
+    local = Path(raw)
+    return str(local.resolve()) if local.is_file() else raw
+
+
+def _wait(client: Client, job_id: str) -> int:
+    last = ""
+    while True:
+        job = client.request("GET", f"/v1/jobs/{job_id}")
+        line = _job_line(job)
+        if line != last:
+            print(line, file=sys.stderr)
+            last = line
+        if job["status"] in ("succeeded", "failed", "cancelled"):
+            return 0 if job["status"] == "succeeded" else 1
+        time.sleep(2)
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    job = _client(args).request("GET", f"/v1/jobs/{args.job}")
+    _print_json(job) if args.json else print(_job_line(job))
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    for job in _client(args).request("GET", f"/v1/jobs?limit={args.limit}")["jobs"]:
+        print(_job_line(job))
+    return 0
+
+
+def cmd_cancel(args: argparse.Namespace) -> int:
+    print(_job_line(_client(args).request("DELETE", f"/v1/jobs/{args.job}")))
+    return 0
+
+
+def cmd_result(args: argparse.Namespace) -> int:
+    client = _client(args)
+    path = f"/v1/jobs/{args.job}/result" + ("/header" if args.header else "")
+    Path(args.output).write_bytes(client.request("GET", path, raw=True))
+    print(args.output)
+    return 0
+
+
+def cmd_logs(args: argparse.Namespace) -> int:
+    sys.stdout.write(
+        _client(args).request("GET", f"/v1/jobs/{args.job}/log?lines={args.lines}", raw=True).decode()
+    )
+    return 0
+
+
+def cmd_health(args: argparse.Namespace) -> int:
+    _print_json(_client(args).request("GET", "/v1/health"))
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from film_room_tracker.devices import DeviceUnavailable, open_detector
+    from film_room_tracker.gpu import GpuGate, LeaseFile, OllamaClient
+
+    settings = Settings.from_env()
+    device = args.device or settings.device
+    gate = GpuGate(
+        mode=settings.gpu_sharing,
+        lease_file=LeaseFile(settings.lease_path),
+        ollama=OllamaClient(settings.ollama_base_url),
+        unload_ollama=settings.unload_ollama,
+        check_interval_sec=settings.ollama_check_sec,
+        on_wait=lambda message, lease: log.info("%s", message),
+    )
+    try:
+        if device != "cpu" and settings.detector != "fake":
+            gate.enter()
+        opened = open_detector(
+            device,
+            settings.detector,
+            args.variant or settings.variant,
+            args.precision or settings.precision,
+            settings.models_dir,
+        )
+    except DeviceUnavailable as e:
+        gate.close()
+        report: dict[str, Any] = {"ok": False, "error": str(e), "requested": device}
+        print(json.dumps(report) if args.json else f"device check failed: {e}")
+        return 1
+    except BaseException:
+        gate.close()
+        raise
+    line = opened.log_line()
+    report = {"ok": True, "requested": device, "log_line": line, **opened.as_dict()}
+    try:
+        opened.detector.close()
+    finally:
+        gate.close()
+    if args.json:
+        print(json.dumps(report))
+    else:
+        log.info("%s", line)
+        _print_json(report)
+    return 0
+
+
+def cmd_bench(args: argparse.Namespace) -> int:
+    from film_room_tracker.bench import format_table, run_bench
+    from film_room_tracker.gpu import GpuGate, LeaseFile, OllamaClient
+    from film_room_tracker.profiles import load_profile
+
+    settings = Settings.from_env()
+    profile = load_profile(args.profile or settings.profile, settings.profiles_dir).with_overrides(
+        _parse_overrides(args.overrides)
+    )
+    report = run_bench(
+        Path(args.video),
+        profile,
+        args.variant or settings.variant,
+        settings.models_dir,
+        devices=args.devices.split(","),
+        precisions=args.precisions.split(","),
+        batch_sizes=[int(b) for b in args.batch_sizes.split(",")],
+        gate=GpuGate(
+            mode=settings.gpu_sharing,
+            lease_file=LeaseFile(settings.lease_path),
+            ollama=OllamaClient(settings.ollama_base_url),
+            unload_ollama=settings.unload_ollama,
+            check_interval_sec=settings.ollama_check_sec,
+            on_wait=lambda message, lease: log.info("%s", message),
+        ),
+        frame_count=args.frames,
+        start_sec=args.start,
+        end_sec=args.end,
+    )
+    print(format_table(report))
+    if args.output:
+        Path(args.output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
+def cmd_track(args: argparse.Namespace) -> int:
+    from film_room_tracker.gpu import GpuGate, LeaseFile, OllamaClient
+    from film_room_tracker.jobs.models import new_job_id
+    from film_room_tracker.pipeline import Hooks, PipelineSpec, run_pipeline
+    from film_room_tracker.profiles import load_profile
+
+    settings = Settings.from_env()
+    opts = _job_options(args)
+    profile = load_profile(opts["profile"] or settings.profile, settings.profiles_dir).with_overrides(
+        opts["overrides"]
+    )
+    spec = PipelineSpec(
+        job_id=args.job_id or new_job_id(),
+        source_path=str(Path(args.file).resolve()),
+        film_id=opts["film_id"],
+        youtube_id=opts["youtube_id"],
+        youtube_offset_sec=opts["youtube_offset_sec"],
+        profile=profile,
+        detector=settings.detector,
+        variant=opts["variant"] or settings.variant,
+        device=opts["device"] or settings.device,
+        precision=opts["precision"] or settings.precision,
+        start_sec=opts["start_sec"],
+        end_sec=opts["end_sec"],
+        roi=opts["roi"],
+        models_dir=str(settings.models_dir),
+    )
+    out = Path(args.output)
+    out.mkdir(parents=True, exist_ok=True)
+
+    def progress(p: dict[str, Any]) -> None:
+        if "frames_done" in p and p.get("fps"):
+            log.info(
+                "%d/%d frames, %.2f fps, eta %ss",
+                p["frames_done"],
+                p["frames_total"],
+                p["fps"],
+                p.get("eta_sec"),
+            )
+
+    hooks = Hooks(
+        gate=GpuGate(
+            mode=settings.gpu_sharing,
+            lease_file=LeaseFile(settings.lease_path),
+            ollama=OllamaClient(settings.ollama_base_url),
+            unload_ollama=settings.unload_ollama,
+            check_interval_sec=settings.ollama_check_sec,
+            on_wait=lambda message, lease: log.info("%s", message),
+        ),
+        on_phase=lambda phase, message: log.info("%s: %s", phase, message),
+        on_progress=progress,
+        on_device=lambda opened: log.info("%s", opened.log_line()),
+        progress_interval_sec=10.0,
+    )
+    result = run_pipeline(spec, out, hooks)
+    print(
+        json.dumps(
+            {
+                "result": str(result.written.result_path),
+                "device": result.device,
+                "wall_sec": round(result.wall_sec, 1),
+                "tracks": len(result.header["tracks"]),
+                **result.stats,
+            }
+        )
+    )
+    return 0
+
+
+def cmd_cut(args: argparse.Namespace) -> int:
+    from film_room_tracker.video import cut
+
+    actual = cut(Path(args.src), Path(args.output), args.start, args.duration)
+    print(json.dumps({"output": args.output, "source_start_sec": round(actual, 3)}))
+    return 0
+
+
+def cmd_render(args: argparse.Namespace) -> int:
+    from film_room_tracker.render import load_result, render_still, render_video
+
+    doc = load_result(Path(args.result))
+    if args.still is not None:
+        crop = tuple(float(v) for v in args.crop.split(",")) if args.crop else None
+        t = render_still(
+            doc, Path(args.video), args.still, Path(args.output), crop, args.width, args.color_by
+        )  # type: ignore[arg-type]
+        print(json.dumps({"output": args.output, "t": t}))
+        return 0
+    n = render_video(
+        doc, Path(args.video), Path(args.output), args.start, args.end, args.width, args.color_by
+    )
+    print(json.dumps({"output": args.output, "frames": n}))
+    return 0
+
+
+def cmd_quality(args: argparse.Namespace) -> int:
+    from film_room_tracker.evaluate import track_quality
+    from film_room_tracker.render import load_result
+
+    doc = load_result(Path(args.result))
+    _print_json({"tracker": doc["pipeline"]["tracker"]["name"], "stats": doc["stats"], **track_quality(doc)})
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="tracker", description="Film Room player tracking worker")
+    parser.add_argument("--version", action="version", version=__version__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def client_cmd(name: str, help_text: str) -> argparse.ArgumentParser:
+        p = sub.add_parser(name, help=help_text)
+        p.add_argument("--url", help="tracker service URL (default TRACKER_URL or http://127.0.0.1:8765)")
+        return p
+
+    p = sub.add_parser("serve", help="run the job API and the job runner")
+    p.add_argument("--host")
+    p.add_argument("--port", type=int)
+    p.add_argument("--no-doctor", action="store_true", help="skip the device check at startup")
+    p.set_defaults(func=cmd_serve)
+
+    p = client_cmd("submit", "submit a video for tracking")
+    p.add_argument("file")
+    p.add_argument(
+        "--upload", action="store_true", help="stream the file to the service instead of sending its path"
+    )
+    p.add_argument("--wait", action="store_true", help="poll until the job finishes")
+    _add_job_options(p)
+    p.set_defaults(func=cmd_submit)
+
+    p = client_cmd("status", "show a job")
+    p.add_argument("job")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_status)
+
+    p = client_cmd("list", "list recent jobs")
+    p.add_argument("--limit", type=int, default=20)
+    p.set_defaults(func=cmd_list)
+
+    p = client_cmd("cancel", "cancel a job")
+    p.add_argument("job")
+    p.set_defaults(func=cmd_cancel)
+
+    p = client_cmd("result", "download a finished job's result")
+    p.add_argument("job")
+    p.add_argument("-o", "--output", required=True)
+    p.add_argument("--header", action="store_true", help="only header.json (tracks, metadata, chunk list)")
+    p.set_defaults(func=cmd_result)
+
+    p = client_cmd("logs", "show a job's process log")
+    p.add_argument("job")
+    p.add_argument("--lines", type=int, default=200)
+    p.set_defaults(func=cmd_logs)
+
+    p = client_cmd("health", "show service health, device and GPU state")
+    p.set_defaults(func=cmd_health)
+
+    p = sub.add_parser("doctor", help="check the device: pick it, load the detector, run a forward pass")
+    p.add_argument("--device", choices=["auto", "rocm", "directml", "cpu"])
+    p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
+    p.add_argument("--precision", choices=["auto", "fp16", "fp32"])
+    p.add_argument("--json", action="store_true", help="one JSON line on stdout")
+    p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("bench", help="detector throughput and agreement on real frames")
+    p.add_argument("--video", required=True)
+    p.add_argument("--frames", type=int, default=30)
+    p.add_argument("--start", type=float, default=0.0)
+    p.add_argument("--end", type=float)
+    p.add_argument("--devices", default="auto")
+    p.add_argument("--precisions", default="fp32,fp16")
+    p.add_argument("--batch-sizes", default="1,24")
+    p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
+    p.add_argument("--profile")
+    p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
+    p.add_argument("-o", "--output", help="also write the report as JSON")
+    p.set_defaults(func=cmd_bench)
+
+    p = sub.add_parser("track", help="run the pipeline in this process (no service) and write the result")
+    p.add_argument("file")
+    p.add_argument("-o", "--output", required=True, help="output directory")
+    p.add_argument("--job-id")
+    _add_job_options(p)
+    p.set_defaults(func=cmd_track)
+
+    p = sub.add_parser("cut", help="copy a segment of a video without re-encoding")
+    p.add_argument("src")
+    p.add_argument("-o", "--output", required=True)
+    p.add_argument("--start", type=float, required=True)
+    p.add_argument("--duration", type=float, required=True)
+    p.set_defaults(func=cmd_cut)
+
+    p = sub.add_parser("render", help="debug video or still with boxes and track IDs")
+    p.add_argument("result", help="result directory or result.json.gz")
+    p.add_argument("--video", required=True)
+    p.add_argument("-o", "--output", required=True)
+    p.add_argument("--start", type=float, default=0.0)
+    p.add_argument("--end", type=float)
+    p.add_argument("--still", type=float, help="render one still at this file time instead of a video")
+    p.add_argument("--crop", help="still only: normalized x,y,w,h")
+    p.add_argument("--width", type=int, help="output width (video: scale down; still crop: zoom to)")
+    p.add_argument("--color-by", choices=["team", "id"], default="team")
+    p.set_defaults(func=cmd_render)
+
+    p = sub.add_parser("quality", help="track quality proxies for a result (no ground truth needed)")
+    p.add_argument("result")
+    p.set_defaults(func=cmd_quality)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
+    setup_logging()
+    code = 1
+    try:
+        code = args.func(args)
+    except (CliError, ConfigError, ValueError, FileNotFoundError) as e:
+        print(f"tracker: {e}", file=sys.stderr)
+        code = 2
+    except KeyboardInterrupt:
+        code = 130
+    except Exception as e:
+        traceback.print_exc()
+        print(f"tracker: {type(e).__name__}: {e}", file=sys.stderr)
+    finally:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        logging.shutdown()
+        os._exit(code)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,165 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { describe, expect, it } from "vitest";
+import { trackingJsonSchemaFiles } from "./json-schema";
+import {
+  TRACKING_SCHEMA_VERSION,
+  TrackingSchemaError,
+  parseTrackingChunk,
+  parseTrackingDocument,
+  parseTrackingHeader,
+  toFileTime,
+  toYoutubeTime,
+  type TrackingDocument,
+} from "./schema";
+
+// Fixtures shared with the Python worker's tests (tracker/tests/test_output.py).
+const FIXTURES = new URL("../../tracker/tests/fixtures/schema/", import.meta.url);
+const SCHEMA_DIR = new URL("../../tracker/src/film_room_tracker/schema/", import.meta.url);
+
+function fixtureNames(folder: string): string[] {
+  return readdirSync(new URL(`${folder}/`, FIXTURES)).filter((name) => name.endsWith(".json"));
+}
+
+function loadFixture(path: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(new URL(path, FIXTURES), "utf8"));
+}
+
+function minimal(): TrackingDocument {
+  return loadFixture("valid/minimal-document.json") as unknown as TrackingDocument;
+}
+
+/** Split a whole document into the header and chunk files the worker writes. */
+function split(doc: TrackingDocument, windowSec = 10) {
+  const { frames, ...rest } = doc;
+  const chunk = {
+    schema: "film-room.tracking.chunk",
+    schema_version: 1,
+    job_id: doc.job.id,
+    index: 0,
+    start_t: 10,
+    end_t: 10 + windowSec,
+    frames,
+  };
+  const header = {
+    ...rest,
+    chunks: {
+      window_sec: windowSec,
+      items: [{ index: 0, start_t: 10, end_t: 20, frames: frames.length, dets: frames.flatMap((f) => f.dets).length }],
+    },
+  };
+  return { header, chunk };
+}
+
+describe("tracking schema fixtures", () => {
+  it.each(fixtureNames("valid"))("accepts valid/%s", (name) => {
+    expect(() => parseTrackingDocument(loadFixture(`valid/${name}`))).not.toThrow();
+  });
+
+  it.each([...fixtureNames("invalid-shape"), ...fixtureNames("invalid-semantics")].map((n) => [n]))(
+    "rejects %s",
+    (name) => {
+      const folder = fixtureNames("invalid-shape").includes(name) ? "invalid-shape" : "invalid-semantics";
+      expect(() => parseTrackingDocument(loadFixture(`${folder}/${name}`))).toThrow(TrackingSchemaError);
+    },
+  );
+
+  it("has fixtures to check", () => {
+    expect(fixtureNames("valid").length).toBeGreaterThan(0);
+    expect(fixtureNames("invalid-shape").length).toBeGreaterThan(0);
+    expect(fixtureNames("invalid-semantics").length).toBeGreaterThan(0);
+  });
+});
+
+describe("parseTrackingDocument", () => {
+  it("returns typed data with team estimates and interpolated boxes", () => {
+    const doc = parseTrackingDocument(minimal());
+    expect(doc.tracks[0]?.team).toEqual({ label: "A", color_rgb: [232, 222, 196], confidence: 0.82, estimate: true });
+    expect(doc.frames[1]?.dets[0]).toMatchObject({ conf: null, interp: true });
+  });
+
+  it("ignores fields it does not know, so adding optional fields keeps version 1", () => {
+    const doc = { ...minimal(), extra_top: 1, video: { ...minimal().video, codec: "h264" } };
+    const parsed = parseTrackingDocument(doc);
+    expect(parsed).not.toHaveProperty("extra_top");
+    expect(parsed.video).not.toHaveProperty("codec");
+  });
+
+  it("explains a newer schema version", () => {
+    expect(() => parseTrackingDocument({ ...minimal(), schema_version: 2 })).toThrow(
+      /version 2 is newer than this app supports \(1\)/,
+    );
+    expect(TRACKING_SCHEMA_VERSION).toBe(1);
+  });
+
+  it("refuses something that is not a tracking file", () => {
+    expect(() => parseTrackingDocument({ hello: "world" })).toThrow(/Not a tracking file/);
+    expect(() => parseTrackingDocument(null)).toThrow(/not a JSON object/);
+  });
+
+  it("lists readable issues", () => {
+    const doc = minimal();
+    doc.frames[0]!.dets[0]!.box = [1.5, 0, 0.1, 0.1];
+    try {
+      parseTrackingDocument(doc);
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(TrackingSchemaError);
+      expect((error as TrackingSchemaError).issues[0]).toMatch(/^frames\.0\.dets\.0\.box\.0: /);
+    }
+  });
+});
+
+describe("header and chunks", () => {
+  it("parses the split form the worker writes", () => {
+    const { header, chunk } = split(minimal());
+    const parsedHeader = parseTrackingHeader(header);
+    expect(parsedHeader.chunks.items).toHaveLength(1);
+    expect(parseTrackingChunk(chunk, parsedHeader).frames).toHaveLength(3);
+  });
+
+  it("checks a chunk against its header", () => {
+    const { header, chunk } = split(minimal());
+    const parsedHeader = parseTrackingHeader(header);
+    expect(() => parseTrackingChunk({ ...chunk, job_id: "trk_other" }, parsedHeader)).toThrow(/does not match/);
+    expect(() => parseTrackingChunk({ ...chunk, index: 5 }, parsedHeader)).toThrow(/not listed/);
+    expect(() => parseTrackingChunk({ ...chunk, start_t: 12.1 }, parsedHeader)).toThrow(/outside the chunk window/);
+    const unknownTrack = structuredClone(chunk);
+    unknownTrack.frames[0]!.dets[0]!.track_id = 99;
+    expect(() => parseTrackingChunk(unknownTrack, parsedHeader)).toThrow(/unknown track_id 99/);
+  });
+
+  it("requires sequential chunk indexes", () => {
+    const { header } = split(minimal());
+    header.chunks.items[0]!.index = 3;
+    expect(() => parseTrackingHeader(header)).toThrow(/chunk indexes/);
+  });
+});
+
+describe("real worker output", () => {
+  // Header and first chunk of the test-clip run on the RX 7800 XT, copied from the worker's job folder.
+  const dir = new URL("real-run/", FIXTURES);
+
+  it("parses the header and every included chunk", () => {
+    const header = parseTrackingHeader(JSON.parse(readFileSync(new URL("header.json", dir), "utf8")));
+    expect(header.job.device).toMatch(/^rocm:0 /);
+    expect(header.video).toMatchObject({ width: 1920, height: 1080 });
+    const chunk = parseTrackingChunk(JSON.parse(gunzipSync(readFileSync(new URL("0000.json.gz", dir))).toString()), header);
+    expect(chunk.frames.length).toBeGreaterThan(100);
+  });
+});
+
+describe("time sync", () => {
+  it("maps file time to YouTube time with the per-film offset and back", () => {
+    expect(toYoutubeTime(12, -4.25)).toBe(7.75);
+    expect(toFileTime(7.75, -4.25)).toBe(12);
+  });
+});
+
+describe("generated JSON Schemas", () => {
+  it("match src/tracking/schema.ts (run `npm run tracking:schema` after changing it)", () => {
+    for (const [name, contents] of Object.entries(trackingJsonSchemaFiles())) {
+      expect(readFileSync(new URL(name, SCHEMA_DIR), "utf8"), name).toBe(contents);
+    }
+  });
+});

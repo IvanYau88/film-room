@@ -1,0 +1,252 @@
+# Film Room tracker
+
+The offline player-tracking worker.
+It runs once per game on the original drone video file and writes per-frame player boxes with persistent track IDs, in the tracking schema version 1 the app reads.
+It is a separate Python service with its own job API; the web app never imports it.
+
+- Detector: RF-DETR (Apache-2.0), sizes nano, small, medium (default) and large, behind a small `Detector` interface.
+- Tracker: Roboflow `trackers` (Apache-2.0), BoT-SORT (default) or ByteTrack.
+- No Ultralytics and no BoxMOT: both are AGPL-3.0.
+  RF-DETR's Atto, Femto, Pico, XL and 2XL sizes are under Roboflow's non-open PML licence and are refused by name.
+- Tiled inference, so players 25 px tall in 1080p (or 40 px in 4K) are still found.
+- One compute backend today, `local`.
+  The `Backend` interface (`src/film_room_tracker/jobs/backend.py`) is where a rented-GPU backend plugs in later.
+
+## Running it
+
+### On Windows with the AMD GPU (the normal way)
+
+The tracker runs natively on Windows, where AMD's PyTorch build reaches the RX 7800 XT through ROCm.
+`scripts/tracker.ps1` keeps everything in one folder, `%LOCALAPPDATA%\film-room-tracker` (override with `FILM_ROOM_TRACKER_HOME`):
+a pinned `uv`, Python 3.12, the virtualenv, a copy of this folder, MIOpen's kernel cache, and `data\` (jobs, results, model weights, cost log).
+Nothing is installed system-wide, and deleting that folder removes it all.
+The first run downloads about 2.5 GB (AMD's PyTorch and ROCm wheels) and the RF-DETR weights (386 MB).
+
+From WSL (arguments go to `tracker` unchanged, so give file paths as Windows paths):
+
+```bash
+tracker/scripts/windows.sh doctor
+export TRACKER_API_TOKEN=$(openssl rand -hex 24)
+export TRACKER_MEDIA_ROOTS='C:\Users\coach\Videos'
+export WSLENV=TRACKER_API_TOKEN:TRACKER_MEDIA_ROOTS   # pass them through to Windows
+tracker/scripts/windows.sh serve
+```
+
+From a Windows terminal: `powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 serve`.
+
+With WSL's mirrored networking, the app and the CLI in WSL reach the service at `http://127.0.0.1:8765`, and nothing is exposed to the network.
+
+### On Linux (tests, CPU runs)
+
+`scripts/uv.sh` is the same idea for Linux: a pinned `uv` in `tracker/.tools`, Python and caches inside `tracker/`.
+
+```bash
+tracker/scripts/uv.sh sync --extra ml        # CPU PyTorch and ONNX Runtime; drop --extra ml for tests only
+tracker/scripts/uv.sh run tracker doctor
+```
+
+CPU is fine for a short clip (about 3 s per 1080p frame) and too slow for a game.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `tracker serve` | The job API and the job runner. Checks the device at startup, in a separate process. Refuses to start if another service is using the same `TRACKER_DATA_DIR`. |
+| `tracker submit FILE [--upload] [--wait]` | Submit by path (inside `TRACKER_MEDIA_ROOTS`) or stream the file. `--film`, `--offset`, `--profile`, `--set key=value`, `--variant`, `--device`, `--precision`, `--start`, `--end`, `--roi` are per job. |
+| `tracker status JOB`, `tracker list`, `tracker cancel JOB`, `tracker logs JOB`, `tracker health` | Poll, list, cancel, read the job process log, service health. |
+| `tracker result JOB -o out.json.gz [--header]` | Download the result. |
+| `tracker doctor [--device D]` | Pick the device, load the detector, run a forward pass, and log the choice in one line. |
+| `tracker bench --video V` | Detector throughput per device, precision and batch size on real frames, and how closely each setting reproduces the FP32 boxes. |
+| `tracker track FILE -o DIR` | Run the pipeline in the current process, without the service. |
+| `tracker cut SRC -o DEST --start S --duration D` | Copy a segment without re-encoding (for test clips). |
+| `tracker render RESULT --video V -o out.mp4` | Debug video, or `--still T` for a still, with boxes and track IDs. |
+| `tracker quality RESULT` | Track-quality proxies for a result (see [Choosing defaults](#choosing-defaults)). |
+
+`doctor` prints, for example:
+
+```text
+backend=local device=rocm name="AMD Radeon RX 7800 XT" arch=gfx1101 hip=7.2.53211-158bd99533 torch=2.9.1+rocm7.2.1 vram_free=15.8GiB detector=rf-detr-medium precision=fp16 tile_ms=16.6
+```
+
+## Job API
+
+Every route needs `Authorization: Bearer $TRACKER_API_TOKEN`; the service refuses to start without a token.
+The full route list is at the top of `src/film_room_tracker/api.py`.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /v1/jobs` | Submit a file on the tracker's machine: `{"source_path": ..., "film_id": ..., "youtube_offset_sec": ..., "overrides": {...}}`. Returns `202` with the job. |
+| `POST /v1/jobs/upload?filename=...&options=...` | Submit by streaming the video as the request body. |
+| `GET /v1/jobs/{id}` | Poll: status, progress (frames, fps, ETA), device, cost, error. |
+| `DELETE /v1/jobs/{id}` | Cancel. |
+| `GET /v1/jobs/{id}/result` | `result.json.gz`; `409` until the job succeeded. |
+| `GET /v1/jobs/{id}/result/header`, `.../result/chunks/{n}` | The same result split for bounded-memory ingest. |
+| `POST /v1/gpu/lease`, `DELETE /v1/gpu/lease/{id}` | Take and give back the GPU before calling Ollama (see below). |
+| `GET /v1/health` | Version, device report, GPU and Ollama state. |
+
+Lifecycle: `queued`, `preparing`, `waiting_for_gpu` (before or during the run), `running`, `finalizing`, then `succeeded`, `failed` or `cancelled`.
+Jobs run one at a time.
+Each runs in its own child process that reports through `progress.json`, writes `done.json` when it finishes and then force-exits, because AMD's PyTorch build on Windows can leave a finished process hanging.
+The service ends a job's whole process tree when it finishes, is cancelled, or does not exit.
+If the service stops, a running job's process notices and exits, and on the next start the job is marked failed.
+
+Every finished job appends a line to `data/costs.jsonl` (backend, device, wall time, cost) and the job record carries the same numbers.
+The local backend costs nothing, so its cost is always 0.
+`TRACKER_MAX_USD_PER_JOB` is for a later remote backend: a job estimated over the cap is refused, and a job that reaches it is stopped.
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TRACKER_API_TOKEN` | none (required to serve) | Bearer token for the job API. Server-side only; the app keeps it out of the browser. |
+| `TRACKER_MEDIA_ROOTS` | none | Folders submit-by-path may read, separated by `;` on Windows and `:` elsewhere. Unset turns submit-by-path off. |
+| `TRACKER_DATA_DIR` | `%LOCALAPPDATA%\film-room-tracker\data` or `~/.local/share/film-room-tracker` | Jobs, results, model weights, cost log. |
+| `TRACKER_HOST`, `TRACKER_PORT` | `127.0.0.1`, `8765` | Where the API listens. |
+| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `directml`, then `cpu`. A named device that does not work fails the job instead of falling back. |
+| `TRACKER_PRECISION` | `auto` | `auto` is FP16 on a PyTorch GPU and FP32 elsewhere. |
+| `TRACKER_DETECTOR_VARIANT` | `medium` | RF-DETR `nano`, `small`, `medium` or `large`. |
+| `TRACKER_PROFILE`, `TRACKER_PROFILES_DIR` | `drone-night` | Footage profile name, and an extra folder of profiles. |
+| `TRACKER_GPU_SHARING` | `exclusive` | `exclusive` or `shared` (see below). |
+| `TRACKER_UNLOAD_OLLAMA` | `false` | In exclusive mode, unload Ollama's models instead of waiting for them. |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where to ask Ollama what is loaded. |
+| `TRACKER_OLLAMA_CHECK_SEC` | `5` | How often a running job asks. |
+| `TRACKER_RETENTION_DAYS` | `30` | Finished jobs and their files are deleted after this, as are uploads cut off by a crash or reboot. |
+| `TRACKER_MAX_UPLOAD_GB` | `200` | Largest accepted upload. |
+| `TRACKER_MAX_USD_PER_JOB` | none | Per-job cost cap for a later remote backend. |
+| `TRACKER_LOG_LEVEL` | `INFO` | Log level. |
+
+## Footage profiles
+
+The assumptions about the footage are a profile, not code: `src/film_room_tracker/footage_profiles/*.toml`, or your own file passed by path or put in `TRACKER_PROFILES_DIR`.
+Any setting can also be overridden per job, for example `--set tracker.algo=bytetrack`.
+
+- `drone-night` (default): measured on the 10-26 practice file (1920x1080), players 25 to 75 px tall.
+- `drone-night-4k`: the original brief, 4K with players 40 to 100 px tall.
+
+Pixel sizes are given at a reference frame height and scale with the real frame height, so either profile works at either resolution if the framing matches.
+Frames are resized so a typical player is about 64 px tall at the detector (1.48x for the 1080p practice footage, 0.74x for the same framing in 4K), then cut into 576 px tiles with 25% overlap.
+Boxes whose height or shape cannot be a player (tiny specks, flat shadows) are dropped: heights from half the expected minimum to three times the expected maximum are kept, because the drone sometimes flies low (players reached 150 px on the practice file).
+An optional field polygon (`--roi`) drops everything whose feet are outside it.
+
+Game files are often several drone flights joined together.
+At a hard cut every player jumps somewhere else, so tracking starts over and no track ID continues across it (`[scenes]` in the profile; cut times are listed in the result as `scene_cuts`).
+
+## Devices and speed
+
+Measured with `tracker bench` on the 45 s test clip (1080p, 28 tiles per frame), RF-DETR medium, on the RX 7800 XT under Windows:
+
+| Device and runtime | Precision | Batch | ms per tile | ms per frame | Boxes vs FP32 |
+| --- | --- | --- | --- | --- | --- |
+| ROCm, PyTorch 2.9.1 | FP16 | 28 | 10.4 | 293 | all boxes with confidence 0.45 or more, 99.3% of all |
+| ROCm, PyTorch 2.9.1 | FP32 | 28 | 40.3 | 1131 | reference |
+| DirectML, ONNX Runtime 1.24 | FP32 | 28 | 20.3 | 570 | identical |
+| CPU, ONNX Runtime 1.24 | FP32 | 1 | 108 | 3033 | identical |
+
+At the default 15 Hz the whole pipeline runs about 4.9 times slower than real time on 1080p with FP16 (detection is most of it).
+DirectML is the fallback if a driver update breaks AMD's PyTorch wheels.
+The first GPU run compiles MIOpen kernels for a few minutes; they are cached under the tracker folder.
+
+## Sharing the GPU with Ollama
+
+Ollama and the tracker share the same 16 GB GPU.
+With `TRACKER_GPU_SHARING=exclusive` (default), GPU work is coordinated through the same `TRACKER_DATA_DIR`; use that directory for the service and direct commands:
+
+- GPU jobs, direct `track`, `bench`, and `doctor` (including the startup check) wait before allocating the detector when a lease is held or Ollama has a resident model (`GET /api/ps`).
+  Tracking and benchmarks check leases between frames and poll Ollama at `TRACKER_OLLAMA_CHECK_SEC` intervals; jobs report `waiting_for_gpu` while blocked. `TRACKER_UNLOAD_OLLAMA=true` requests unloading instead of waiting for models to be removed manually. Explicit CPU work bypasses this gate.
+- Before calling Ollama, take a lease with `POST /v1/gpu/lease` (`holder`, optional `ttl_sec` and `wait_sec`). Only start the request after `ready: true`, which means active GPU work has yielded and the lease is still current and unexpired. `ready: false` does not authorize GPU use.
+  Finish within the lease lifetime (at most 5 minutes), then release it with `DELETE /v1/gpu/lease/{id}`. Requests that outlive a lease can overlap resumed tracking.
+- Benchmark processing times exclude waits for GPU access. The service completes its startup device check before starting queued jobs.
+- `/v1/health` reports `gpu_busy`, so the app can say "tracking is using the GPU" instead of queueing a hint.
+
+With `shared`, both run at once and the tracker only logs that it is sharing: leases are still issued, with `ready: true` at once, but never pause tracking.
+
+## Output
+
+A succeeded job's folder holds `result.json.gz` (the whole document), `header.json` (everything but frames, plus a chunk list) and `chunks/NNNN.json.gz` (frames in 10 s windows).
+The schema is defined once, in the app: `src/tracking/schema.ts`.
+`npm run tracking:schema` exports it as JSON Schema into `src/film_room_tracker/schema/`, and the worker validates everything it writes against those files.
+Shared fixtures in `tests/fixtures/schema/` are checked by both test suites.
+
+- Times are seconds from the first frame of the file (from presentation timestamps), and YouTube time is `t + youtube_offset_sec`.
+- Boxes are `[x, y, w, h]`, top-left, normalized 0 to 1 after rotation metadata; `video.width` and `video.height` are the upright size.
+- Each track has an optional team estimate from torso colour (`A` lighter shirts, `B` darker, or `unknown`), always marked `estimate: true`.
+- Short gaps inside a track are filled in and marked `interp: true` with `conf: null`.
+
+## Choosing defaults
+
+There is no hand-labelled ground truth for this footage yet, so HOTA, IDF1 and ID-switch counts cannot be computed honestly.
+The defaults were chosen from the strongest evidence available:
+
+- **FP16 vs FP32**: both precisions on the same frames, boxes matched one to one.
+- **BoT-SORT vs ByteTrack, 15 vs 30 Hz**: the same clip through each, compared on proxies that do not need labels: tracks that start or end in the middle of the field (players do not appear or vanish there, so each one is a break or a swap), track lengths, and tracked boxes per frame against the people actually on screen, plus a look at the debug video in the clusters.
+
+### Results on the test clip
+
+The test clip is 45 s of the 10-26 practice file (source time 14:59 to 15:44, 1080p, 674 frames at 15 Hz).
+It holds a tight stack, a spread, a hard cut between two drone flights at 21.2 s, a pull line-up, far players at 13 to 30 px, and a sideline bench.
+"Player-sized breaks" counts tracks that start or end in the middle of the field on boxes at least the profile's smallest player height, away from the frame edge and from scene cuts.
+
+| Run | GPU wall time | Tracks | 5 s or longer | Median track | Boxes per frame | Mid-field starts / ends | Player-sized breaks |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **BoT-SORT, 15 Hz, FP16, match IoU 0.1 (default)** | 219 s | 47 | 37 | 21.1 s | 17.4 | 13 / 13 | **3** |
+| BoT-SORT, 15 Hz, FP16, library default matching | 207 s | 54 | 42 | 18.7 s | 17.5 | 21 / 21 | 17 |
+| same, FP32 | 772 s | 54 | 42 | 19.0 s | 17.5 | 21 / 21 | 16 |
+| same, 30 Hz | 410 s | 58 | 40 | 15.6 s | 17.4 | 25 / 22 | 12 |
+| same, without camera-motion compensation | 205 s | 58 | 43 | 15.7 s | 17.5 | 25 / 24 | 26 |
+| ByteTrack, 15 Hz, FP16 | 209 s | 54 | 45 | 21.0 s | 19.4 | 20 / 14 | 10 |
+| ByteTrack, 30 Hz, FP16 | 407 s | 52 | 42 | 21.1 s | 19.4 | 17 / 10 | 5 |
+
+What settled each default:
+
+- **FP16.** On the same 40 frames FP16 kept every FP32 box with confidence 0.45 or more (the boxes that start and carry tracks), 99.3% of all boxes, at mean IoU 0.996; the few it missed all scored 0.23 or less, next to the 0.2 threshold.
+  Tracking results were the same (54 tracks, 16 vs 17 breaks) and FP16 is 3.7 times faster.
+- **BoT-SORT, with a looser match.** BoT-SORT's own first-match threshold (0.2, IoU times confidence) dropped small, fast players between 15 Hz frames; at 0.1 it had the fewest breaks of any run and no extra boxes.
+  Its camera-motion compensation matters (turning it off made breaks worse, 26).
+  ByteTrack also kept more boxes per frame (19.4), and the extras were mostly junk: lights or passers-by on the road far off the field and partial boxes on a player's upper body.
+  In the stack, on stills every 0.3 to 1 s from 3 to 8 s, the default kept each player's ID, including the dark-shirt player who was split into two tracks with the library default.
+  That is a spot check, not a frame-by-frame review.
+- **15 Hz.** 30 Hz halves throughput for less than the matching change gained.
+- **Medium detector, tile scale 1.48 for this 1080p footage.** Not re-tuned in this step; RF-DETR medium was the approved default.
+
+A hand-labelled test clip (for HOTA, IDF1 and ID-switch counts with `trackers eval`) is the next step for tuning beyond this.
+
+### Known weaknesses on this footage
+
+- **Hard cuts.** The file joins several drone flights. At a cut every track ends and new IDs start, so the coach labels players again in each flight.
+  Before cut detection, two IDs jumped onto other players at the cut.
+- **Non-players are tracked.** About 17 boxes per frame for 14 players: the sideline bench, people on the far field and the road are people too.
+  The field polygon (`--roi`) removes them; it is per video because the drone moves.
+- **Far players.** At 13 to 30 px tall (far end of the field, high passes) detections flicker, and most remaining mid-field breaks are these.
+- **Tight stacks and marks.** Same-team players a few pixels apart have no cue to tell them apart.
+  The spot check of this clip's stack showed no swap, but ID swaps in clusters remain the main risk.
+  Labels in the app will be time-ranged so a swap can be split.
+- **Team estimate.** Under these lights the two shirt groups are only about 38 Lab units apart, and torso colour is unreliable while a player is bent over or overlapping someone.
+  One dark-shirt player was estimated as the lighter group during a dive, which also stopped an otherwise good stitch (a break is preferred to a swap).
+  Bench and spectators get a group too. Group A is the lighter shirts, B the darker; it is always an estimate.
+- **Occasional partial boxes.** A second, smaller box on a player's upper body appears now and then, mostly with ByteTrack.
+- **Shadows and glare.** No shadow or light-tower false positives were seen on this clip; the shape filter rejects boxes that lie flat.
+- **No ground truth yet.** Every figure above is a proxy or a visual check, not an accuracy score.
+- **Speed.** About 4.9 times slower than real time on the RX 7800 XT for 1080p at 15 Hz (219 s for 45 s), so the 23-minute practice file takes about 1 h 50 min and a 60-minute game about 4.9 h.
+
+## Development
+
+```bash
+npm run tracker:lint     # ruff check and format check
+npm run tracker:test     # pytest (also part of npm test)
+TRACKER_TEST_ML=1 tracker/scripts/uv.sh run pytest -m ml   # ONNX vs PyTorch parity, needs --extra ml
+```
+
+The tests use a fake, content-driven detector on synthetic videos, so they need neither the GPU nor PyTorch.
+
+## Adding a remote backend
+
+A rented-GPU backend implements `Backend` in `src/film_room_tracker/jobs/backend.py`: `prepare` (upload the video), `start`, `poll`, `cancel`, `collect` (cost record) and `running_cost_usd`.
+The runner already enforces `TRACKER_MAX_USD_PER_JOB` before start (from `estimate_cost_usd`) and while running, and writes the cost log.
+The job ID, job record and result format do not change.
+
+## What leaves the machine
+
+No footage or frames are sent to remote providers.
+The tracker reads the video from local disk (or from an upload on the same machine), and results stay in `TRACKER_DATA_DIR` until a client fetches them.
+Ollama receives status requests and, when enabled, unload requests at `OLLAMA_BASE_URL` (localhost by default), with no footage attached. Setup downloads dependencies and model weights.
+Keep the API bound to localhost for local-only uploads and result access.
