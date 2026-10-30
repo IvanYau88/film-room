@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -77,3 +79,18 @@ def test_the_fake_detector_cannot_be_chosen_on_the_command_line(
     with pytest.raises(SystemExit):
         build_parser().parse_args([*argv, "--detector", "fake"])
     assert "--detector" in capsys.readouterr().err
+
+
+def test_an_unexpected_error_is_reported_before_the_forced_exit(tmp_path: Path) -> None:
+    damaged = tmp_path / "result.json.gz"
+    damaged.write_bytes(b"not gzip")
+    proc = subprocess.run(
+        [sys.executable, "-m", "film_room_tracker.cli", "quality", str(damaged)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "tracker: BadGzipFile:" in proc.stderr
+    assert "Traceback" in proc.stderr

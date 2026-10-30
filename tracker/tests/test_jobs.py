@@ -520,3 +520,15 @@ def test_a_job_the_store_could_not_finish_fails_once_the_store_recovers(
         stuck.id: "failed",
         later.id: "succeeded",
     }
+
+
+def test_a_torn_cost_line_does_not_lose_the_log(store: JobStore, tmp_path: Path) -> None:
+    costs = CostLog(tmp_path / "costs.jsonl")
+    cost = CostRecord("fake", "cpu", 1.0, 1.0, 0.0, 0.0)
+    first, second, third = (make_job(store) for _ in range(3))
+    costs.append(first, cost, S.SUCCEEDED)
+    with costs.path.open("a", encoding="utf-8") as f:
+        f.write('{"job_id": "torn", "wall')
+    costs.append(second, cost, S.SUCCEEDED)
+    costs.append(third, cost, S.SUCCEEDED)
+    assert [e["job_id"] for e in costs.read()] == [first.id, second.id, third.id]

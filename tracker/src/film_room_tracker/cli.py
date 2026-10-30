@@ -21,6 +21,7 @@ import logging
 import os
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -527,6 +528,9 @@ def main(argv: list[str] | None = None) -> None:
         code = 2
     except KeyboardInterrupt:
         code = 130
+    except Exception as e:
+        traceback.print_exc()
+        print(f"tracker: {type(e).__name__}: {e}", file=sys.stderr)
     finally:
         sys.stdout.flush()
         sys.stderr.flush()

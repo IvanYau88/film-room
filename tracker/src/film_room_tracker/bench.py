@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -30,13 +29,6 @@ from film_room_tracker.evaluate import detection_agreement
 from film_room_tracker.profiles import FootageProfile
 
 log = logging.getLogger(__name__)
-
-
-@dataclass
-class BenchConfig:
-    device: DeviceRequest
-    precision: str
-    batch_size: int
 
 
 def sample_frames(path: Path, count: int, start_sec: float, end_sec: float | None) -> list[video.Frame]:
