@@ -20,12 +20,13 @@ import secrets
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from film_room_tracker.fileio import delete_file, read_json, write_json_atomic
+from film_room_tracker.fileio import ProcessLock, delete_file, read_json, write_json_atomic
 
 log = logging.getLogger(__name__)
 
@@ -86,20 +87,33 @@ class LeaseFile:
         return lease if lease.active() else None
 
     def acquire(self, holder: str, ttl_sec: float) -> Lease:
-        ttl = min(max(ttl_sec, 1.0), MAX_LEASE_SEC)
-        current = self.read()
-        if current is not None and current.holder != holder:
-            raise LeaseHeld(current)
-        lease = Lease(secrets.token_hex(8), holder, time.time() + ttl)
-        self._write(lease)
-        return lease
+        with self._locked():
+            ttl = min(max(ttl_sec, 1.0), MAX_LEASE_SEC)
+            current = self.read()
+            if current is not None and current.holder != holder:
+                raise LeaseHeld(current)
+            lease = Lease(secrets.token_hex(8), holder, time.time() + ttl)
+            self._write(lease)
+            return lease
 
     def release(self, lease_id: str) -> bool:
-        current = self.read()
-        if current is None or current.lease_id != lease_id:
-            return False
-        delete_file(self.path)
-        return True
+        with self._locked():
+            current = self.read()
+            if current is None or current.lease_id != lease_id:
+                return False
+            delete_file(self.path)
+            return True
+
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock = ProcessLock(self.path.with_name(self.path.name + ".lock"))
+        while not lock.acquire():
+            time.sleep(0.01)
+        try:
+            yield
+        finally:
+            lock.release()
 
     def _write(self, lease: Lease) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

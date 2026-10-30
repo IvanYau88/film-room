@@ -20,7 +20,6 @@ from __future__ import annotations
 import hmac
 import re
 import shutil
-import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -72,21 +71,11 @@ def create_app(service: TrackerService, run_doctor: bool = True) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):  # type: ignore[no-untyped-def]
-        service.start()
-        if run_doctor:
-            threading.Thread(target=_doctor, name="doctor", daemon=True).start()
-        yield
-        service.stop()
-
-    def _doctor() -> None:
-        import logging
-
-        report = service.run_doctor()
-        logger = logging.getLogger("film_room_tracker.doctor")
-        if report.get("ok"):
-            logger.info("%s", report.get("log_line"))
-        else:
-            logger.error("device check failed: %s", report.get("error"))
+        service.start(check_device=run_doctor)
+        try:
+            yield
+        finally:
+            service.stop()
 
     app = FastAPI(title="Film Room tracker", version=__version__, lifespan=lifespan)
 

@@ -71,11 +71,21 @@ class TrackerService:
 
     # -- lifecycle ------------------------------------------------------------------------------
 
-    def start(self) -> None:
+    def start(self, check_device: bool = False) -> None:
         if not self.lock.acquire():
             raise ConfigError(
                 f"another tracker service is already using {self.settings.data_dir}; stop it first"
             )
+        if check_device:
+            try:
+                report = self.run_doctor()
+                if report.get("ok"):
+                    log.info("%s", report.get("log_line"))
+                else:
+                    log.error("device check failed: %s", report.get("error"))
+            except BaseException:
+                self.lock.release()
+                raise
         for job in self.runner.recover_after_restart():
             log.warning("job %s was active when the service stopped; marked failed", job.id)
         self.runner.start()

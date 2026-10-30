@@ -306,3 +306,47 @@ def test_retention_removes_the_uploaded_video(client: TestClient, media: Path) -
     assert uploaded.is_file()
     assert service.runner.cleanup(time.time() + 1) == [job_id]
     assert not uploaded.exists()
+
+
+def test_startup_finishes_doctor_before_admitting_jobs_or_leases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    service = TrackerService(Settings(data_dir=tmp_path / "data", api_token=TOKEN))
+    checking = threading.Event()
+    finish = threading.Event()
+    admitted = threading.Event()
+    runner_started = threading.Event()
+    real_start = service.runner.start
+
+    def doctor():
+        checking.set()
+        assert finish.wait(5)
+        return {"ok": True, "log_line": "checked"}
+
+    def start_runner():
+        runner_started.set()
+        real_start()
+
+    monkeypatch.setattr(service, "run_doctor", doctor)
+    monkeypatch.setattr(service.runner, "start", start_runner)
+
+    def serve():
+        with TestClient(create_app(service)) as client:
+            admitted.set()
+            response = client.post("/v1/gpu/lease", headers=AUTH, json={"holder": "vision"})
+            assert response.status_code == 200
+            assert response.json()["ready"]
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(serve)
+        try:
+            assert checking.wait(5)
+            assert not runner_started.is_set()
+            assert not admitted.is_set()
+        finally:
+            finish.set()
+        future.result(timeout=10)
+    assert runner_started.is_set() and admitted.is_set()

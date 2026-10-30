@@ -318,6 +318,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 
 def cmd_track(args: argparse.Namespace) -> int:
+    from film_room_tracker.gpu import GpuGate, LeaseFile, OllamaClient
     from film_room_tracker.jobs.models import new_job_id
     from film_room_tracker.pipeline import Hooks, PipelineSpec, run_pipeline
     from film_room_tracker.profiles import load_profile
@@ -357,6 +358,14 @@ def cmd_track(args: argparse.Namespace) -> int:
             )
 
     hooks = Hooks(
+        gate=GpuGate(
+            mode=settings.gpu_sharing,
+            lease_file=LeaseFile(settings.lease_path),
+            ollama=OllamaClient(settings.ollama_base_url),
+            unload_ollama=settings.unload_ollama,
+            check_interval_sec=settings.ollama_check_sec,
+            on_wait=lambda message, lease: log.info("%s", message),
+        ),
         on_phase=lambda phase, message: log.info("%s: %s", phase, message),
         on_progress=progress,
         on_device=lambda opened: log.info("%s", opened.log_line()),

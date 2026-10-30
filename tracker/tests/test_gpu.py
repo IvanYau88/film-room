@@ -233,3 +233,62 @@ def test_lease_notices_a_job_that_claimed_the_gpu_just_before_it(service: Tracke
     threading.Timer(0.01, lambda: setattr(status, "gpu_active", True)).start()
     _, ready, job_id = service.acquire_lease("vision-hints", ttl_sec=30, wait_sec=0)
     assert not ready and job_id == "trk_gpu"
+
+
+def test_concurrent_lease_acquisition_has_one_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "lease.json"
+    original = LeaseFile.read
+    start = threading.Barrier(8)
+
+    def slow_read(self: LeaseFile):
+        value = original(self)
+        time.sleep(0.03)
+        return value
+
+    monkeypatch.setattr(LeaseFile, "read", slow_read)
+
+    def acquire(n: int):
+        start.wait(timeout=5)
+        try:
+            return LeaseFile(path).acquire(str(n), 30)
+        except LeaseHeld:
+            return None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        winners = [lease for lease in pool.map(acquire, range(8)) if lease is not None]
+    assert len(winners) == 1
+    assert LeaseFile(path).read() == winners[0]
+
+
+def test_release_cannot_delete_a_concurrent_renewal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "lease.json"
+    leases = LeaseFile(path)
+    old = leases.acquire("vision", 30)
+    read_started = threading.Event()
+    renew_started = threading.Event()
+    original = leases.read
+
+    def slow_read():
+        current = original()
+        read_started.set()
+        assert renew_started.wait(5)
+        time.sleep(0.05)
+        return current
+
+    monkeypatch.setattr(leases, "read", slow_read)
+
+    def renew():
+        assert read_started.wait(5)
+        renew_started.set()
+        return LeaseFile(path).acquire("vision", 30)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        release = pool.submit(leases.release, old.lease_id)
+        renewal = pool.submit(renew)
+        assert release.result(timeout=5)
+        new = renewal.result(timeout=5)
+    assert LeaseFile(path).read() == new

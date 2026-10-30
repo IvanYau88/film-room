@@ -94,3 +94,50 @@ def test_an_unexpected_error_is_reported_before_the_forced_exit(tmp_path: Path) 
     assert proc.returncode == 1
     assert "tracker: BadGzipFile:" in proc.stderr
     assert "Traceback" in proc.stderr
+
+
+@pytest.mark.parametrize("mode,device", [("exclusive", "rocm"), ("shared", "rocm"), ("exclusive", "cpu")])
+def test_direct_track_coordinates_gpu_use(
+    mode: str, device: str, synthetic_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from film_room_tracker.detection import FakeDetector
+    from film_room_tracker.devices import DeviceChoice, OpenedDetector
+
+    from .test_gpu import FakeOllama
+
+    ollama = FakeOllama()
+    ollama.loaded = ["vision"]
+    exclusive_gpu = mode == "exclusive" and device == "rocm"
+    settings = Settings(
+        data_dir=tmp_path / "data", gpu_sharing=mode, device=device,
+        ollama_base_url=ollama.url, unload_ollama=True, ollama_check_sec=0,
+    )
+    monkeypatch.setattr(Settings, "from_env", staticmethod(lambda: settings))
+    calls = []
+
+    class Detector(FakeDetector):
+        def detect(self, tiles, threshold):
+            if exclusive_gpu:
+                assert ollama.loaded == []
+            calls.append(True)
+            if len(calls) == 1:
+                ollama.loaded = ["vision"]
+            return super().detect(tiles, threshold)
+
+    def open_detector(*args):
+        if exclusive_gpu:
+            assert ollama.unloaded == ["vision"]
+        return OpenedDetector(DeviceChoice(kind=device, label=device), Detector(), 0)
+
+    monkeypatch.setattr("film_room_tracker.pipeline.open_detector", open_detector)
+    sets = [f"{k}={json.dumps(v)}" for k, v in FAKE_OVERRIDES.items()]
+    args = build_parser().parse_args([
+        "track", str(synthetic_video), "-o", str(tmp_path / "out"),
+        *[x for s in sets for x in ("--set", s)],
+    ])
+    try:
+        assert cmd_track(args) == 0
+        assert len(calls) > 1
+        assert ollama.unloaded == (["vision", "vision"] if exclusive_gpu else [])
+    finally:
+        ollama.close()
