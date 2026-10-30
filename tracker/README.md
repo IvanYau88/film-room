@@ -102,7 +102,7 @@ Local cost is `TRACKER_LOCAL_USD_PER_HOUR` times the wall time (0 by default).
 | `TRACKER_MEDIA_ROOTS` | none | Folders submit-by-path may read, separated by `;` on Windows and `:` elsewhere. Unset turns submit-by-path off. |
 | `TRACKER_DATA_DIR` | `%LOCALAPPDATA%\film-room-tracker\data` or `~/.local/share/film-room-tracker` | Jobs, results, model weights, cost log. |
 | `TRACKER_HOST`, `TRACKER_PORT` | `127.0.0.1`, `8765` | Where the API listens. |
-| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `cuda`, `directml`, then `cpu`. A named device that does not work fails the job instead of falling back. |
+| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `directml`, then `cpu`. A named device that does not work fails the job instead of falling back. |
 | `TRACKER_PRECISION` | `auto` | `auto` is FP16 on a PyTorch GPU and FP32 elsewhere. |
 | `TRACKER_DETECTOR_VARIANT` | `medium` | RF-DETR `nano`, `small`, `medium` or `large`. |
 | `TRACKER_PROFILE`, `TRACKER_PROFILES_DIR` | `drone-night` | Footage profile name, and an extra folder of profiles. |
@@ -157,7 +157,7 @@ With `TRACKER_GPU_SHARING=exclusive` (default) they never run at the same time:
   Leases expire on their own (at most 5 minutes).
 - `/v1/health` reports `gpu_busy`, so the app can say "tracking is using the GPU" instead of queueing a hint.
 
-With `shared`, both run at once and the tracker only logs that it is sharing.
+With `shared`, both run at once and the tracker only logs that it is sharing: leases are still issued, with `ready: true` at once, but never pause tracking.
 
 ## Output
 

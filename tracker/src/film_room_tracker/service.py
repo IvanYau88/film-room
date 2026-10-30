@@ -23,8 +23,6 @@ from film_room_tracker.profiles import load_profile
 
 log = logging.getLogger(__name__)
 
-GPU_DEVICE_PREFIXES = ("rocm", "cuda", "directml")
-
 
 @dataclass
 class SubmitOptions:
@@ -74,7 +72,7 @@ class TrackerService:
     # -- lifecycle ------------------------------------------------------------------------------
 
     def start(self) -> None:
-        for job in self.store.recover_after_restart():
+        for job in self.runner.recover_after_restart():
             log.warning("job %s was active when the service stopped; marked failed", job.id)
         self.runner.start()
 
@@ -143,9 +141,7 @@ class TrackerService:
         return job
 
     def cancel(self, job_id: str) -> Job:
-        job = self.store.request_cancel(job_id)
-        self.runner.notify()
-        return job
+        return self.runner.cancel(job_id)
 
     def result_dir(self, job_id: str) -> Path:
         return self.settings.jobs_dir / job_id / RESULT_DIR
@@ -158,21 +154,31 @@ class TrackerService:
     def gpu_job(self) -> tuple[str, Any] | None:
         """The job using the GPU right now, if any: (job_id, its last backend status)."""
         job_id, status = self.runner.current, self.runner.current_status
-        if job_id is None or status is None or not (status.device or "").startswith(GPU_DEVICE_PREFIXES):
+        if job_id is None or status is None or not status.gpu_active:
             return None
         return job_id, status
 
     def acquire_lease(self, holder: str, ttl_sec: float, wait_sec: float) -> tuple[Lease, bool, str | None]:
         """Take the GPU lease, then wait up to wait_sec for a running GPU job to pause.
 
-        Returns (lease, ready, job_id of the paused job or None).
+        Returns (lease, ready, job_id of the paused job or None). With shared GPU use nothing pauses.
         """
         lease = self.leases.acquire(holder, ttl_sec)
-        deadline = time.monotonic() + wait_sec
+        if self.settings.gpu_sharing == "shared":
+            log.info("GPU lease for %s: sharing the GPU, tracking keeps running", holder)
+            return lease, True, None
+        now = time.monotonic()
+        deadline = now + wait_sec
+        # The runner's view of a job is up to one poll old, so a job that claimed the GPU just before
+        # this lease appeared may not show yet.
+        settled_at = now + 2 * self.runner.poll_sec
         while True:
             active = self.gpu_job()
             if active is None:
-                return lease, True, None
+                if self.runner.current is None or time.monotonic() >= settled_at:
+                    return lease, True, None
+                time.sleep(0.01)
+                continue
             job_id, status = active
             if status.paused_for == lease.lease_id:
                 return lease, True, job_id

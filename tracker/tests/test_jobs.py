@@ -119,11 +119,13 @@ def test_store_enforces_transitions_and_stamps_times(store: JobStore) -> None:
 
 def test_cancel_queued_is_immediate_and_active_is_flagged(store: JobStore) -> None:
     queued = make_job(store)
-    assert store.request_cancel(queued.id).status == S.CANCELLED
+    cancelled, finished_now = store.request_cancel(queued.id)
+    assert cancelled.status == S.CANCELLED and finished_now
+    assert store.request_cancel(queued.id) == (store.get(queued.id), False)
     active = make_job(store)
     store.transition(active.id, S.PREPARING)
-    flagged = store.request_cancel(active.id)
-    assert flagged.status == S.PREPARING and flagged.cancel_requested
+    flagged, finished_now = store.request_cancel(active.id)
+    assert flagged.status == S.PREPARING and flagged.cancel_requested and not finished_now
 
 
 def test_next_queued_is_oldest_first(store: JobStore) -> None:
@@ -392,7 +394,7 @@ def test_cancel_while_preparing_is_finished_by_the_runner(store: JobStore, tmp_p
     original_start = backend.start
 
     def cancel_then_start(job_arg: Job, job_dir: Path) -> BackendHandle:
-        flagged = store.request_cancel(job.id)
+        flagged, _ = store.request_cancel(job.id)
         assert flagged.status == S.PREPARING and flagged.cancel_requested
         return original_start(job_arg, job_dir)
 
@@ -402,3 +404,35 @@ def test_cancel_while_preparing_is_finished_by_the_runner(store: JobStore, tmp_p
     assert backend.cancelled and store.get(job.id).status == S.CANCELLED
     [entry] = runner.cost_log.read()
     assert entry["status"] == "cancelled"
+
+
+def test_cancelling_a_queued_job_logs_one_zero_cost_line(store: JobStore, tmp_path: Path) -> None:
+    job = make_job(store)
+    runner = _runner(store, ScriptedBackend([BackendStatus(done=True, ok=True)]), tmp_path)
+    assert runner.cancel(job.id).status == S.CANCELLED
+    runner.cancel(job.id)
+    [entry] = runner.cost_log.read()
+    assert entry["job_id"] == job.id and entry["status"] == "cancelled" and entry["wall_sec"] == 0.0
+    assert store.get(job.id).cost_usd == 0.0
+
+
+def test_a_job_lost_to_a_restart_logs_the_time_it_ran(store: JobStore, tmp_path: Path) -> None:
+    job = make_job(store)
+    store.transition(job.id, S.PREPARING)
+    store.transition(job.id, S.RUNNING, device="rocm:0 test")
+    # It last ran 2 days ago, after one hour of work; the time the service was down is not billed.
+    now = time.time()
+    store._db.execute(
+        "UPDATE jobs SET started_at = ?, updated_at = ? WHERE id = ?",
+        (now - 2 * 86400 - 3600, now - 2 * 86400, job.id),
+    )
+    backend = ScriptedBackend([BackendStatus(done=True)], rate_usd_per_hour=2.0)
+    runner = _runner(store, backend, tmp_path)
+    assert [j.id for j in runner.recover_after_restart()] == [job.id]
+    [entry] = runner.cost_log.read()
+    assert entry["status"] == "failed" and entry["device"] == "rocm:0 test"
+    assert entry["wall_sec"] == pytest.approx(3600, abs=1)
+    assert entry["cost_usd"] == pytest.approx(2.0, abs=0.01)
+    recovered = store.get(job.id)
+    assert recovered.status == S.FAILED and recovered.cost_usd == entry["cost_usd"]
+    assert recovered.wall_sec == entry["wall_sec"]

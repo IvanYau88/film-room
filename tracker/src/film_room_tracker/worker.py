@@ -67,7 +67,13 @@ def _watch_parent(pid: int) -> None:
 class ProgressWriter:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.state: dict[str, Any] = {"phase": "preparing", "message": None, "progress": {}, "device": None}
+        self.state: dict[str, Any] = {
+            "phase": "preparing",
+            "message": None,
+            "progress": {},
+            "device": None,
+            "gpu_active": False,
+        }
         self._before_wait: tuple[str, str | None] | None = None
 
     def _flush(self) -> None:
@@ -85,6 +91,10 @@ class ProgressWriter:
 
     def device(self, label: str) -> None:
         self.state["device"] = label
+        self._flush()
+
+    def gpu(self, active: bool) -> None:
+        self.state["gpu_active"] = active
         self._flush()
 
     def waiting(self, message: str, lease_id: str | None) -> None:
@@ -127,6 +137,7 @@ def run(job_dir: Path) -> int:
         on_phase=writer.phase,
         on_progress=writer.progress,
         on_device=on_device,
+        on_gpu=writer.gpu,
         should_cancel=cancel_flag.exists,
         gate=gate,
     )

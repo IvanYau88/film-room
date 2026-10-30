@@ -140,7 +140,7 @@ def _add_job_options(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--detector", choices=["rfdetr", "fake"])
     p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
-    p.add_argument("--device", choices=["auto", "rocm", "cuda", "directml", "cpu"])
+    p.add_argument("--device", choices=["auto", "rocm", "directml", "cpu"])
     p.add_argument("--precision", choices=["auto", "fp16", "fp32"])
     p.add_argument("--start", dest="start_sec", type=float, default=0.0, help="process from this file time")
     p.add_argument("--end", dest="end_sec", type=float, help="process up to this file time")
@@ -466,7 +466,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_health)
 
     p = sub.add_parser("doctor", help="check the device: pick it, load the detector, run a forward pass")
-    p.add_argument("--device", choices=["auto", "rocm", "cuda", "directml", "cpu"])
+    p.add_argument("--device", choices=["auto", "rocm", "directml", "cpu"])
     p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
     p.add_argument("--precision", choices=["auto", "fp16", "fp32"])
     p.add_argument("--json", action="store_true", help="one JSON line on stdout")

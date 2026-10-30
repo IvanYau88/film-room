@@ -8,10 +8,18 @@ from pathlib import Path
 
 import pytest
 
-from film_room_tracker.jobs.backend import DONE_FILE, LOG_FILE, PARENT_PID_ENV, BackendStatus, LocalBackend
+from film_room_tracker.jobs.backend import (
+    DONE_FILE,
+    LOG_FILE,
+    PARENT_PID_ENV,
+    PROGRESS_FILE,
+    BackendStatus,
+    LocalBackend,
+)
 from film_room_tracker.jobs.models import Job, JobStatus
 from film_room_tracker.pipeline import PipelineSpec
 from film_room_tracker.profiles import FootageProfile
+from film_room_tracker.worker import ProgressWriter
 
 
 def _job(video: Path, profile: FootageProfile, tmp_path: Path) -> Job:
@@ -68,6 +76,10 @@ mode = (job_dir / "spec.json").read_text()
 if "hang" in mode:
     (job_dir / "done.json").write_text(json.dumps({"ok": True, "device": "rocm:0 test"}))
     time.sleep(120)  # like PyTorch ROCm on Windows: finished, but the process never exits
+elif "finish" in mode:
+    while not (job_dir / "go").exists():
+        time.sleep(0.01)
+    (job_dir / "done.json").write_text(json.dumps({"ok": True, "device": "rocm:0 test"}))
 elif "crash" in mode:
     print("Traceback: something broke", flush=True)
     sys.exit(3)
@@ -104,6 +116,58 @@ def test_a_child_that_hangs_after_finishing_is_ended(tmp_path: Path) -> None:
     assert time.monotonic() - started < 10
     child = backend._children[job.id]
     assert child.killed_after_done and child.proc.poll() is not None
+    backend.collect(handle)
+
+
+def test_a_worker_that_finishes_during_a_poll_counts_as_finished(tmp_path: Path) -> None:
+    backend, job = _fake_backend(tmp_path, "finish")
+    handle = backend.start(job, tmp_path / "job")
+    proc = backend._children[job.id].proc
+    real_poll = proc.poll
+
+    def finish_then_poll() -> int | None:
+        (tmp_path / "job" / "go").touch()
+        proc.wait(timeout=20)
+        return real_poll()
+
+    proc.poll = finish_then_poll  # type: ignore[method-assign]
+    status = backend.poll(handle)
+    assert status.done and status.ok and status.device == "rocm:0 test"
+    backend.collect(handle)
+
+
+def test_a_locked_done_file_does_not_fail_a_finished_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend, job = _fake_backend(tmp_path, "finish")
+    handle = backend.start(job, tmp_path / "job")
+    (tmp_path / "job" / "go").touch()
+    backend._children[job.id].proc.wait(timeout=20)
+    real_read = Path.read_text
+    locks = [PermissionError("in use"), PermissionError("in use")]
+
+    def flaky_read(self: Path, *args: object, **kwargs: object) -> str:
+        if self.name == DONE_FILE and locks:
+            raise locks.pop()
+        return real_read(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", flaky_read)
+    status = backend.poll(handle)
+    assert status.done and status.ok and not locks
+    backend.collect(handle)
+
+
+def test_poll_reports_when_the_worker_holds_the_gpu(tmp_path: Path) -> None:
+    backend, job = _fake_backend(tmp_path, "cancel")
+    handle = backend.start(job, tmp_path / "job")
+    assert not backend.poll(handle).gpu_active
+    writer = ProgressWriter(tmp_path / "job" / PROGRESS_FILE)
+    writer.gpu(True)
+    assert backend.poll(handle).gpu_active
+    writer.gpu(False)
+    assert not backend.poll(handle).gpu_active
+    backend.cancel(handle)
+    _wait_done(backend, handle, timeout=20)
     backend.collect(handle)
 
 
@@ -158,7 +222,7 @@ def test_worker_exits_when_the_service_goes_away(tmp_path: Path) -> None:
 def _alive(pid: int) -> bool:
     try:
         state = Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0]
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # reading a dying process's stat can raise either
         return False
     return state != "Z"
 

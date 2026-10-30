@@ -1,6 +1,6 @@
 """RF-DETR person detector (Apache-2.0 sizes only), on PyTorch or on ONNX Runtime.
 
-PyTorch serves ROCm (AMD's Windows wheels) and CUDA GPUs. ONNX Runtime serves DirectML and CPU: the
+PyTorch serves ROCm (AMD's Windows wheels). ONNX Runtime serves DirectML and CPU: the
 ONNX model is exported once from the PyTorch weights and cached next to them. Both paths share the
 weights, the preprocessing (ImageNet normalization) and the person-only decoding, so they agree.
 """
@@ -116,7 +116,7 @@ def _decode(dets: np.ndarray, logits: np.ndarray, input_px: int, threshold: floa
 
 
 class RfDetrTorchDetector:
-    """RF-DETR on PyTorch: ROCm or CUDA GPU (FP16 autocast or FP32), or CPU (FP32)."""
+    """RF-DETR on PyTorch: ROCm GPU (FP16 autocast or FP32), or CPU (FP32)."""
 
     def __init__(
         self,

@@ -54,6 +54,7 @@ class BackendStatus:
     progress: dict[str, Any] = field(default_factory=dict)
     device: str | None = None
     paused_for: str | None = None  # lease id while paused for a GPU lease
+    gpu_active: bool = False  # the job holds the GPU, from loading the detector until closing it
     done: bool = False
     ok: bool = False
     cancelled: bool = False
@@ -171,17 +172,18 @@ class LocalBackend:
     def poll(self, handle: BackendHandle) -> BackendStatus:
         child = self._children[handle.job_id]
         now = time.monotonic()
-        progress = read_json(handle.job_dir / PROGRESS_FILE) or {}
+        progress = read_json(handle.job_dir / PROGRESS_FILE, retries=10) or {}
         status = BackendStatus(
             phase=progress.get("phase"),
             message=progress.get("message"),
             progress=progress.get("progress") or {},
             device=progress.get("device"),
             paused_for=progress.get("paused_for"),
+            gpu_active=bool(progress.get("gpu_active")),
             elapsed_sec=now - child.started,
         )
-        done = read_json(handle.job_dir / DONE_FILE)
         rc = child.proc.poll()
+        done = read_json(handle.job_dir / DONE_FILE, retries=10)
         if done is not None:
             if rc is None:
                 child.done_seen_at = child.done_seen_at or now
@@ -236,7 +238,7 @@ class LocalBackend:
             self._kill(child)
         child.log.close()
         wall = time.monotonic() - child.started
-        done = read_json(handle.job_dir / DONE_FILE) or {}
+        done = read_json(handle.job_dir / DONE_FILE, retries=10) or {}
         cost = round(wall / 3600 * self.rate_usd_per_hour, 4)
         return CostRecord(
             self.name, done.get("device"), round(wall, 2), round(wall, 2), self.rate_usd_per_hour, cost

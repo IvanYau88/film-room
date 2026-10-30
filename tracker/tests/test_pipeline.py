@@ -1,7 +1,11 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from film_room_tracker import pipeline, video
+from film_room_tracker.detection import FakeDetector
+from film_room_tracker.devices import DeviceChoice, OpenedDetector
 from film_room_tracker.output import read_document, validate
 from film_room_tracker.pipeline import Cancelled, Hooks, PipelineSpec, run_pipeline
 from film_room_tracker.profiles import FootageProfile
@@ -75,6 +79,68 @@ def test_window_limits_processing(
     doc = read_document(result.written.result_path)
     assert doc["pipeline"]["window"] == {"start_sec": 1.0, "end_sec": 2.0}
     assert all(1.0 <= f["t"] < 2.0 for f in doc["frames"])
+
+
+def test_a_start_past_the_end_fails_instead_of_succeeding_empty(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    with pytest.raises(ValueError, match="no frames"):
+        run_pipeline(_spec(synthetic_video, fake_profile, tmp_path, start_sec=9999.0), tmp_path / "out")
+    assert not (tmp_path / "out" / "result.json.gz").exists()
+
+
+def test_a_file_with_no_reported_duration_is_still_tracked(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_probe = video.probe
+    monkeypatch.setattr(
+        pipeline.video, "probe", lambda path: replace(real_probe(path), duration_sec=0.0, frame_count=0)
+    )
+    result = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    assert doc["frames"] and doc["tracks"]
+    assert doc["video"]["duration_sec"] == pytest.approx(doc["frames"][-1]["t"], abs=0.5)
+    assert doc["video"]["frame_count"] > 0
+    validate("document", doc)
+
+
+def test_gpu_is_reported_held_from_before_loading_until_the_detector_closes(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[object] = []
+
+    def open_on_gpu(*args: object) -> OpenedDetector:
+        events.append("open_detector")
+        return OpenedDetector(DeviceChoice(kind="rocm", label="rocm:0 test"), FakeDetector(), 1.0)
+
+    monkeypatch.setattr(pipeline, "open_detector", open_on_gpu)
+    hooks = Hooks(
+        on_phase=lambda phase, message: events.append(phase) if phase == "finalizing" else None,
+        on_gpu=events.append,
+    )
+    run_pipeline(
+        _spec(synthetic_video, fake_profile, tmp_path).model_copy(update={"detector": "rfdetr"}),
+        tmp_path / "out",
+        hooks,
+    )
+    assert events == [True, "open_detector", True, False, "finalizing"]
+
+
+def test_a_failed_auto_gpu_load_that_lands_on_cpu_releases_the_gpu(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[bool] = []
+    monkeypatch.setattr(
+        pipeline,
+        "open_detector",
+        lambda *args: OpenedDetector(DeviceChoice(kind="cpu", label="cpu"), FakeDetector(), 1.0),
+    )
+    run_pipeline(
+        _spec(synthetic_video, fake_profile, tmp_path).model_copy(update={"detector": "rfdetr"}),
+        tmp_path / "out",
+        Hooks(on_gpu=events.append),
+    )
+    assert events == [True, False, False]
 
 
 def test_bytetrack_is_selectable(synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path) -> None:

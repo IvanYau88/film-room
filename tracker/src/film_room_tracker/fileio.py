@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-# On Windows, opening a file while another process swaps it into place (and swapping it in while
-# another process has it open) fails with "access denied" for a moment. Both sides treat that as
-# transient: readers report "not there yet", writers retry.
+# On Windows, opening a file while another process swaps it into place (and swapping it in or deleting
+# it while another process has it open) fails with "access denied" for a moment. Both sides treat that
+# as transient: readers report "not there yet", writers retry.
 _REPLACE_ATTEMPTS = 50
 _REPLACE_RETRY_SEC = 0.02
 
@@ -36,9 +37,17 @@ def read_json(path: Path, retries: int = 0) -> dict[str, Any] | None:
 def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")
+    _retry_while_locked(lambda: tmp.replace(path))
+
+
+def delete_file(path: Path) -> None:
+    _retry_while_locked(lambda: path.unlink(missing_ok=True))
+
+
+def _retry_while_locked(action: Callable[[], object]) -> None:
     for attempt in range(_REPLACE_ATTEMPTS):
         try:
-            tmp.replace(path)
+            action()
             return
         except PermissionError:
             if attempt == _REPLACE_ATTEMPTS - 1:

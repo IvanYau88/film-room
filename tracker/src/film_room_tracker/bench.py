@@ -123,7 +123,7 @@ def run_bench(
             results.append({"device": device, "error": str(e)})
             continue
         for precision in precisions:
-            if precision == "fp16" and choice.kind not in ("rocm", "cuda"):
+            if precision == "fp16" and choice.kind != "rocm":
                 continue
             try:
                 det = build_detector(choice, "rfdetr", variant, precision, models_dir)  # type: ignore[arg-type]

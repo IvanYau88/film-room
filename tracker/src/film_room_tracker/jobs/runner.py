@@ -152,6 +152,27 @@ class JobRunner:
             self.current_status = None
         return True
 
+    def cancel(self, job_id: str) -> Job:
+        job, finished_now = self.store.request_cancel(job_id)
+        if finished_now:
+            self.cost_log.append(job, self._no_cost(), JobStatus.CANCELLED)
+        self.notify()
+        return job
+
+    def recover_after_restart(self) -> list[Job]:
+        """Fail jobs the last service run left active and log the time they used."""
+        recovered = self.store.recover_after_restart()
+        rate = self.backend.rate_usd_per_hour
+        for job in recovered:
+            wall = job.wall_sec or 0.0
+            cost = CostRecord(self.backend.name, job.device, wall, wall, rate, round(wall / 3600 * rate, 4))
+            self.store.update(job.id, cost_usd=cost.cost_usd)
+            self.cost_log.append(job, cost, JobStatus.FAILED)
+        return recovered
+
+    def _no_cost(self) -> CostRecord:
+        return CostRecord(self.backend.name, None, 0.0, 0.0, self.backend.rate_usd_per_hour, 0.0)
+
     def _advance(self, job_id: str, target: JobStatus, **fields: Any) -> Job:
         """Move to target, passing through any states that polling was too slow to see."""
         job = self.store.get(job_id)
@@ -169,7 +190,7 @@ class JobRunner:
     ) -> None:
         if self.store.get(job_id).status.finished:
             return
-        cost = cost or CostRecord(self.backend.name, None, 0.0, 0.0, self.backend.rate_usd_per_hour, 0.0)
+        cost = cost or self._no_cost()
         job = self.store.transition(
             job_id,
             JobStatus.FAILED,

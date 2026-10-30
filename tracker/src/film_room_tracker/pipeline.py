@@ -86,6 +86,7 @@ class Hooks:
     on_phase: Callable[[str, str], None] = lambda phase, message: None
     on_progress: Callable[[dict[str, Any]], None] = lambda progress: None
     on_device: Callable[[OpenedDetector], None] = lambda opened: None
+    on_gpu: Callable[[bool], None] = lambda active: None
     should_cancel: Callable[[], bool] = lambda: False
     gate: GpuGate | None = None
     progress_interval_sec: float = 1.0
@@ -150,16 +151,21 @@ def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) 
 
     stride = max(1, round(info.fps / profile.tracker.process_fps))
     process_fps = info.fps / stride
-    end_sec = min(spec.end_sec, info.duration_sec) if spec.end_sec is not None else info.duration_sec
-    frames_total = max(1, int((end_sec - spec.start_sec) * info.fps) // stride)
+    window_end = (
+        info.duration_sec if spec.end_sec is None else min(spec.end_sec, info.duration_sec or spec.end_sec)
+    )
+    frames_total = max(1, int((window_end - spec.start_sec) * info.fps) // stride)
 
-    if hooks.gate is not None and spec.device != "cpu" and spec.detector != "fake":
-        hooks.gate.wait(should_cancel=hooks.should_cancel)
+    if spec.device != "cpu" and spec.detector != "fake":
+        hooks.on_gpu(True)
+        if hooks.gate is not None:
+            hooks.gate.wait(should_cancel=hooks.should_cancel)
     if hooks.should_cancel():
         raise Cancelled
     hooks.on_phase("preparing", "loading the detector")
     opened = open_detector(spec.device, spec.detector, spec.variant, spec.precision, Path(spec.models_dir))
     hooks.on_device(opened)
+    hooks.on_gpu(opened.choice.is_gpu)
     detector = opened.detector
     gate = hooks.gate if opened.choice.is_gpu else None
 
@@ -210,7 +216,7 @@ def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) 
         q: queue.Queue[Any] = queue.Queue(maxsize=8)
         stop = threading.Event()
         producer = threading.Thread(
-            target=_producer, args=(path, stride, spec.start_sec, end_sec, grid, q, stop), daemon=True
+            target=_producer, args=(path, stride, spec.start_sec, spec.end_sec, grid, q, stop), daemon=True
         )
         producer.start()
         last_report = 0.0
@@ -275,11 +281,14 @@ def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) 
                 with contextlib.suppress(queue.Empty):
                     q.get(timeout=0.1)
             producer.join()
+        if not processed:
+            raise ValueError(f"{path.name} has no frames to process from {spec.start_sec}s")
         hooks.on_progress(
             {"frames_done": len(processed), "frames_total": len(processed), "fps": None, "eta_sec": 0}
         )
     finally:
         detector.close()
+        hooks.on_gpu(False)
 
     hooks.on_phase("finalizing", "cleaning up tracks and writing the result")
     pp = profile.postprocess
@@ -329,8 +338,8 @@ def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) 
             "height": info.height,
             "fps": info.fps,
             "time_base": info.time_base,
-            "frame_count": info.frame_count,
-            "duration_sec": info.duration_sec,
+            "frame_count": info.frame_count or processed[-1][0] + 1,
+            "duration_sec": info.duration_sec or processed[-1][1],
         },
         "sync": {"youtube_offset_sec": spec.youtube_offset_sec},
         "pipeline": {

@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from film_room_tracker.config import Settings
 from film_room_tracker.gpu import GpuGate, LeaseFile, LeaseHeld, OllamaClient
+from film_room_tracker.jobs.backend import BackendStatus
+from film_room_tracker.service import TrackerService
 
 
 class FakeOllama:
@@ -124,8 +127,15 @@ def test_shared_mode_runs_alongside_ollama(tmp_path: Path, ollama: FakeOllama) -
     assert events == []
 
 
-def test_a_lease_pauses_tracking_even_in_shared_mode(tmp_path: Path) -> None:
+def test_shared_mode_ignores_a_lease(tmp_path: Path) -> None:
     gate, events = _gate(tmp_path, None, mode="shared")
+    LeaseFile(tmp_path / "lease.json").acquire("vision-hints", ttl_sec=30)
+    gate.wait()
+    assert events == []
+
+
+def test_a_lease_pauses_tracking_in_exclusive_mode(tmp_path: Path) -> None:
+    gate, events = _gate(tmp_path, None)
     lease = LeaseFile(tmp_path / "lease.json").acquire("vision-hints", ttl_sec=30)
     threading.Timer(0.15, lambda: LeaseFile(tmp_path / "lease.json").release(lease.lease_id)).start()
     gate.wait()
@@ -144,3 +154,82 @@ def test_cancel_interrupts_a_wait(tmp_path: Path, ollama: FakeOllama) -> None:
 def test_unreachable_ollama_counts_as_free(tmp_path: Path) -> None:
     gate = GpuGate("exclusive", LeaseFile(tmp_path / "lease.json"), OllamaClient("http://127.0.0.1:9", 0.2))
     gate.wait()
+
+
+def test_release_survives_a_brief_windows_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    leases = LeaseFile(tmp_path / "lease.json")
+    lease = leases.acquire("vision-hints", ttl_sec=30)
+    real_unlink = Path.unlink
+    calls: list[Path] = []
+
+    def flaky_unlink(self: Path, missing_ok: bool = False) -> None:
+        calls.append(self)
+        if len(calls) < 3:
+            raise PermissionError("in use by another process")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", flaky_unlink)
+    assert leases.release(lease.lease_id)
+    assert len(calls) == 3 and leases.read() is None
+
+
+@pytest.fixture
+def service(tmp_path: Path) -> Iterator[TrackerService]:
+    svc = _service(tmp_path, "exclusive")
+    yield svc
+    svc.stop()
+
+
+def _service(tmp_path: Path, mode: str) -> TrackerService:
+    settings = Settings(data_dir=tmp_path / "data", gpu_sharing=mode, ollama_base_url="http://127.0.0.1:9")  # type: ignore[arg-type]
+    return TrackerService(settings, poll_sec=0.02)
+
+
+def _job_with_status(svc: TrackerService, status: BackendStatus) -> None:
+    svc.runner.current = "trk_gpu"
+    svc.runner.current_status = status
+
+
+def test_shared_mode_lease_is_ready_at_once_while_tracking_runs(tmp_path: Path) -> None:
+    svc = _service(tmp_path, "shared")
+    _job_with_status(svc, BackendStatus(phase="running", gpu_active=True))
+    started = time.monotonic()
+    _, ready, paused = svc.acquire_lease("vision-hints", ttl_sec=30, wait_sec=30)
+    assert ready and paused is None and time.monotonic() - started < 5
+    svc.stop()
+
+
+def test_lease_is_not_ready_while_the_detector_loads(service: TrackerService) -> None:
+    _job_with_status(service, BackendStatus(phase="preparing", gpu_active=True))
+    assert service.health()["gpu_busy"] is True
+    _, ready, job_id = service.acquire_lease("vision-hints", ttl_sec=30, wait_sec=0)
+    assert not ready and job_id == "trk_gpu"
+
+
+def test_lease_is_ready_once_the_job_has_paused(service: TrackerService) -> None:
+    status = BackendStatus(phase="running", gpu_active=True)
+    _job_with_status(service, status)
+
+    def pause() -> None:
+        status.paused_for = service.leases.read().lease_id  # type: ignore[union-attr]
+        status.phase = "waiting_for_gpu"
+
+    threading.Timer(0.1, pause).start()
+    _, ready, job_id = service.acquire_lease("vision-hints", ttl_sec=30, wait_sec=10)
+    assert ready and job_id == "trk_gpu"
+    assert service.health()["gpu_busy"] is False
+
+
+def test_lease_is_ready_at_once_while_a_job_finalizes(service: TrackerService) -> None:
+    _job_with_status(service, BackendStatus(phase="finalizing", gpu_active=False))
+    assert service.health()["gpu_busy"] is False
+    _, ready, job_id = service.acquire_lease("vision-hints", ttl_sec=30, wait_sec=10)
+    assert ready and job_id is None
+
+
+def test_lease_notices_a_job_that_claimed_the_gpu_just_before_it(service: TrackerService) -> None:
+    status = BackendStatus(phase="preparing", gpu_active=False)
+    _job_with_status(service, status)
+    threading.Timer(0.01, lambda: setattr(status, "gpu_active", True)).start()
+    _, ready, job_id = service.acquire_lease("vision-hints", ttl_sec=30, wait_sec=0)
+    assert not ready and job_id == "trk_gpu"

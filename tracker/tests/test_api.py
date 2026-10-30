@@ -160,6 +160,21 @@ def test_cancel_a_queued_job(client: TestClient) -> None:
     assert r.status_code == 200
     assert r.json()["status"] == "cancelled" and r.json()["cancel_requested"] is True
     assert client.delete("/v1/jobs/trk_nope", headers=AUTH).status_code == 404
+    assert client.delete(f"/v1/jobs/{job.id}", headers=AUTH).status_code == 200
+    [entry] = client.get("/v1/costs", headers=AUTH).json()["entries"]
+    assert entry["job_id"] == job.id and entry["status"] == "cancelled" and entry["cost_usd"] == 0
+
+
+def test_a_restart_fails_the_running_job_and_logs_its_cost(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path / "data", api_token=TOKEN, ollama_base_url="http://127.0.0.1:9")
+    before = TrackerService(settings)
+    job = make_job(before.store)
+    before.store.transition(job.id, JobStatus.PREPARING)
+    before.store.close()
+    with TestClient(create_app(TrackerService(settings, poll_sec=0.05), run_doctor=False)) as c:
+        assert c.get(f"/v1/jobs/{job.id}", headers=AUTH).json()["status"] == "failed"
+        [entry] = c.get("/v1/costs", headers=AUTH).json()["entries"]
+    assert entry["job_id"] == job.id and entry["status"] == "failed"
 
 
 def test_gpu_lease_round_trip(client: TestClient) -> None:

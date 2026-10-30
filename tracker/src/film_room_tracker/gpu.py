@@ -9,7 +9,7 @@ Ollama (vision hints) and the tracker can sit on the same GPU. With `TRACKER_GPU
 - Vision hints take a short GPU lease from the tracker before calling Ollama (`POST /v1/gpu/lease`).
   While a lease is held the running job pauses between frames and hands back cached GPU memory.
 
-With `shared`, both run at once; the tracker only logs that it is sharing.
+With `shared`, both run at once; the tracker only logs that it is sharing, and leases pause nothing.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from film_room_tracker.fileio import read_json, write_json_atomic
+from film_room_tracker.fileio import delete_file, read_json, write_json_atomic
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ class LeaseFile:
         current = self.read()
         if current is None or current.lease_id != lease_id:
             return False
-        self.path.unlink(missing_ok=True)
+        delete_file(self.path)
         return True
 
     def _write(self, lease: Lease) -> None:
@@ -160,18 +160,19 @@ class GpuGate:
 
     def _blocker(self, force_ollama_check: bool) -> tuple[str, str | None] | None:
         """(message, lease_id) describing why tracking must wait, or None when the GPU is free."""
+        if self.mode == "shared":
+            models = self._ollama_busy(force_ollama_check)
+            if models and not self._warned_shared:
+                log.warning(
+                    "sharing the GPU with Ollama (loaded: %s); expect both to slow down", ", ".join(models)
+                )
+                self._warned_shared = True
+            return None
         lease = self.lease_file.read()
         if lease is not None:
             return f"paused: GPU lease held by {lease.holder}", lease.lease_id
         models = self._ollama_busy(force_ollama_check)
         if not models:
-            return None
-        if self.mode == "shared":
-            if not self._warned_shared:
-                log.warning(
-                    "sharing the GPU with Ollama (loaded: %s); expect both to slow down", ", ".join(models)
-                )
-                self._warned_shared = True
             return None
         if self.unload_ollama:
             for model in models:

@@ -193,25 +193,38 @@ class JobStore:
         sets = ", ".join(f"{k} = :{k}" for k in values)
         db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", {**values, "id": job_id})
 
-    def request_cancel(self, job_id: str) -> Job:
-        """Queued jobs are cancelled at once; active ones are flagged and stopped by the runner."""
+    def request_cancel(self, job_id: str) -> tuple[Job, bool]:
+        """Queued jobs are cancelled at once; active ones are flagged and stopped by the runner.
+
+        Returns the job and whether this call is the one that finished it.
+        """
+        finished_now = False
         with self._tx() as db:
             row = db.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
             if row is None:
                 raise JobNotFound(job_id)
             current = JobStatus(row["status"])
             if current == JobStatus.QUEUED:
-                fields = {"cancel_requested": True, "message": "cancelled before start"}
+                fields = {
+                    "cancel_requested": True,
+                    "message": "cancelled before start",
+                    "cost_usd": 0.0,
+                    "wall_sec": 0.0,
+                }
                 self._transition(db, job_id, JobStatus.CANCELLED, fields)
+                finished_now = True
             elif not current.finished:
                 db.execute(
                     "UPDATE jobs SET cancel_requested = 1, updated_at = ? WHERE id = ?",
                     (time.time(), job_id),
                 )
-        return self.get(job_id)
+        return self.get(job_id), finished_now
 
     def recover_after_restart(self) -> list[Job]:
-        """Fail jobs that were active when the server stopped; their process is gone or orphaned."""
+        """Fail jobs that were active when the server stopped; their process is gone or orphaned.
+
+        The runner updates an active job every poll, so its wall time ends at its last update.
+        """
         recovered = []
         for job in self.list(limit=10_000, statuses=set(ACTIVE)):
             recovered.append(
@@ -220,6 +233,7 @@ class JobStore:
                     JobStatus.FAILED,
                     error="the tracker service restarted while this job was running",
                     message="failed",
+                    wall_sec=round(job.updated_at - (job.started_at or job.updated_at), 2),
                 )
             )
         return recovered
