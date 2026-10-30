@@ -310,6 +310,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_bench(args: argparse.Namespace) -> int:
+    from film_room_tracker.gpu import GpuGate, LeaseFile, OllamaClient
     from film_room_tracker.bench import format_table, run_bench
     from film_room_tracker.profiles import load_profile
 
@@ -325,6 +326,14 @@ def cmd_bench(args: argparse.Namespace) -> int:
         devices=args.devices.split(","),
         precisions=args.precisions.split(","),
         batch_sizes=[int(b) for b in args.batch_sizes.split(",")],
+        gate=GpuGate(
+            mode=settings.gpu_sharing,
+            lease_file=LeaseFile(settings.lease_path),
+            ollama=OllamaClient(settings.ollama_base_url),
+            unload_ollama=settings.unload_ollama,
+            check_interval_sec=settings.ollama_check_sec,
+            on_wait=lambda message, lease: log.info("%s", message),
+        ),
         frame_count=args.frames,
         start_sec=args.start,
         end_sec=args.end,

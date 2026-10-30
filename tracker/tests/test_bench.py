@@ -70,3 +70,98 @@ def test_default_bench_stops_at_the_first_working_device(
         "rocm/fake/fp16/b1",
         "rocm/fake/fp16/b24",
     ]
+
+
+@pytest.mark.parametrize("mode,device", [("exclusive", "rocm"), ("shared", "rocm"), ("exclusive", "cpu")])
+def test_bench_coordinates_with_service_leases(
+    mode: str, device: str, synthetic_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from film_room_tracker.config import Settings
+    from film_room_tracker.gpu import LeaseFile
+    from film_room_tracker.service import TrackerService
+
+    from .test_gpu import FakeOllama
+
+    ollama = FakeOllama()
+    ollama.loaded = ["vision"]
+    settings = Settings(
+        data_dir=tmp_path / "data", gpu_sharing=mode, ollama_base_url=ollama.url,
+        unload_ollama=True, ollama_check_sec=0,
+    )
+    service = TrackerService(settings)
+    monkeypatch.setattr(Settings, "from_env", staticmethod(lambda: settings))
+    monkeypatch.setattr("film_room_tracker.bench.probe", lambda kind: DeviceChoice(kind=device, label=device))
+    initial = service.leases.acquire("vision", 30)
+    waiting = threading.Event()
+    allocated = threading.Event()
+    inference = threading.Event()
+    finish_frame = threading.Event()
+    paused = threading.Event()
+    exclusive_gpu = mode == "exclusive" and device != "cpu"
+    original_read = LeaseFile.read
+
+    def read(self):
+        lease = original_read(self)
+        if lease is not None:
+            waiting.set()
+        return lease
+
+    monkeypatch.setattr(LeaseFile, "read", read)
+
+    class Detector(FakeDetector):
+        def detect(self, tiles, threshold):
+            inference.set()
+            assert finish_frame.wait(5)
+            return super().detect(tiles, threshold)
+
+        def pause(self):
+            paused.set()
+
+    def build(*args):
+        if exclusive_gpu:
+            assert service.leases.read() is None
+            assert ollama.loaded == []
+        allocated.set()
+        return Detector()
+
+    monkeypatch.setattr("film_room_tracker.bench.build_detector", build)
+    sets = [x for k, v in FAKE_OVERRIDES.items() for x in ("--set", f"{k}={json.dumps(v)}")]
+    args = build_parser().parse_args([
+        "bench", "--video", str(synthetic_video), "--devices", device,
+        "--precisions", "fp32", "--batch-sizes", "1", "--frames", "3", *sets,
+    ])
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(cmd_bench, args)
+            try:
+                if exclusive_gpu:
+                    assert waiting.wait(5)
+                    assert not allocated.is_set()
+                else:
+                    assert allocated.wait(5)
+                service.leases.release(initial.lease_id)
+                assert inference.wait(5)
+                _, ready, _ = service.acquire_lease("vision", 30, 0)
+                assert ready is (not exclusive_gpu)
+                finish_frame.set()
+                _, ready, _ = service.acquire_lease("vision", 30, 5)
+                assert ready
+                if exclusive_gpu:
+                    assert paused.is_set()
+                current = service.leases.read()
+                assert current is not None
+                service.leases.release(current.lease_id)
+                assert result.result(timeout=10) == 0
+            finally:
+                finish_frame.set()
+                current = service.leases.read()
+                if current is not None:
+                    service.leases.release(current.lease_id)
+        assert not service.leases.gpu_active()
+        assert ollama.unloaded == (["vision"] if exclusive_gpu else [])
+    finally:
+        service.stop()
+        ollama.close()

@@ -26,6 +26,7 @@ from film_room_tracker.devices import (
     warm_up,
 )
 from film_room_tracker.evaluate import detection_agreement
+from film_room_tracker.gpu import GpuGate
 from film_room_tracker.profiles import FootageProfile
 
 log = logging.getLogger(__name__)
@@ -62,6 +63,7 @@ def _run_config(
     batch_size: int,
     frames: list[video.Frame],
     profile: FootageProfile,
+    gate: GpuGate | None = None,
 ) -> tuple[dict[str, Any], list[tuple[np.ndarray, np.ndarray]]]:
     h, w = frames[0].rgb.shape[:2]
     scale = profile.tile_scale(h)
@@ -71,12 +73,16 @@ def _run_config(
     if hasattr(det, "batch_size"):
         det.batch_size = batch_size
     prepared = [tiling.cut_tiles(tiling.resize_frame(f.rgb, grid), grid) for f in frames]
+    if gate is not None:
+        gate.enter(pause=det.pause)
     det.detect(prepared[0], profile.detector.conf_threshold)  # warm the batch shape
     _peak_vram_gib(reset=True)
     detections: list[tuple[np.ndarray, np.ndarray]] = []
     detect_sec = 0.0
     t_all = time.perf_counter()
     for tiles in prepared:
+        if gate is not None:
+            gate.enter(pause=det.pause)
         t0 = time.perf_counter()
         per_tile = det.detect(tiles, profile.detector.conf_threshold)
         detect_sec += time.perf_counter() - t0
@@ -124,6 +130,7 @@ def run_bench(
     frame_count: int = 30,
     start_sec: float = 0.0,
     end_sec: float | None = None,
+    gate: GpuGate | None = None,
 ) -> dict[str, Any]:
     info = video.probe(source)
     frames = sample_frames(source, frame_count, start_sec, end_sec)
@@ -134,9 +141,14 @@ def run_bench(
         for precision in precisions:
             if precision == "fp16" and choice.kind != "rocm":
                 continue
+            gpu_gate = gate if choice.is_gpu else None
             try:
+                if gpu_gate is not None:
+                    gpu_gate.enter()
                 det = build_detector(choice, "rfdetr", variant, precision, models_dir)  # type: ignore[arg-type]
             except Exception as e:
+                if gpu_gate is not None:
+                    gpu_gate.close()
                 results.append(
                     {"device": choice.label, "precision": precision, "error": f"{type(e).__name__}: {e}"}
                 )
@@ -144,7 +156,7 @@ def run_bench(
             try:
                 single_ms = warm_up(det)
                 for batch in batch_sizes:
-                    stats, dets = _run_config(det, batch, frames, profile)
+                    stats, dets = _run_config(det, batch, frames, profile, gpu_gate)
                     name = f"{choice.kind}/{det.info.runtime.split()[0]}/{precision}/b{batch}"
                     row: dict[str, Any] = {
                         "config": name,
@@ -163,7 +175,11 @@ def run_bench(
                     results.append(row)
                     log.info("bench %s: %s", name, {k: v for k, v in row.items() if k != "agreement"})
             finally:
-                det.close()
+                try:
+                    det.close()
+                finally:
+                    if gpu_gate is not None:
+                        gpu_gate.close()
     fps = info.fps
     return {
         "video": {"name": source.name, "width": info.width, "height": info.height, "fps": fps},
