@@ -7,6 +7,7 @@ the lifecycle.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import shutil
@@ -318,4 +319,13 @@ class JobRunner:
             shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
         if removed:
             log.info("removed %d jobs older than the retention period", len(removed))
+        self._remove_orphans(cutoff)
         return removed
+
+    def _remove_orphans(self, cutoff: float) -> None:
+        """Remove directories with no job record: uploads cut off by a crash before their job existed."""
+        for path in self.jobs_dir.glob("*"):
+            with contextlib.suppress(FileNotFoundError):
+                if path.is_dir() and path.stat().st_mtime < cutoff and not self.store.exists(path.name):
+                    log.info("removing %s: it has no job record", path.name)
+                    shutil.rmtree(path, ignore_errors=True)

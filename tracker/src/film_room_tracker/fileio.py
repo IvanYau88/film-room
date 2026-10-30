@@ -1,4 +1,4 @@
-"""Small JSON files shared between the tracker service and job processes (progress, done, lease)."""
+"""Files shared between the tracker service and job processes (progress, done, lease, service lock)."""
 
 from __future__ import annotations
 
@@ -42,6 +42,42 @@ def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
 
 def delete_file(path: Path) -> None:
     _retry_while_locked(lambda: path.unlink(missing_ok=True))
+
+
+class ProcessLock:
+    """An exclusive OS file lock. It ends with the process holding it, however that process ends."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._fd: int | None = None
+
+    def acquire(self) -> bool:
+        """Take the lock if it is free; a process's children do not inherit it."""
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        self._fd = fd
+        return True
+
+    def release(self) -> None:
+        if self._fd is None:
+            return
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
+        os.close(self._fd)
+        self._fd = None
 
 
 def _retry_while_locked(action: Callable[[], object]) -> None:

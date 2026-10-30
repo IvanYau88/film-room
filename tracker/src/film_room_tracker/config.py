@@ -94,6 +94,10 @@ class Settings:
         return self.data_dir / "costs.jsonl"
 
     @property
+    def service_lock_path(self) -> Path:
+        return self.data_dir / "service.lock"
+
+    @property
     def lease_path(self) -> Path:
         return self.data_dir / "gpu-lease.json"
 

@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from film_room_tracker import __version__
-from film_room_tracker.config import Settings
+from film_room_tracker.config import ConfigError, Settings
+from film_room_tracker.fileio import ProcessLock
 from film_room_tracker.gpu import Lease, LeaseFile, OllamaClient
 from film_room_tracker.jobs.backend import RESULT_DIR, Backend, LocalBackend
 from film_room_tracker.jobs.models import Job, JobStatus, new_job_id
@@ -44,6 +45,7 @@ class TrackerService:
     def __init__(self, settings: Settings, backend: Backend | None = None, poll_sec: float = 0.5) -> None:
         self.settings = settings
         settings.data_dir.mkdir(parents=True, exist_ok=True)
+        self.lock = ProcessLock(settings.service_lock_path)
         self.store = JobStore(settings.db_path)
         self.leases = LeaseFile(settings.lease_path)
         self.ollama = OllamaClient(settings.ollama_base_url)
@@ -72,6 +74,10 @@ class TrackerService:
     # -- lifecycle ------------------------------------------------------------------------------
 
     def start(self) -> None:
+        if not self.lock.acquire():
+            raise ConfigError(
+                f"another tracker service is already using {self.settings.data_dir}; stop it first"
+            )
         for job in self.runner.recover_after_restart():
             log.warning("job %s was active when the service stopped; marked failed", job.id)
         self.runner.start()
@@ -79,6 +85,7 @@ class TrackerService:
     def stop(self) -> None:
         self.runner.stop()
         self.store.close()
+        self.lock.release()
 
     def run_doctor(self, timeout_sec: float = 600.0) -> dict[str, Any]:
         """Check the device in a separate process, so this server never imports PyTorch or holds VRAM."""

@@ -51,7 +51,7 @@ CPU is fine for a short clip (about 3 s per 1080p frame) and too slow for a game
 
 | Command | What it does |
 | --- | --- |
-| `tracker serve` | The job API and the job runner. Checks the device at startup, in a separate process. |
+| `tracker serve` | The job API and the job runner. Checks the device at startup, in a separate process. Refuses to start if another service is using the same `TRACKER_DATA_DIR`. |
 | `tracker submit FILE [--upload] [--wait]` | Submit by path (inside `TRACKER_MEDIA_ROOTS`) or stream the file. `--film`, `--offset`, `--profile`, `--set key=value`, `--variant`, `--device`, `--precision`, `--start`, `--end`, `--roi` are per job. |
 | `tracker status JOB`, `tracker list`, `tracker cancel JOB`, `tracker logs JOB`, `tracker health` | Poll, list, cancel, read the job process log, service health. |
 | `tracker result JOB -o out.json.gz [--header]` | Download the result. |
@@ -110,7 +110,7 @@ Local cost is `TRACKER_LOCAL_USD_PER_HOUR` times the wall time (0 by default).
 | `TRACKER_UNLOAD_OLLAMA` | `false` | In exclusive mode, unload Ollama's models instead of waiting for them. |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where to ask Ollama what is loaded. |
 | `TRACKER_OLLAMA_CHECK_SEC` | `5` | How often a running job asks. |
-| `TRACKER_RETENTION_DAYS` | `30` | Finished jobs and their files are deleted after this. |
+| `TRACKER_RETENTION_DAYS` | `30` | Finished jobs and their files are deleted after this, as are uploads cut off by a crash or reboot. |
 | `TRACKER_MAX_UPLOAD_GB` | `200` | Largest accepted upload. |
 | `TRACKER_LOCAL_USD_PER_HOUR`, `TRACKER_MAX_USD_PER_JOB` | `0`, none | Cost rate and per-job cap. |
 | `TRACKER_LOG_LEVEL` | `INFO` | Log level. |

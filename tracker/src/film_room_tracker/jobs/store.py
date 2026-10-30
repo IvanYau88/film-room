@@ -132,6 +132,10 @@ class JobStore:
             raise JobNotFound(job_id)
         return _from_row(row)
 
+    def exists(self, job_id: str) -> bool:
+        with self._lock:
+            return self._db.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone() is not None
+
     def list(self, limit: int = 50, statuses: set[JobStatus] | None = None) -> list[Job]:
         query = "SELECT * FROM jobs"
         params: list[Any] = []

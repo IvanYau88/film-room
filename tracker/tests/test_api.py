@@ -2,6 +2,9 @@
 
 import gzip
 import json
+import os
+import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -12,6 +15,8 @@ from fastapi.testclient import TestClient
 
 from film_room_tracker.api import create_app
 from film_room_tracker.config import ConfigError, Settings
+from film_room_tracker.fileio import ProcessLock
+from film_room_tracker.jobs.backend import kill_tree
 from film_room_tracker.jobs.models import JobStatus
 from film_room_tracker.output import validate
 from film_room_tracker.service import TrackerService
@@ -175,6 +180,55 @@ def test_a_restart_fails_the_running_job_and_logs_its_cost(tmp_path: Path) -> No
         assert c.get(f"/v1/jobs/{job.id}", headers=AUTH).json()["status"] == "failed"
         [entry] = c.get("/v1/costs", headers=AUTH).json()["entries"]
     assert entry["job_id"] == job.id and entry["status"] == "failed"
+
+
+def test_a_second_service_on_the_same_data_leaves_the_first_alone(client: TestClient) -> None:
+    service = client.service  # type: ignore[attr-defined]
+    service.runner.stop()  # keep the queued job queued
+    running = make_job(service.store)
+    service.store.transition(running.id, JobStatus.PREPARING)
+    queued = make_job(service.store)
+    second = TrackerService(service.settings, poll_sec=0.05)
+    with pytest.raises(ConfigError, match="already using"), TestClient(create_app(second, run_doctor=False)):
+        pass
+    second.store.close()
+    assert service.store.get(running.id).status == JobStatus.PREPARING
+    assert service.store.get(queued.id).status == JobStatus.QUEUED
+    assert client.get("/v1/costs", headers=AUTH).json()["entries"] == []
+
+
+def test_a_stopped_service_lets_the_next_one_start(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path / "data", ollama_base_url="http://127.0.0.1:9")
+    for _ in range(2):
+        service = TrackerService(settings, poll_sec=0.05)
+        service.start()
+        service.stop()
+
+
+def test_the_lock_ends_with_the_process_that_held_it(tmp_path: Path) -> None:
+    path = tmp_path / "service.lock"
+    holder_code = (
+        "import pathlib, sys, time\n"
+        "from film_room_tracker.fileio import ProcessLock\n"
+        "lock = ProcessLock(pathlib.Path(sys.argv[1]))\n"
+        "print(lock.acquire(), flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    holder = subprocess.Popen(
+        [sys.executable, "-c", holder_code, str(path)],
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=os.name != "nt",
+    )
+    try:
+        assert holder.stdout.readline().strip() == "True"  # type: ignore[union-attr]
+        assert not ProcessLock(path).acquire()
+    finally:
+        kill_tree(holder)  # type: ignore[arg-type]
+        holder.communicate()
+    lock = ProcessLock(path)
+    assert lock.acquire()
+    lock.release()
 
 
 def test_gpu_lease_round_trip(client: TestClient) -> None:

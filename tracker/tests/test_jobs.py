@@ -1,5 +1,6 @@
 """Job lifecycle: the state machine, the store, and the runner driving a scripted backend."""
 
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -331,6 +332,22 @@ def test_retention_cleanup_removes_old_finished_jobs(store: JobStore, tmp_path: 
     assert runner.cleanup(time.time() + 1) == [old.id]
     assert not (tmp_path / "jobs" / old.id).exists()
     assert store.get(keep.id).status == S.QUEUED
+
+
+def test_retention_removes_only_old_directories_with_no_job(store: JobStore, tmp_path: Path) -> None:
+    jobs_dir = tmp_path / "jobs"
+    known = make_job(store)
+    long_ago = time.time() - 40 * 86400
+    interrupted = jobs_dir / "trk_interrupted" / "upload"
+    interrupted.mkdir(parents=True)
+    (interrupted / "game.mp4").write_bytes(b"partial")
+    os.utime(interrupted.parent, (long_ago, long_ago))
+    (jobs_dir / known.id).mkdir()
+    os.utime(jobs_dir / known.id, (long_ago, long_ago))
+    (jobs_dir / "trk_uploading").mkdir()
+    runner = _runner(store, ScriptedBackend([BackendStatus(done=True, ok=True)]), tmp_path)
+    assert runner.cleanup(time.time() - 30 * 86400) == []
+    assert sorted(p.name for p in jobs_dir.iterdir()) == sorted([known.id, "trk_uploading"])
 
 
 def test_a_runner_error_still_cleans_up_the_job(store: JobStore, tmp_path: Path) -> None:
