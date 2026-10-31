@@ -242,6 +242,15 @@ def test_nothing_is_linked_across_a_scene_cut() -> None:
     assert all(f.last_t < cut or f.first_t >= cut for f in flights)
 
 
+def test_a_burst_of_simultaneous_flights_is_dropped_as_camera_motion() -> None:
+    times = _times(30)
+    lines = [_line(times[5:20], 100 + 150 * n, 200 + 100 * n, 400, 30 * n) for n in range(5)]
+    assert link_flights([c for line in lines for c in line], times, _params()) == []
+    two = [c for line in lines[:2] for c in line]
+    assert len(link_flights(two, times, _params())) == 2
+    assert len(link_flights([c for line in lines for c in line], times, _params(max_concurrent=5))) == 5
+
+
 def test_thrower_and_receiver_are_the_closest_tracks_at_each_end() -> None:
     times = _times(30)
     flights = link_flights(_line(times[5:20], 300, 500, 400, 0), times, _params())

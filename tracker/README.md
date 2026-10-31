@@ -241,6 +241,7 @@ How it works (`src/film_room_tracker/disc.py`):
 2. Pixels that got brighter by at least `min_rise` and are now bright form blobs. A flying disc moves far enough between processed frames to show up as one compact blob where it is now; lines, lights and anyone standing still cancel out.
 3. A blob is a candidate when it is disc-sized and bright, outside every player box (white shoes and shirts move too), not in a cluster of other change, and inside the field polygon when the job has one.
 4. After the run, candidates are chained with a constant-velocity prediction, chains broken for up to 0.6 s (behind a player) are joined, and only chains that are long, fast, dense and straight enough are kept as flights.
+   A burst of overlapping flights (more than `max_concurrent_flights` at once) is the background during a camera move the motion estimate could not follow, and is dropped.
 5. Each flight's thrower and receiver are the player tracks closest to where it starts and ends, within 0.75 box heights.
 
 In the result, `disc.flights` holds normalized centre points (gaps filled in and marked `interp: true`), the mean speed in frame heights per second, and `thrower_track_id` and `receiver_track_id` (or null), every flight marked `estimate: true`.
@@ -262,6 +263,7 @@ Pixel sizes and speeds are at the profile's reference height and scale with the 
 ### Known weaknesses
 
 - **Not yet run on the original file.** The defaults come from the YouTube copy and the tests from synthetic video.
+- **Drone footage only.** On a hand-held sideline phone video (Apr 26 game, 12 s, 1080p) every flight it reported was background during a pan: the camera's motion is not a flat shift there, because near and far things move differently. The burst filter cut those from 28 to 5, but none were the disc.
 - **The disc in a hand is not tracked.** It sits inside a player box, so a flight starts just after the release and ends at the catch.
 - **Thrower and receiver are the closest box.** A marker or a defender who is closer than the thrower or receiver gets named instead.
 - **High throws can leave the field polygon** in the image. `--set disc.use_roi=false` looks everywhere, at the cost of flights from cars and passers-by.

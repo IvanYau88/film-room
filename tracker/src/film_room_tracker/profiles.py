@@ -121,6 +121,9 @@ class DiscSection(_Strict):
     min_flight_sec: float = Field(default=0.3, ge=0)
     min_straightness: float = Field(default=0.9, gt=0, le=1)
     min_coverage: float = Field(default=0.5, gt=0, le=1)
+    # A flight that overlaps this many others is dropped with them: a burst of simultaneous "flights" is
+    # the background during a camera move. Raise it for drills with several discs in the air.
+    max_concurrent_flights: int = Field(default=3, ge=1)
     # Thrower and receiver: the closest player box within this many box heights of each end of a flight,
     # looking this far before the start and after the end.
     owner_max_dist_box_h: float = Field(default=0.75, ge=0)

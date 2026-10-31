@@ -100,6 +100,7 @@ class LinkParams:
     min_flight_sec: float
     min_straightness: float
     min_coverage: float
+    max_concurrent: int = 3
     scene_cuts: tuple[float, ...] = ()
 
 
@@ -269,6 +270,7 @@ class DiscFinder:
             min_flight_sec=s.min_flight_sec,
             min_straightness=s.min_straightness,
             min_coverage=s.min_coverage,
+            max_concurrent=s.max_concurrent_flights,
             scene_cuts=scene_cuts,
         )
 
@@ -454,6 +456,12 @@ def link_flights(candidates: list[DiscCandidate], frame_times: list[float], p: L
             continue
         seen |= keys
         kept.append(points)
+    # A game has one disc. When many "flights" overlap in time, a camera move the motion estimate could
+    # not follow made the background look like it flew; none of them is trusted.
+    spans = [(ps[0].t, ps[-1].t) for ps in kept]
+    kept = [
+        ps for ps in kept if sum(1 for a, b in spans if a <= ps[-1].t and b >= ps[0].t) - 1 < p.max_concurrent
+    ]
     flights = [Flight(_fill_gaps(points, frame_times)) for points in sorted(kept, key=lambda ps: ps[0].t)]
     for n, f in enumerate(flights, start=1):
         f.flight_id = n
