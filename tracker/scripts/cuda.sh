@@ -5,8 +5,8 @@
 #   tracker/scripts/cuda.sh doctor       # any tracker command, run without re-syncing
 # TORCH_CUDA picks the wheel variant and must suit the driver (the "CUDA Version" nvidia-smi shows):
 # cu128 (default) needs driver 570 or newer, cu130 needs 580. Each variant only carries some PyTorch
-# releases (CUDA 12 wheels stop at 2.14), so setup installs the newest torch and torchvision pair that
-# the variant has, rather than the CPU version in the lock.
+# releases (cu128 tops out at 2.11), so setup installs the newest torch and torchvision pair that the
+# variant has, rather than the CPU version in the lock.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

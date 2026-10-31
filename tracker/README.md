@@ -54,11 +54,11 @@ CPU is fine for a short clip (about 3 s per 1080p frame) and too slow for a game
 
 ```bash
 tracker/scripts/cuda.sh setup          # prints the torch version, CUDA version and GPU name
-tracker/scripts/cuda.sh doctor         # expect device=cuda ... arch=sm_86 for an A10
+tracker/scripts/cuda.sh doctor         # A10: device=cuda arch=sm_86 precision=fp16 tile_ms≈16
 tracker/scripts/cuda.sh track game.mp4 -o out/game
 ```
 
-`TORCH_CUDA` picks the wheel variant to match the driver: `cu128` (default) for driver 570 or newer, `cu130` for 580 or newer. CUDA 12 wheels stop at PyTorch 2.14, so on a 570 driver the GPU runs 2.14 while the lock's CPU build is newer. Run `setup` again after anything that runs `uv sync`.
+`TORCH_CUDA` picks the wheel variant to match the driver: `cu128` (default) for driver 570 or newer, `cu130` for 580 or newer. `cu128` tops out at PyTorch 2.11, so on a 570 driver the GPU runs 2.11 while the lock's CPU build is newer. Run `setup` again after anything that runs `uv sync`.
 FP16 is the default here too; it was checked against FP32 on ROCm, so compare once with `tracker bench` on a new GPU.
 
 ## Commands
