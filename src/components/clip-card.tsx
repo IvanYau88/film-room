@@ -18,6 +18,8 @@ interface Props {
   onAccept?: (clip: Clip) => void;
   onSave?: (clip: Clip, patch: ClipPatch) => void;
   onDelete?: (clip: Clip) => void;
+  /** Coach-only: play the clip zoomed in on a tracked player. */
+  onFollow?: (clip: Clip) => void;
 }
 
 function UnresolvedPrompt({
@@ -65,7 +67,7 @@ function UnresolvedPrompt({
   );
 }
 
-export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete }: Props) {
+export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onFollow }: Props) {
   const [editing, setEditing] = useState(false);
   const pending = clip.status === "pending";
   const names = clip.playerIds.map((id) => roster.find((p) => p.id === id)?.name).filter(Boolean) as string[];
@@ -143,7 +145,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
         </div>
       )}
 
-      {(onAccept || onSave || onDelete) && (
+      {(onAccept || onSave || onDelete || onFollow) && (
         <div className="mt-3 flex flex-wrap gap-2">
           {pending && onAccept && (
             <button type="button" className={btnPrimary} disabled={busy} onClick={() => onAccept(clip)}>
@@ -153,6 +155,11 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           {onSave && (
             <button type="button" className={btn} disabled={busy} onClick={() => setEditing(true)}>
               Edit
+            </button>
+          )}
+          {onFollow && (
+            <button type="button" className={btn} onClick={() => onFollow(clip)} title="Play this clip zoomed in on a tracked player">
+              Follow player
             </button>
           )}
           {onDelete && (

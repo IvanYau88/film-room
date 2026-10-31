@@ -213,10 +213,13 @@ How the coach uses it:
    The name applies to the whole track, or "From m:ss on" when the tracker swapped two players.
    While a clip is being reviewed, the player is added to the clip too; clicking an already named box adds that player to the clip in one click.
 4. When a named player's track breaks, the new track that appears near where it ended shows a dashed "Name?" box; "Yes, it's Name" confirms it.
+5. **Follow player** on a saved clip plays it zoomed in on one named player, with a camera that eases after them and pulls back out when they are lost for over a second. "Boxes" and "Follow" toggle the overlay and the zoom.
+   YouTube's embed cannot be zoomed or drawn on, so this plays the coach's own copy of the tracked file, chosen with "Choose the video file". The file is opened in the browser and never uploaded; the choice lasts until the page is reloaded, and a warning shows if its length or size does not match the tracked file.
+   Without the file it shows a schematic of the tracked boxes over the clip.
 
 Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player). Importing again replaces the run and its names.
 Tracking runs locally: importing a long game reads a few hundred chunks, and the tracker service is on the coach's machine.
-Not yet built: follow-crop playback and the vision hint provider.
+Not yet built: the vision hint provider, and follow-crop on player pages (it is coach-only for now, like the rest of tracking).
 
 ## Privacy and access
 
