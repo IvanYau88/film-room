@@ -104,6 +104,7 @@ class PipelineResult:
 class _Prepared:
     frame: video.Frame
     tiles: list[np.ndarray]
+    cut: bool = False  # this frame starts a new shot
 
 
 _STOP = object()
@@ -117,14 +118,31 @@ def _producer(
     grid: tiling.TileGrid,
     out: queue.Queue[Any],
     stop: threading.Event,
+    cuts: SceneCutDetector | None = None,
 ) -> None:
-    """Decode and tile in a background thread so the GPU is not left waiting on the CPU."""
+    """Decode and tile in a background thread so the GPU is not left waiting on the CPU.
+
+    With a cut detector, each frame is held back until the next one is decoded: a cut's verdict needs the
+    frame after it (`scenes.py`).
+    """
     try:
+        held: _Prepared | None = None
         for frame in video.iter_frames(path, stride=stride, start_sec=start, end_sec=end):
             if stop.is_set():
                 break
             tiles = tiling.cut_tiles(tiling.resize_frame(frame.rgb, grid), grid)
-            out.put(_Prepared(frame, tiles))
+            item = _Prepared(frame, tiles)
+            if cuts is None:
+                out.put(item)
+                continue
+            verdict = cuts.push(frame.rgb)
+            if held is not None:
+                held.cut = bool(verdict)
+                out.put(held)
+            held = item
+        if held is not None and cuts is not None and not stop.is_set():
+            held.cut = bool(cuts.flush())
+            out.put(held)
     except BaseException as e:  # surfaced to the consumer
         out.put(e)
     finally:
@@ -228,7 +246,13 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         hooks.on_phase("running", f"tracking on {opened.choice.label}")
         raw: dict[int, postprocess.RawTrack] = {}
         processed: list[tuple[int, float]] = []
-        cuts = SceneCutDetector(profile.scenes.cut_min_diff, profile.scenes.cut_min_ratio)
+        cuts = (
+            SceneCutDetector(
+                profile.scenes.cut_min_diff, profile.scenes.cut_min_ratio, profile.scenes.cut_settle_ratio
+            )
+            if profile.scenes.enabled
+            else None
+        )
         scene_cuts: list[float] = []
         # Tracker IDs restart with each shot; keys stay unique across shots.
         id_base = 0
@@ -236,7 +260,9 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         q: queue.Queue[Any] = queue.Queue(maxsize=8)
         stop = threading.Event()
         producer = threading.Thread(
-            target=_producer, args=(path, stride, spec.start_sec, spec.end_sec, grid, q, stop), daemon=True
+            target=_producer,
+            args=(path, stride, spec.start_sec, spec.end_sec, grid, q, stop, cuts),
+            daemon=True,
         )
         producer.start()
         last_report = 0.0
@@ -262,7 +288,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                 )
                 xyxy, conf = box_filter.apply(xyxy, conf)
                 detections_total += len(conf)
-                if profile.scenes.enabled and cuts.is_cut(frame.rgb):
+                if item.cut:
                     log.info("scene cut at t=%.2fs: tracking starts over", frame.t)
                     scene_cuts.append(frame.t)
                     tracker = build_tracker(tparams)

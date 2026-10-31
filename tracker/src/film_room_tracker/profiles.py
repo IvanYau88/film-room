@@ -77,8 +77,12 @@ class ScenesSection(_Strict):
     enabled: bool = True
     # A cut differs from the previous processed frame by at least cut_min_diff grey levels (thumbnail
     # mean absolute difference) and by cut_min_ratio times the recent median difference.
+    # Measured on the whole 10-26 practice: 10 cuts, all real (tracker README, "Footage profiles").
     cut_min_diff: float = Field(default=6.0, gt=0)
     cut_min_ratio: float = Field(default=4.0, gt=1)
+    # The differences into the frame before and the frame after a cut are at most 1 / cut_settle_ratio of
+    # the jump: a cut is one frame, a fast pan or an exposure change lasts several (scenes.py).
+    cut_settle_ratio: float = Field(default=3.0, ge=1)
 
 
 class TeamsSection(_Strict):

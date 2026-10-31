@@ -130,6 +130,8 @@ An optional field polygon (`--roi`) drops everything whose feet are outside it.
 
 Game files are often several drone flights joined together.
 At a hard cut every player jumps somewhere else, so tracking starts over and no track ID continues across it (`[scenes]` in the profile; cut times are listed in the result as `scene_cuts`).
+A cut is a one-frame jump in a small thumbnail's difference from the frame before, with calm frames on both sides; fast drone pans and exposure changes raise the difference over several frames and are not cuts.
+On the whole 10-26 practice this finds 10 cuts, each a real change of flight; the earlier test, without the calm-on-both-sides check, reported 223, almost all during pans, and every false cut restarted every track ID.
 
 ## Devices and speed
 
