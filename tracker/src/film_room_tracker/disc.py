@@ -57,6 +57,7 @@ class DiscCandidate:
     y: float
     area: float  # source pixels
     luma: float
+    camera_shift: float = 0.0  # how far the view moved since the previous processed frame, source pixels
 
 
 @dataclass
@@ -102,6 +103,10 @@ class LinkParams:
     min_straightness: float
     min_coverage: float
     max_concurrent: int = 3
+    min_flight_area: float = 0.0  # median blob area of a flight, source pixels
+    moving_shift: float = float("inf")  # camera shift (px per processed frame) that counts as moving
+    moving_min_luma: float = 0.0
+    moving_min_area: float = 0.0
     scene_cuts: tuple[float, ...] = ()
 
 
@@ -221,9 +226,11 @@ class DiscFinder:
             return []
         w, h = self.work_size
         valid: np.ndarray | None = None
+        shift = 0.0
         if s.cmc:
             m = estimate_motion(prev, grey)
             if m is not None:
+                shift = float(math.hypot(m[0, 2], m[1, 2])) / self.scale
                 prev = cv2.warpAffine(prev, m, (w, h), flags=cv2.INTER_LINEAR, borderValue=0)
                 ones = np.ones((h, w), dtype=np.uint8)
                 valid = cv2.warpAffine(ones, m, (w, h), flags=cv2.INTER_NEAREST, borderValue=0)
@@ -275,7 +282,7 @@ class DiscFinder:
             cx, cy = (float(v) / self.scale for v in centroids[label])
             if _in_boxes(cx, cy, boxes):
                 continue
-            found.append(DiscCandidate(i, t, cx, cy, a / (self.scale * self.scale), luma))
+            found.append(DiscCandidate(i, t, cx, cy, a / (self.scale * self.scale), luma, shift))
         if len(found) > s.max_candidates_per_frame:
             self.noisy_frames += 1
             return []
@@ -296,6 +303,10 @@ class DiscFinder:
             min_straightness=s.min_straightness,
             min_coverage=s.min_coverage,
             max_concurrent=s.max_concurrent_flights,
+            min_flight_area=s.min_flight_area_px * self.k * self.k,
+            moving_shift=s.moving_shift_px * self.k,
+            moving_min_luma=s.moving_min_luma,
+            moving_min_area=s.moving_min_area_px * self.k * self.k,
             scene_cuts=scene_cuts,
         )
 
@@ -483,6 +494,18 @@ def link_flights(candidates: list[DiscCandidate], frame_times: list[float], p: L
     for c in candidates:
         by_time[c.t].append(c)
     chains = _stitch(_chain(by_time, frame_times, p), p)
+    by_point = {(c.t, c.x, c.y): c for c in candidates}
+
+    def looks_like_a_disc(points: list[DiscPoint]) -> bool:
+        cs = [by_point[(pt.t, pt.x, pt.y)] for pt in points]
+        area = float(np.median([c.area for c in cs]))
+        if area < p.min_flight_area:  # specks: lights and reflections at the edge of a pan
+            return False
+        # While the drone moves, blurred grass makes faint, small streaks; a real disc stays bright or big.
+        moving = float(np.median([c.camera_shift for c in cs])) >= p.moving_shift
+        luma = float(np.median([c.luma for c in cs]))
+        return not (moving and luma < p.moving_min_luma and area < p.moving_min_area)
+
     accepted = sorted((ch.points for ch in chains if _accept(ch.points, p)), key=len, reverse=True)
     # Tentative chains can share their first points with a flight; keep the longest of overlapping ones.
     seen: set[tuple[float, float, float]] = set()
@@ -499,6 +522,8 @@ def link_flights(candidates: list[DiscCandidate], frame_times: list[float], p: L
     kept = [
         ps for ps in kept if sum(1 for a, b in spans if a <= ps[-1].t and b >= ps[0].t) - 1 < p.max_concurrent
     ]
+    # Checked after the burst count, so a burst of background flights still counts in full.
+    kept = [ps for ps in kept if looks_like_a_disc(ps)]
     flights = [Flight(_fill_gaps(points, frame_times)) for points in sorted(kept, key=lambda ps: ps[0].t)]
     for n, f in enumerate(flights, start=1):
         f.flight_id = n

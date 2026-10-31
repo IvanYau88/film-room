@@ -270,6 +270,17 @@ On 14:59 to 15:45 of the 10-26 practice, captured from the YouTube copy at 15 fr
 | No player boxes, all 46 s | 1 of 2 (the 15:08 pass is lost next to the players) | 1 (a white object at the frame edge while the drone moved) |
 | No player boxes, all 46 s, before `align_slack_px`, box-aware isolation and the burst filter | 1 of 2 | 17 (lights off the field, white shirts) |
 
+On the whole video (23 minutes, no player boxes, every reported flight checked by eye):
+
+| Version | Real throws reported | False flights |
+| --- | --- | --- |
+| Before the flight-level checks | 27 | 53 |
+| With `min_flight_area_px`, the moving-camera check and `max_speed_px_s = 1200` | 24 | 7 |
+
+The false flights were blurred grass while the drone moved fast, and lights or reflections along the frame edge during pans. The three real throws lost were faint ones caught mid-pan.
+These checks were tuned on this same video, so expect a little worse on another one.
+Throws the finder never reported at all are not counted; checks by eye found three of them in 15:00 to 18:00, all right next to players, which player boxes help with.
+
 The receiver of the 15:05 throw (track 9) is the thrower of the 15:08 pass, as it should be.
 The 15:05 thrower came out as the marker (track 12), not the thrower in the red shirt (track 14): the release is next to the marker.
 Two throws is a small sample; the 45 s test clip from the original file, run through the whole worker, is the next check.

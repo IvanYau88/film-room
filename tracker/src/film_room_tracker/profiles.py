@@ -119,7 +119,7 @@ class DiscSection(_Strict):
     max_candidates_per_frame: int = Field(default=40, ge=1)
     # Linking candidates into flights. Cars on a far road move at about 70 to 90 px/s in 1080p.
     min_speed_px_s: float = Field(default=150, gt=0)
-    max_speed_px_s: float = Field(default=2500, gt=0)
+    max_speed_px_s: float = Field(default=1200, gt=0)
     gate_px: float = Field(default=24, gt=0)
     max_gap_sec: float = Field(default=0.25, gt=0)
     stitch_max_gap_sec: float = Field(default=0.6, ge=0)
@@ -127,6 +127,14 @@ class DiscSection(_Strict):
     min_flight_sec: float = Field(default=0.3, ge=0)
     min_straightness: float = Field(default=0.9, gt=0, le=1)
     min_coverage: float = Field(default=0.5, gt=0, le=1)
+    # Flight-level checks, from every flight on the full 10-26 practice checked by eye (tracker README):
+    # a flight's median blob is at least min_flight_area_px (smaller ones were lights and reflections at the
+    # frame edge during pans), and while the camera moves at least moving_shift_px per processed frame it
+    # must be at least moving_min_luma bright or moving_min_area_px big (blurred grass is faint and small).
+    min_flight_area_px: float = Field(default=5, ge=0)
+    moving_shift_px: float = Field(default=1.0, gt=0)
+    moving_min_luma: float = Field(default=165, ge=0, lt=255)
+    moving_min_area_px: float = Field(default=25, ge=0)
     # A flight that overlaps this many others is dropped with them: a burst of simultaneous "flights" is
     # the background during a camera move. Raise it for drills with several discs in the air.
     max_concurrent_flights: int = Field(default=3, ge=1)
