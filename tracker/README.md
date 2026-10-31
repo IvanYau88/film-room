@@ -50,7 +50,7 @@ CPU is fine for a short clip (about 3 s per 1080p frame) and too slow for a game
 ### On Linux with an NVIDIA GPU
 
 `uv.lock` pins CPU PyTorch on Linux (the lock is also resolved for AMD's Windows wheels).
-`scripts/cuda.sh` installs the locked environment, then swaps in CUDA builds of the same PyTorch and torchvision versions, and runs commands without re-syncing:
+`scripts/cuda.sh` installs the locked environment, then swaps in the newest CUDA build of PyTorch and torchvision that the chosen wheel variant carries, and runs commands without re-syncing:
 
 ```bash
 tracker/scripts/cuda.sh setup          # prints the torch version, CUDA version and GPU name
@@ -58,7 +58,7 @@ tracker/scripts/cuda.sh doctor         # expect device=cuda ... arch=sm_86 for a
 tracker/scripts/cuda.sh track game.mp4 -o out/game
 ```
 
-`TORCH_CUDA=cu126` picks wheels for an older driver. Run `setup` again after anything that runs `uv sync`.
+`TORCH_CUDA` picks the wheel variant to match the driver: `cu128` (default) for driver 570 or newer, `cu130` for 580 or newer. CUDA 12 wheels stop at PyTorch 2.14, so on a 570 driver the GPU runs 2.14 while the lock's CPU build is newer. Run `setup` again after anything that runs `uv sync`.
 FP16 is the default here too; it was checked against FP32 on ROCm, so compare once with `tracker bench` on a new GPU.
 
 ## Commands
