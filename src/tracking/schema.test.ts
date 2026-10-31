@@ -136,6 +136,35 @@ describe("header and chunks", () => {
   });
 });
 
+describe("disc flights", () => {
+  function withDisc(): TrackingDocument {
+    return loadFixture("valid/with-disc.json") as unknown as TrackingDocument;
+  }
+
+  it("are optional and parsed with their owners and interpolated points", () => {
+    expect(parseTrackingDocument(minimal()).disc).toBeUndefined();
+    const flight = parseTrackingDocument(withDisc()).disc?.flights[0];
+    expect(flight).toMatchObject({ thrower_track_id: 1, receiver_track_id: null, estimate: true });
+    expect(flight?.points[1]).toMatchObject({ interp: true });
+  });
+
+  it("need points in time order that span first_t to last_t", () => {
+    const outOfOrder = withDisc();
+    outOfOrder.disc!.flights[0]!.points.reverse();
+    expect(() => parseTrackingDocument(outOfOrder)).toThrow(/strictly increasing order of t/);
+    const wrongSpan = withDisc();
+    wrongSpan.disc!.flights[0]!.last_t = 13;
+    expect(() => parseTrackingDocument(wrongSpan)).toThrow(/first_t and last_t/);
+  });
+
+  it("are checked in the header too", () => {
+    const { header } = split(withDisc());
+    expect(parseTrackingHeader(header).disc?.flights).toHaveLength(1);
+    header.disc!.flights[0]!.receiver_track_id = 42;
+    expect(() => parseTrackingHeader(header)).toThrow(/unknown receiver_track_id 42/);
+  });
+});
+
 describe("real worker output", () => {
   // Header and first chunk of the test-clip run on the RX 7800 XT, copied from the worker's job folder.
   const dir = new URL("real-run/", FIXTURES);

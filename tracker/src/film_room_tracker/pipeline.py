@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from film_room_tracker import __version__, output, postprocess, teams, tiling, video
+from film_room_tracker import __version__, disc, output, postprocess, teams, tiling, video
 from film_room_tracker.detection import RFDETR_VARIANTS, BoxFilter
 from film_room_tracker.devices import DeviceRequest, OpenedDetector, PrecisionRequest, open_detector
 from film_room_tracker.gpu import GpuGate
@@ -188,6 +188,19 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             else None
         )
         box_filter = BoxFilter(min_h, max_h, profile.filters.min_aspect, profile.filters.max_aspect, roi_px)
+        lo_px, hi_px = profile.player_px_at(info.height)
+        disc_finder = (
+            disc.DiscFinder(
+                profile.disc,
+                info.width,
+                info.height,
+                profile.footage.reference_height_px,
+                (lo_px * hi_px) ** 0.5,
+                roi_px,
+            )
+            if profile.disc.enabled
+            else None
+        )
         tparams = TrackerParams(
             algo=profile.tracker.algo,
             process_fps=process_fps,
@@ -254,6 +267,10 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                     scene_cuts.append(frame.t)
                     tracker = build_tracker(tparams)
                     id_base = max(raw, default=0) + 1
+                    if disc_finder is not None:
+                        disc_finder.reset()
+                if disc_finder is not None:
+                    disc_finder.update(frame.rgb, frame.index, frame.t, xyxy)
                 bgr = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR) if profile.tracker.cmc else None
                 ids = tracker.update(xyxy, conf, bgr, frame.t)
                 processed.append((frame.index, frame.t))
@@ -313,6 +330,28 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
     interpolated = postprocess.interpolate(tracks, processed, pp.interpolate_max_gap_sec)
     tracks = postprocess.renumber(tracks)
     team_estimates = teams.estimate_teams(tracks, profile.teams.min_samples) if profile.teams.enabled else {}
+
+    disc_doc: dict[str, Any] | None = None
+    if disc_finder is not None:
+        flights = disc.link_flights(
+            disc_finder.candidates,
+            [t for _, t in processed],
+            disc_finder.link_params(process_fps, tuple(scene_cuts)),
+        )
+        disc.assign_owners(flights, tracks, profile.disc.owner_max_dist_box_h, profile.disc.owner_window_sec)
+        disc_doc = disc.to_document(
+            flights,
+            len(disc_finder.candidates),
+            disc_finder.header_params(round(process_fps, 6)),
+            info.width,
+            info.height,
+        )
+        log.info(
+            "disc: %d candidates (%d noisy frames skipped), %d flights",
+            len(disc_finder.candidates),
+            disc_finder.noisy_frames,
+            len(flights),
+        )
 
     frames = output.build_frames(tracks, info.width, info.height)
     stats = {
@@ -414,6 +453,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         "scene_cuts": [round(t, 3) for t in scene_cuts],
         "tracks": output.track_summaries(tracks, team_estimates),
     }
+    if disc_doc is not None:
+        header["disc"] = disc_doc
     written = output.write_result(
         out_dir, header, frames, window_start_sec=spec.start_sec, chunk_sec=spec.chunk_sec
     )

@@ -59,8 +59,8 @@ CPU is fine for a short clip (about 3 s per 1080p frame) and too slow for a game
 | `tracker bench --video V` | Detector throughput per device, precision and batch size on real frames, and how closely each setting reproduces the FP32 boxes. |
 | `tracker track FILE -o DIR` | Run the pipeline in the current process, without the service. |
 | `tracker cut SRC -o DEST --start S --duration D` | Copy a segment without re-encoding (for test clips). |
-| `tracker render RESULT --video V -o out.mp4` | Debug video, or `--still T` for a still, with boxes and track IDs. |
-| `tracker quality RESULT` | Track-quality proxies for a result (see [Choosing defaults](#choosing-defaults)). |
+| `tracker render RESULT --video V -o out.mp4` | Debug video, or `--still T` for a still, with boxes, track IDs and disc flights. |
+| `tracker quality RESULT` | Track-quality proxies for a result (see [Choosing defaults](#choosing-defaults)), plus disc flight counts when the job looked for the disc. |
 
 `doctor` prints, for example:
 
@@ -171,6 +171,7 @@ Shared fixtures in `tests/fixtures/schema/` are checked by both test suites.
 - Boxes are `[x, y, w, h]`, top-left, normalized 0 to 1 after rotation metadata; `video.width` and `video.height` are the upright size.
 - Each track has an optional team estimate from torso colour (`A` lighter shirts, `B` darker, or `unknown`), always marked `estimate: true`.
 - Short gaps inside a track are filled in and marked `interp: true` with `conf: null`.
+- When the job looked for the disc, `disc` lists its flights (see [Disc tracking](#disc-tracking-experimental)); without it the key is absent.
 
 ## Choosing defaults
 
@@ -227,6 +228,48 @@ A hand-labelled test clip (for HOTA, IDF1 and ID-switch counts with `trackers ev
 - **Shadows and glare.** No shadow or light-tower false positives were seen on this clip; the shape filter rejects boxes that lie flat.
 - **No ground truth yet.** Every figure above is a proxy or a visual check, not an accuracy score.
 - **Speed.** About 4.9 times slower than real time on the RX 7800 XT for 1080p at 15 Hz (219 s for 45 s), so the 23-minute practice file takes about 1 h 50 min and a 60-minute game about 4.9 h.
+
+## Disc tracking (experimental)
+
+Off by default, because the original brief left the disc out as not reliably visible.
+Turn it on per job with `--set disc.enabled=true` (on `submit`, `track` or the job API's `overrides`).
+It adds about 35 ms per 1080p frame on the CPU, next to about 300 ms of detection on the GPU.
+
+How it works (`src/film_room_tracker/disc.py`):
+
+1. Each processed frame is compared with the previous one after warping it to cancel the drone's motion (sparse optical flow and a partial affine fit).
+2. Pixels that got brighter by at least `min_rise` and are now bright form blobs. A flying disc moves far enough between processed frames to show up as one compact blob where it is now; lines, lights and anyone standing still cancel out.
+3. A blob is a candidate when it is disc-sized and bright, outside every player box (white shoes and shirts move too), not in a cluster of other change, and inside the field polygon when the job has one.
+4. After the run, candidates are chained with a constant-velocity prediction, chains broken for up to 0.6 s (behind a player) are joined, and only chains that are long, fast, dense and straight enough are kept as flights.
+5. Each flight's thrower and receiver are the player tracks closest to where it starts and ends, within 0.75 box heights.
+
+In the result, `disc.flights` holds normalized centre points (gaps filled in and marked `interp: true`), the mean speed in frame heights per second, and `thrower_track_id` and `receiver_track_id` (or null), every flight marked `estimate: true`.
+`disc.params` records every setting used.
+
+### What the defaults rest on
+
+They were measured on the 10-26 practice as uploaded to YouTube (a 1080p re-encode), with a browser prototype of the same method, not on the original file:
+
+- The disc was visible in 14 of 15 throws checked frame by frame, in open grass and in traffic, including in a marked thrower's hand and at a catch.
+  The exception was faint while the drone moved.
+- A flying disc is a white blur of roughly 10 to 60 pixels, at grey levels of about 140 to 210 against grass around 100 to 130.
+- Cars on the far road move about 70 to 90 px/s; a disc on the far side moves at 200 px/s or more, hence `min_speed_px_s = 150`.
+- The drone was moving during about 40% of the video, which is why camera-motion compensation is on.
+
+Every setting is in `DiscSection` (`src/film_room_tracker/profiles.py`) and can be changed per job with `--set disc.<name>=<value>`.
+Pixel sizes and speeds are at the profile's reference height and scale with the frame height.
+
+### Known weaknesses
+
+- **Not yet run on the original file.** The defaults come from the YouTube copy and the tests from synthetic video.
+- **The disc in a hand is not tracked.** It sits inside a player box, so a flight starts just after the release and ends at the catch.
+- **Thrower and receiver are the closest box.** A marker or a defender who is closer than the thrower or receiver gets named instead.
+- **High throws can leave the field polygon** in the image. `--set disc.use_roi=false` looks everywhere, at the cost of flights from cars and passers-by.
+- **Frames where the drone's motion cannot be estimated** (fast pans, too few features) produce noise; frames with more than `max_candidates_per_frame` candidates are skipped.
+- **Short throws are dropped.** A flight needs 5 sightings over 0.3 s at 15 Hz.
+- **White shoes and shirts of players the detector missed** can pass for a disc for a frame or two; straight-line linking rejects most of them.
+
+The next step for tuning is the same as for players: click the disc's centre on a few hundred frames of the test clip, then measure the share of flight frames found within a few pixels and the false flights per minute.
 
 ## Development
 

@@ -675,6 +675,152 @@
         "additionalProperties": false
       }
     },
+    "disc": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string",
+          "const": "motion"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "params": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "candidates": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Disc-like blobs found before they were linked into flights"
+        },
+        "flights": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "flight_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991,
+                "description": "Unique within this run only"
+              },
+              "first_t": {
+                "type": "number",
+                "minimum": 0
+              },
+              "last_t": {
+                "type": "number",
+                "minimum": 0
+              },
+              "points": {
+                "minItems": 2,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "t": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "xy": {
+                      "type": "array",
+                      "items": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      ],
+                      "additionalItems": false,
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "Disc centre [x, y], normalized 0 to 1"
+                    },
+                    "interp": {
+                      "description": "Present when the point was filled in across a short gap",
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "t",
+                    "xy"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "speed": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Mean speed in frame heights per second"
+              },
+              "thrower_track_id": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Track closest to where the flight starts, if one is close"
+              },
+              "receiver_track_id": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Track closest to where the flight ends, if one is close"
+              },
+              "estimate": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "flight_id",
+              "first_t",
+              "last_t",
+              "points",
+              "speed",
+              "thrower_track_id",
+              "receiver_track_id",
+              "estimate"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "method",
+        "version",
+        "params",
+        "candidates",
+        "flights"
+      ],
+      "additionalProperties": false,
+      "description": "Experimental: the disc in flight, found from motion. Present only when the job enabled it"
+    },
     "frames": {
       "type": "array",
       "items": {
