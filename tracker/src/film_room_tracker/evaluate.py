@@ -85,6 +85,25 @@ def track_quality(doc: dict[str, Any], window: tuple[float, float] | None = None
     }
 
 
+def disc_quality(doc: dict[str, Any]) -> dict[str, Any] | None:
+    """Disc flight counts for a result that looked for the disc; None when it did not."""
+    disc = doc.get("disc")
+    if not disc:
+        return None
+    flights = disc["flights"]
+    lengths = [f["last_t"] - f["first_t"] for f in flights]
+    points = [p for f in flights for p in f["points"]]
+    return {
+        "candidates": disc["candidates"],
+        "flights": len(flights),
+        "flight_sec_total": round(sum(lengths), 2),
+        "median_flight_sec": round(statistics.median(lengths), 2) if lengths else None,
+        "interpolated_share": round(sum(1 for p in points if p.get("interp")) / max(len(points), 1), 3),
+        "with_thrower": sum(1 for f in flights if f["thrower_track_id"] is not None),
+        "with_receiver": sum(1 for f in flights if f["receiver_track_id"] is not None),
+    }
+
+
 def match_boxes(a: np.ndarray, b: np.ndarray, iou_threshold: float = 0.5) -> list[tuple[int, int, float]]:
     """One-to-one matches between two xyxy box sets (Hungarian on IoU); (index_a, index_b, iou)."""
     if len(a) == 0 or len(b) == 0:
