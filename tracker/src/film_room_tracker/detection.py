@@ -29,7 +29,7 @@ class DetectorInfo:
     input_px: int
     precision: Precision
     runtime: str  # "torch", "onnxruntime" or "fake"
-    device: str  # e.g. "rocm:0 AMD Radeon RX 7800 XT", "directml:0", "cpu"
+    device: str  # e.g. "rocm:0 AMD Radeon RX 7800 XT", "cuda:0 NVIDIA A10", "directml:0", "cpu"
     classes: tuple[str, ...] = ("person",)
 
     def as_dict(self) -> dict[str, object]:

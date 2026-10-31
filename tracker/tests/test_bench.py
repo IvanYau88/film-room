@@ -39,6 +39,7 @@ def test_default_bench_falls_through_to_the_first_working_device(
     synthetic_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("film_room_tracker.devices._probe_rocm", _unavailable("rocm"))
+    monkeypatch.setattr("film_room_tracker.devices._probe_cuda", _unavailable("cuda"))
     monkeypatch.setattr("film_room_tracker.devices._probe_directml", _unavailable("directml"))
     monkeypatch.setattr("film_room_tracker.devices._probe_cpu", _available("cpu"))
 
@@ -47,6 +48,7 @@ def test_default_bench_falls_through_to_the_first_working_device(
     errors = [r for r in report["results"] if "error" in r]
     assert errors == [
         {"device": "rocm", "error": "rocm: not here"},
+        {"device": "cuda", "error": "cuda: not here"},
         {"device": "directml", "error": "directml: not here"},
     ]
     configs = [r["config"] for r in report["results"] if "config" in r]

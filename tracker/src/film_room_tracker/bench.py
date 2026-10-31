@@ -139,7 +139,7 @@ def run_bench(
     reference_name: str | None = None
     for choice in choices:
         for precision in precisions:
-            if precision == "fp16" and choice.kind != "rocm":
+            if precision == "fp16" and not choice.is_torch_gpu:
                 continue
             gpu_gate = gate if choice.is_gpu else None
             try:
