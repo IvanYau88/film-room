@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { uniqueSlug } from "@/lib/slug";
 import type {
   Clip,
@@ -13,11 +13,33 @@ import type {
   UnresolvedMention,
 } from "@/lib/types";
 import { clipsFingerprint } from "@/summary/fingerprint";
+import { readChunk, type PreparedRun } from "@/tracking/import";
+import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
+import type { TrackingFrame } from "@/tracking/schema";
+import type { TrackingRunInfo } from "@/tracking/types";
 import type { Db } from "./connect";
-import { clipPlayers, clips, films, playerSummaries, players } from "./schema";
+import { clipPlayers, clips, films, playerSummaries, players, trackingChunks, trackingRuns, trackLabels } from "./schema";
 
 type ClipRow = typeof clips.$inferSelect;
 type FilmRow = typeof films.$inferSelect;
+type RunRow = typeof trackingRuns.$inferSelect;
+
+/** Chunks are inserted a few at a time: a 60-minute game is about 360 chunks of 30 to 60 kB. */
+const CHUNK_INSERT_BATCH = 20;
+
+const toRunInfo = (r: RunRow): TrackingRunInfo => ({
+  id: r.id,
+  jobId: r.jobId,
+  sourceName: r.sourceName,
+  youtubeOffsetSec: r.youtubeOffsetSec,
+  width: r.width,
+  height: r.height,
+  processFps: r.processFps,
+  durationSec: r.durationSec,
+  sceneCuts: r.sceneCuts,
+  trackCount: r.tracks.length,
+  importedAt: r.importedAt.toISOString(),
+});
 
 export interface NewClip {
   startSec: number;
@@ -224,6 +246,95 @@ export function createRepo(db: Db) {
         .orderBy(desc(films.filmedOn), desc(films.createdAt), asc(clips.startSec));
       const withIds = await withPlayers(rows.map((r) => r.clip));
       return withIds.map((clip, i) => ({ ...clip, film: toFilm(rows[i]!.film) }));
+    },
+
+    // ---- tracking (coach-only; nothing a player sees reads these) ----
+    /** Store a checked result for a film, replacing any earlier run and its labels. */
+    async saveTrackingRun(filmId: string, run: PreparedRun): Promise<TrackingRunInfo> {
+      return db.transaction(async (tx) => {
+        await tx.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId));
+        const { chunks, ...fields } = run;
+        const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields }).returning();
+        for (let i = 0; i < chunks.length; i += CHUNK_INSERT_BATCH) {
+          await tx.insert(trackingChunks).values(
+            chunks.slice(i, i + CHUNK_INSERT_BATCH).map((c) => ({
+              runId: row!.id,
+              index: c.index,
+              startT: c.startT,
+              endT: c.endT,
+              data: c.data,
+            })),
+          );
+        }
+        return toRunInfo(row!);
+      });
+    },
+
+    async getTrackingRun(filmId: string): Promise<TrackingRunInfo | null> {
+      const [row] = await db.select().from(trackingRuns).where(eq(trackingRuns.filmId, filmId));
+      return row ? toRunInfo(row) : null;
+    },
+
+    async getTrackEnds(runId: string): Promise<TrackEnds[]> {
+      const [row] = await db.select({ tracks: trackingRuns.tracks }).from(trackingRuns).where(eq(trackingRuns.id, runId));
+      return row?.tracks ?? [];
+    },
+
+    async setTrackingOffset(filmId: string, youtubeOffsetSec: number): Promise<TrackingRunInfo | null> {
+      const [row] = await db
+        .update(trackingRuns)
+        .set({ youtubeOffsetSec })
+        .where(eq(trackingRuns.filmId, filmId))
+        .returning();
+      return row ? toRunInfo(row) : null;
+    },
+
+    async deleteTrackingRun(filmId: string): Promise<boolean> {
+      const rows = await db.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId)).returning({ id: trackingRuns.id });
+      return rows.length > 0;
+    },
+
+    /** Frames with fromT <= t <= toT (file time), read from only the chunks that overlap. */
+    async trackingFrames(runId: string, fromT: number, toT: number): Promise<TrackingFrame[]> {
+      const rows = await db
+        .select({ data: trackingChunks.data })
+        .from(trackingChunks)
+        .where(and(eq(trackingChunks.runId, runId), gt(trackingChunks.endT, fromT), lte(trackingChunks.startT, toT)))
+        .orderBy(asc(trackingChunks.index));
+      return rows.flatMap((r) => readChunk(r.data)).filter((f) => f.t >= fromT && f.t <= toT);
+    },
+
+    async listTrackLabels(runId: string): Promise<TrackLabel[]> {
+      const rows = await db
+        .select()
+        .from(trackLabels)
+        .where(eq(trackLabels.runId, runId))
+        .orderBy(asc(trackLabels.trackId), asc(trackLabels.startT));
+      return rows.map(({ id, trackId, playerId, startT, endT }) => ({ id, trackId, playerId, startT, endT }));
+    },
+
+    /** Name (or clear, with playerId null) one track over a file-time range; overlapped labels give way. */
+    async setTrackLabel(
+      runId: string,
+      trackId: number,
+      range: { startT: number; endT: number },
+      playerId: string | null,
+    ): Promise<TrackLabel[]> {
+      await db.transaction(async (tx) => {
+        const existing = await tx
+          .select()
+          .from(trackLabels)
+          .where(and(eq(trackLabels.runId, runId), eq(trackLabels.trackId, trackId)));
+        const change = planLabel(existing, range, playerId);
+        if (change.remove.length) await tx.delete(trackLabels).where(inArray(trackLabels.id, change.remove));
+        for (const u of change.update) {
+          await tx.update(trackLabels).set({ startT: u.startT, endT: u.endT }).where(eq(trackLabels.id, u.id));
+        }
+        if (change.add.length) {
+          await tx.insert(trackLabels).values(change.add.map((a) => ({ runId, trackId, ...a })));
+        }
+      });
+      return repo.listTrackLabels(runId);
     },
 
     // ---- summaries ----

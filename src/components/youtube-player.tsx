@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 
 export interface PlayerHandle {
   getTime(): number;
@@ -19,6 +19,8 @@ interface Props {
   ref?: Ref<PlayerHandle>;
   onReady?: (durationSec: number) => void;
   onTick?: (timeSec: number, playing: boolean) => void;
+  /** Drawn over the video (the tracking overlay); it must pass clicks through where it draws nothing. */
+  children?: ReactNode;
 }
 
 let apiPromise: Promise<void> | undefined;
@@ -42,7 +44,7 @@ function loadYouTubeApi(): Promise<void> {
 /** Beyond this many seconds past a clip's end the viewer has seeked on purpose; stop enforcing the stop. */
 const SEEK_AWAY_SECONDS = 1.5;
 
-export function YouTubePlayer({ videoId, ref, onReady, onTick }: Props) {
+export function YouTubePlayer({ videoId, ref, onReady, onTick, children }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YT.Player | null>(null);
   const readyRef = useRef(false);
@@ -154,6 +156,7 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick }: Props) {
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
       <div ref={hostRef} className="absolute inset-0 [&_iframe]:size-full" />
+      {children}
     </div>
   );
 }

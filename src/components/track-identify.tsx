@@ -1,0 +1,95 @@
+"use client";
+
+import { useState } from "react";
+import { formatTime } from "@/lib/clip-range";
+import type { Clip, Player } from "@/lib/types";
+import type { OverlayBox } from "@/tracking/types";
+import { btn, btnPrimary } from "./ui";
+
+export type LabelScope = "track" | "from";
+
+interface Props {
+  box: OverlayBox;
+  atSec: number;
+  roster: Player[];
+  /** The clip being reviewed at this moment, if any: the named player can be added to it too. */
+  clip: Clip | null;
+  busy: boolean;
+  onAssign: (playerId: string | null, scope: LabelScope, addToClip: boolean) => void;
+  onCancel: () => void;
+}
+
+/** "Who is this?": name a tracked box from the roster. */
+export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onCancel }: Props) {
+  const [scope, setScope] = useState<LabelScope>("track");
+  const [addToClip, setAddToClip] = useState(true);
+  const names = new Map(roster.map((p) => [p.id, p.name]));
+  const current = box.playerId ? names.get(box.playerId) : undefined;
+  const guess = box.suggestion ? names.get(box.suggestion.playerId) : undefined;
+  const assign = (id: string | null) => onAssign(id, scope, Boolean(clip) && addToClip && id !== null);
+
+  return (
+    <section aria-label="Who is this?" className="rounded-xl border-2 border-turf bg-surface p-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-semibold">
+          {current ? `Track ${box.trackId}: ${current}` : "Who is this?"}{" "}
+          <span className="font-normal text-soft">
+            {current ? "" : `Track ${box.trackId}, `}at {formatTime(atSec)}
+          </span>
+        </h2>
+        <button type="button" className="text-sm font-medium text-soft hover:text-ink" onClick={onCancel}>
+          Close
+        </button>
+      </div>
+
+      {guess && !current && (
+        <button type="button" className={`${btnPrimary} mb-3 w-full sm:w-auto`} disabled={busy} onClick={() => assign(box.suggestion!.playerId)}>
+          Yes, it&apos;s {guess}
+          <span className="font-normal opacity-80">(continues track {box.suggestion!.fromTrackId})</span>
+        </button>
+      )}
+
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Roster">
+        {roster.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            disabled={busy}
+            aria-pressed={p.id === box.playerId}
+            onClick={() => assign(p.id)}
+            className={`min-h-9 rounded-full border px-3 text-sm font-medium transition-colors disabled:opacity-50 ${
+              p.id === box.playerId ? "border-turf bg-turf text-turf-ink" : "border-line bg-surface text-ink hover:bg-surface-2"
+            }`}
+          >
+            {p.name}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <fieldset className="flex items-center gap-3">
+          <legend className="sr-only">Apply to</legend>
+          <label className="inline-flex items-center gap-1.5">
+            <input type="radio" name="label-scope" checked={scope === "track"} onChange={() => setScope("track")} />
+            Whole track
+          </label>
+          <label className="inline-flex items-center gap-1.5" title="Use when the tracker swapped two players' IDs">
+            <input type="radio" name="label-scope" checked={scope === "from"} onChange={() => setScope("from")} />
+            From {formatTime(atSec)} on
+          </label>
+        </fieldset>
+        {clip && (
+          <label className="inline-flex items-center gap-1.5">
+            <input type="checkbox" checked={addToClip} onChange={(e) => setAddToClip(e.target.checked)} />
+            Also add to the clip at {formatTime(clip.startSec)}
+          </label>
+        )}
+        {current && (
+          <button type="button" className={btn} disabled={busy} onClick={() => assign(null)}>
+            Clear name
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

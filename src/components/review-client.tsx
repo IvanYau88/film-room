@@ -11,6 +11,10 @@ import { ClipCard } from "./clip-card";
 import { ClipEditor, type ClipFormValue, type ClipPatch } from "./clip-editor";
 import { FilmHeader } from "./film-header";
 import { Timeline } from "./timeline";
+import { TrackIdentify, type LabelScope } from "./track-identify";
+import { TrackingOverlay } from "./tracking-overlay";
+import { TrackingPanel, type TrackingState } from "./tracking-panel";
+import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
 import { MicButton, VoicePanel } from "./voice-panel";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
@@ -20,15 +24,23 @@ interface Props {
   initialClips: Clip[];
   roster: Player[];
   speech: SpeechConfig;
+  /** Present only while tracking is enabled on the server; without it the screen works as before. */
+  tracking?: TrackingState;
 }
 
 const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.localeCompare(b.createdAt);
 
-export function ReviewClient({ film: initialFilm, initialClips, roster, speech }: Props) {
+export function ReviewClient({ film: initialFilm, initialClips, roster, speech, tracking: initialTracking }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [film, setFilm] = useState(initialFilm);
   const [clips, setClips] = useState(initialClips);
   const [nowSec, setNowSec] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [tracking, setTracking] = useState(initialTracking);
+  const [showTracking, setShowTracking] = useState(true);
+  const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
+  const [labelVersion, setLabelVersion] = useState(0);
+  const [notice, setNotice] = useState<{ text: string; box?: OverlayBox; atSec?: number } | null>(null);
   const [durationSec, setDurationSec] = useState(film.durationSec ?? 0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [markStart, setMarkStart] = useState<number | null>(null);
@@ -114,6 +126,56 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech }
       setMarkStart(null);
     });
 
+  const activeClip = useMemo(() => {
+    const clip = clips.find((c) => c.id === activeId);
+    return clip && nowSec >= clip.startSec - 1 && nowSec <= clip.endSec + 1 ? clip : null;
+  }, [clips, activeId, nowSec]);
+
+  const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
+
+  const addPlayerToClip = async (clip: Clip, playerId: string) => {
+    if (clip.playerIds.includes(playerId)) return;
+    const { clip: updated } = await api<{ clip: Clip }>(`/api/clips/${clip.id}`, {
+      method: "PATCH",
+      body: { playerIds: [...clip.playerIds, playerId] },
+    });
+    replace(updated);
+  };
+
+  // A box that already has a name: one click adds that player to the clip being reviewed.
+  const onPickBox = (box: OverlayBox, atSec: number) => {
+    if (box.playerId && activeClip) {
+      const name = names.get(box.playerId) ?? "Player";
+      const already = activeClip.playerIds.includes(box.playerId);
+      void run(async () => {
+        await addPlayerToClip(activeClip, box.playerId!);
+        setPicked(null);
+        setNotice({ text: already ? `${name} is already in this clip.` : `Added ${name} to the clip.`, box, atSec });
+      });
+      return;
+    }
+    setNotice(null);
+    setPicked({ box, atSec });
+  };
+
+  const assignTrack = (playerId: string | null, scope: LabelScope, addToClip: boolean) => {
+    if (!picked) return;
+    const { box, atSec } = picked;
+    void run(async () => {
+      await api(`/api/films/${film.id}/tracking/labels`, {
+        method: "PUT",
+        body: { trackId: box.trackId, playerId, scope, atSec },
+      });
+      if (addToClip && playerId && activeClip) await addPlayerToClip(activeClip, playerId);
+      setLabelVersion((v) => v + 1);
+      setPicked(null);
+      const name = playerId ? names.get(playerId) : null;
+      setNotice({
+        text: name ? `Track ${box.trackId} is ${name}${addToClip ? ", added to the clip" : ""}.` : `Cleared track ${box.trackId}.`,
+      });
+    });
+  };
+
   const markIn = useCallback(() => setMarkStart(getTime()), [getTime]);
   const markOut = useCallback(() => {
     const range = completeMark(markStart, getTime(), durationSec || null);
@@ -164,7 +226,28 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech }
         <FilmHeader film={film} onChange={setFilm} />
 
         <div className="sticky top-0 z-20 -mx-4 space-y-2 bg-chalk px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0">
-          <YouTubePlayer ref={playerRef} videoId={film.youtubeId} onReady={onReady} onTick={(t) => setNowSec(t)} />
+          <YouTubePlayer
+            ref={playerRef}
+            videoId={film.youtubeId}
+            onReady={onReady}
+            onTick={(t, isPlaying) => {
+              setNowSec(t);
+              setPlaying(isPlaying);
+            }}
+          >
+            {tracking?.coach && tracking.run && showTracking && (
+              <TrackingOverlay
+                filmId={film.id}
+                run={tracking.run}
+                roster={roster}
+                nowSec={nowSec}
+                paused={!playing}
+                selectedTrack={picked?.box.trackId ?? null}
+                version={labelVersion}
+                onSelect={onPickBox}
+              />
+            )}
+          </YouTubePlayer>
           <Timeline
             durationSec={durationSec}
             nowSec={nowSec}
@@ -193,6 +276,51 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech }
             {markStart !== null && <span className="tnum font-mono text-sm text-soft">In at {formatTime(markStart)}</span>}
           </div>
         </div>
+
+        {notice && (
+          <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm">
+            {notice.text}
+            {notice.box && notice.atSec !== undefined && (
+              <button
+                type="button"
+                className="font-medium text-turf underline"
+                onClick={() => {
+                  setPicked({ box: notice.box!, atSec: notice.atSec! });
+                  setNotice(null);
+                }}
+              >
+                Wrong player? Rename the track
+              </button>
+            )}
+          </p>
+        )}
+
+        {picked && (
+          <TrackIdentify
+            key={`${picked.box.trackId}-${picked.atSec}`}
+            box={picked.box}
+            atSec={picked.atSec}
+            roster={roster}
+            clip={activeClip}
+            busy={busy}
+            onAssign={assignTrack}
+            onCancel={() => setPicked(null)}
+          />
+        )}
+
+        {tracking && (
+          <TrackingPanel
+            filmId={film.id}
+            state={tracking}
+            show={showTracking}
+            onShow={setShowTracking}
+            onChange={(next) => {
+              setTracking(next);
+              setPicked(null);
+              setLabelVersion((v) => v + 1);
+            }}
+          />
+        )}
 
         <VoicePanel
           status={voice.status}

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  customType,
   date,
   doublePrecision,
   index,
@@ -14,6 +15,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
+import type { TrackEnds } from "@/tracking/labels";
 
 export const clipTagEnum = pgEnum("clip_tag", ["positive", "negative", "coaching"]);
 export const clipStatusEnum = pgEnum("clip_status", ["pending", "accepted"]);
@@ -84,3 +86,69 @@ export const playerSummaries = pgTable("player_summaries", {
   model: text("model").notNull(),
   generatedAt: timestamp("generated_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
+
+/** Raw bytes (gzipped tracking chunks). PGlite hands back a Uint8Array, node-postgres a Buffer. */
+const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
+  dataType: () => "bytea",
+  fromDriver: (value) => Buffer.from(value),
+});
+
+/**
+ * One tracking result per film (importing again replaces it, labels included). Coach-only: nothing a
+ * player sees reads these tables.
+ */
+export const trackingRuns = pgTable("tracking_runs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  filmId: uuid("film_id")
+    .notNull()
+    .unique()
+    .references(() => films.id, { onDelete: "cascade" }),
+  jobId: text("job_id").notNull(),
+  sourceName: text("source_name").notNull(),
+  /** youtube_t = file_t + offset. Starts as the job's value; the coach's edits are authoritative. */
+  youtubeOffsetSec: doublePrecision("youtube_offset_sec").notNull().default(0),
+  width: integer("width").notNull(),
+  height: integer("height").notNull(),
+  processFps: doublePrecision("process_fps").notNull(),
+  durationSec: doublePrecision("duration_sec").notNull(),
+  sceneCuts: jsonb("scene_cuts").$type<number[]>().notNull().default([]),
+  /** Each track's first and last box, for suggesting who a new track is after a break. */
+  tracks: jsonb("tracks").$type<TrackEnds[]>().notNull(),
+  /** The worker's header (pipeline settings, stats), for reference. */
+  header: jsonb("header").$type<Record<string, unknown>>().notNull(),
+  importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();
+
+/** Frames in fixed windows (10 s from the worker), stored as the worker wrote them: gzipped JSON. */
+export const trackingChunks = pgTable(
+  "tracking_chunks",
+  {
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => trackingRuns.id, { onDelete: "cascade" }),
+    index: integer("idx").notNull(),
+    startT: doublePrecision("start_t").notNull(),
+    endT: doublePrecision("end_t").notNull(),
+    data: bytea("data").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.index] })],
+).enableRLS();
+
+/** Who a tracked box is: (film's run, track id, file-time range) to a roster player. */
+export const trackLabels = pgTable(
+  "track_labels",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => trackingRuns.id, { onDelete: "cascade" }),
+    trackId: integer("track_id").notNull(),
+    playerId: uuid("player_id")
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    startT: doublePrecision("start_t").notNull(),
+    endT: doublePrecision("end_t").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("track_labels_run_track_idx").on(t.runId, t.trackId)],
+).enableRLS();
