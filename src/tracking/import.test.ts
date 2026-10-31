@@ -5,6 +5,7 @@ import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
 import { prepareRun, readChunk, TrackingImportError, type TrackingSource } from "./import";
 import { TrackingSchemaError } from "./schema";
+import { resolveThrows, throwDraft } from "./throws";
 
 // Header and first chunk of the worker's run on the RX 7800 XT (shared with the tracker's tests).
 const DIR = new URL("../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
@@ -89,5 +90,50 @@ describe("tracking storage", () => {
     expect(await repo.listTrackLabels(run.id)).toEqual([]);
     await repo.deleteFilm(film.id);
     expect(await repo.getTrackingRun(film.id)).toBeNull();
+  });
+
+  it("keeps the disc flights and drafts each throw between named players once", async () => {
+    // The flight the disc finder found in this clip at 15:05 (file time 5.9 s), cut down to three points.
+    const flight = {
+      flight_id: 1,
+      first_t: 5.933,
+      last_t: 7.267,
+      points: [
+        { t: 5.933, xy: [0.3563, 0.3424] },
+        { t: 6.6, xy: [0.45, 0.335] },
+        { t: 7.267, xy: [0.5334, 0.3607] },
+      ],
+      speed: 0.237,
+      thrower_track_id: 12,
+      receiver_track_id: 9,
+      estimate: true,
+    };
+    const disc = { method: "motion", version: 1, params: {}, candidates: 196, flights: [flight] };
+    const film = await repo.createFilm({ title: "throws", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
+    const run = await repo.saveTrackingRun(film.id, await prepareRun(source((h) => (h.disc = disc))));
+    expect(run.throwCount).toBe(1);
+    await repo.setTrackingOffset(film.id, 899.13);
+    const josh = (await repo.getPlayerBySlug("josh"))!;
+    const ryan = (await repo.getPlayerBySlug("ryan"))!;
+    const names = new Map((await repo.listPlayers()).map((p) => [p.id, p.name]));
+
+    const throwsNow = async () => {
+      const { flights } = await repo.getDiscFlights(run.id);
+      return resolveThrows(flights, 899.13, await repo.listTrackLabels(run.id));
+    };
+    await repo.setTrackLabel(run.id, 12, { startT: 0, endT: 45 }, josh.id);
+    expect(throwDraft((await throwsNow())[0]!, names)).toBeNull();
+    await repo.setTrackLabel(run.id, 9, { startT: 0, endT: 45 }, ryan.id);
+    const draft = throwDraft((await throwsNow())[0]!, names)!;
+    expect(draft).toMatchObject({ note: "Josh to Ryan", playerIds: [josh.id, ryan.id] });
+
+    const [clip] = await repo.draftThrows(film.id, run.id, [draft]);
+    expect(clip).toMatchObject({ status: "pending", source: "tracking", tag: "coaching", note: "Josh to Ryan" });
+    expect(clip!.startSec).toBeCloseTo(903.063);
+    // A dismissed draft is not drafted again.
+    await repo.deleteClip(clip!.id);
+    expect(await repo.draftThrows(film.id, run.id, [draft])).toEqual([]);
+    expect((await repo.getDiscFlights(run.id)).drafted).toEqual([1]);
+    await repo.deleteFilm(film.id);
   });
 });

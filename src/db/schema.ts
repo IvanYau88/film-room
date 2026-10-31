@@ -19,7 +19,7 @@ import type { TrackEnds } from "@/tracking/labels";
 
 export const clipTagEnum = pgEnum("clip_tag", ["positive", "negative", "coaching"]);
 export const clipStatusEnum = pgEnum("clip_status", ["pending", "accepted"]);
-export const clipSourceEnum = pgEnum("clip_source", ["manual", "voice"]);
+export const clipSourceEnum = pgEnum("clip_source", ["manual", "voice", "tracking"]);
 
 export const players = pgTable(
   "players",
@@ -114,8 +114,10 @@ export const trackingRuns = pgTable("tracking_runs", {
   sceneCuts: jsonb("scene_cuts").$type<number[]>().notNull().default([]),
   /** Each track's first and last box, for suggesting who a new track is after a break. */
   tracks: jsonb("tracks").$type<TrackEnds[]>().notNull(),
-  /** The worker's header (pipeline settings, stats), for reference. */
+  /** The worker's header (pipeline settings, stats, and `disc` flights when the job found the disc). */
   header: jsonb("header").$type<Record<string, unknown>>().notNull(),
+  /** Disc flights already drafted as clips, so a dismissed draft is not drafted again. */
+  draftedFlights: jsonb("drafted_flights").$type<number[]>().notNull().default([]),
   importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { contentRect, frameAt } from "@/tracking/overlay";
+import { discAt, type Throw } from "@/tracking/throws";
 import type { OverlayBox, OverlayFrame, TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
 
@@ -19,11 +20,13 @@ interface Props {
   selectedTrack: number | null;
   /** Bumped after a label changes, so cached frames are fetched again. */
   version: number;
+  /** Disc flights, drawn as a dot with a short trail while the disc is in the air. */
+  throws?: Throw[];
   onSelect: (box: OverlayBox, t: number) => void;
 }
 
 /** Tracked boxes over the paused video; clicking one asks who it is (coach-only). */
-export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedTrack, version, onSelect }: Props) {
+export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedTrack, version, throws = [], onSelect }: Props) {
   // Cached windows belong to one set of labels and one offset; a change starts a fresh cache.
   const cacheKey = `${run.id}:${run.youtubeOffsetSec}:${version}`;
   const [cache, setCache] = useState<{ key: string; windows: Map<number, OverlayFrame[]> }>({ key: "", windows: new Map() });
@@ -54,6 +57,7 @@ export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedT
   if (!paused) return null;
   const frame = frameAt(windows?.get(windowStart) ?? [], nowSec, 0.75 / run.processFps + 0.05);
   const rect = contentRect(run.width, run.height);
+  const disc = discAt(throws, nowSec);
 
   return (
     <div className="pointer-events-none absolute inset-0" aria-label="Tracked players">
@@ -74,6 +78,25 @@ export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedT
         className="absolute"
         style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` }}
       >
+        {disc && (
+          <svg className="absolute inset-0 size-full overflow-visible" viewBox="0 0 1 1" preserveAspectRatio="none" aria-label="Disc">
+            <polyline
+              points={disc.trail.map(([x, y]) => `${x},${y}`).join(" ")}
+              fill="none"
+              stroke="rgb(255 214 10 / 0.8)"
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+              strokeLinecap="round"
+            />
+          </svg>
+        )}
+        {disc && (
+          <span
+            className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-black/60 bg-[#ffd60a]"
+            style={{ left: `${disc.xy[0] * 100}%`, top: `${disc.xy[1] * 100}%` }}
+            aria-hidden
+          />
+        )}
         {frame?.boxes.map((b) => {
           const [x, y, w, h] = b.box;
           const name = b.playerId ? names.get(b.playerId) : undefined;
