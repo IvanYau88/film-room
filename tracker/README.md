@@ -238,11 +238,11 @@ It adds about 35 ms per 1080p frame on the CPU, next to about 300 ms of detectio
 How it works (`src/film_room_tracker/disc.py`):
 
 1. Each processed frame is compared with the previous one after warping it to cancel the drone's motion (sparse optical flow and a partial affine fit).
-2. Pixels that got brighter by at least `min_rise` and are now bright form blobs. A flying disc moves far enough between processed frames to show up as one compact blob where it is now; lines, lights and anyone standing still cancel out.
-3. A blob is a candidate when it is disc-sized and bright, outside every player box (white shoes and shirts move too), not in a cluster of other change, and inside the field polygon when the job has one.
+2. Pixels that got brighter by at least `min_rise` than the brightest pixel within `align_slack_px` in the previous frame, and are now bright, form blobs. A flying disc moves far enough between processed frames to show up as one compact blob where it is now; lines, lights and anyone standing still cancel out, even when the motion estimate is a pixel or two off.
+3. A blob is a candidate when it is disc-sized and bright, outside every player box grown by `box_margin` (white shoes and shirts move too), not in a cluster of change that the players do not explain, and inside the field polygon when the job has one.
 4. After the run, candidates are chained with a constant-velocity prediction, chains broken for up to 0.6 s (behind a player) are joined, and only chains that are long, fast, dense and straight enough are kept as flights.
    A burst of overlapping flights (more than `max_concurrent_flights` at once) is the background during a camera move the motion estimate could not follow, and is dropped.
-5. Each flight's thrower and receiver are the player tracks closest to where it starts and ends, within 0.75 box heights.
+5. Each flight's thrower and receiver are the player tracks closest to its path traced back from where it starts and forward from where it ends (0.5 s each way), within 0.75 box heights.
 
 In the result, `disc.flights` holds normalized centre points (gaps filled in and marked `interp: true`), the mean speed in frame heights per second, and `thrower_track_id` and `receiver_track_id` (or null), every flight marked `estimate: true`.
 `disc.params` records every setting used.
@@ -260,12 +260,26 @@ They were measured on the 10-26 practice as uploaded to YouTube (a 1080p re-enco
 Every setting is in `DiscSection` (`src/film_room_tracker/profiles.py`) and can be changed per job with `--set disc.<name>=<value>`.
 Pixel sizes and speeds are at the profile's reference height and scale with the frame height.
 
+### Test on the night drone footage
+
+On 14:59 to 15:45 of the 10-26 practice, captured from the YouTube copy at 15 frames per second (the original file was not available):
+
+| Setting | Throws found | False flights |
+| --- | --- | --- |
+| Player boxes from the RX 7800 XT run (first 10 s, which hold two throws) | 2 of 2 (15:05.1 to 15:06.4, 15:08.8 to 15:09.6) | 0 |
+| No player boxes, all 46 s | 1 of 2 (the 15:08 pass is lost next to the players) | 1 (a white object at the frame edge while the drone moved) |
+| No player boxes, all 46 s, before `align_slack_px`, box-aware isolation and the burst filter | 1 of 2 | 17 (lights off the field, white shirts) |
+
+The receiver of the 15:05 throw (track 9) is the thrower of the 15:08 pass, as it should be.
+The 15:05 thrower came out as the marker (track 12), not the thrower in the red shirt (track 14): the release is next to the marker.
+Two throws is a small sample; the 45 s test clip from the original file, run through the whole worker, is the next check.
+
 ### Known weaknesses
 
-- **Not yet run on the original file.** The defaults come from the YouTube copy and the tests from synthetic video.
+- **Not yet run on the original file or through the whole worker.** The numbers above come from a capture of the YouTube copy, with the worker's own player boxes for 10 s of it.
 - **Drone footage only.** On a hand-held sideline phone video (Apr 26 game, 12 s, 1080p) every flight it reported was background during a pan: the camera's motion is not a flat shift there, because near and far things move differently. The burst filter cut those from 28 to 5, but none were the disc.
 - **The disc in a hand is not tracked.** It sits inside a player box, so a flight starts just after the release and ends at the catch.
-- **Thrower and receiver are the closest box.** A marker or a defender who is closer than the thrower or receiver gets named instead.
+- **Thrower and receiver are the closest box.** A marker or a defender who is closer than the thrower or receiver gets named instead (it happened on the 15:05 throw).
 - **High throws can leave the field polygon** in the image. `--set disc.use_roi=false` looks everywhere, at the cost of flights from cars and passers-by.
 - **Frames where the drone's motion cannot be estimated** (fast pans, too few features) produce noise; frames with more than `max_candidates_per_frame` candidates are skipped.
 - **Short throws are dropped.** A flight needs 5 sightings over 0.3 s at 15 Hz.

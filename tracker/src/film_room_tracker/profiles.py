@@ -103,9 +103,15 @@ class DiscSection(_Strict):
     min_rise: float = Field(default=20, gt=0, lt=255)
     min_luma: float = Field(default=115, ge=0, lt=255)
     min_blob_luma: float = Field(default=135, ge=0, lt=255)
+    # Misalignment the comparison tolerates: each pixel is compared with the brightest pixel this close
+    # to it in the previous frame.
+    align_slack_px: float = Field(default=2, ge=0)
     min_area_px: float = Field(default=3, gt=0)
     max_area_px: float = Field(default=120, gt=0)
     max_side_px: float = Field(default=32, gt=0)
+    # Player boxes are grown by this share of their height before blobs inside them are dropped: detector
+    # boxes often clip feet, and white shoes on a running player look like a disc.
+    box_margin: float = Field(default=0.15, ge=0)
     # Changed pixels allowed around a blob, beyond its own new and old position.
     isolation_radius_px: float = Field(default=36, gt=0)
     isolation_max_px: float = Field(default=60, ge=0)
@@ -127,7 +133,7 @@ class DiscSection(_Strict):
     # Thrower and receiver: the closest player box within this many box heights of each end of a flight,
     # looking this far before the start and after the end.
     owner_max_dist_box_h: float = Field(default=0.75, ge=0)
-    owner_window_sec: float = Field(default=0.3, ge=0)
+    owner_window_sec: float = Field(default=0.5, ge=0)
     # Apply the job's field polygon (--roi) to the disc too. A high throw can leave it in the image.
     use_roi: bool = True
 

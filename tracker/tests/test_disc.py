@@ -113,6 +113,43 @@ def test_player_boxes_hide_white_shoes() -> None:
     assert boxed_found == 0
 
 
+def test_a_pixel_of_misalignment_does_not_make_edges_look_new() -> None:
+    world = _texture()
+    for x in range(60, 600, 70):
+        cv2.rectangle(world, (x, 80), (x + 6, 86), (230, 230, 230), -1)  # small bright marks: cones, shoes
+
+    def run(slack: float) -> int:
+        finder = _finder(cmc=False, align_slack_px=slack)
+        found = 0
+        for k in range(6):
+            img = _frame(world, (k % 2, 0))  # the view wobbles by a pixel, as a motion estimate can be off
+            _disc_at(img, 150 + 25 * k, 250)
+            found += sum(1 for c in finder.update(img, k * STEP, k * STEP / FPS, NO_BOXES) if c.y < 150)
+        return found
+
+    assert run(0) > 0
+    assert run(2) == 0
+
+
+def test_change_inside_player_boxes_does_not_crowd_a_disc_next_to_them() -> None:
+    world = _texture()
+
+    def run(with_box: bool) -> int:
+        finder = _finder()
+        found = 0
+        for k in range(6):
+            img = _frame(world, (0, 0))
+            x = 300 + 8 * k  # a white-shirted player running; the disc flies just past their feet
+            img[200:236, x : x + 14] = (235, 225, 200)
+            box = np.array([[x - 2, 198, x + 16, 238]], dtype=np.float32) if with_box else NO_BOXES
+            _disc_at(img, 260 + 25 * k, 246)
+            found += len(finder.update(img, k * STEP, k * STEP / FPS, box))
+        return found
+
+    assert run(True) == 5
+    assert run(False) < 5  # without the box, the moving shirt makes the disc look crowded
+
+
 def test_a_reset_forgets_the_previous_frame() -> None:
     world = _texture()
     finder = _finder()
@@ -272,6 +309,19 @@ def test_thrower_and_receiver_are_the_closest_tracks_at_each_end() -> None:
     assert (f.thrower_track_id, f.receiver_track_id) == (1, 2)
     assign_owners(flights, [bystander], max_dist_box_h=0.75, window_sec=0.3)
     assert (f.thrower_track_id, f.receiver_track_id) == (None, None)
+
+
+def test_the_thrower_is_found_by_tracing_the_flight_back_to_the_release() -> None:
+    times = _times(30)
+    # First seen 0.4 s (160 px) after leaving the hand: too far for "closest to the first point".
+    flights = link_flights(_line(times[10:25], 500, 400, 400, 0), times, _params())
+    thrower = RawTrack(track_id=7)
+    for k, t in enumerate(times):
+        thrower.obs.append(Obs(i=k, t=t, box=np.array([326, 370, 338, 406.0]), conf=0.8))
+    assign_owners(flights, [thrower], max_dist_box_h=0.75, window_sec=0.5)
+    assert flights[0].thrower_track_id == 7
+    assign_owners(flights, [thrower], max_dist_box_h=0.75, window_sec=0.1)
+    assert flights[0].thrower_track_id is None
 
 
 def test_document_is_normalized_and_rounded() -> None:

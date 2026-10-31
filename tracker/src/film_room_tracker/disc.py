@@ -9,9 +9,10 @@ Per processed frame (`DiscFinder.update`):
 1. Estimate the camera's motion since the previous processed frame (sparse optical flow and a partial
    affine fit, the same idea as BoT-SORT's camera-motion compensation) and warp the previous frame onto
    this one.
-2. Newly bright pixels rose by `min_rise` grey levels and are at least `min_luma` bright. A disc that
-   moved since the previous frame shows up as one compact blob where it is now, while things that stay
-   put (lines, lights, a standing white shirt) cancel out.
+2. Newly bright pixels rose by `min_rise` grey levels over the brightest pixel within `align_slack_px`
+   in the previous frame, and are at least `min_luma` bright. A disc that moved since the previous
+   frame shows up as one compact blob where it is now, while things that stay put (lines, lights, a
+   standing white shirt) cancel out, even when the motion estimate is a pixel or two off.
 3. A blob is a candidate when it is disc-sized and bright, sits outside every player box (white shoes
    and shirts move too), is not in a cluster of other change, and is inside the field polygon when the
    job has one.
@@ -149,6 +150,14 @@ def estimate_motion(prev: np.ndarray, cur: np.ndarray) -> np.ndarray | None:
     return m
 
 
+def _grow(xyxy: np.ndarray, margin: float) -> np.ndarray:
+    """Boxes grown on every side by `margin` times their height (detector boxes often clip feet and hands)."""
+    if len(xyxy) == 0 or margin <= 0:
+        return xyxy
+    pad = (xyxy[:, 3] - xyxy[:, 1])[:, None] * margin
+    return xyxy + np.hstack([-pad, -pad, pad, pad])
+
+
 def _in_boxes(x: float, y: float, xyxy: np.ndarray) -> bool:
     if len(xyxy) == 0:
         return False
@@ -179,12 +188,15 @@ class DiscFinder:
         self._max_side = section.max_side_px * px
         self._iso_r = max(1, round(section.isolation_radius_px * px))
         self._iso_max = section.isolation_max_px * px * px
+        near = 2 * max(0, round(section.align_slack_px * px)) + 1
+        self._near = cv2.getStructuringElement(cv2.MORPH_RECT, (near, near)) if near > 1 else None
         self._roi_mask: np.ndarray | None = None
         if section.use_roi and roi_px is not None and len(roi_px) >= 3:
             mask = np.zeros((self.work_size[1], self.work_size[0]), dtype=np.uint8)
             cv2.fillPoly(mask, [np.round(np.asarray(roi_px) * self.scale).astype(np.int32)], 1)
             self._roi_mask = mask
         self._prev: np.ndarray | None = None
+        self._prev_boxes = np.zeros((0, 4), dtype=np.float32)
         self.candidates: list[DiscCandidate] = []
         self.noisy_frames = 0
 
@@ -202,7 +214,9 @@ class DiscFinder:
         """Candidates in this frame (also kept in `self.candidates`). Player boxes are xyxy source pixels."""
         s = self.section
         grey = self._grey(rgb)
+        boxes = _grow(np.asarray(player_xyxy, dtype=np.float32).reshape(-1, 4), s.box_margin)
         prev, self._prev = self._prev, grey
+        prev_boxes, self._prev_boxes = self._prev_boxes, boxes
         if prev is None:
             return []
         w, h = self.work_size
@@ -213,7 +227,12 @@ class DiscFinder:
                 prev = cv2.warpAffine(prev, m, (w, h), flags=cv2.INTER_LINEAR, borderValue=0)
                 ones = np.ones((h, w), dtype=np.uint8)
                 valid = cv2.warpAffine(ones, m, (w, h), flags=cv2.INTER_NEAREST, borderValue=0)
-        rise = cv2.subtract(grey, prev)
+        # Compare with the brightest pixel nearby in the previous frame, not the same pixel: the motion
+        # estimate is never exact, and a pixel or two of misalignment would make every bright edge
+        # (lines, shirts, lights, grass near the drone) look newly bright. A flying disc moves much more
+        # than that between processed frames.
+        prev_near = cv2.dilate(prev, self._near) if self._near is not None else prev
+        rise = cv2.subtract(grey, prev_near)
         fresh = (rise >= s.min_rise) & (grey >= s.min_luma)
         changed = cv2.absdiff(grey, prev) >= s.min_rise
         if valid is not None:
@@ -234,7 +253,13 @@ class DiscFinder:
         if len(keep) > 10 * s.max_candidates_per_frame:  # hopeless; skip the per-blob checks
             self.noisy_frames += 1
             return []
-        integral = cv2.integral(changed.astype(np.uint8))
+        # Change inside player boxes (where players are now and where they were) is explained by the
+        # players; only unexplained change counts against a blob, so a disc just leaving a thrower's hand
+        # or arriving at a receiver is not called crowded.
+        changed_u8 = changed.astype(np.uint8)
+        for bx1, by1, bx2, by2 in np.concatenate([boxes, prev_boxes]) * self.scale:
+            changed_u8[max(0, int(by1)) : max(0, int(by2) + 1), max(0, int(bx1)) : max(0, int(bx2) + 1)] = 0
+        integral = cv2.integral(changed_u8)
         r = self._iso_r
         found: list[DiscCandidate] = []
         for label in keep:
@@ -248,7 +273,7 @@ class DiscFinder:
             if around - 2 * a > self._iso_max:
                 continue
             cx, cy = (float(v) / self.scale for v in centroids[label])
-            if _in_boxes(cx, cy, player_xyxy):
+            if _in_boxes(cx, cy, boxes):
                 continue
             found.append(DiscCandidate(i, t, cx, cy, a / (self.scale * self.scale), luma))
         if len(found) > s.max_candidates_per_frame:
@@ -306,6 +331,18 @@ def _start_velocity(points: list[DiscPoint], ahead: int = 3) -> tuple[float, flo
     if dt <= 0:
         return None
     return (b.x - a.x) / dt, (b.y - a.y) / dt
+
+
+def _fit_velocity(points: list[DiscPoint]) -> tuple[float, float] | None:
+    """Least-squares velocity over the points (pixels per second); steadier than two points' difference."""
+    if len(points) < 2:
+        return None
+    t = np.array([p.t for p in points])
+    if np.ptp(t) <= 0:
+        return None
+    vx = float(np.polyfit(t, [p.x for p in points], 1)[0])
+    vy = float(np.polyfit(t, [p.y for p in points], 1)[0])
+    return vx, vy
 
 
 def _cut_between(t0: float, t1: float, cuts: tuple[float, ...]) -> bool:
@@ -482,27 +519,31 @@ def _dist_to_box_h(x: float, y: float, box: np.ndarray) -> float:
 def assign_owners(
     flights: list[Flight], tracks: list[RawTrack], max_dist_box_h: float, window_sec: float
 ) -> None:
-    """Thrower: the track closest to where a flight starts, from `window_sec` before up to its start.
-    Receiver: the same at the end, up to `window_sec` after. Only tracks within `max_dist_box_h`."""
+    """Thrower: the track closest to the disc's path traced back from where the flight starts, over the
+    `window_sec` before it (the disc is usually first seen a few frames after the release). Receiver: the
+    same traced forward from where it ends. Only tracks within `max_dist_box_h` of that path count."""
     by_time: dict[float, list[tuple[int, np.ndarray]]] = defaultdict(list)
     for tr in tracks:
         for o in tr.obs:
             by_time[o.t].append((tr.track_id, o.box))
     times = sorted(by_time)
 
-    def closest(x: float, y: float, t0: float, t1: float) -> int | None:
+    def closest(p: DiscPoint, v: tuple[float, float] | None, t0: float, t1: float) -> int | None:
         best: tuple[float, int] | None = None
         for t in times[bisect.bisect_left(times, t0 - 1e-6) : bisect.bisect_right(times, t1 + 1e-6)]:
+            dt = t - p.t
+            x, y = (p.x + v[0] * dt, p.y + v[1] * dt) if v is not None else (p.x, p.y)
             for tid, box in by_time[t]:
-                d = _dist_to_box_h(x, y, box)
+                d = min(_dist_to_box_h(x, y, box), _dist_to_box_h(p.x, p.y, box))
                 if d <= max_dist_box_h and (best is None or d < best[0]):
                     best = (d, tid)
         return None if best is None else best[1]
 
     for f in flights:
-        a, b = f.points[0], f.points[-1]
-        f.thrower_track_id = closest(a.x, a.y, a.t - window_sec, a.t)
-        f.receiver_track_id = closest(b.x, b.y, b.t, b.t + window_sec)
+        obs = f.observed
+        a, b = obs[0], obs[-1]
+        f.thrower_track_id = closest(a, _fit_velocity(obs[:6]), a.t - window_sec, a.t)
+        f.receiver_track_id = closest(b, _fit_velocity(obs[-6:]), b.t, b.t + window_sec)
 
 
 def _unit(v: float) -> float:
