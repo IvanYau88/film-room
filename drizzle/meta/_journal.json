@@ -15,6 +15,13 @@
       "when": 1792372446373,
       "tag": "0001_enable_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793429710347,
+      "tag": "0002_tracking",
+      "breakpoints": true
     }
   ]
 }

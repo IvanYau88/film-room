@@ -80,6 +80,7 @@ Also set `SPEECH_PROVIDER=deepgram` to make it the default for everyone.
 | `npm run dev` | Start the dev server. |
 | `npm run lint` / `npm run typecheck` / `npm test` | Checks. All three should be clean. `lint` and `test` also run the tracker's Python checks (`npm run tracker:lint`, `npm run tracker:test`); the first run downloads a pinned `uv` and Python into `tracker/`. |
 | `npm run tracking:schema` | Regenerate the tracker's JSON Schemas after editing `src/tracking/schema.ts`. |
+| `npm run tracking:import -- --film <id> [--offset <s>] <job folder>` | Import a finished tracker job's folder (`header.json` and `chunks/`) into a film. Uses `DATABASE_URL`, or the embedded database (stop `npm run dev` first). |
 | `npm run db:generate` | Generate a SQL migration after editing `src/db/schema.ts`. |
 | `npm run db:migrate` | Apply migrations to `DATABASE_URL` and seed the roster if it is empty. |
 
@@ -193,12 +194,29 @@ The agent and the summaries only depend on that interface, which is also how the
 ## Player tracking (in progress)
 
 An offline tracking pass runs once per game on the original drone video and finds every player's box in every frame, with a track ID that stays with the player.
-It will let the coach tie a clip to a player with one click and play a clip zoomed in on that player.
-
-So far this is the tracking worker only: `tracker/`, a separate Python service with a job API (submit a video, get a job ID, poll, fetch the result), running on the coach's machine and its AMD GPU.
-Nothing in the app uses it yet, and nothing changes for players.
-See [`tracker/README.md`](tracker/README.md) for running it, its settings, measured speed and known weaknesses.
+The worker is `tracker/`, a separate Python service with a job API, running on the coach's machine and its AMD GPU; see [`tracker/README.md`](tracker/README.md).
 The result format is tracking schema version 1, defined in `src/tracking/schema.ts`.
+
+In the app, tracking is **coach-only and off by default**. With it off, every page is exactly as before.
+
+| Variable | Used for |
+| --- | --- |
+| `TRACKING_ENABLED` | `true` turns tracking on (it also needs `COACH_PASSCODE`). |
+| `COACH_PASSCODE` | The coach signs in with it on a film's review screen ("Player tracking") and gets a signed, HttpOnly cookie for 30 days. Changing it signs every coach out. |
+| `TRACKER_URL`, `TRACKER_API_TOKEN` | Optional: import a job straight from the tracker service (`http://127.0.0.1:8765` and its token). Without them, use `npm run tracking:import`. |
+
+How the coach uses it:
+
+1. Run the tracker on the game file, then import the job on the film's review screen (job id) or with `npm run tracking:import`.
+2. Set the **sync offset** if the file and the YouTube video do not start together: YouTube time = file time + offset. "Boxes earlier" and "Boxes later" nudge it by one processed frame.
+3. Pause the video: the tracked boxes appear over it. Click a box and pick the player from the roster.
+   The name applies to the whole track, or "From m:ss on" when the tracker swapped two players.
+   While a clip is being reviewed, the player is added to the clip too; clicking an already named box adds that player to the clip in one click.
+4. When a named player's track breaks, the new track that appears near where it ended shows a dashed "Name?" box; "Yes, it's Name" confirms it.
+
+Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player). Importing again replaces the run and its names.
+Tracking runs locally: importing a long game reads a few hundred chunks, and the tracker service is on the coach's machine.
+Not yet built: follow-crop playback and the vision hint provider.
 
 ## Privacy and access
 
@@ -211,6 +229,7 @@ Without it, anyone with the URL can open any player's page, add or change films,
 Player URLs use a name-based slug, so they are easy to guess.
 Do not post the deployment URL publicly, and do not disable Deployment Protection, until team login lands.
 
+Tracking routes (`/api/films/<id>/tracking...`) are the exception: they answer 404 while tracking is off and 401 without the coach cookie, and no player page reads tracking or position data.
 For tracking footage handling and local service access, see [What leaves the machine](tracker/README.md#what-leaves-the-machine).
 
 ## Planned follow-ups

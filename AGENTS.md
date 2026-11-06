@@ -25,6 +25,8 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   It runs natively on Windows for the AMD GPU (`tracker/scripts/windows.sh` from WSL), or on Linux with an NVIDIA GPU (`tracker/scripts/cuda.sh`), and is never imported by the app.
   The tracking result schema lives in `src/tracking/schema.ts`; after changing it run `npm run tracking:schema` and commit the regenerated JSON Schemas in `tracker/src/film_room_tracker/schema/`.
   Tracker tests use a fake detector on synthetic videos; keep GPU and PyTorch out of the default test run.
+- Tracking in the app is coach-only and off by default (`TRACKING_ENABLED`, `COACH_PASSCODE`; `src/tracking/coach.ts`, `server.ts`).
+  Every tracking route calls `requireCoach()`; never read tracking data from a player-facing page. Label logic (time-ranged labels, break suggestions) is pure in `src/tracking/labels.ts`.
 - Out of scope for v1 (planned follow-ups): pen/drawing layer, team login, video upload and export.
 
 ## Maintaining this file
