@@ -216,8 +216,11 @@ How the coach uses it:
 5. **Follow player** on a saved clip plays it zoomed in on one named player, with a camera that eases after them and pulls back out when they are lost for over a second. "Boxes" and "Follow" toggle the overlay and the zoom.
    YouTube's embed cannot be zoomed or drawn on, so this plays the coach's own copy of the tracked file, chosen with "Choose the video file". The file is opened in the browser and never uploaded; the choice lasts until the page is reloaded, and a warning shows if its length or size does not match the tracked file.
    Without the file it shows a schematic of the tracked boxes over the clip.
+6. **Throws**, when the job ran with disc tracking (`--set disc.enabled=true`, tracker README "Disc tracking"): the disc shows as a yellow dot with a short trail, and the Throws panel lists each flight with the players at both ends.
+   "Name" pauses on the release so the coach can name the thrower and receiver. "Draft clips" creates a pending clip ("Josh to Ryan", a coaching point, from 2 s before the release to 1.5 s after the catch) for each throw whose two players are both named; throws with an unnamed end are left for the coach, never guessed.
+   Each flight is drafted at most once per run, so dismissing a draft does not bring it back.
 
-Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player). Importing again replaces the run and its names.
+Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player; disc flights stay in the run's stored header). Importing again replaces the run and its names.
 Tracking runs locally: importing a long game reads a few hundred chunks, and the tracker service is on the coach's machine.
 Not yet built: the vision hint provider, and follow-crop on player pages (it is coach-only for now, like the rest of tracking).
 

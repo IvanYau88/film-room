@@ -13,6 +13,8 @@ export interface TrackingRunInfo {
   durationSec: number;
   sceneCuts: number[];
   trackCount: number;
+  /** Disc flights the tracker found (0 when the job did not look for the disc). */
+  throwCount: number;
   importedAt: string;
 }
 

@@ -277,7 +277,7 @@ A hand-labelled test clip (for HOTA, IDF1 and ID-switch counts with `trackers ev
 ## Disc tracking (experimental)
 
 Off by default, because the original brief left the disc out as not reliably visible.
-Turn it on per job with `--set disc.enabled=true` (on `submit`, `track` or the job API's `overrides`).
+Turn it on per job with `--set disc.enabled=true` (on `submit`, `track` or the job API's `overrides`). The app shows the flights and drafts clips from them (app README, "Player tracking").
 It adds about 35 ms per 1080p frame on the CPU, next to about 300 ms of detection on the GPU.
 
 How it works (`src/film_room_tracker/disc.py`):

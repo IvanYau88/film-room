@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
 import { cropTransform, FollowCamera, FULL_FRAME, playerBoxAt, playersInFrames, type Crop } from "@/tracking/follow";
+import { discAt, type Throw } from "@/tracking/throws";
 import type { OverlayFrame, TrackingRunInfo } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
 
@@ -19,6 +20,8 @@ interface Props {
   /** The coach's copy of the original file, chosen on this device; never uploaded. */
   file: File | null;
   onPickFile: (file: File) => void;
+  /** Disc flights, drawn with the boxes. */
+  throws?: Throw[];
   onClose: () => void;
 }
 
@@ -36,7 +39,7 @@ async function loadFrames(filmId: string, from: number, to: number): Promise<Ove
  * player with a smoothed camera, boxes optional. Without the file, a schematic of the tracked boxes plays
  * instead. YouTube's embed cannot be zoomed or drawn on, so it is not used here.
  */
-export function FollowView({ filmId, run, clip, roster, file, onPickFile, onClose }: Props) {
+export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws = [], onClose }: Props) {
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
   const [frames, setFrames] = useState<OverlayFrame[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -50,9 +53,11 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, onClos
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const clockRef = useRef({ t: clip.startSec, playing: false, last: 0 });
   const camera = useMemo(() => new FollowCamera(), []);
+  const throwsRef = useRef(throws);
   const settings = useRef({ follow, showBoxes, playerId });
   useEffect(() => {
     settings.current = { follow, showBoxes, playerId };
+    throwsRef.current = throws;
   });
 
   const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
@@ -179,6 +184,27 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, onClos
               ctx.fillText(name, rx, ry - 3 * dpr);
             }
           }
+        }
+        const disc = s.showBoxes || !v ? discAt(throwsRef.current, yt) : null;
+        if (disc) {
+          const dpr = devicePixelRatio;
+          const px = ([x, y]: [number, number]): [number, number] => [
+            ((x - crop.x) / crop.size) * canvas.width,
+            ((y - crop.y) / crop.size) * canvas.height,
+          ];
+          ctx.strokeStyle = "rgba(255,214,10,0.8)";
+          ctx.lineWidth = 2 * dpr;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          disc.trail.map(px).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+          ctx.stroke();
+          const [dx, dy] = px(disc.xy);
+          ctx.fillStyle = "#ffd60a";
+          ctx.strokeStyle = "rgba(0,0,0,0.6)";
+          ctx.beginPath();
+          ctx.arc(dx, dy, 4.5 * dpr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
         }
       }
       raf = requestAnimationFrame(draw);

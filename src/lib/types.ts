@@ -8,7 +8,7 @@ export const TAG_LABELS: Record<ClipTag, string> = {
 };
 
 export type ClipStatus = "pending" | "accepted";
-export type ClipSource = "manual" | "voice";
+export type ClipSource = "manual" | "voice" | "tracking";
 
 export interface Player {
   id: string;

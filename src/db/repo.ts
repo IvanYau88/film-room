@@ -15,7 +15,8 @@ import type {
 import { clipsFingerprint } from "@/summary/fingerprint";
 import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
-import type { TrackingFrame } from "@/tracking/schema";
+import type { TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
+import type { ThrowDraft } from "@/tracking/throws";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { Db } from "./connect";
 import { clipPlayers, clips, films, playerSummaries, players, trackingChunks, trackingRuns, trackLabels } from "./schema";
@@ -38,8 +39,14 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   durationSec: r.durationSec,
   sceneCuts: r.sceneCuts,
   trackCount: r.tracks.length,
+  throwCount: discFlights(r.header).length,
   importedAt: r.importedAt.toISOString(),
 });
+
+/** The run's disc flights, when the job found the disc (they live in the stored header). */
+function discFlights(header: Record<string, unknown>): TrackingDiscFlight[] {
+  return (header.disc as { flights?: TrackingDiscFlight[] } | undefined)?.flights ?? [];
+}
 
 export interface NewClip {
   startSec: number;
@@ -278,6 +285,53 @@ export function createRepo(db: Db) {
     async getTrackEnds(runId: string): Promise<TrackEnds[]> {
       const [row] = await db.select({ tracks: trackingRuns.tracks }).from(trackingRuns).where(eq(trackingRuns.id, runId));
       return row?.tracks ?? [];
+    },
+
+    async getDiscFlights(runId: string): Promise<{ flights: TrackingDiscFlight[]; drafted: number[] }> {
+      const [row] = await db
+        .select({ header: trackingRuns.header, drafted: trackingRuns.draftedFlights })
+        .from(trackingRuns)
+        .where(eq(trackingRuns.id, runId));
+      return row ? { flights: discFlights(row.header), drafted: row.drafted } : { flights: [], drafted: [] };
+    },
+
+    /**
+     * Pending clips for throws, each flight at most once per run: flights are claimed first (in one
+     * transaction, so a double click cannot draft twice), then their clips are created.
+     */
+    async draftThrows(filmId: string, runId: string, drafts: ThrowDraft[]): Promise<Clip[]> {
+      const claimed = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ drafted: trackingRuns.draftedFlights })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId))
+          .for("update");
+        if (!row) return [];
+        const done = new Set(row.drafted);
+        const fresh = drafts.filter((d) => !done.has(d.flightId));
+        if (fresh.length) {
+          await tx
+            .update(trackingRuns)
+            .set({ draftedFlights: [...row.drafted, ...fresh.map((d) => d.flightId)] })
+            .where(eq(trackingRuns.id, runId));
+        }
+        return fresh;
+      });
+      const created: Clip[] = [];
+      for (const d of claimed) {
+        created.push(
+          await repo.createClip(filmId, {
+            startSec: d.startSec,
+            endSec: d.endSec,
+            tag: "coaching",
+            note: d.note,
+            status: "pending",
+            source: "tracking",
+            playerIds: d.playerIds,
+          }),
+        );
+      }
+      return created;
     },
 
     async setTrackingOffset(filmId: string, youtubeOffsetSec: number): Promise<TrackingRunInfo | null> {

@@ -107,7 +107,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           {formatRange({ start: clip.startSec, end: clip.endSec })}
         </button>
         <TagBadge tag={clip.tag} />
-        {pending && <span className="text-xs font-medium text-soft">{clip.source === "voice" ? "Drafted from your voice" : "Needs review"}</span>}
+        {pending && <span className="text-xs font-medium text-soft">{clip.source === "voice" ? "Drafted from your voice" : clip.source === "tracking" ? "Drafted from a tracked throw" : "Needs review"}</span>}
       </div>
 
       {clip.note && <p className="mt-1.5 text-[15px] leading-snug">{clip.note}</p>}

@@ -14,7 +14,9 @@ import { FollowView } from "./follow-view";
 import { Timeline } from "./timeline";
 import { TrackIdentify, type LabelScope } from "./track-identify";
 import { TrackingOverlay } from "./tracking-overlay";
+import { ThrowsPanel } from "./throws-panel";
 import { TrackingPanel, type TrackingState } from "./tracking-panel";
+import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
 import { MicButton, VoicePanel } from "./voice-panel";
@@ -45,6 +47,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   const [followClip, setFollowClip] = useState<Clip | null>(null);
   // The coach's copy of the original file, for follow-crop. Chosen per visit; it never leaves the device.
   const [reviewFile, setReviewFile] = useState<File | null>(null);
+  const [throwData, setThrowData] = useState<{ key: string; throws: Throw[]; drafted: number[] } | null>(null);
   const [durationSec, setDurationSec] = useState(film.durationSec ?? 0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [markStart, setMarkStart] = useState<number | null>(null);
@@ -180,6 +183,39 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     });
   };
 
+  // Throws depend on the run, its offset and the names given so far; a change of any refetches them.
+  const coachRun = tracking?.coach ? tracking.run : null;
+  const throwsKey = coachRun && coachRun.throwCount > 0 ? `${coachRun.id}:${coachRun.youtubeOffsetSec}:${labelVersion}` : null;
+  useEffect(() => {
+    if (!throwsKey) return;
+    let cancelled = false;
+    api<{ throws: Throw[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`)
+      .then((d) => !cancelled && setThrowData({ key: throwsKey, ...d }))
+      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load throws"));
+    return () => {
+      cancelled = true;
+    };
+  }, [throwsKey, film.id]);
+  const throws = throwData && throwData.key === throwsKey ? throwData : null;
+
+  const goToThrow = (t: Throw) => {
+    const player = playerRef.current;
+    if (!player) return;
+    // A moment before the first disc point, when the thrower usually still holds it.
+    player.seekTo(Math.max(0, t.startSec - 0.3));
+    if (player.isPlaying()) player.toggle();
+    setShowTracking(true);
+    setNotice({ text: "Paused on the release: click the thrower's and the receiver's boxes to name them." });
+  };
+
+  const draftThrows = () =>
+    run(async () => {
+      const res = await api<{ clips: Clip[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`, { body: {} });
+      setClips((cs) => [...cs, ...res.clips]);
+      setThrowData((d) => (d ? { ...d, drafted: res.drafted } : d));
+      setNotice({ text: res.clips.length ? `Drafted ${res.clips.length} throw clip${res.clips.length === 1 ? "" : "s"} for review.` : "No new throws to draft." });
+    });
+
   const markIn = useCallback(() => setMarkStart(getTime()), [getTime]);
   const markOut = useCallback(() => {
     const range = completeMark(markStart, getTime(), durationSec || null);
@@ -248,6 +284,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                 paused={!playing}
                 selectedTrack={picked?.box.trackId ?? null}
                 version={labelVersion}
+                throws={throws?.throws ?? []}
                 onSelect={onPickBox}
               />
             )}
@@ -308,6 +345,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             roster={roster}
             file={reviewFile}
             onPickFile={setReviewFile}
+            throws={throws?.throws ?? []}
             onClose={() => setFollowClip(null)}
           />
         )}
@@ -336,6 +374,18 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               setPicked(null);
               setLabelVersion((v) => v + 1);
             }}
+          />
+        )}
+
+        {throws && throws.throws.length > 0 && (
+          <ThrowsPanel
+            throws={throws.throws}
+            drafted={throws.drafted}
+            roster={roster}
+            busy={busy}
+            onGo={goToThrow}
+            onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
+            onDraft={draftThrows}
           />
         )}
 
