@@ -440,11 +440,15 @@ def cmd_render(args: argparse.Namespace) -> int:
 
 
 def cmd_quality(args: argparse.Namespace) -> int:
-    from film_room_tracker.evaluate import track_quality
+    from film_room_tracker.evaluate import disc_quality, track_quality
     from film_room_tracker.render import load_result
 
     doc = load_result(Path(args.result))
-    _print_json({"tracker": doc["pipeline"]["tracker"]["name"], "stats": doc["stats"], **track_quality(doc)})
+    report = {"tracker": doc["pipeline"]["tracker"]["name"], "stats": doc["stats"], **track_quality(doc)}
+    disc = disc_quality(doc)
+    if disc is not None:
+        report["disc"] = disc
+    _print_json(report)
     return 0
 
 

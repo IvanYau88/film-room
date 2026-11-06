@@ -77,13 +77,85 @@ class ScenesSection(_Strict):
     enabled: bool = True
     # A cut differs from the previous processed frame by at least cut_min_diff grey levels (thumbnail
     # mean absolute difference) and by cut_min_ratio times the recent median difference.
+    # Measured on the whole 10-26 practice: 10 cuts, all real (tracker README, "Footage profiles").
     cut_min_diff: float = Field(default=6.0, gt=0)
     cut_min_ratio: float = Field(default=4.0, gt=1)
+    # The differences into the frame before and the frame after a cut are at most 1 / cut_settle_ratio of
+    # the jump: a cut is one frame, a fast pan or an exposure change lasts several (scenes.py).
+    cut_settle_ratio: float = Field(default=3.0, ge=1)
 
 
 class TeamsSection(_Strict):
     enabled: bool = True
     min_samples: int = Field(default=5, ge=1)
+
+
+class DiscSection(_Strict):
+    """The experimental disc-in-flight finder (`disc.py`, tracker README "Disc tracking"), off by default.
+
+    Pixel sizes and speeds are at the profile's reference height and scale with the real frame height.
+    Brightness values are grey levels (0 to 255). Defaults come from the 10-26 practice video as
+    uploaded to YouTube (1080p): a flying disc there is a white blur of roughly 10 to 60 pixels.
+    """
+
+    enabled: bool = False
+    # Warp the previous frame onto this one before comparing them, so a drifting drone does not make
+    # the whole field look as if it moved.
+    cmc: bool = True
+    # A pixel is newly bright when it rose by min_rise since the previous processed frame and is now at
+    # least min_luma; a blob of such pixels counts when its mean is at least min_blob_luma.
+    min_rise: float = Field(default=20, gt=0, lt=255)
+    min_luma: float = Field(default=115, ge=0, lt=255)
+    min_blob_luma: float = Field(default=135, ge=0, lt=255)
+    # Misalignment the comparison tolerates: each pixel is compared with the brightest pixel this close
+    # to it in the previous frame.
+    align_slack_px: float = Field(default=2, ge=0)
+    min_area_px: float = Field(default=3, gt=0)
+    max_area_px: float = Field(default=120, gt=0)
+    max_side_px: float = Field(default=32, gt=0)
+    # Player boxes are grown by this share of their height before blobs inside them are dropped: detector
+    # boxes often clip feet, and white shoes on a running player look like a disc.
+    box_margin: float = Field(default=0.15, ge=0)
+    # Changed pixels allowed around a blob, beyond its own new and old position.
+    isolation_radius_px: float = Field(default=36, gt=0)
+    isolation_max_px: float = Field(default=60, ge=0)
+    # More candidates than this in one frame means the frame is noise, usually a failed motion estimate.
+    max_candidates_per_frame: int = Field(default=40, ge=1)
+    # Linking candidates into flights. Cars on a far road move at about 70 to 90 px/s in 1080p.
+    min_speed_px_s: float = Field(default=150, gt=0)
+    max_speed_px_s: float = Field(default=1200, gt=0)
+    gate_px: float = Field(default=24, gt=0)
+    max_gap_sec: float = Field(default=0.25, gt=0)
+    stitch_max_gap_sec: float = Field(default=0.6, ge=0)
+    min_points: int = Field(default=5, ge=2)
+    min_flight_sec: float = Field(default=0.3, ge=0)
+    min_straightness: float = Field(default=0.9, gt=0, le=1)
+    min_coverage: float = Field(default=0.5, gt=0, le=1)
+    # Flight-level checks, from every flight on the full 10-26 practice checked by eye (tracker README):
+    # a flight's median blob is at least min_flight_area_px (smaller ones were lights and reflections at the
+    # frame edge during pans), and while the camera moves at least moving_shift_px per processed frame it
+    # must be at least moving_min_luma bright or moving_min_area_px big (blurred grass is faint and small).
+    min_flight_area_px: float = Field(default=5, ge=0)
+    moving_shift_px: float = Field(default=1.0, gt=0)
+    moving_min_luma: float = Field(default=165, ge=0, lt=255)
+    moving_min_area_px: float = Field(default=25, ge=0)
+    # A flight that overlaps this many others is dropped with them: a burst of simultaneous "flights" is
+    # the background during a camera move. Raise it for drills with several discs in the air.
+    max_concurrent_flights: int = Field(default=3, ge=1)
+    # Thrower and receiver: the closest player box within this many box heights of each end of a flight,
+    # looking this far before the start and after the end.
+    owner_max_dist_box_h: float = Field(default=0.75, ge=0)
+    owner_window_sec: float = Field(default=0.5, ge=0)
+    # Apply the job's field polygon (--roi) to the disc too. A high throw can leave it in the image.
+    use_roi: bool = True
+
+    @model_validator(mode="after")
+    def _ranges(self) -> DiscSection:
+        if self.min_area_px > self.max_area_px:
+            raise ValueError("disc.min_area_px must not exceed disc.max_area_px")
+        if self.min_speed_px_s >= self.max_speed_px_s:
+            raise ValueError("disc.min_speed_px_s must be below disc.max_speed_px_s")
+        return self
 
 
 class FootageProfile(_Strict):
@@ -97,6 +169,7 @@ class FootageProfile(_Strict):
     postprocess: PostprocessSection = PostprocessSection()
     scenes: ScenesSection = ScenesSection()
     teams: TeamsSection = TeamsSection()
+    disc: DiscSection = DiscSection()
 
     def player_px_at(self, frame_height: int) -> tuple[float, float]:
         """Expected player height range in pixels for a frame of this height."""

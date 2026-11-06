@@ -18,17 +18,34 @@ def _frame(level: int, shift: int = 0) -> np.ndarray:
     return img
 
 
+def _verdicts(det: SceneCutDetector, frames: list[np.ndarray]) -> list[bool]:
+    """Verdict for each frame, in order (each push judges the frame before it)."""
+    out = [*[det.push(f) for f in frames][1:], det.flush()]
+    return [bool(v) for v in out]
+
+
 def test_detects_a_jump_but_not_steady_motion() -> None:
     det = SceneCutDetector(min_diff=6.0, min_ratio=4.0)
-    assert not det.is_cut(_frame(40))
-    assert not any(det.is_cut(_frame(40, shift)) for shift in range(1, 30))
-    assert det.is_cut(_frame(110))
-    assert not det.is_cut(_frame(110, 1))
+    frames = [_frame(40, shift) for shift in range(0, 30)] + [_frame(110, k) for k in range(5)]
+    assert _verdicts(det, frames) == [False] * 30 + [True] + [False] * 4
 
 
 def test_a_slow_change_is_not_a_cut() -> None:
     det = SceneCutDetector(min_diff=6.0, min_ratio=4.0)
-    assert not any(det.is_cut(_frame(40 + k)) for k in range(0, 60, 2))
+    assert not any(_verdicts(det, [_frame(40 + k) for k in range(0, 60, 2)]))
+
+
+def test_a_fast_pan_or_exposure_change_over_several_frames_is_not_a_cut() -> None:
+    # Each frame differs a lot from the one before, but so do its neighbours: a burst, not a jump.
+    det = SceneCutDetector(min_diff=6.0, min_ratio=4.0)
+    calm = [_frame(40)] * 10
+    burst = [_frame(40 + 12 * k) for k in range(1, 6)]
+    assert not any(_verdicts(det, calm + burst + [burst[-1]] * 10))
+
+
+def test_a_cut_on_the_last_frame_is_still_reported() -> None:
+    det = SceneCutDetector(min_diff=6.0, min_ratio=4.0)
+    assert _verdicts(det, [_frame(40)] * 5 + [_frame(120)])[-1] is True
 
 
 def test_stitch_never_joins_across_a_cut() -> None:

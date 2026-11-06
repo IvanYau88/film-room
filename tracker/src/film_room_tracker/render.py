@@ -1,12 +1,14 @@
 """Debug renders of a tracking result: an H.264 video and still frames with boxes and track IDs.
 
-For checking tracking quality by eye (ID swaps, missed players, shadows). Not the coach-facing player.
+For checking tracking quality by eye (ID swaps, missed players, shadows) and, when the job looked for
+it, the disc's flights. Not the coach-facing player.
 """
 
 from __future__ import annotations
 
 import colorsys
 import gzip
+import itertools
 import json
 from collections.abc import Iterable
 from fractions import Fraction
@@ -20,6 +22,8 @@ import numpy as np
 from film_room_tracker import video
 
 TEAM_COLORS_BGR = {"A": (255, 235, 140), "B": (40, 140, 255), "unknown": (200, 200, 200)}
+DISC_BGR = (255, 60, 255)
+DISC_TRAIL_SEC = 0.6
 
 
 def load_result(path: Path) -> dict[str, Any]:
@@ -90,6 +94,44 @@ def draw(
     return bgr
 
 
+def disc_flights(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """The result's disc flights, or none when the job did not look for the disc."""
+    return list((doc.get("disc") or {}).get("flights") or [])
+
+
+def draw_disc(bgr: np.ndarray, flights: list[dict[str, Any]], t: float, tol: float) -> np.ndarray:
+    """Disc position at time t (a ring, thin when interpolated) with a trail of its last DISC_TRAIL_SEC."""
+    h, w = bgr.shape[:2]
+    scale = max(1.0, h / 1080)
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    for f in flights:
+        if not f["first_t"] - tol <= t <= f["last_t"] + tol:
+            continue
+        pts = [p for p in f["points"] if t - DISC_TRAIL_SEC - tol <= p["t"] <= t + tol]
+        if not pts:
+            continue
+        xy = [(round(p["xy"][0] * w), round(p["xy"][1] * h)) for p in pts]
+        for a, b in itertools.pairwise(xy):
+            cv2.line(bgr, a, b, DISC_BGR, 1, cv2.LINE_AA)
+        k = min(range(len(pts)), key=lambda n: abs(pts[n]["t"] - t))
+        if abs(pts[k]["t"] - t) > tol:
+            continue
+        thick = 1 if pts[k].get("interp") else max(1, round(2 * scale))
+        cv2.circle(bgr, xy[k], round(9 * scale), DISC_BGR, thick, cv2.LINE_AA)
+        label = f"disc {f['flight_id']}"
+        cv2.putText(
+            bgr,
+            label,
+            (xy[k][0] + round(11 * scale), xy[k][1] - 4),
+            font,
+            0.45 * scale,
+            DISC_BGR,
+            1,
+            cv2.LINE_AA,
+        )
+    return bgr
+
+
 def _teams(doc: dict[str, Any]) -> dict[int, str]:
     return {t["track_id"]: (t["team"] or {}).get("label", "unknown") for t in doc["tracks"]}
 
@@ -114,6 +156,8 @@ def render_video(
     stride = int(doc["pipeline"]["frame_stride"])
     fps = Fraction(doc["video"]["fps"]).limit_denominator(1001) / stride
     tracker = doc["pipeline"]["tracker"]["name"]
+    flights = disc_flights(doc)
+    tol = 0.5 / float(doc["pipeline"]["process_fps"])
     written = 0
     with av.open(str(dest), "w") as out:
         stream = out.add_stream("libx264", rate=fps)
@@ -125,6 +169,7 @@ def render_video(
             dets = entry["dets"] if entry else []
             hud = f"t={frame.t:7.2f}s  frame {frame.index}  {len(dets)} tracked  {tracker}"
             draw(bgr, dets, teams, hud, color_by)
+            draw_disc(bgr, flights, frame.t, tol)
             if width and width != bgr.shape[1]:
                 bgr = cv2.resize(
                     bgr,
@@ -164,6 +209,7 @@ def render_still(
     bgr = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR)
     hud = f"t={target_t:.2f}s  frame {entry['i']}  {len(entry['dets'])} tracked"
     draw(bgr, entry["dets"], _teams(doc), None, color_by)
+    draw_disc(bgr, disc_flights(doc), target_t, 0.5 / float(doc["pipeline"]["process_fps"]))
     if crop:
         h, w = bgr.shape[:2]
         x, y, cw, ch = crop

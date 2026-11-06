@@ -10,6 +10,8 @@ import { z } from "zod";
  * - Times are seconds from the first frame of the source file. YouTube time is `t + youtube_offset_sec`.
  * - Boxes are `[x, y, w, h]`, top-left corner, normalized 0 to 1 against the frame size.
  * - Team labels are per track and always an estimate.
+ * - `disc` (optional, experimental) lists flights of the disc as normalized centre points; each flight,
+ *   and its thrower and receiver, is an estimate.
  *
  * Adding an optional field keeps version 1 (the app ignores fields it does not know). Renaming,
  * removing or changing the meaning of a field bumps the version, and the app refuses versions it
@@ -154,6 +156,33 @@ export const statsSchema = z.object({
   interpolated_boxes: nonNegativeInt,
 });
 
+export const discPointSchema = z.object({
+  t: seconds,
+  xy: z.tuple([unit, unit]).describe("Disc centre [x, y], normalized 0 to 1"),
+  interp: z.literal(true).optional().describe("Present when the point was filled in across a short gap"),
+});
+
+export const discFlightSchema = z.object({
+  flight_id: positiveInt.describe("Unique within this run only"),
+  first_t: seconds,
+  last_t: seconds,
+  points: z.array(discPointSchema).min(2),
+  speed: z.number().min(0).describe("Mean speed in frame heights per second"),
+  thrower_track_id: positiveInt.nullable().describe("Track closest to where the flight starts, if one is close"),
+  receiver_track_id: positiveInt.nullable().describe("Track closest to where the flight ends, if one is close"),
+  estimate: z.literal(true),
+});
+
+export const discSchema = z
+  .object({
+    method: z.literal("motion"),
+    version: positiveInt,
+    params: z.record(z.string(), z.unknown()),
+    candidates: nonNegativeInt.describe("Disc-like blobs found before they were linked into flights"),
+    flights: z.array(discFlightSchema),
+  })
+  .describe("Experimental: the disc in flight, found from motion. Present only when the job enabled it");
+
 const headerShape = {
   schema: z.literal(TRACKING_SCHEMA),
   schema_version: z.literal(TRACKING_SCHEMA_VERSION),
@@ -168,6 +197,7 @@ const headerShape = {
     .optional()
     .describe("Times where a new shot starts (the file joins several flights); track IDs never continue across one"),
   tracks: z.array(trackSchema),
+  disc: discSchema.optional(),
 };
 
 /** The whole result in one document (`result.json.gz`). */
@@ -205,6 +235,8 @@ export type TrackingTrack = z.infer<typeof trackSchema>;
 export type TrackingDocument = z.infer<typeof trackingDocumentSchema>;
 export type TrackingHeader = z.infer<typeof trackingHeaderSchema>;
 export type TrackingChunk = z.infer<typeof trackingChunkSchema>;
+export type TrackingDisc = z.infer<typeof discSchema>;
+export type TrackingDiscFlight = z.infer<typeof discFlightSchema>;
 
 export class TrackingSchemaError extends Error {
   constructor(
@@ -273,6 +305,32 @@ function trackIssues(tracks: TrackingTrack[]): string[] {
   return issues;
 }
 
+/** Disc flights: unique IDs, points in time order spanning first_t to last_t, owners that are known tracks. */
+function discIssues(disc: TrackingDisc | undefined, trackIds: Set<number>): string[] {
+  if (!disc) return [];
+  const issues: string[] = [];
+  const ids = new Set<number>();
+  for (const [n, flight] of disc.flights.entries()) {
+    const at = `disc.flights.${n}`;
+    if (ids.has(flight.flight_id)) issues.push(`${at}: duplicate flight_id ${flight.flight_id}`);
+    ids.add(flight.flight_id);
+    for (let p = 1; p < flight.points.length; p++) {
+      if (!(flight.points[p]!.t > flight.points[p - 1]!.t)) {
+        issues.push(`${at}.points.${p}: points must be in strictly increasing order of t`);
+        break;
+      }
+    }
+    if (flight.points[0]!.t !== flight.first_t || flight.points.at(-1)!.t !== flight.last_t) {
+      issues.push(`${at}: first_t and last_t must be the times of the first and last points`);
+    }
+    for (const key of ["thrower_track_id", "receiver_track_id"] as const) {
+      const id = flight[key];
+      if (id !== null && !trackIds.has(id)) issues.push(`${at}: unknown ${key} ${id}`);
+    }
+  }
+  return issues;
+}
+
 function parseWith<T>(schema: z.ZodType<T>, input: unknown, what: string): T {
   const result = schema.safeParse(input);
   if (!result.success) throw new TrackingSchemaError(`Invalid tracking ${what}`, formatIssues(result.error));
@@ -283,7 +341,8 @@ function parseWith<T>(schema: z.ZodType<T>, input: unknown, what: string): T {
 export function parseTrackingDocument(input: unknown): TrackingDocument {
   checkVersion(input, TRACKING_SCHEMA);
   const doc = parseWith(trackingDocumentSchema, input, "document");
-  const issues = [...trackIssues(doc.tracks), ...frameIssues(doc.frames, new Set(doc.tracks.map((t) => t.track_id)))];
+  const trackIds = new Set(doc.tracks.map((t) => t.track_id));
+  const issues = [...trackIssues(doc.tracks), ...frameIssues(doc.frames, trackIds), ...discIssues(doc.disc, trackIds)];
   if (issues.length) throw new TrackingSchemaError("Invalid tracking document", issues);
   return doc;
 }
@@ -291,7 +350,7 @@ export function parseTrackingDocument(input: unknown): TrackingDocument {
 export function parseTrackingHeader(input: unknown): TrackingHeader {
   checkVersion(input, TRACKING_SCHEMA);
   const header = parseWith(trackingHeaderSchema, input, "header");
-  const issues = trackIssues(header.tracks);
+  const issues = [...trackIssues(header.tracks), ...discIssues(header.disc, new Set(header.tracks.map((t) => t.track_id)))];
   for (const [n, chunk] of header.chunks.items.entries()) {
     if (chunk.index !== n) issues.push(`chunks.items.${n}: chunk indexes must be 0, 1, 2, ...`);
     if (chunk.end_t <= chunk.start_t) issues.push(`chunks.items.${n}: end_t must be after start_t`);
