@@ -47,6 +47,20 @@ tracker/scripts/uv.sh run tracker doctor
 
 CPU is fine for a short clip (about 3 s per 1080p frame) and too slow for a game.
 
+### On Linux with an NVIDIA GPU
+
+`uv.lock` pins CPU PyTorch on Linux (the lock is also resolved for AMD's Windows wheels).
+`scripts/cuda.sh` installs the locked environment, then swaps in the newest CUDA build of PyTorch and torchvision that the chosen wheel variant carries, and runs commands without re-syncing:
+
+```bash
+tracker/scripts/cuda.sh setup          # prints the torch version, CUDA version and GPU name
+tracker/scripts/cuda.sh doctor         # A10: device=cuda arch=sm_86 precision=fp16 tile_ms≈16
+tracker/scripts/cuda.sh track game.mp4 -o out/game
+```
+
+`TORCH_CUDA` picks the wheel variant to match the driver: `cu128` (default) for driver 570 or newer, `cu130` for 580 or newer. `cu128` tops out at PyTorch 2.11, so on a 570 driver the GPU runs 2.11 while the lock's CPU build is newer. Run `setup` again after anything that runs `uv sync`.
+FP16 is the default here too; it was checked against FP32 on ROCm, so compare once with `tracker bench` on a new GPU.
+
 ## Commands
 
 | Command | What it does |
@@ -102,7 +116,7 @@ The local backend costs nothing, so its cost is always 0.
 | `TRACKER_MEDIA_ROOTS` | none | Folders submit-by-path may read, separated by `;` on Windows and `:` elsewhere. Unset turns submit-by-path off. |
 | `TRACKER_DATA_DIR` | `%LOCALAPPDATA%\film-room-tracker\data` or `~/.local/share/film-room-tracker` | Jobs, results, model weights, cost log. |
 | `TRACKER_HOST`, `TRACKER_PORT` | `127.0.0.1`, `8765` | Where the API listens. |
-| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `directml`, then `cpu`. A named device that does not work fails the job instead of falling back. |
+| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `cuda`, `directml`, then `cpu`. A named device that does not work fails the job instead of falling back. |
 | `TRACKER_PRECISION` | `auto` | `auto` is FP16 on a PyTorch GPU and FP32 elsewhere. |
 | `TRACKER_DETECTOR_VARIANT` | `medium` | RF-DETR `nano`, `small`, `medium` or `large`. |
 | `TRACKER_PROFILE`, `TRACKER_PROFILES_DIR` | `drone-night` | Footage profile name, and an extra folder of profiles. |
@@ -247,6 +261,7 @@ The job ID, job record and result format do not change.
 ## What leaves the machine
 
 No footage or frames are sent to remote providers.
+Running the tracker on a rented or shared GPU server (see [On Linux with an NVIDIA GPU](#on-linux-with-an-nvidia-gpu)) means copying the game file to that machine yourself; the tracker sends it nowhere else.
 The tracker reads the video from local disk (or from an upload on the same machine), and results stay in `TRACKER_DATA_DIR` until a client fetches them.
 Ollama receives status requests and, when enabled, unload requests at `OLLAMA_BASE_URL` (localhost by default), with no footage attached. Setup downloads dependencies and model weights.
 Keep the API bound to localhost for local-only uploads and result access.

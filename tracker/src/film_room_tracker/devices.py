@@ -1,4 +1,4 @@
-"""Device selection for the local backend: ROCm GPU, then DirectML, then CPU.
+"""Device selection for the local backend: ROCm GPU, CUDA GPU, then DirectML, then CPU.
 
 `auto` walks that order and records why each skipped option was skipped. Naming a device makes it
 mandatory: if it does not work the job fails instead of silently running somewhere slower.
@@ -19,9 +19,9 @@ from film_room_tracker.detection import Detector, FakeDetector, Precision
 
 log = logging.getLogger(__name__)
 
-DeviceRequest = Literal["auto", "rocm", "directml", "cpu"]
+DeviceRequest = Literal["auto", "rocm", "cuda", "directml", "cpu"]
 PrecisionRequest = Literal["auto", "fp16", "fp32"]
-AUTO_ORDER: tuple[DeviceRequest, ...] = ("rocm", "directml", "cpu")
+AUTO_ORDER: tuple[DeviceRequest, ...] = ("rocm", "cuda", "directml", "cpu")
 
 
 class DeviceUnavailable(RuntimeError):
@@ -30,14 +30,19 @@ class DeviceUnavailable(RuntimeError):
 
 @dataclass
 class DeviceChoice:
-    kind: Literal["rocm", "directml", "cpu", "fake"]
+    kind: Literal["rocm", "cuda", "directml", "cpu", "fake"]
     label: str  # human readable, e.g. "rocm:0 AMD Radeon RX 7800 XT"
     details: dict[str, object] = field(default_factory=dict)
     skipped: list[str] = field(default_factory=list)  # why earlier options in `auto` were not used
 
     @property
     def is_gpu(self) -> bool:
-        return self.kind in ("rocm", "directml")
+        return self.kind in ("rocm", "cuda", "directml")
+
+    @property
+    def is_torch_gpu(self) -> bool:
+        """PyTorch on a GPU: the path that runs FP16 (ROCm and CUDA builds both use the torch.cuda API)."""
+        return self.kind in ("rocm", "cuda")
 
 
 def _probe_rocm() -> DeviceChoice:
@@ -63,6 +68,33 @@ def _probe_rocm() -> DeviceChoice:
     if arch:
         details["arch"] = arch.split(":")[0]
     return DeviceChoice(kind="rocm", label=f"rocm:0 {name}", details=details)
+
+
+def _probe_cuda() -> DeviceChoice:
+    """An NVIDIA GPU through a CUDA build of PyTorch (Linux GPU servers; see scripts/cuda.sh)."""
+    try:
+        import torch
+    except ImportError as e:
+        raise DeviceUnavailable("cuda: PyTorch is not installed (install the ml extra)") from e
+    cuda = getattr(torch.version, "cuda", None)
+    if not cuda or getattr(torch.version, "hip", None):
+        raise DeviceUnavailable(f"cuda: this PyTorch build ({torch.__version__}) has no CUDA support")
+    if not torch.cuda.is_available():
+        raise DeviceUnavailable(
+            f"cuda: PyTorch {torch.__version__} sees no usable GPU (check the NVIDIA driver)"
+        )
+    name = torch.cuda.get_device_name(0)
+    free, total = torch.cuda.mem_get_info(0)
+    major, minor = torch.cuda.get_device_capability(0)
+    details: dict[str, object] = {
+        "torch": torch.__version__,
+        "cuda": cuda,
+        "name": name,
+        "arch": f"sm_{major}{minor}",
+        "vram_free_gib": round(free / 2**30, 1),
+        "vram_total_gib": round(total / 2**30, 1),
+    }
+    return DeviceChoice(kind="cuda", label=f"cuda:0 {name}", details=details)
 
 
 def _probe_directml() -> DeviceChoice:
@@ -94,6 +126,8 @@ def _probe_cpu() -> DeviceChoice:
 def probe(kind: DeviceRequest) -> DeviceChoice:
     if kind == "rocm":
         return _probe_rocm()
+    if kind == "cuda":
+        return _probe_cuda()
     if kind == "directml":
         return _probe_directml()
     if kind == "cpu":
@@ -103,10 +137,10 @@ def probe(kind: DeviceRequest) -> DeviceChoice:
 
 def resolve_precision(requested: PrecisionRequest, choice: DeviceChoice) -> Precision:
     if requested == "auto":
-        # FP16 detections were checked against FP32 on real footage before becoming the GPU default
-        # (see the tracker README, "Choosing defaults").
-        return "fp16" if choice.kind == "rocm" else "fp32"
-    if requested == "fp16" and choice.kind != "rocm":
+        # FP16 detections were checked against FP32 on real footage (on ROCm) before becoming the GPU
+        # default (see the tracker README, "Choosing defaults"); CUDA runs the same PyTorch model.
+        return "fp16" if choice.is_torch_gpu else "fp32"
+    if requested == "fp16" and not choice.is_torch_gpu:
         raise DeviceUnavailable(f"fp16 is only supported on the PyTorch GPU path, not on {choice.kind}")
     return requested
 
@@ -124,7 +158,7 @@ def build_detector(
         raise ValueError(f"unknown detector {detector!r} (rfdetr or fake)")
     from film_room_tracker.detectors.rfdetr import RfDetrOnnxDetector, RfDetrTorchDetector
 
-    if choice.kind == "rocm":
+    if choice.is_torch_gpu:
         return RfDetrTorchDetector(variant, models_dir, "cuda:0", choice.label, precision)
     if choice.kind == "directml":
         return RfDetrOnnxDetector(variant, models_dir, "DmlExecutionProvider", choice.label)
@@ -158,7 +192,7 @@ class OpenedDetector:
             f"device={self.choice.kind}",
             f'name="{d.get("name", self.choice.label)}"',
         ]
-        for key in ("arch", "hip", "torch", "onnxruntime"):
+        for key in ("arch", "hip", "cuda", "torch", "onnxruntime"):
             if d.get(key):
                 parts.append(f"{key}={d[key]}")
         if "vram_free_gib" in d:
