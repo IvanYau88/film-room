@@ -97,3 +97,53 @@ def test_onnx_and_torch_detectors_agree(tmp_path) -> None:  # type: ignore[no-un
         assert len(a) == len(b)
         np.testing.assert_allclose(a.conf, b.conf, atol=2e-3)
         np.testing.assert_allclose(a.xyxy, b.xyxy, atol=0.5)
+
+
+class _FakeCuda:
+    def __init__(self, available: bool) -> None:
+        self._available = available
+
+    def is_available(self) -> bool:
+        return self._available
+
+    def get_device_name(self, index: int) -> str:
+        return "NVIDIA A10"
+
+    def mem_get_info(self, index: int) -> tuple[int, int]:
+        return (22 * 2**30, 24 * 2**30)
+
+    def get_device_capability(self, index: int) -> tuple[int, int]:
+        return (8, 6)
+
+
+def _fake_torch(*, cuda: str | None, hip: str | None, available: bool = True):  # type: ignore[no-untyped-def]
+    import types
+
+    torch = types.ModuleType("torch")
+    torch.__version__ = "2.15.0+cu128" if cuda else "2.15.0+cpu"  # type: ignore[attr-defined]
+    torch.version = types.SimpleNamespace(cuda=cuda, hip=hip)  # type: ignore[attr-defined]
+    torch.cuda = _FakeCuda(available)  # type: ignore[attr-defined]
+    return torch
+
+
+def test_cuda_probe_reports_an_nvidia_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch(cuda="12.8", hip=None))
+    choice = probe("cuda")
+    assert choice.kind == "cuda" and choice.label == "cuda:0 NVIDIA A10"
+    assert choice.details["arch"] == "sm_86" and choice.details["vram_total_gib"] == 24.0
+    assert choice.is_gpu and choice.is_torch_gpu
+    assert resolve_precision("auto", choice) == "fp16"
+    with pytest.raises(DeviceUnavailable, match=r"rocm: .* no ROCm"):
+        probe("rocm")
+
+
+def test_cuda_probe_rejects_cpu_and_rocm_builds_and_missing_drivers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch(cuda=None, hip=None))
+    with pytest.raises(DeviceUnavailable, match=r"cuda: .* no CUDA support"):
+        probe("cuda")
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch(cuda="12.8", hip="7.2"))
+    with pytest.raises(DeviceUnavailable, match="no CUDA support"):
+        probe("cuda")
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch(cuda="12.8", hip=None, available=False))
+    with pytest.raises(DeviceUnavailable, match="NVIDIA driver"):
+        probe("cuda")

@@ -76,6 +76,20 @@ Check, in Chrome with the real YouTube video:
 - Follow player on two or three clips with the original file chosen. Check the zoom stays on the right person and stops at the clip end.
 - Note anything slow: import time, the first boxes after a pause, or the follow view loading.
 
+### On Linux with an NVIDIA GPU
+
+`uv.lock` pins CPU PyTorch on Linux (the lock is also resolved for AMD's Windows wheels).
+`scripts/cuda.sh` installs the locked environment, then swaps in the newest CUDA build of PyTorch and torchvision that the chosen wheel variant carries, and runs commands without re-syncing:
+
+```bash
+tracker/scripts/cuda.sh setup          # prints the torch version, CUDA version and GPU name
+tracker/scripts/cuda.sh doctor         # A10: device=cuda arch=sm_86 precision=fp16 tile_ms≈16
+tracker/scripts/cuda.sh track game.mp4 -o out/game
+```
+
+`TORCH_CUDA` picks the wheel variant to match the driver: `cu128` (default) for driver 570 or newer, `cu130` for 580 or newer. `cu128` tops out at PyTorch 2.11, so on a 570 driver the GPU runs 2.11 while the lock's CPU build is newer. Run `setup` again after anything that runs `uv sync`.
+FP16 is the default here too; it was checked against FP32 on ROCm, so compare once with `tracker bench` on a new GPU.
+
 ## Commands
 
 | Command | What it does |
@@ -88,8 +102,8 @@ Check, in Chrome with the real YouTube video:
 | `tracker bench --video V` | Detector throughput per device, precision and batch size on real frames, and how closely each setting reproduces the FP32 boxes. |
 | `tracker track FILE -o DIR` | Run the pipeline in the current process, without the service. |
 | `tracker cut SRC -o DEST --start S --duration D` | Copy a segment without re-encoding (for test clips). |
-| `tracker render RESULT --video V -o out.mp4` | Debug video, or `--still T` for a still, with boxes and track IDs. |
-| `tracker quality RESULT` | Track-quality proxies for a result (see [Choosing defaults](#choosing-defaults)). |
+| `tracker render RESULT --video V -o out.mp4` | Debug video, or `--still T` for a still, with boxes, track IDs and disc flights. |
+| `tracker quality RESULT` | Track-quality proxies for a result (see [Choosing defaults](#choosing-defaults)), plus disc flight counts when the job looked for the disc. |
 
 `doctor` prints, for example:
 
@@ -131,7 +145,7 @@ The local backend costs nothing, so its cost is always 0.
 | `TRACKER_MEDIA_ROOTS` | none | Folders submit-by-path may read, separated by `;` on Windows and `:` elsewhere. Unset turns submit-by-path off. |
 | `TRACKER_DATA_DIR` | `%LOCALAPPDATA%\film-room-tracker\data` or `~/.local/share/film-room-tracker` | Jobs, results, model weights, cost log. |
 | `TRACKER_HOST`, `TRACKER_PORT` | `127.0.0.1`, `8765` | Where the API listens. |
-| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `directml`, then `cpu`. A named device that does not work fails the job instead of falling back. |
+| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `cuda`, `directml`, then `cpu`. A named device that does not work fails the job instead of falling back. |
 | `TRACKER_PRECISION` | `auto` | `auto` is FP16 on a PyTorch GPU and FP32 elsewhere. |
 | `TRACKER_DETECTOR_VARIANT` | `medium` | RF-DETR `nano`, `small`, `medium` or `large`. |
 | `TRACKER_PROFILE`, `TRACKER_PROFILES_DIR` | `drone-night` | Footage profile name, and an extra folder of profiles. |
@@ -159,6 +173,8 @@ An optional field polygon (`--roi`) drops everything whose feet are outside it.
 
 Game files are often several drone flights joined together.
 At a hard cut every player jumps somewhere else, so tracking starts over and no track ID continues across it (`[scenes]` in the profile; cut times are listed in the result as `scene_cuts`).
+A cut is a one-frame jump in a small thumbnail's difference from the frame before, with calm frames on both sides; fast drone pans and exposure changes raise the difference over several frames and are not cuts.
+On the whole 10-26 practice this finds 10 cuts, each a real change of flight; the earlier test, without the calm-on-both-sides check, reported 223, almost all during pans, and every false cut restarted every track ID.
 
 ## Devices and speed
 
@@ -200,6 +216,7 @@ Shared fixtures in `tests/fixtures/schema/` are checked by both test suites.
 - Boxes are `[x, y, w, h]`, top-left, normalized 0 to 1 after rotation metadata; `video.width` and `video.height` are the upright size.
 - Each track has an optional team estimate from torso colour (`A` lighter shirts, `B` darker, or `unknown`), always marked `estimate: true`.
 - Short gaps inside a track are filled in and marked `interp: true` with `conf: null`.
+- When the job looked for the disc, `disc` lists its flights (see [Disc tracking](#disc-tracking-experimental)); without it the key is absent.
 
 ## Choosing defaults
 
@@ -257,6 +274,75 @@ A hand-labelled test clip (for HOTA, IDF1 and ID-switch counts with `trackers ev
 - **No ground truth yet.** Every figure above is a proxy or a visual check, not an accuracy score.
 - **Speed.** About 4.9 times slower than real time on the RX 7800 XT for 1080p at 15 Hz (219 s for 45 s), so the 23-minute practice file takes about 1 h 50 min and a 60-minute game about 4.9 h.
 
+## Disc tracking (experimental)
+
+Off by default, because the original brief left the disc out as not reliably visible.
+Turn it on per job with `--set disc.enabled=true` (on `submit`, `track` or the job API's `overrides`).
+It adds about 35 ms per 1080p frame on the CPU, next to about 300 ms of detection on the GPU.
+
+How it works (`src/film_room_tracker/disc.py`):
+
+1. Each processed frame is compared with the previous one after warping it to cancel the drone's motion (sparse optical flow and a partial affine fit).
+2. Pixels that got brighter by at least `min_rise` than the brightest pixel within `align_slack_px` in the previous frame, and are now bright, form blobs. A flying disc moves far enough between processed frames to show up as one compact blob where it is now; lines, lights and anyone standing still cancel out, even when the motion estimate is a pixel or two off.
+3. A blob is a candidate when it is disc-sized and bright, outside every player box grown by `box_margin` (white shoes and shirts move too), not in a cluster of change that the players do not explain, and inside the field polygon when the job has one.
+4. After the run, candidates are chained with a constant-velocity prediction, chains broken for up to 0.6 s (behind a player) are joined, and only chains that are long, fast, dense and straight enough are kept as flights.
+   A burst of overlapping flights (more than `max_concurrent_flights` at once) is the background during a camera move the motion estimate could not follow, and is dropped.
+5. Each flight's thrower and receiver are the player tracks closest to its path traced back from where it starts and forward from where it ends (0.5 s each way), within 0.75 box heights.
+
+In the result, `disc.flights` holds normalized centre points (gaps filled in and marked `interp: true`), the mean speed in frame heights per second, and `thrower_track_id` and `receiver_track_id` (or null), every flight marked `estimate: true`.
+`disc.params` records every setting used.
+
+### What the defaults rest on
+
+They were measured on the 10-26 practice as uploaded to YouTube (a 1080p re-encode), with a browser prototype of the same method, not on the original file:
+
+- The disc was visible in 14 of 15 throws checked frame by frame, in open grass and in traffic, including in a marked thrower's hand and at a catch.
+  The exception was faint while the drone moved.
+- A flying disc is a white blur of roughly 10 to 60 pixels, at grey levels of about 140 to 210 against grass around 100 to 130.
+- Cars on the far road move about 70 to 90 px/s; a disc on the far side moves at 200 px/s or more, hence `min_speed_px_s = 150`.
+- The drone was moving during about 40% of the video, which is why camera-motion compensation is on.
+
+Every setting is in `DiscSection` (`src/film_room_tracker/profiles.py`) and can be changed per job with `--set disc.<name>=<value>`.
+Pixel sizes and speeds are at the profile's reference height and scale with the frame height.
+
+### Test on the night drone footage
+
+On 14:59 to 15:45 of the 10-26 practice, captured from the YouTube copy at 15 frames per second (the original file was not available):
+
+| Setting | Throws found | False flights |
+| --- | --- | --- |
+| Player boxes from the RX 7800 XT run (first 10 s, which hold two throws) | 2 of 2 (15:05.1 to 15:06.4, 15:08.8 to 15:09.6) | 0 |
+| No player boxes, all 46 s | 1 of 2 (the 15:08 pass is lost next to the players) | 1 (a white object at the frame edge while the drone moved) |
+| No player boxes, all 46 s, before `align_slack_px`, box-aware isolation and the burst filter | 1 of 2 | 17 (lights off the field, white shirts) |
+
+On the whole video (23 minutes, no player boxes, every reported flight checked by eye):
+
+| Version | Real throws reported | False flights |
+| --- | --- | --- |
+| Before the flight-level checks | 27 | 53 |
+| With `min_flight_area_px`, the moving-camera check and `max_speed_px_s = 1200` | 24 | 7 |
+
+The false flights were blurred grass while the drone moved fast, and lights or reflections along the frame edge during pans. The three real throws lost were faint ones caught mid-pan.
+These checks were tuned on this same video, so expect a little worse on another one.
+Throws the finder never reported at all are not counted; checks by eye found three of them in 15:00 to 18:00, all right next to players, which player boxes help with.
+
+The receiver of the 15:05 throw (track 9) is the thrower of the 15:08 pass, as it should be.
+The 15:05 thrower came out as the marker (track 12), not the thrower in the red shirt (track 14): the release is next to the marker.
+Two throws is a small sample; the 45 s test clip from the original file, run through the whole worker, is the next check.
+
+### Known weaknesses
+
+- **Not yet run on the original file or through the whole worker.** The numbers above come from a capture of the YouTube copy, with the worker's own player boxes for 10 s of it.
+- **Drone footage only.** On a hand-held sideline phone video (Apr 26 game, 12 s, 1080p) every flight it reported was background during a pan: the camera's motion is not a flat shift there, because near and far things move differently. The burst filter cut those from 28 to 5, but none were the disc.
+- **The disc in a hand is not tracked.** It sits inside a player box, so a flight starts just after the release and ends at the catch.
+- **Thrower and receiver are the closest box.** A marker or a defender who is closer than the thrower or receiver gets named instead (it happened on the 15:05 throw).
+- **High throws can leave the field polygon** in the image. `--set disc.use_roi=false` looks everywhere, at the cost of flights from cars and passers-by.
+- **Frames where the drone's motion cannot be estimated** (fast pans, too few features) produce noise; frames with more than `max_candidates_per_frame` candidates are skipped.
+- **Short throws are dropped.** A flight needs 5 sightings over 0.3 s at 15 Hz.
+- **White shoes and shirts of players the detector missed** can pass for a disc for a frame or two; straight-line linking rejects most of them.
+
+The next step for tuning is the same as for players: click the disc's centre on a few hundred frames of the test clip, then measure the share of flight frames found within a few pixels and the false flights per minute.
+
 ## Development
 
 ```bash
@@ -276,6 +362,7 @@ The job ID, job record and result format do not change.
 ## What leaves the machine
 
 No footage or frames are sent to remote providers.
+Running the tracker on a rented or shared GPU server (see [On Linux with an NVIDIA GPU](#on-linux-with-an-nvidia-gpu)) means copying the game file to that machine yourself; the tracker sends it nowhere else.
 The tracker reads the video from local disk (or from an upload on the same machine), and results stay in `TRACKER_DATA_DIR` until a client fetches them.
 Ollama receives status requests and, when enabled, unload requests at `OLLAMA_BASE_URL` (localhost by default), with no footage attached. Setup downloads dependencies and model weights.
 Keep the API bound to localhost for local-only uploads and result access.

@@ -61,3 +61,8 @@ cut_min_ratio = 4.0
 [teams]
 enabled = true
 min_samples = 5
+
+[disc]
+# Experimental, off by default: the disc in flight, found from motion (tracker README, "Disc tracking").
+# Turn on per job with --set disc.enabled=true. Every setting and its default is in DiscSection (profiles.py).
+enabled = false

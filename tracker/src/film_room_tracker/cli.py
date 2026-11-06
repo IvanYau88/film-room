@@ -140,7 +140,7 @@ def _add_job_options(p: argparse.ArgumentParser) -> None:
         help="override a profile setting, e.g. --set tracker.algo=bytetrack",
     )
     p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
-    p.add_argument("--device", choices=["auto", "rocm", "directml", "cpu"])
+    p.add_argument("--device", choices=["auto", "rocm", "cuda", "directml", "cpu"])
     p.add_argument("--precision", choices=["auto", "fp16", "fp32"])
     p.add_argument("--start", dest="start_sec", type=float, default=0.0, help="process from this file time")
     p.add_argument("--end", dest="end_sec", type=float, help="process up to this file time")
@@ -440,11 +440,15 @@ def cmd_render(args: argparse.Namespace) -> int:
 
 
 def cmd_quality(args: argparse.Namespace) -> int:
-    from film_room_tracker.evaluate import track_quality
+    from film_room_tracker.evaluate import disc_quality, track_quality
     from film_room_tracker.render import load_result
 
     doc = load_result(Path(args.result))
-    _print_json({"tracker": doc["pipeline"]["tracker"]["name"], "stats": doc["stats"], **track_quality(doc)})
+    report = {"tracker": doc["pipeline"]["tracker"]["name"], "stats": doc["stats"], **track_quality(doc)}
+    disc = disc_quality(doc)
+    if disc is not None:
+        report["disc"] = disc
+    _print_json(report)
     return 0
 
 
@@ -501,7 +505,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_health)
 
     p = sub.add_parser("doctor", help="check the device: pick it, load the detector, run a forward pass")
-    p.add_argument("--device", choices=["auto", "rocm", "directml", "cpu"])
+    p.add_argument("--device", choices=["auto", "rocm", "cuda", "directml", "cpu"])
     p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
     p.add_argument("--precision", choices=["auto", "fp16", "fp32"])
     p.add_argument("--json", action="store_true", help="one JSON line on stdout")
