@@ -47,6 +47,35 @@ tracker/scripts/uv.sh run tracker doctor
 
 CPU is fine for a short clip (about 3 s per 1080p frame) and too slow for a game.
 
+### Full-game check
+
+The first end-to-end run on a whole game, on the GPU machine, with the app running locally in WSL from the branch under test.
+A 23-minute 1080p game takes about 1 h 50 min at the default 15 Hz.
+
+```bash
+# 1. Service (WSL, from the repo). TRACKER_MEDIA_ROOTS is the folder that holds the game file.
+export TRACKER_API_TOKEN=$(openssl rand -hex 24) TRACKER_MEDIA_ROOTS='C:\Users\coach\Videos'
+export WSLENV=TRACKER_API_TOKEN:TRACKER_MEDIA_ROOTS
+tracker/scripts/windows.sh doctor          # expect device=rocm ... RX 7800 XT
+tracker/scripts/windows.sh serve           # leave running
+
+# 2. App (second WSL terminal). The film must already exist in the app with its YouTube link.
+export TRACKING_ENABLED=true COACH_PASSCODE=letmein LLM_PROVIDER=mock
+export TRACKER_URL=http://127.0.0.1:8765 TRACKER_API_TOKEN=<same token>
+npm run dev
+
+# 3. Job (third terminal; same exports as step 1). The film id is the last part of the review URL.
+tracker/scripts/windows.sh submit 'C:\Users\coach\Videos\game.mp4' --film <film id> --wait
+```
+
+Then on the film's review screen, sign in as coach, open "Player tracking" and import the job id.
+Check, in Chrome with the real YouTube video:
+
+- Import finishes and the panel shows the track count. If the file and the YouTube video do not start together, set the offset; boxes should sit on players at a few paused moments spread over the game, not only the start.
+- Name a few players, scrub past a scene cut and a long point, and check that the labels and the dashed "Name?" suggestions still look right.
+- Follow player on two or three clips with the original file chosen. Check the zoom stays on the right person and stops at the clip end.
+- Note anything slow: import time, the first boxes after a pause, or the follow view loading.
+
 ### On Linux with an NVIDIA GPU
 
 `uv.lock` pins CPU PyTorch on Linux (the lock is also resolved for AMD's Windows wheels).

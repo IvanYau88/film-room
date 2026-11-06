@@ -10,6 +10,7 @@ import { useVoiceAgent, type TurnResult } from "@/voice/use-voice-agent";
 import { ClipCard } from "./clip-card";
 import { ClipEditor, type ClipFormValue, type ClipPatch } from "./clip-editor";
 import { FilmHeader } from "./film-header";
+import { FollowView } from "./follow-view";
 import { Timeline } from "./timeline";
 import { TrackIdentify, type LabelScope } from "./track-identify";
 import { TrackingOverlay } from "./tracking-overlay";
@@ -41,6 +42,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
   const [labelVersion, setLabelVersion] = useState(0);
   const [notice, setNotice] = useState<{ text: string; box?: OverlayBox; atSec?: number } | null>(null);
+  const [followClip, setFollowClip] = useState<Clip | null>(null);
+  // The coach's copy of the original file, for follow-crop. Chosen per visit; it never leaves the device.
+  const [reviewFile, setReviewFile] = useState<File | null>(null);
   const [durationSec, setDurationSec] = useState(film.durationSec ?? 0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [markStart, setMarkStart] = useState<number | null>(null);
@@ -295,6 +299,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
           </p>
         )}
 
+        {followClip && tracking?.coach && tracking.run && (
+          <FollowView
+            key={followClip.id}
+            filmId={film.id}
+            run={tracking.run}
+            clip={clips.find((c) => c.id === followClip.id) ?? followClip}
+            roster={roster}
+            file={reviewFile}
+            onPickFile={setReviewFile}
+            onClose={() => setFollowClip(null)}
+          />
+        )}
+
         {picked && (
           <TrackIdentify
             key={`${picked.box.trackId}-${picked.atSec}`}
@@ -418,6 +435,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                   onPlay={playClip}
                   onSave={saveClip}
                   onDelete={deleteClip}
+                  onFollow={tracking?.coach && tracking.run ? (clip) => setFollowClip(clip) : undefined}
                 />
               ))}
             </ul>
