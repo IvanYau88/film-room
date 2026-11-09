@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { coachOnly } from "@/auth/server";
 import { runAgentTurn } from "@/agent/graph";
 import { createAgentStore } from "@/db/agent-store";
 import { getRepo } from "@/db";
@@ -18,6 +19,7 @@ const bodySchema = z.object({
 
 /** One burst of the reviewer's speech goes through the agent graph; drafts come back as pending clips. */
 export const POST = route(async (req: Request) => {
+  await coachOnly();
   const { filmId, words } = await parseBody(req, bodySchema);
   const repo = await getRepo();
   const film = await repo.getFilm(filmId);

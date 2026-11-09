@@ -9,6 +9,7 @@ import type {
   Film,
   Player,
   PlayerSummary,
+  RosterEntry,
   SummaryContent,
   UnresolvedMention,
 } from "@/lib/types";
@@ -20,6 +21,7 @@ import type { ThrowDraft } from "@/tracking/throws";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { Db } from "./connect";
 import {
+  authRateLimits,
   clipPlayers,
   clips,
   films,
@@ -35,6 +37,9 @@ import {
 type ClipRow = typeof clips.$inferSelect;
 type FilmRow = typeof films.$inferSelect;
 type RunRow = typeof trackingRuns.$inferSelect;
+type PlayerRow = typeof players.$inferSelect;
+
+const toPlayer = (r: PlayerRow): Player => ({ id: r.id, slug: r.slug, name: r.name });
 
 /** Chunks are inserted a few at a time: a 60-minute game is about 360 chunks of 30 to 60 kB. */
 const CHUNK_INSERT_BATCH = 20;
@@ -67,6 +72,7 @@ export interface NewClip {
   endSec: number;
   tag: ClipTag;
   note?: string;
+  coachNote?: string;
   status?: ClipStatus;
   source?: ClipSource;
   transcript?: string | null;
@@ -91,6 +97,7 @@ const toClip = (r: ClipRow, playerIds: string[]): Clip => ({
   endSec: r.endSec,
   tag: r.tag,
   note: r.note,
+  coachNote: r.coachNote,
   status: r.status,
   source: r.source,
   transcript: r.transcript,
@@ -126,12 +133,35 @@ export function createRepo(db: Db) {
     // ---- roster ----
     async listPlayers(): Promise<Player[]> {
       const rows = await db.select().from(players).orderBy(asc(sql`lower(${players.name})`));
-      return rows.map(({ id, slug, name }) => ({ id, slug, name }));
+      return rows.map(toPlayer);
+    },
+
+    /** The roster with each player's sign-in email: for the coach only. */
+    async listRoster(): Promise<RosterEntry[]> {
+      const rows = await db.select().from(players).orderBy(asc(sql`lower(${players.name})`));
+      return rows.map((r) => ({ ...toPlayer(r), email: r.email }));
+    },
+
+    async getPlayer(id: string): Promise<Player | null> {
+      const [row] = await db.select().from(players).where(eq(players.id, id));
+      return row ? toPlayer(row) : null;
     },
 
     async getPlayerBySlug(slug: string): Promise<Player | null> {
       const [row] = await db.select().from(players).where(eq(players.slug, slug));
-      return row ? { id: row.id, slug: row.slug, name: row.name } : null;
+      return row ? toPlayer(row) : null;
+    },
+
+    /** The player who signs in with `email` (already lowercased). */
+    async getPlayerByEmail(email: string): Promise<Player | null> {
+      const [row] = await db.select().from(players).where(eq(players.email, email));
+      return row ? toPlayer(row) : null;
+    },
+
+    /** Link (or with null, unlink) the email a player signs in with. Emails are unique across the roster. */
+    async setPlayerEmail(id: string, email: string | null): Promise<RosterEntry | null> {
+      const [row] = await db.update(players).set({ email }).where(eq(players.id, id)).returning();
+      return row ? { ...toPlayer(row), email: row.email } : null;
     },
 
     async acceptedClipCounts(): Promise<Record<string, number>> {
@@ -150,12 +180,12 @@ export function createRepo(db: Db) {
         .insert(players)
         .values({ name: name.trim(), slug: uniqueSlug(name, taken) })
         .returning();
-      return { id: row!.id, slug: row!.slug, name: row!.name };
+      return toPlayer(row!);
     },
 
     async renamePlayer(id: string, name: string): Promise<Player | null> {
       const [row] = await db.update(players).set({ name: name.trim() }).where(eq(players.id, id)).returning();
-      return row ? { id: row.id, slug: row.slug, name: row.name } : null;
+      return row ? toPlayer(row) : null;
     },
 
     async deletePlayer(id: string): Promise<boolean> {
@@ -219,6 +249,7 @@ export function createRepo(db: Db) {
           endSec: data.endSec,
           tag: data.tag,
           note: data.note ?? "",
+          coachNote: data.coachNote ?? "",
           status: data.status ?? "accepted",
           source: data.source ?? "manual",
           transcript: data.transcript ?? null,
@@ -460,6 +491,36 @@ export function createRepo(db: Db) {
         }
       });
       return repo.listTrackLabels(runId);
+    },
+
+    // ---- sign-in throttling (src/auth/rate-limit.ts) ----
+    /** Count one hit on `key` in its window (a window older than `windowSec` starts over) and return the count. */
+    async rateLimitHit(key: string, windowSec: number, now: Date = new Date()): Promise<number> {
+      const cutoff = new Date(now.getTime() - windowSec * 1000).toISOString();
+      const expired = sql`${authRateLimits.windowStart} <= ${cutoff}::timestamptz`;
+      const [row] = await db
+        .insert(authRateLimits)
+        .values({ key, count: 1, windowStart: now })
+        .onConflictDoUpdate({
+          target: authRateLimits.key,
+          set: {
+            count: sql`case when ${expired} then 1 else ${authRateLimits.count} + 1 end`,
+            windowStart: sql`case when ${expired} then ${now.toISOString()}::timestamptz else ${authRateLimits.windowStart} end`,
+          },
+        })
+        .returning({ count: authRateLimits.count });
+      return row!.count;
+    },
+
+    /** Hits on `key` in its current window (0 when it has expired). */
+    async rateLimitCount(key: string, windowSec: number, now: Date = new Date()): Promise<number> {
+      const [row] = await db.select().from(authRateLimits).where(eq(authRateLimits.key, key));
+      if (!row || row.windowStart.getTime() <= now.getTime() - windowSec * 1000) return 0;
+      return row.count;
+    },
+
+    async rateLimitReset(key: string): Promise<void> {
+      await db.delete(authRateLimits).where(eq(authRateLimits.key, key));
     },
 
     // ---- summaries ----

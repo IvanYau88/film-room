@@ -16,6 +16,11 @@ export interface Player {
   name: string;
 }
 
+/** A roster row as the coach sees it: with the email the player signs in with. */
+export interface RosterEntry extends Player {
+  email: string | null;
+}
+
 export interface Film {
   id: string;
   title: string;
@@ -38,7 +43,10 @@ export interface Clip {
   startSec: number;
   endSec: number;
   tag: ClipTag;
+  /** Shown to the players in the clip. */
   note: string;
+  /** Coach-only. Empty in anything sent to a player (`clipForPlayer`). */
+  coachNote: string;
   status: ClipStatus;
   source: ClipSource;
   transcript: string | null;

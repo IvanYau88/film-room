@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { coachOnly } from "@/auth/server";
 import { getRepo } from "@/db";
 import { getLlm } from "@/llm";
 import { generatePlayerSummary } from "@/summary/generate";
@@ -7,6 +8,7 @@ import { HttpError, route, type Ctx } from "../../../_lib";
 export const maxDuration = 60;
 
 export const POST = route(async (_req: Request, { params }: Ctx) => {
+  await coachOnly();
   const { id } = await params;
   const repo = await getRepo();
   const player = (await repo.listPlayers()).find((p) => p.id === id);

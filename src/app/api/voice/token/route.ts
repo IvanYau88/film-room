@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { HttpError, route } from "../../_lib";
+import { coachOnly } from "@/auth/server";
 
 /**
  * Mints a short-lived Deepgram token so the browser can stream audio straight
  * to Deepgram without ever seeing the real API key.
  */
 export const POST = route(async () => {
+  await coachOnly();
   const key = process.env.DEEPGRAM_API_KEY;
   if (!key) throw new HttpError(503, "DEEPGRAM_API_KEY is not set. Add it to your environment to use voice tagging.");
 

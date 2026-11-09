@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { coachOnly } from "@/auth/server";
 import { getRepo } from "@/db";
 import { clampRange } from "@/lib/clip-range";
 import { clipFields } from "../../../clips-schema";
@@ -10,11 +11,13 @@ const createSchema = z.object({
   endSec: clipFields.endSec,
   tag: clipFields.tag,
   note: clipFields.note.optional(),
+  coachNote: clipFields.coachNote.optional(),
   status: clipFields.status.optional(),
   playerIds: clipFields.playerIds.optional(),
 });
 
 export const GET = route(async (_req: Request, { params }: Ctx) => {
+  await coachOnly();
   const { id } = await params;
   const repo = await getRepo();
   if (!(await repo.getFilm(id))) throw new HttpError(404, "Film not found");
@@ -22,6 +25,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
 });
 
 export const POST = route(async (req: Request, { params }: Ctx) => {
+  await coachOnly();
   const { id } = await params;
   const body = await parseBody(req, createSchema);
   const repo = await getRepo();
@@ -34,6 +38,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
     endSec: range.end,
     tag: body.tag,
     note: body.note,
+    coachNote: body.coachNote,
     status: body.status ?? "accepted",
     playerIds: body.playerIds,
   });

@@ -60,7 +60,7 @@ tracker/scripts/windows.sh doctor          # expect device=rocm ... RX 7800 XT
 tracker/scripts/windows.sh serve           # leave running
 
 # 2. App (second WSL terminal). The film must already exist in the app with its YouTube link.
-export TRACKING_ENABLED=true COACH_PASSCODE=letmein LLM_PROVIDER=mock
+export TRACKING_ENABLED=true LLM_PROVIDER=mock   # no SUPABASE_URL: development sign-in
 export TRACKER_URL=http://127.0.0.1:8765 TRACKER_API_TOKEN=<same token>
 npm run dev
 
@@ -68,7 +68,7 @@ npm run dev
 tracker/scripts/windows.sh submit 'C:\Users\coach\Videos\game.mp4' --film <film id> --wait
 ```
 
-Then on the film's review screen, sign in as coach, open "Player tracking" and import the job id.
+Then sign in as the coach, open the film's review screen, open "Player tracking" and import the job id.
 Check, in Chrome with the real YouTube video:
 
 - Import finishes and the panel shows the track count. If the file and the YouTube video do not start together, set the offset; boxes should sit on players at a few paused moments spread over the game, not only the start.

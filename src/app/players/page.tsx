@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { coachPage } from "@/auth/server";
 import { getRepo } from "@/db";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Team" };
 
 export default async function PlayersPage() {
+  await coachPage("/players");
   const repo = await getRepo();
   const [players, counts] = await Promise.all([repo.listPlayers(), repo.acceptedClipCounts()]);
 
@@ -14,7 +16,7 @@ export default async function PlayersPage() {
       <div className="mb-4 flex items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Team</h1>
-          <p className="mt-1 text-soft">Pick your name to watch your clips.</p>
+          <p className="mt-1 text-soft">Every player&rsquo;s clips. A signed-in player sees only their own page.</p>
         </div>
         <Link href="/roster" className="rounded-lg px-3 py-2 text-sm font-medium text-soft underline underline-offset-2 hover:text-ink">
           Edit roster

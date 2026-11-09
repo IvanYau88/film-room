@@ -40,6 +40,18 @@ describe("roster", () => {
   it("rejects duplicate names regardless of case", async () => {
     await expect(repo.createPlayer("josh")).rejects.toThrow();
   });
+
+  it("links one sign-in email per player, kept out of the plain roster", async () => {
+    const josh = (await repo.getPlayerBySlug("josh"))!;
+    const ryan = (await repo.getPlayerBySlug("ryan"))!;
+    expect(await repo.setPlayerEmail(josh.id, "josh@example.com")).toMatchObject({ id: josh.id, email: "josh@example.com" });
+    expect(await repo.getPlayerByEmail("josh@example.com")).toEqual(josh);
+    await expect(repo.setPlayerEmail(ryan.id, "josh@example.com")).rejects.toThrow();
+    expect((await repo.listRoster()).find((p) => p.id === josh.id)?.email).toBe("josh@example.com");
+    expect((await repo.listPlayers()).find((p) => p.id === josh.id)).not.toHaveProperty("email");
+    await repo.setPlayerEmail(josh.id, null);
+    expect(await repo.getPlayerByEmail("josh@example.com")).toBeNull();
+  });
 });
 
 describe("clips and per-player pages", () => {
@@ -81,6 +93,13 @@ describe("clips and per-player pages", () => {
     expect(accepted).toMatchObject({ status: "accepted", playerIds: [kian.id], unresolved: [] });
     expect(await repo.listPlayerClips(owen.id)).toHaveLength(0);
     expect(await repo.listPlayerClips(kian.id)).toHaveLength(1);
+  });
+
+  it("stores a coach note apart from the player-facing note", async () => {
+    const film = await repo.createFilm({ title: "N", youtubeId: "eeeeeeeeeee", filmedOn: "2026-09-04" });
+    const clip = await repo.createClip(film.id, { startSec: 1, endSec: 5, tag: "coaching", note: "Open up the force", coachNote: "Private" });
+    expect(clip).toMatchObject({ note: "Open up the force", coachNote: "Private" });
+    expect(await repo.updateClip(clip.id, { coachNote: "" })).toMatchObject({ note: "Open up the force", coachNote: "" });
   });
 
   it("finds the latest clip, optionally only voice clips", async () => {

@@ -10,6 +10,8 @@ interface Props {
   player: Player;
   clips: ClipWithFilm[];
   initial: PlayerSummary | null;
+  /** The coach can write the summary; a player only reads the latest one. */
+  canWrite: boolean;
   onCite: (clip: ClipWithFilm) => void;
 }
 
@@ -48,7 +50,7 @@ function Section({ title, points, clips, onCite }: { title: string; points: Summ
   );
 }
 
-export function SummaryPanel({ player, clips, initial, onCite }: Props) {
+export function SummaryPanel({ player, clips, initial, canWrite, onCite }: Props) {
   const [summary, setSummary] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,9 +88,11 @@ export function SummaryPanel({ player, clips, initial, onCite }: Props) {
             Based on {clips.length} {clips.length === 1 ? "clip" : "clips"}: {counts.positive} positive, {counts.negative} negative, {counts.coaching} coaching.
           </p>
         </div>
-        <button type="button" className={summary && !stale ? btn : btnPrimary} onClick={summarize} disabled={busy || clips.length === 0}>
-          {busy ? "Reading clips..." : summary ? "Summarize again" : "Summarize"}
-        </button>
+        {canWrite && (
+          <button type="button" className={summary && !stale ? btn : btnPrimary} onClick={summarize} disabled={busy || clips.length === 0}>
+            {busy ? "Reading clips..." : summary ? "Summarize again" : "Summarize"}
+          </button>
+        )}
       </div>
 
       {error && (
@@ -99,7 +103,9 @@ export function SummaryPanel({ player, clips, initial, onCite }: Props) {
 
       {stale && !busy && (
         <p role="status" className="mt-3 rounded-lg bg-coaching-bg p-2.5 text-sm">
-          Clips have changed since this summary was written. Summarize again to bring it up to date.
+          {canWrite
+            ? "Clips have changed since this summary was written. Summarize again to bring it up to date."
+            : "Your clips have changed since this summary was written."}
         </p>
       )}
 
