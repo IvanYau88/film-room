@@ -6,6 +6,7 @@ export const clipFields = {
   endSec: z.number().min(0),
   tag: z.enum(CLIP_TAGS),
   note: z.string().max(2000),
+  coachNote: z.string().max(2000),
   status: z.enum(["pending", "accepted"]),
   playerIds: z.array(z.uuid()).max(30),
   unresolved: z.array(

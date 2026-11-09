@@ -111,6 +111,12 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
       </div>
 
       {clip.note && <p className="mt-1.5 text-[15px] leading-snug">{clip.note}</p>}
+      {clip.coachNote && (
+        <p className="mt-1.5 rounded-lg border border-dashed border-line bg-surface-2 px-2.5 py-1.5 text-sm leading-snug">
+          <span className="font-semibold">Coach note: </span>
+          {clip.coachNote}
+        </p>
+      )}
       {pending && clip.transcript && clip.transcript !== clip.note && (
         <p className="mt-1 text-sm italic text-soft">You said: “{clip.transcript}”</p>
       )}

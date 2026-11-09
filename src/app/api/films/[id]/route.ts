@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { coachOnly } from "@/auth/server";
 import { getRepo } from "@/db";
 import { HttpError, parseBody, route, type Ctx } from "../../_lib";
 
@@ -12,6 +13,7 @@ const patchSchema = z
   .partial();
 
 export const PATCH = route(async (req: Request, { params }: Ctx) => {
+  await coachOnly();
   const { id } = await params;
   const patch = await parseBody(req, patchSchema);
   const film = await (await getRepo()).updateFilm(id, patch);
@@ -20,6 +22,7 @@ export const PATCH = route(async (req: Request, { params }: Ctx) => {
 });
 
 export const DELETE = route(async (_req: Request, { params }: Ctx) => {
+  await coachOnly();
   const { id } = await params;
   const ok = await (await getRepo()).deleteFilm(id);
   if (!ok) throw new HttpError(404, "Film not found");

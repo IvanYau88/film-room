@@ -184,7 +184,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   };
 
   // Throws depend on the run, its offset and the names given so far; a change of any refetches them.
-  const coachRun = tracking?.coach ? tracking.run : null;
+  const coachRun = tracking?.run ?? null;
   const throwsKey = coachRun && coachRun.throwCount > 0 ? `${coachRun.id}:${coachRun.youtubeOffsetSec}:${labelVersion}` : null;
   useEffect(() => {
     if (!throwsKey) return;
@@ -275,7 +275,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               setPlaying(isPlaying);
             }}
           >
-            {tracking?.coach && tracking.run && showTracking && (
+            {tracking?.run && showTracking && (
               <TrackingOverlay
                 filmId={film.id}
                 run={tracking.run}
@@ -336,7 +336,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
           </p>
         )}
 
-        {followClip && tracking?.coach && tracking.run && (
+        {followClip && tracking?.run && (
           <FollowView
             key={followClip.id}
             filmId={film.id}
@@ -426,7 +426,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
           <section aria-label="New clip" className="rounded-xl border-2 border-turf bg-surface p-3">
             <h2 className="mb-2 text-base font-semibold">New clip {rangeLabel(composer)}</h2>
             <ClipEditor
-              initial={{ startSec: composer.start, endSec: composer.end, tag: "coaching", note: "", playerIds: [] }}
+              initial={{ startSec: composer.start, endSec: composer.end, tag: "coaching", note: "", coachNote: "", playerIds: [] }}
               roster={roster}
               getTime={getTime}
               saveLabel="Add clip"
@@ -485,7 +485,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                   onPlay={playClip}
                   onSave={saveClip}
                   onDelete={deleteClip}
-                  onFollow={tracking?.coach && tracking.run ? (clip) => setFollowClip(clip) : undefined}
+                  onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
                 />
               ))}
             </ul>

@@ -28,9 +28,17 @@ export const players = pgTable(
     // Stable once created so shared player URLs survive renames.
     slug: text("slug").notNull().unique(),
     name: text("name").notNull(),
+    /**
+     * The email this player signs in with (stored lowercased), set by the coach on the roster page.
+     * Never sent to a player's browser except their own.
+     */
+    email: text("email"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("players_name_lower_idx").on(sql`lower(${t.name})`)],
+  (t) => [
+    uniqueIndex("players_name_lower_idx").on(sql`lower(${t.name})`),
+    uniqueIndex("players_email_idx").on(t.email),
+  ],
 ).enableRLS();
 
 export const films = pgTable("films", {
@@ -52,7 +60,10 @@ export const clips = pgTable(
     startSec: doublePrecision("start_sec").notNull(),
     endSec: doublePrecision("end_sec").notNull(),
     tag: clipTagEnum("tag").notNull(),
+    /** Shown to the players in the clip. */
     note: text("note").notNull().default(""),
+    /** Coach-only: never sent to a player, never given to the summary. */
+    coachNote: text("coach_note").notNull().default(""),
     status: clipStatusEnum("status").notNull().default("accepted"),
     source: clipSourceEnum("source").notNull().default("manual"),
     transcript: text("transcript"),
@@ -185,3 +196,13 @@ export const trackLabels = pgTable(
   },
   (t) => [index("track_labels_run_track_idx").on(t.runId, t.trackId)],
 ).enableRLS();
+
+/**
+ * Sign-in throttling (`src/auth/rate-limit.ts`): a counter per key (an email or a client IP, per action)
+ * in a fixed window. Rows are short-lived; a stale window is reset on its next hit.
+ */
+export const authRateLimits = pgTable("auth_rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull(),
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+}).enableRLS();

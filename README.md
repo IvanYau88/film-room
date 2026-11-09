@@ -8,6 +8,7 @@ Paste a YouTube link, talk through the plays while you watch, and every player g
 - **Hotkeys.** `S` marks a start, `E` marks the end and opens a new clip, so everything works without voice.
 - **Team catalog.** Pick a name, see that player's clips grouped by film, and click one to play it in place.
 - **Player summary.** "Summarize" reads all of a player's clips and writes strengths, recurring issues and coaching points. Each point links to the clips it came from.
+- **Team login.** Players sign in with a code sent to their email and see only their own page. The coach sees and edits everything, and can add coach notes that players never see.
 
 Clips are timestamps only.
 YouTube video cannot be downloaded, so playing a clip seeks the embed to the start and pauses at the end.
@@ -23,6 +24,7 @@ npm run dev
 ```
 
 With `DATABASE_URL` unset, the app uses an embedded Postgres (PGlite) stored in `.data/pglite`, migrates itself and seeds the 22-name roster, so you can try it with nothing else configured.
+Sign-in works without Supabase too: in `npm run dev`, with `SUPABASE_URL` unset, the sign-in page lets you sign in as the coach or as any player (see [Team login](#team-login)).
 
 To use the real services, fill in `.env.local`:
 
@@ -30,6 +32,9 @@ To use the real services, fill in `.env.local`:
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string, in production the Supabase pooled one (see [Database](#database-supabase)). Unset in development uses the embedded database. Required in production. |
 | `DATABASE_CA_CERT` | Optional. The Supabase CA certificate (PEM), so the database connection is verified and not only encrypted. |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Email code sign-in through Supabase Auth (see [Team login](#team-login)). Unset in development uses the development sign-in. Required in production. |
+| `AUTH_SECRET` | Signs the session cookie: at least 32 random characters. Optional only with the development sign-in (no Supabase). Required whenever Supabase is set, and in production. |
+| `COACH_EMAILS` | Comma-separated emails that sign in as the coach. |
 | `OPENROUTER_API_KEY` | The LLM behind the voice agent and player summaries, called through [OpenRouter](https://openrouter.ai). |
 | `LLM_PROVIDER` | `openrouter` (default), `anthropic` or `mock`. |
 | `LLM_MODEL` | Optional model id for the selected provider. Default `openai/gpt-oss-120b:free` on OpenRouter, `claude-opus-5-5` on Anthropic. |
@@ -143,24 +148,90 @@ No `vercel.json` is needed: Vercel detects Next.js, uses the `vercel-build` scri
    | Variable | Value |
    | --- | --- |
    | `DATABASE_URL` | The Supabase pooled connection string. **Required**: the build runs the migration and fails without it. |
+   | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | **Required** for sign-in. See [Team login](#team-login). |
+   | `AUTH_SECRET` | **Required**: the output of `openssl rand -base64 32`. Changing it signs everyone out. |
+   | `COACH_EMAILS` | **Required**: the coaches' emails, comma-separated. |
    | `OPENROUTER_API_KEY` | Your OpenRouter key. **Required** with the default `LLM_PROVIDER`. |
    | `LLM_MODEL` | Recommended: an OpenRouter model id. The free default is rate limited and can return malformed JSON. |
    | `SPEECH_PROVIDER` | Optional. Leave unset for in-browser Whisper. `deepgram` makes Deepgram the default. |
    | `DEEPGRAM_API_KEY` | Optional. Only if you want Deepgram offered as an alternative. |
    | `DATABASE_CA_CERT` | Optional. Supabase CA certificate, to verify the database connection. |
    | `WHISPER_MODEL` | Optional. Hugging Face model id for in-browser Whisper. |
-   | `TRACKING_ENABLED`, `COACH_PASSCODE` | Optional. Coach-only [player tracking](#player-tracking-in-progress): the coach uploads each finished job's result folder on the review screen. Leave `TRACKER_URL` unset, since Vercel cannot reach the tracker on the coach's machine. |
+   | `TRACKING_ENABLED` | Optional. Coach-only [player tracking](#player-tracking-in-progress): the signed-in coach uploads each finished job's result folder on the review screen. Leave `TRACKER_URL` unset, since Vercel cannot reach the tracker on the coach's machine. |
 
 5. Click **Deploy**.
    The `vercel-build` script runs `npm run db:migrate` and then `next build`, so each deploy applies new migrations before the new code goes live and seeds the roster into an empty database.
-6. Before sharing the URL, open **Settings, Deployment Protection** and make sure it is **enabled** for the project (Vercel Authentication, at least for Production and Preview).
-   The app has no login yet, so this protection is what keeps strangers out.
+6. Keep **Settings, Deployment Protection** enabled (Vercel Authentication) until team login is deployed and checked, as described in [Team login](#team-login).
+   Only then relax it for Production, so players can reach the site.
    See [Privacy and access](#privacy-and-access).
 
 Preview deployments run the same migration against whatever `DATABASE_URL` they are given.
 Point previews at a separate Supabase project, or accept that they share production data and schema.
 
 Vercel applies a changed environment variable only to new deployments, so redeploy after changing one.
+
+## Team login
+
+Everyone signs in with a one-time code sent to their email, through [Supabase Auth](https://supabase.com/docs/guides/auth) on the same Supabase project as the database.
+
+| Who | Signs in with | Sees |
+| --- | --- | --- |
+| Coach | An email listed in `COACH_EMAILS` | Everything, as before: films, the review screen, every player page, the roster, summaries, coach notes and tracking. |
+| Player | The email the coach set next to their name on the roster | Their own page only: their accepted clips with the shared note, and their latest summary. Read-only. |
+
+A player never sees coach notes, voice transcripts, unconfirmed drafts, the other players in a clip, other players' pages, the review screen or anything from tracking.
+Every API route and page checks this on the server (`src/auth/server.ts`), and `src/app/access.test.ts` calls every route and page as a signed-out visitor, a player and the coach.
+The player's copy of a clip is built field by field in `clipForPlayer` (`src/auth/viewer.ts`), so a field added to clips later stays hidden until someone decides players may see it.
+Summaries are written from the shared notes only, never from coach notes, because players read them.
+
+**Coach notes.** Each clip has a "Coach note" under the shared note in the clip editor.
+It shows on the coach's screens with a dashed outline and is never sent to a player.
+
+**Adding players.** On **Team, Edit roster**, type each player's email next to their name and press Save.
+They can then open the site, enter that email and type the code they are sent.
+Removing the email (or the player) stops them from signing in, straight away, even if they are signed in already.
+Adding or removing a coach means changing `COACH_EMAILS` and redeploying.
+
+**Sessions.** A sign-in lasts 90 days on that browser.
+"Sign out" in the header ends it.
+Changing `AUTH_SECRET` signs everyone out.
+
+### Why email codes
+
+- Supabase's built-in email sender only delivers to members of your Supabase organization and allows 2 emails an hour, so it cannot sign in a team of 20 to 30 players ([Supabase: custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp)).
+  Any email method therefore needs a custom SMTP sender, and free ones are enough: Gmail allows about 500 emails a day and Brevo's free plan 300, while a team signs in a few times a season.
+- A code works when the email is read on a phone and the site is open on a laptop, and it cannot be used up by an email scanner that opens links, which breaks magic links in some school and work inboxes.
+- Every player has an email; not every player has, or wants to use, a Google or other account.
+
+The browser never talks to Supabase.
+The server checks that an email is on the team before it asks Supabase to send a code, so nobody can use the sign-in form to send emails to strangers or spend the email quota.
+After Supabase confirms a code, the app ends that Supabase session and sets its own signed, HttpOnly cookie, so Supabase is only involved at sign-in.
+Wrong codes are capped per email and per network, and so are code requests (`src/auth/rate-limit.ts`), on top of Supabase's own limits.
+
+### Setting it up (Supabase and Vercel dashboards)
+
+1. **Email sender.** In the Supabase dashboard open **Authentication, Emails, SMTP Settings** and turn on custom SMTP.
+   Free options:
+   - Gmail: use a Google account with 2-Step Verification, create an [app password](https://myaccount.google.com/apppasswords), then host `smtp.gmail.com`, port `465`, username the Gmail address, password the 16-character app password, sender email the same address.
+   - [Brevo](https://www.brevo.com) free plan: verify your sender email in Brevo, then use the SMTP server, port, login and SMTP key from Brevo's **SMTP & API** page.
+
+   Set the sender name to "Film Room".
+2. **Templates.** In **Authentication, Emails, Templates**, edit both **Magic Link** and **Confirm signup** (a player's first sign-in uses the second) so they send the code and no link:
+   - Subject: `Your Film Room sign-in code`
+   - Body: `<p>Your Film Room sign-in code is <strong>{{ .Token }}</strong>.</p><p>It expires in 10 minutes. If you did not ask for it, you can ignore this email.</p>`
+
+   The body must contain `{{ .Token }}` and must not contain `{{ .ConfirmationURL }}`.
+3. **Codes.** In **Authentication, Sign In / Providers, Email**: keep the Email provider and "Allow new users to sign up" on (the app only ever asks for codes for team emails), set **Email OTP Expiration** to `600` seconds, and set **Email OTP Length** to `8`.
+   The sign-in form accepts 6 to 10 digits.
+4. **Rate limits.** In **Authentication, Rate Limits**, raise **Rate limit for sending emails** to about `100` per hour, so the whole team can sign in at the same practice.
+   The default with custom SMTP is 30 per hour.
+5. **Keys.** From **Project Settings, API Keys**, copy the **publishable** key (`sb_publishable_...`; the legacy `anon` key also works) and the project URL, `https://<project-ref>.supabase.co`.
+6. **Vercel.** Under **Settings, Environment Variables**, add `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `AUTH_SECRET` (`openssl rand -base64 32`) and `COACH_EMAILS` for Production (and Preview, if previews should have sign-in), then redeploy.
+   Until they are set, the sign-in page lists what is missing and nobody can sign in.
+7. **Check it, still behind Deployment Protection.** Sign in as the coach.
+   Add your own second email to one player on the roster, then in a private window sign in as that player and check that you see only that player's page, with no coach notes, and that `/`, `/players`, `/roster` and another player's page are refused.
+8. **Then open it up.** Only after step 7, open **Settings, Deployment Protection** and relax Vercel Authentication for Production (for example "Standard Protection", which protects previews only), so teammates can reach the site.
+   Keep previews protected if they share the production database.
 
 ## How the voice agent works
 
@@ -199,11 +270,11 @@ The worker is `tracker/`, a separate Python service with a job API, running on t
 The result format is tracking schema version 1, defined in `src/tracking/schema.ts`.
 
 In the app, tracking is **coach-only and off by default**. With it off, every page is exactly as before.
+The signed-in coach (see [Team login](#team-login)) is the only one who can use it; there is no separate tracking passcode.
 
 | Variable | Used for |
 | --- | --- |
-| `TRACKING_ENABLED` | `true` turns tracking on (it also needs `COACH_PASSCODE`). |
-| `COACH_PASSCODE` | The coach signs in with it on a film's review screen ("Player tracking") and gets a signed, HttpOnly cookie for 30 days. Changing it signs every coach out. |
+| `TRACKING_ENABLED` | `true` turns tracking on for the coach. |
 | `TRACKER_URL`, `TRACKER_API_TOKEN` | Optional: also import a job by its id straight from the tracker service (`http://127.0.0.1:8765` and its token). Only for a server that can reach the coach's machine, so not the hosted site; uploading the result folder needs neither. |
 
 How the coach uses it:
@@ -227,26 +298,25 @@ How the coach uses it:
 
 Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player; disc flights stay in the run's stored header). Importing again replaces the run and its names.
 An upload in progress is staged in `tracking_uploads` and `tracking_upload_chunks` and deleted once finished; one left unfinished is discarded when the film's next upload starts, or after a day when any upload starts.
-Not yet built: the vision hint provider, and follow-crop on player pages (it is coach-only for now, like the rest of tracking).
+Not yet built: the vision hint provider, and follow-crop on player pages (it is coach-only for now, like the rest of tracking; team login is what lets players see their own follow-crop clips later).
 
 ## Privacy and access
 
-There is no login in v1.
-Until team login ships, the deployment **must have Vercel Deployment Protection enabled**.
-The captain turns this on in the Vercel dashboard.
+Every page and API route needs a signed-in coach or player, checked on the server; see [Team login](#team-login) for who sees what.
+Keep Vercel Deployment Protection enabled until team login is deployed and checked (steps 7 and 8 of [Setting it up](#setting-it-up-supabase-and-vercel-dashboards)); after that it can be relaxed for Production.
 
-The API routes are intentionally unauthenticated and rely on that protection.
-Without it, anyone with the URL can open any player's page, add or change films, clips and the roster, and trigger voice and summary requests that use your OpenRouter key (and Deepgram's, if you enabled it).
-Player URLs use a name-based slug, so they are easy to guess.
-Do not post the deployment URL publicly, and do not disable Deployment Protection, until team login lands.
+Only the coach can add or change films, clips and the roster, or trigger voice and summary requests that use your OpenRouter key (and Deepgram's, if you enabled it).
+Player URLs use a name-based slug, which is fine now: a player who guesses another player's URL gets a 404.
 
-Tracking routes (`/api/films/<id>/tracking...`) are the exception: they answer 404 while tracking is off and 401 without the coach cookie, and no player page reads tracking or position data.
+Tracking routes (`/api/films/<id>/tracking...`) answer 404 while tracking is off, 401 when signed out and 404 to a player, and no player page reads tracking or position data.
 For tracking footage handling and local service access, see [What leaves the machine](tracker/README.md#what-leaves-the-machine).
+
+Every table has row level security enabled with no policies, so Supabase's Data API exposes nothing; the app connects as the `postgres` role (see [Database](#database-supabase)).
+The Supabase publishable key stays on the server.
 
 ## Planned follow-ups
 
 Out of scope for v1:
 
 - A highlighter and pen layer to draw on the film, on freeze-frames and while playing.
-- Team login, so players only see their own page and edits are restricted.
 - Raw video uploads and clip export.

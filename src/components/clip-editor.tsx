@@ -11,6 +11,7 @@ export interface ClipFormValue {
   endSec: number;
   tag: ClipTag;
   note: string;
+  coachNote: string;
   playerIds: string[];
 }
 
@@ -33,6 +34,7 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
   const [end, setEnd] = useState(formatTime(initial.endSec));
   const [tag, setTag] = useState<ClipTag>(initial.tag);
   const [note, setNote] = useState(initial.note);
+  const [coachNote, setCoachNote] = useState(initial.coachNote);
   const [playerIds, setPlayerIds] = useState(initial.playerIds);
 
   const startSec = parseTime(start);
@@ -44,7 +46,7 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (timesValid) onSave({ startSec, endSec, tag, note: note.trim(), playerIds });
+        if (timesValid) onSave({ startSec, endSec, tag, note: note.trim(), coachNote: coachNote.trim(), playerIds });
       }}
     >
       <div className="grid grid-cols-2 gap-3">
@@ -101,6 +103,17 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="What should the player take from this?"
+          maxLength={2000}
+        />
+      </label>
+
+      <label className="block text-sm font-medium">
+        Coach note <span className="font-normal text-soft">(players never see this)</span>
+        <textarea
+          className={`${field} mt-1 min-h-14 border-dashed py-2`}
+          value={coachNote}
+          onChange={(e) => setCoachNote(e.target.value)}
+          placeholder="Private: for you and other coaches"
           maxLength={2000}
         />
       </label>

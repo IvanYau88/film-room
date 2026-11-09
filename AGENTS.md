@@ -25,10 +25,14 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   It runs natively on Windows for the AMD GPU (`tracker/scripts/windows.sh` from WSL), or on Linux with an NVIDIA GPU (`tracker/scripts/cuda.sh`), and is never imported by the app.
   The tracking result schema lives in `src/tracking/schema.ts`; after changing it run `npm run tracking:schema` and commit the regenerated JSON Schemas in `tracker/src/film_room_tracker/schema/`.
   Tracker tests use a fake detector on synthetic videos; keep GPU and PyTorch out of the default test run.
-- Tracking in the app is coach-only and off by default (`TRACKING_ENABLED`, `COACH_PASSCODE`; `src/tracking/coach.ts`, `server.ts`).
-  Every tracking route calls `requireCoach()`; never read tracking data from a player-facing page.
+- Team login (README "Team login"): coach and player roles, resolved per request in `src/auth/server.ts`.
+  Every API route starts with `coachOnly()` (or tracking's `requireCoach()`) and every page with `coachPage()`/`pageViewer()`; `src/app/access.test.ts` checks every route and page as signed out, player and coach, so a new one without its check fails there.
+  Anything sent to a player goes through `loadPlayerPage`/`clipForPlayer` (`src/auth/viewer.ts`); never send a player coach notes, transcripts, other players or tracking data, and never feed `coachNote` to the summary.
+  Locally, with `SUPABASE_URL` unset, `/sign-in` offers a development "sign in as" for the coach or any player.
+- Tracking in the app is coach-only and off by default (`TRACKING_ENABLED`; `src/tracking/config.ts`, `server.ts`).
+  Every tracking route calls `requireCoach()` from `src/tracking/server.ts` first; never read tracking data from a player-facing page.
   Every import goes through `prepareRun` with a `TrackingSource` (`src/tracking/import.ts`). The hosted site gets runs by browser upload (`src/tracking/upload.ts`), staged one part per request because Vercel caps a request body at 4.5 MB; never send a whole run in one request. Label logic (time-ranged labels, break suggestions) is pure in `src/tracking/labels.ts`; the follow-crop camera in `src/tracking/follow.ts`; throws (disc flights to named players and draft clips) in `src/tracking/throws.ts`.
-- Out of scope for v1 (planned follow-ups): pen/drawing layer, team login, video upload and export.
+- Out of scope for v1 (planned follow-ups): pen/drawing layer, video upload and export.
 
 ## Maintaining this file
 

@@ -1,22 +1,20 @@
-import { cookies } from "next/headers";
 import { HttpError } from "@/app/api/_lib";
-import { COACH_COOKIE, resolveTrackingConfig, verifySessionToken, type TrackingConfig } from "./coach";
+import { getViewer } from "@/auth/server";
+import { resolveTrackingConfig, type TrackingConfig } from "./config";
 
 export function trackingConfig(): TrackingConfig {
   return resolveTrackingConfig(process.env);
 }
 
-/** Whether this request comes from the signed-in coach (always false while tracking is off). */
-export async function isCoach(config: TrackingConfig = trackingConfig()): Promise<boolean> {
-  if (!config.enabled || !config.passcode) return false;
-  const token = (await cookies()).get(COACH_COOKIE)?.value;
-  return verifySessionToken(token, config.passcode);
-}
-
-/** For tracking routes: 404 while tracking is off (players should not learn it exists), 401 without a session. */
+/**
+ * For tracking routes, before anything else: 404 while tracking is off, 401 when signed out, and 404 for
+ * a player too, so players do not learn tracking exists.
+ */
 export async function requireCoach(): Promise<TrackingConfig> {
   const config = trackingConfig();
   if (!config.enabled) throw new HttpError(404, "Not found");
-  if (!(await isCoach(config))) throw new HttpError(401, "Coach sign-in required");
+  const viewer = await getViewer();
+  if (!viewer) throw new HttpError(401, "Sign in first");
+  if (viewer.role !== "coach") throw new HttpError(404, "Not found");
   return config;
 }

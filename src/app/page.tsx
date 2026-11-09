@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { coachPage } from "@/auth/server";
 import { AddFilmForm } from "@/components/add-film-form";
 import { getRepo } from "@/db";
 import { youtubeThumbnailUrl } from "@/lib/youtube";
@@ -6,6 +7,7 @@ import { youtubeThumbnailUrl } from "@/lib/youtube";
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
+  await coachPage("/");
   const films = await (await getRepo()).listFilms();
 
   return (

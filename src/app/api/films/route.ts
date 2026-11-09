@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { coachOnly } from "@/auth/server";
 import { getRepo } from "@/db";
 import { parseYouTubeUrl, youtubeWatchUrl } from "@/lib/youtube";
 import { HttpError, parseBody, route } from "../_lib";
@@ -25,6 +26,7 @@ async function fetchYouTubeTitle(videoId: string): Promise<string | null> {
 }
 
 export const POST = route(async (req: Request) => {
+  await coachOnly();
   const body = await parseBody(req, bodySchema);
   const parsed = parseYouTubeUrl(body.url);
   if (!parsed) throw new HttpError(400, "That does not look like a YouTube link");

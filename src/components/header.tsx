@@ -1,31 +1,46 @@
 import Link from "next/link";
+import { getViewer } from "@/auth/server";
 
-const links = [
-  { href: "/", label: "Films" },
-  { href: "/players", label: "Team" },
-];
+const navLink = "rounded-lg px-3 py-2 text-sm font-medium text-soft hover:bg-surface-2 hover:text-ink";
 
-export function Header() {
+export async function Header() {
+  const viewer = await getViewer();
+  const links =
+    viewer?.role === "coach"
+      ? [
+          { href: "/", label: "Films" },
+          { href: "/players", label: "Team" },
+        ]
+      : viewer
+        ? [{ href: `/players/${viewer.player.slug}`, label: "My clips" }]
+        : [];
+
   return (
     <header className="border-b border-line bg-surface">
-      <div className="mx-auto flex h-14 w-full max-w-7xl items-center justify-between px-4 sm:px-6">
-        <Link href="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+      <div className="mx-auto flex h-14 w-full max-w-7xl items-center justify-between gap-2 px-4 sm:px-6">
+        <Link href="/" className="flex shrink-0 items-center gap-2 text-lg font-semibold tracking-tight">
           <span aria-hidden className="grid size-6 place-items-center rounded-full bg-turf text-turf-ink">
             <span className="size-2 rounded-full border-2 border-turf-ink" />
           </span>
           Film Room
         </Link>
-        <nav className="flex items-center gap-1" aria-label="Main">
-          {links.map((l) => (
-            <Link
-              key={l.href}
-              href={l.href}
-              className="rounded-lg px-3 py-2 text-sm font-medium text-soft hover:bg-surface-2 hover:text-ink"
-            >
-              {l.label}
-            </Link>
-          ))}
-        </nav>
+        {viewer && (
+          <nav className="flex min-w-0 items-center gap-1" aria-label="Main">
+            {links.map((l) => (
+              <Link key={l.href} href={l.href} className={navLink}>
+                {l.label}
+              </Link>
+            ))}
+            <span className="ml-2 hidden max-w-48 truncate border-l border-line pl-3 text-sm text-soft sm:inline" title={viewer.email ?? undefined}>
+              {viewer.role === "coach" ? "Coach" : viewer.player.name}
+            </span>
+            <form action="/api/auth/sign-out" method="post">
+              <button type="submit" className={navLink}>
+                Sign out
+              </button>
+            </form>
+          </nav>
+        )}
       </div>
     </header>
   );

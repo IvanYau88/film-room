@@ -12,9 +12,11 @@ interface Props {
   clips: ClipWithFilm[];
   roster: Player[];
   summary: PlayerSummary | null;
+  /** The coach's view: may write the summary. A player's page is read-only. */
+  coach: boolean;
 }
 
-export function PlayerClient({ player, clips, roster, summary }: Props) {
+export function PlayerClient({ player, clips, roster, summary, coach }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [nowPlaying, setNowPlaying] = useState<ClipWithFilm | null>(null);
@@ -40,7 +42,9 @@ export function PlayerClient({ player, clips, roster, summary }: Props) {
   if (!first) {
     return (
       <div className="rounded-2xl border border-dashed border-line p-6 text-soft">
-        No clips for {player.name} yet. Clips appear here once they are tagged with their name in a film review.
+        {coach
+          ? `No clips for ${player.name} yet. Clips appear here once they are tagged with their name in a film review.`
+          : "No clips for you yet. They appear here once your coach tags you in a film review."}
       </div>
     );
   }
@@ -48,7 +52,7 @@ export function PlayerClient({ player, clips, roster, summary }: Props) {
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:items-start">
       <div className="min-w-0 space-y-4 lg:order-1">
-        <SummaryPanel player={player} clips={clips} initial={summary} onCite={play} />
+        {(coach || summary) && <SummaryPanel player={player} clips={clips} initial={summary} canWrite={coach} onCite={play} />}
         {groups.map(({ film, clips: filmClips }) => (
           <section key={film.id} aria-label={film.title}>
             <h2 className="mb-2 text-base font-semibold leading-snug">

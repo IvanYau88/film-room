@@ -7,15 +7,21 @@ import { generatePlayerSummary, summaryPrompt } from "./generate";
 const player: Player = { id: "p1", slug: "josh", name: "Josh" };
 const film = { id: "f1", title: "Regionals pool play", youtubeId: "dQw4w9WgXcQ", filmedOn: "2026-09-12", durationSec: 3000 };
 
-function clip(id: string, tag: ClipWithFilm["tag"], note: string, startSec = 10): ClipWithFilm {
+function clip(id: string, tag: ClipWithFilm["tag"], note: string, startSec = 10, coachNote = ""): ClipWithFilm {
   return {
-    id, filmId: "f1", startSec, endSec: startSec + 8, tag, note, status: "accepted", source: "manual",
+    id, filmId: "f1", startSec, endSec: startSec + 8, tag, note, coachNote, status: "accepted", source: "manual",
     transcript: null, unresolved: [], playerIds: ["p1"], createdAt: "2026-09-13T00:00:00Z", updatedAt: "2026-09-13T00:00:00Z", film,
   };
 }
 const clips = [clip("a", "positive", "Great deep cut"), clip("b", "negative", "Late on the swing", 90), clip("c", "negative", "Stalled the cup again", 200)];
 
 describe("generatePlayerSummary", () => {
+  it("never gives the model coach notes, since players read the summary", () => {
+    const prompt = summaryPrompt(player, [clip("a", "negative", "Late on the swing", 10, "Benched if this continues")]);
+    expect(prompt).toContain("Late on the swing");
+    expect(prompt).not.toContain("Benched");
+  });
+
   it("maps cited clip numbers back to clip ids", async () => {
     const llm = fakeLlm({
       player_summary: () => ({

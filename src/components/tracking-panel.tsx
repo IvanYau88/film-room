@@ -4,10 +4,9 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import type { TrackingRunInfo } from "@/tracking/types";
 import { TrackingUpload } from "./tracking-upload";
-import { btn, btnDanger, btnPrimary, field } from "./ui";
+import { btn, btnDanger, field } from "./ui";
 
 export interface TrackingState {
-  coach: boolean;
   /** Whether the server can import from the tracker service (TRACKER_URL and TRACKER_API_TOKEN set). */
   canImport: boolean;
   run: TrackingRunInfo | null;
@@ -21,9 +20,8 @@ interface Props {
   onChange: (state: TrackingState) => void;
 }
 
-/** Coach sign-in, import and sync for a film's tracking. Rendered only while tracking is enabled. */
+/** Import and sync for a film's tracking. Rendered only for the coach, while tracking is enabled. */
 export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) {
-  const [passcode, setPasscode] = useState("");
   const [jobId, setJobId] = useState("");
   const [offset, setOffset] = useState(state.run ? String(state.run.youtubeOffsetSec) : "0");
   const [busy, setBusy] = useState(false);
@@ -42,19 +40,6 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
       setImporting(false);
     }
   }
-
-  const signIn = () =>
-    run(async () => {
-      await api("/api/coach/session", { body: { passcode } });
-      // Reload so the server renders the coach's view with this film's tracking.
-      window.location.reload();
-    });
-
-  const signOut = () =>
-    run(async () => {
-      await api("/api/coach/session", { method: "DELETE" });
-      window.location.reload();
-    });
 
   const importJob = () =>
     run(async () => {
@@ -83,11 +68,11 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
     });
 
   return (
-    <details className="rounded-xl border border-line bg-surface p-3 text-sm" open={!state.coach ? undefined : !state.run}>
+    <details className="rounded-xl border border-line bg-surface p-3 text-sm" open={!state.run}>
       <summary className="cursor-pointer font-semibold text-ink">
         Player tracking
         <span className="ml-2 font-normal text-soft">
-          {!state.coach ? "coach only" : state.run ? `${state.run.trackCount} tracks` : "not imported"}
+          {state.run ? `${state.run.trackCount} tracks` : "not imported"}
         </span>
       </summary>
       <div className="mt-3 space-y-3">
@@ -97,33 +82,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
           </p>
         )}
 
-        {!state.coach && (
-          <form
-            className="flex flex-wrap gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void signIn();
-            }}
-          >
-            <label className="sr-only" htmlFor="coach-passcode">
-              Coach passcode
-            </label>
-            <input
-              id="coach-passcode"
-              type="password"
-              autoComplete="current-password"
-              className={`${field} max-w-60`}
-              placeholder="Coach passcode"
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-            />
-            <button type="submit" className={btnPrimary} disabled={busy || !passcode}>
-              Sign in
-            </button>
-          </form>
-        )}
-
-        {state.coach && !state.run && (
+        {!state.run && (
           <div className="space-y-3">
             <TrackingUpload
               filmId={filmId}
@@ -161,7 +120,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
           </div>
         )}
 
-        {state.coach && state.run && (
+        {state.run && (
           <div className="space-y-3">
             <p className="text-soft">
               {state.run.sourceName}, job <span className="font-mono">{state.run.jobId}</span>
@@ -213,11 +172,6 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
           </div>
         )}
 
-        {state.coach && (
-          <button type="button" className="text-xs font-medium text-soft underline hover:text-ink" onClick={signOut} disabled={busy}>
-            Sign out of coach mode
-          </button>
-        )}
       </div>
     </details>
   );
