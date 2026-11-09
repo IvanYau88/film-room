@@ -16,6 +16,8 @@ export async function Header() {
       : viewer
         ? [{ href: `/players/${viewer.player.slug}`, label: "My clips" }]
         : [];
+  // The divider separates the name from the nav links, so it goes when there are none (/waiting).
+  const nameClass = `hidden max-w-48 truncate text-sm text-soft sm:inline${links.length > 0 ? " ml-2 border-l border-line pl-3" : ""}`;
 
   return (
     <header className="border-b border-line bg-surface">
@@ -36,13 +38,13 @@ export async function Header() {
             {account ? (
               <Link
                 href="/account"
-                className="ml-2 hidden max-w-48 truncate border-l border-line pl-3 text-sm text-soft hover:text-ink hover:underline sm:inline"
+                className={`${nameClass} hover:text-ink hover:underline`}
                 title={`Signed in as ${account.username}. Change password.`}
               >
                 {viewer?.role === "player" ? viewer.player.name : account.username}
               </Link>
             ) : (
-              <span className="ml-2 hidden max-w-48 truncate border-l border-line pl-3 text-sm text-soft sm:inline">
+              <span className={nameClass}>
                 {viewer?.role === "player" ? viewer.player.name : "Coach"}
               </span>
             )}
