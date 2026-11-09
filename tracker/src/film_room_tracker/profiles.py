@@ -99,6 +99,13 @@ class FieldSection(_Strict):
     player's ground was below 0.6 of the median in a quarter of their frames or fewer, except two who
     started on the sideline (37% at most), and every bench or far-off track that could be judged was
     below 0.6 in at least 99.5% of its frames.
+
+    The ground rule cannot judge a track that lasts about a second, and a false person far down the lit
+    field is on lit ground. The stray rule leaves those out: a track is a stray when it is short-lived,
+    its boxes are much smaller than the players' in the same frames and it stays far from every other
+    player. On the first 10 s of the 10-26 practice (medians) the two strays were 0.19 and 0.22 of the
+    others' height and 3.0 or more player heights from the nearest one; the 14 players were at least 0.74
+    of the others' height and within 0.8 player heights of the nearest one.
     """
 
     enabled: bool = False
@@ -110,6 +117,12 @@ class FieldSection(_Strict):
     # tracks judged in fewer frames than min_judged_obs.
     min_reference_tracks: int = Field(default=5, ge=2)
     min_judged_obs: int = Field(default=8, ge=1)
+    # Strays: tracks lasting at most stray_max_sec (0 turns the rule off), whose median box height is at
+    # most stray_max_height_ratio of the other people's in the same frames, and whose median distance to
+    # the nearest other person is at least stray_min_gap_heights player heights.
+    stray_max_sec: float = Field(default=3.0, ge=0)
+    stray_max_height_ratio: float = Field(default=0.5, gt=0, le=1)
+    stray_min_gap_heights: float = Field(default=2.0, gt=0)
 
 
 class DiscSection(_Strict):

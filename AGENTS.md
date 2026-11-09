@@ -27,6 +27,7 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   Tracker tests use a fake detector on synthetic videos; keep GPU and PyTorch out of the default test run.
   People off the field (bench, bags, car park) are left out of results by `src/film_room_tracker/field_filter.py`, which compares the ground brightness under each person's feet with the frame's median (`[field]` in the footage profile; README "Off-field people").
   It reads pixels in each frame, so it follows a moving drone; a screen-fixed `--roi` does not.
+  A second, geometric rule drops strays: short-lived tracks much smaller than the players and far from every other player (`stray_*` in `[field]`), which the ground rule cannot judge.
   Its record is the optional `pipeline.field_filter` in tracking v1.
 - Team login (README "Team login"): coach and player roles, resolved per request in `src/auth/server.ts`.
   Every API route starts with `coachOnly()` (or tracking's `requireCoach()`, or `requireSignedIn()` for the drawings read under "Pen layer") and every page with `coachPage()`/`pageViewer()`; `src/app/access.test.ts` checks every route and page as signed out, player and coach, so a new one without its check fails there.

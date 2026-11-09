@@ -503,6 +503,34 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
+            "stray": {
+              "description": "Settings of the second rule, which leaves out short-lived, tiny tracks far from the players; absent when it was off",
+              "type": "object",
+              "properties": {
+                "max_sec": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Only tracks that lasted at most this long can be strays"
+                },
+                "max_height_ratio": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "A stray's boxes are at most this tall relative to the other people's in the same frames (median)"
+                },
+                "min_gap_heights": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "A stray stays at least this far from every other person, in player heights (median)"
+                }
+              },
+              "required": [
+                "max_sec",
+                "max_height_ratio",
+                "min_gap_heights"
+              ],
+              "additionalProperties": false
+            },
             "excluded": {
               "type": "array",
               "items": {
@@ -525,6 +553,14 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 1
+                  },
+                  "reason": {
+                    "description": "ground: off the lit field for most of its life; stray: short-lived, tiny and far from the players (outside_share is 0). Absent in version 1",
+                    "type": "string",
+                    "enum": [
+                      "ground",
+                      "stray"
+                    ]
                   }
                 },
                 "required": [
