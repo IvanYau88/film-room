@@ -29,14 +29,16 @@ export function useClipStrokes(onError: (message: string) => void) {
   const load = useCallback((clipId: string): Promise<void> => {
     let request = requests.current.get(clipId);
     if (!request) {
-      request = api<{ strokes: Stroke[] }>(`/api/clips/${clipId}/strokes`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }).then(
-        ({ strokes: list }) => setStrokes((m) => new Map(m).set(clipId, list)),
-        (e: unknown) => {
+      request = api<{ strokes?: unknown }>(`/api/clips/${clipId}/strokes`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+        .then(({ strokes: list }) => {
+          if (!Array.isArray(list)) throw new Error("the server sent no drawings");
+          setStrokes((m) => new Map(m).set(clipId, list as Stroke[]));
+        })
+        .catch((e: unknown) => {
           requests.current.delete(clipId);
           const why = e instanceof Error && e.name === "TimeoutError" ? "the request timed out" : e instanceof Error ? e.message : "something went wrong";
           errorRef.current(`Could not load the clip's drawings: ${why}. Play the clip again to retry.`);
-        },
-      );
+        });
       requests.current.set(clipId, request);
     }
     return Promise.race([request, new Promise<void>((resolve) => setTimeout(resolve, PLAY_WAIT_MS))]);
