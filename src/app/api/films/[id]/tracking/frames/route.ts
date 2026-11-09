@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { suggestLabels } from "@/tracking/labels";
+import { suggestLabels } from "@/tracking/links";
 import { buildOverlayFrames } from "@/tracking/overlay";
 import { requireCoach } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../_lib";
@@ -27,6 +27,6 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     repo.listTrackLabels(run.id),
     repo.getTrackEnds(run.id),
   ]);
-  const suggestions = suggestLabels(tracks, labels, run.sceneCuts);
+  const suggestions = suggestLabels(tracks, labels, run.sceneCuts, run.width / run.height);
   return NextResponse.json({ frames: buildOverlayFrames(frames, offset, labels, suggestions, tracks) });
 });

@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
+import { trailingVelocity } from "./links";
 import { prepareRun, readChunk, TrackingImportError, uploadSource, type TrackingSource } from "./import";
 import { TrackingSchemaError } from "./schema";
 import { resolveThrows, throwDraft } from "./throws";
@@ -36,6 +37,23 @@ describe("prepareRun", () => {
     expect(ends.firstBox).toEqual(first.box);
     expect(ends.lastT).toBeGreaterThan(ends.firstT);
     expect(run.header).not.toHaveProperty("chunks");
+  });
+
+  it("records how fast each track was moving at its end", async () => {
+    const run = await prepareRun(source());
+    const frames = readChunk((await prepareRun(source())).chunks[0]!.data);
+    const withVel = run.tracks.filter((t) => t.lastVel);
+    expect(withVel.length).toBeGreaterThan(0);
+    for (const t of withVel) {
+      const samples = frames.flatMap((f) =>
+        f.dets.filter((d) => d.track_id === t.trackId).map((d) => [f.t, d.box[0] + d.box[2] / 2, d.box[1] + d.box[3] / 2] as const),
+      );
+      const [vx, vy] = trailingVelocity(samples)!;
+      expect(t.lastVel![0]).toBeCloseTo(vx, 9);
+      expect(t.lastVel![1]).toBeCloseTo(vy, 9);
+      // Walking pace, in frame widths per second, not a jump between two tracks or a unit mix-up.
+      expect(Math.hypot(vx, vy)).toBeLessThan(0.5);
+    }
   });
 
   it("refuses a chunk that is not gzipped JSON, or one that breaks the schema", async () => {

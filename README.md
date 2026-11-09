@@ -315,6 +315,9 @@ How the coach uses it:
    The name applies to the whole track, or "From m:ss on" when the tracker swapped two players.
    While a clip is being reviewed, the player is added to the clip too; clicking an already named box adds that player to the clip in one click.
 4. When a named player's track breaks, the new track that appears near where it ended shows a dashed "Name?" box; "Yes, it's Name" confirms it.
+   The suggestion comes from a likelihood model (`src/tracking/links.ts`): where the player should be after the gap (from how fast they were moving), box size, and re-entry at the frame edge they left by, weighed against "this is someone else" (bench, spectators), with each player given to at most one of the tracks that start together.
+   It suggests a name only when it is about 90% sure, offers "Name? Alex or Sam" when it is torn between two players, and says nothing for likely non-players or breaks longer than 8 s.
+   Runs imported before the model recorded each track's end velocity (re-import to get it) get fewer suggestions in crowds. Nothing is applied without a click.
 5. **Follow player** on a saved clip plays it zoomed in on one named player, with a camera that eases after them and pulls back out when they are lost for over a second. "Boxes" and "Follow" toggle the overlay and the zoom.
    YouTube's embed cannot supply the video frames needed for the follow crop, so this plays the coach's own copy of the tracked file, chosen with "Choose the video file". The file is opened in the browser and never uploaded; the choice lasts until the page is reloaded, and a warning shows if its length or size does not match the tracked file.
    Without the file it shows a schematic of the tracked boxes over the clip.
