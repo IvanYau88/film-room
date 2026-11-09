@@ -139,7 +139,7 @@ describe("strokes", () => {
     ...over,
   });
 
-  it("saves strokes with the clip in the order drawn; saving one again is harmless", async () => {
+  it("saves strokes on the clip in the order drawn, outside clip lists; saving one again is harmless", async () => {
     const film = await repo.createFilm({ title: "P", youtubeId: "ggggggggggg", filmedOn: "2026-09-06" });
     const clip = await repo.createClip(film.id, { startSec: 1, endSec: 9, tag: "coaching" });
     const first = stroke({ tool: "highlighter", color: "yellow", frozen: true, points: [[0.5, 0.5, 0]] });
@@ -147,8 +147,8 @@ describe("strokes", () => {
     expect(await repo.saveStroke(clip.id, first)).toBe("saved");
     expect(await repo.saveStroke(clip.id, second)).toBe("saved");
     expect(await repo.saveStroke(clip.id, first)).toBe("saved");
-    expect((await repo.getClip(clip.id))!.strokes).toEqual([first, second]);
-    expect((await repo.listFilmClips(film.id))[0]!.strokes).toEqual([first, second]);
+    expect((await repo.listStrokes(clip.id))).toEqual([first, second]);
+    expect((await repo.listFilmClips(film.id))[0]).not.toHaveProperty("strokes");
   });
 
   it("refuses a stroke for a missing clip, an id used on another clip, or past the limit", async () => {
@@ -161,7 +161,7 @@ describe("strokes", () => {
     expect(await repo.saveStroke(b.id, s)).toBe("taken");
     for (let i = 0; i < MAX_CLIP_STROKES; i++) await repo.saveStroke(b.id, stroke());
     expect(await repo.saveStroke(b.id, stroke())).toBe("full");
-    expect((await repo.getClip(b.id))!.strokes).toHaveLength(MAX_CLIP_STROKES);
+    expect((await repo.listStrokes(b.id))).toHaveLength(MAX_CLIP_STROKES);
   });
 
   it("undoes one stroke, clears a clip, and goes with the clip", async () => {
@@ -174,10 +174,10 @@ describe("strokes", () => {
 
     expect(await repo.deleteStroke(b.id, s2!.id)).toBe(false);
     expect(await repo.deleteStroke(a.id, s2!.id)).toBe(true);
-    expect((await repo.getClip(a.id))!.strokes).toEqual([s1]);
+    expect((await repo.listStrokes(a.id))).toEqual([s1]);
 
     expect(await repo.clearStrokes(a.id)).toBe(true);
-    expect((await repo.getClip(a.id))!.strokes).toEqual([]);
+    expect((await repo.listStrokes(a.id))).toEqual([]);
     expect(await repo.clearStrokes(randomUUID())).toBe(false);
 
     await repo.deleteClip(b.id);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { drawScene } from "@/pen/render";
 import {
@@ -44,14 +44,27 @@ export function StrokeLayer({ player, strokes, pen = null, pass }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const clock = useRef(new PlaybackClock());
-  const live = useRef<{ stroke: Stroke; pointerId: number } | null>(null);
+  // A stroke goes to the clip it was started on, whatever is being shown when the pen lifts.
+  const live = useRef<{ stroke: Stroke; pointerId: number; onStroke: Pen["onStroke"] } | null>(null);
   const shown = useRef(new Set<number>());
-  const latest = useRef({ strokes, freezes: freezesOf(strokes), pen });
+  const latest = useRef({ strokes, freezes: freezesOf(strokes) });
   const [holding, setHolding] = useState(false);
 
   useEffect(() => {
-    latest.current = { strokes, freezes: freezesOf(strokes), pen };
-  }, [strokes, pen]);
+    latest.current = { strokes, freezes: freezesOf(strokes) };
+  }, [strokes]);
+
+  const finish = useCallback(() => {
+    const current = live.current;
+    live.current = null;
+    if (current) current.onStroke(current.stroke);
+  }, []);
+
+  // The pen going away (Done, or its clip no longer playing) ends the stroke in progress on its clip.
+  const penOn = pen !== null;
+  useEffect(() => {
+    if (!penOn) finish();
+  }, [penOn, finish]);
 
   // A new pass over the clip: its paused-frame drawings pause playback again.
   useEffect(() => {
@@ -143,14 +156,9 @@ export function StrokeLayer({ player, strokes, pen = null, pass }: Props) {
     if (frozen) shown.current.add(atSec);
     live.current = {
       pointerId: e.pointerId,
+      onStroke: pen.onStroke,
       stroke: { id: newStrokeId(), tool: pen.tool, color: pen.color, atSec, frozen, points: [makePoint(x, y, 0)] },
     };
-  };
-
-  const finish = () => {
-    const current = live.current;
-    live.current = null;
-    if (current) latest.current.pen?.onStroke(current.stroke);
   };
 
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -170,6 +178,7 @@ export function StrokeLayer({ player, strokes, pen = null, pass }: Props) {
         const atSec = round3(stroke.atSec + last[2]);
         live.current = {
           pointerId: current.pointerId,
+          onStroke: current.onStroke,
           stroke: { ...stroke, id: newStrokeId(), atSec, points: [[last[0], last[1], 0]] },
         };
       }

@@ -10,7 +10,7 @@ const film = { id: "f1", title: "Regionals pool play", youtubeId: "dQw4w9WgXcQ",
 function clip(id: string, tag: ClipWithFilm["tag"], note: string, startSec = 10, coachNote = ""): ClipWithFilm {
   return {
     id, filmId: "f1", startSec, endSec: startSec + 8, tag, note, coachNote, status: "accepted", source: "manual",
-    transcript: null, unresolved: [], playerIds: ["p1"], strokes: [], createdAt: "2026-09-13T00:00:00Z", updatedAt: "2026-09-13T00:00:00Z", film,
+    transcript: null, unresolved: [], playerIds: ["p1"], createdAt: "2026-09-13T00:00:00Z", updatedAt: "2026-09-13T00:00:00Z", film,
   };
 }
 const clips = [clip("a", "positive", "Great deep cut"), clip("b", "negative", "Late on the swing", 90), clip("c", "negative", "Stalled the cup again", 200)];

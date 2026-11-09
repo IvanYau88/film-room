@@ -4,12 +4,15 @@ import { createRepo, type Repo } from "@/db/repo";
 import type { Player } from "@/lib/types";
 import type { Stroke } from "@/pen/strokes";
 import { resolveAuthConfig } from "./config";
-import { clipForPlayer, isTeamEmail, loadPlayerPage, resolveViewer, type Viewer } from "./viewer";
+import { clipForPlayer, isTeamEmail, loadClipStrokes, loadPlayerPage, resolveViewer, type Viewer } from "./viewer";
 
 let handle: DbHandle;
 let repo: Repo;
 let josh: Player;
 let ryan: Player;
+let swingId: string;
+let draftId: string;
+let ryanOnlyId: string;
 
 const prodConfig = resolveAuthConfig({
   NODE_ENV: "production",
@@ -39,10 +42,11 @@ beforeAll(async () => {
     transcript: "josh late on the swing, talk to him about effort",
     playerIds: [josh.id, ryan.id],
   });
-  await repo.createClip(film.id, { startSec: 30, endSec: 40, tag: "positive", note: "Great D", playerIds: [ryan.id] });
+  const ryanOnly = await repo.createClip(film.id, { startSec: 30, endSec: 40, tag: "positive", note: "Great D", playerIds: [ryan.id] });
   const draft = await repo.createClip(film.id, { startSec: 50, endSec: 60, tag: "coaching", note: "Pending draft", playerIds: [josh.id], status: "pending" });
   await repo.saveStroke(swing.id, { ...SWING_STROKE });
   await repo.saveStroke(draft.id, { ...SWING_STROKE, id: DRAFT_STROKE_ID });
+  [swingId, draftId, ryanOnlyId] = [swing.id, draft.id, ryanOnly.id];
   await repo.saveSummary(josh.id, { strengths: [], recurringIssues: [], coachingPoints: [] }, "test-model", await repo.listPlayerClips(josh.id));
 }, 60_000);
 
@@ -114,10 +118,20 @@ describe("player pages", () => {
     expect(page.clips[0]).toMatchObject({ coachNote: "", transcript: null, unresolved: [], playerIds: [josh.id] });
   });
 
-  it("show a player the coach's drawings on their accepted clips, read-only data only", async () => {
-    const page = (await loadPlayerPage(asJosh(), "josh", repo))!;
-    expect(page.clips[0]!.strokes).toEqual([SWING_STROKE]);
-    expect(JSON.stringify(page)).not.toContain(DRAFT_STROKE_ID);
+  it("load a clip's drawings for a player only on an accepted clip they are in, and leave them off the page", async () => {
+    expect(await loadClipStrokes(asJosh(), swingId, repo)).toEqual([SWING_STROKE]);
+    expect(await loadClipStrokes(asJosh(), draftId, repo)).toBeNull();
+    expect(await loadClipStrokes(asJosh(), ryanOnlyId, repo)).toBeNull();
+    expect(await loadClipStrokes(asJosh(), "5a1b0c3e-0000-4000-8000-0000000000ff", repo)).toBeNull();
+    expect(await loadClipStrokes(coach, draftId, repo)).toEqual([{ ...SWING_STROKE, id: DRAFT_STROKE_ID }]);
+    const page = JSON.stringify(await loadPlayerPage(asJosh(), "josh", repo));
+    expect(page).not.toContain(SWING_STROKE.id);
+  });
+
+  it("build the player's copy of a stroke field by field", async () => {
+    const store = { getClip: (id: string) => repo.getClip(id), listStrokes: async () => [{ ...SWING_STROKE, secret: "x" }] };
+    const [sent] = (await loadClipStrokes(asJosh(), swingId, store))!;
+    expect(sent).toEqual(SWING_STROKE);
   });
 
   it("give the coach everything, coach notes included", async () => {
@@ -135,9 +149,7 @@ describe("player pages", () => {
 
   it("build the player's copy of a clip field by field", async () => {
     const [clip] = await repo.listPlayerClips(josh.id);
-    const withExtra = { ...clip!, secret: "x", strokes: clip!.strokes.map((s) => ({ ...s, secret: "x" })) };
-    const sent = clipForPlayer(withExtra, josh.id);
-    expect(sent).not.toHaveProperty("secret");
-    expect(sent.strokes[0]).not.toHaveProperty("secret");
+    const withExtra = { ...clip!, secret: "x" } as typeof clip & { secret: string };
+    expect(clipForPlayer(withExtra, josh.id)).not.toHaveProperty("secret");
   });
 });

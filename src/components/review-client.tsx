@@ -19,6 +19,7 @@ import { TrackIdentify, type LabelScope } from "./track-identify";
 import { TrackingOverlay } from "./tracking-overlay";
 import { ThrowsPanel } from "./throws-panel";
 import { TrackingPanel, type TrackingState } from "./tracking-panel";
+import { useClipStrokes } from "./use-clip-strokes";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
@@ -33,6 +34,8 @@ interface Props {
   /** Present only while tracking is enabled on the server; without it the screen works as before. */
   tracking?: TrackingState;
 }
+
+const NO_STROKES: Stroke[] = [];
 
 const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.localeCompare(b.createdAt);
 
@@ -63,9 +66,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   const [drawing, setDrawing] = useState(false);
   const [penTool, setPenTool] = useState<PenTool>("pen");
   const [penColor, setPenColor] = useState<PenColor>("yellow");
-  // Drawings change only through this screen, so its copy is the one to trust: a clip list from the
-  // server (a voice turn, an edit) can come back while a stroke is still being saved.
-  const [strokes, setStrokes] = useState(() => new Map(initialClips.map((c) => [c.id, c.strokes])));
+  const { strokes, load: loadStrokes, update: setClipStrokes } = useClipStrokes(setError);
   const strokeQueue = useRef<Promise<void>>(Promise.resolve());
   // Bumped each time a clip is played from its card, so its paused-frame drawings pause again.
   const [playPass, setPlayPass] = useState(0);
@@ -117,11 +118,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
 
   const replace = (clip: Clip) => setClips((cs) => cs.map((c) => (c.id === clip.id ? clip : c)));
 
-  const playClip = useCallback((clip: Clip) => {
-    setActiveId(clip.id);
-    setPlayPass((n) => n + 1);
-    playerRef.current?.playClip({ start: clip.startSec, end: clip.endSec });
-  }, []);
+  // A clip plays once its drawings are in, so a drawing on its first frame still pauses there.
+  const playSeq = useRef(0);
+  const playClip = useCallback(
+    (clip: Clip) => {
+      setActiveId(clip.id);
+      setPlayPass((n) => n + 1);
+      const seq = ++playSeq.current;
+      void loadStrokes(clip.id).then(() => {
+        if (seq === playSeq.current) playerRef.current?.playClip({ start: clip.startSec, end: clip.endSec });
+      });
+    },
+    [loadStrokes],
+  );
 
   const saveClip = (clip: Clip, patch: ClipPatch) =>
     run(async () => {
@@ -153,22 +162,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
 
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
 
-  const strokesOf = useCallback((clip: Clip) => strokes.get(clip.id) ?? clip.strokes, [strokes]);
-  const withStrokes = (clip: Clip): Clip => ({ ...clip, strokes: strokesOf(clip) });
-
-  // The clip being drawn on: the one being reviewed, or while drawing, the latest one starting before now.
-  const drawClip = useMemo(() => {
-    if (activeClip || !drawing) return activeClip;
-    const here = clips.filter((c) => nowSec >= c.startSec && nowSec <= c.endSec);
-    return here.sort((a, b) => b.startSec - a.startSec)[0] ?? null;
-  }, [activeClip, drawing, clips, nowSec]);
-  const shownStrokes = useMemo(() => (drawClip ? strokesOf(drawClip) : []), [drawClip, strokesOf]);
-
-  const setClipStrokes = (clipId: string, update: (list: Stroke[]) => Stroke[]) =>
-    setStrokes((m) => {
-      const clip = clips.find((c) => c.id === clipId);
-      return new Map(m).set(clipId, update(m.get(clipId) ?? clip?.strokes ?? []));
-    });
+  // Drawing is on the clip being reviewed (played from its card or the timeline), once its drawings are in.
+  const activeStrokes = activeClip ? strokes.get(activeClip.id) : undefined;
+  const drawClip = activeClip && activeStrokes ? activeClip : null;
+  const strokesOf = (clip: Clip) => strokes.get(clip.id) ?? [];
 
   /** Strokes are saved one request at a time, in the order drawn, so an undo never overtakes its save. */
   const queueStrokeSave = (request: () => Promise<unknown>, undo: () => void, what: string) => {
@@ -377,8 +374,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             )}
             <StrokeLayer
               player={playerRef}
-              strokes={shownStrokes}
-              pass={`${drawClip?.id}:${playPass}`}
+              strokes={activeStrokes ?? NO_STROKES}
+              pass={`${activeClip?.id}:${playPass}`}
               pen={drawing && drawClip ? { tool: penTool, color: penColor, onStroke: (s) => addStroke(drawClip, s) } : null}
             />
           </YouTubePlayer>
@@ -430,7 +427,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               status={
                 drawClip
                   ? `Drawing on the clip at ${rangeLabel({ start: drawClip.startSec, end: drawClip.endSec })}. A drawing made while paused holds its frame on replay.`
-                  : "No clip here to draw on. Play a clip, or mark one with Mark start and Mark end."
+                  : activeClip
+                    ? "Waiting for the clip's drawings. If they do not come, play the clip again."
+                    : "Play a clip first, from its card or the timeline, to draw on it."
               }
               onTool={setPenTool}
               onColor={setPenColor}
@@ -574,7 +573,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               {pending.map((c) => (
                 <ClipCard
                   key={c.id}
-                  clip={withStrokes(c)}
+                  clip={c}
                   roster={roster}
                   active={c.id === activeId}
                   busy={busy}
@@ -602,7 +601,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               {accepted.map((c) => (
                 <ClipCard
                   key={c.id}
-                  clip={withStrokes(c)}
+                  clip={c}
                   roster={roster}
                   active={c.id === activeId}
                   busy={busy}

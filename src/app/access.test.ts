@@ -28,6 +28,8 @@ const JOSH = "josh@example.com";
 /** Routes anyone may call: signing in and out. */
 const PUBLIC_ROUTES = new Set(["auth/code", "auth/verify", "auth/dev", "auth/sign-out"]);
 const PUBLIC_PAGES = new Set(["sign-in"]);
+/** Reads a player may make for their own clips; for anything else (here a random id) they get 404. */
+const PLAYER_READS = new Set(["GET clips/[id]/strokes"]);
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -129,7 +131,8 @@ describe("API routes", () => {
       const mod = await routeModules[r.file]!();
       for (const method of METHODS.filter((m) => m in mod)) {
         const res = await callRoute(r.file, method, r.params);
-        expect(res.status, `${method} /api/${r.path}`).toBe(isTracking(r.path) ? 404 : 403);
+        const notFound = isTracking(r.path) || PLAYER_READS.has(`${method} ${r.path}`);
+        expect(res.status, `${method} /api/${r.path}`).toBe(notFound ? 404 : 403);
       }
     }
   });

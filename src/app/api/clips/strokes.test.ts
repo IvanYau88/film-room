@@ -58,13 +58,13 @@ describe("stroke routes", () => {
     const id = randomUUID();
     expect((await put(clipId, id, live)).status).toBe(204);
     expect((await put(clipId, id, live)).status).toBe(204);
-    expect((await repo.getClip(clipId))!.strokes.filter((s) => s.id === id)).toEqual([{ id, ...live }]);
+    expect((await repo.listStrokes(clipId)).filter((s) => s.id === id)).toEqual([{ id, ...live }]);
   });
 
   it("store a paused-frame stroke with no time along the line", async () => {
     const id = randomUUID();
     expect((await put(clipId, id, { ...live, frozen: true })).status).toBe(204);
-    const saved = (await repo.getClip(clipId))!.strokes.find((s) => s.id === id)!;
+    const saved = (await repo.listStrokes(clipId)).find((s) => s.id === id)!;
     expect(saved.points.map((p) => p[2])).toEqual([0, 0]);
   });
 
@@ -81,13 +81,41 @@ describe("stroke routes", () => {
     expect((await put(other.id, id, live)).status).toBe(409);
   });
 
+  it("load a clip's strokes for the coach, and for a player only on an accepted clip they are in", async () => {
+    const id = randomUUID();
+    await put(clipId, id, live);
+    const get = async (clip: string) => {
+      const res = await all.GET(new Request("http://localhost/api/x"), ctx(clip));
+      return { status: res.status, body: res.status === 200 ? ((await res.json()) as { strokes: Array<{ id: string }> }) : null };
+    };
+    expect((await get(clipId)).body!.strokes.map((s) => s.id)).toContain(id);
+    expect((await get(randomUUID())).status).toBe(404);
+
+    const josh = (await repo.getPlayerBySlug("josh"))!;
+    const ryan = (await repo.getPlayerBySlug("ryan"))!;
+    await repo.updatePlayer(josh.id, { email: "josh@example.com" });
+    const film = await repo.createFilm({ title: "Semis", youtubeId: "ccccccccccc", filmedOn: "2026-10-03" });
+    const mine = await repo.createClip(film.id, { startSec: 1, endSec: 5, tag: "positive", playerIds: [josh.id] });
+    const draft = await repo.createClip(film.id, { startSec: 6, endSec: 9, tag: "coaching", playerIds: [josh.id], status: "pending" });
+    const theirs = await repo.createClip(film.id, { startSec: 10, endSec: 14, tag: "negative", playerIds: [ryan.id] });
+    for (const c of [mine, draft, theirs]) await put(c.id, randomUUID(), live);
+
+    state.jar.set(SESSION_COOKIE, createSessionToken({ kind: "email", email: "josh@example.com" }, SECRET));
+    const seen = await get(mine.id);
+    expect(seen.status).toBe(200);
+    expect(seen.body!.strokes).toEqual([{ id: expect.any(String), ...live }]);
+    expect((await get(draft.id)).status).toBe(404);
+    expect((await get(theirs.id)).status).toBe(404);
+    expect((await get(clipId)).status).toBe(404);
+  });
+
   it("undo one stroke and clear the rest", async () => {
     const id = randomUUID();
     await put(clipId, id, live);
     expect((await del(clipId, id)).status).toBe(204);
     expect((await del(clipId, id)).status).toBe(404);
     expect((await all.DELETE(new Request("http://localhost/api/x", { method: "DELETE" }), ctx(clipId))).status).toBe(204);
-    expect((await repo.getClip(clipId))!.strokes).toEqual([]);
+    expect((await repo.listStrokes(clipId))).toEqual([]);
     expect((await all.DELETE(new Request("http://localhost/api/x", { method: "DELETE" }), ctx(randomUUID()))).status).toBe(404);
   });
 });

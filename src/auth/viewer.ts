@@ -1,4 +1,5 @@
-import type { ClipWithFilm, Player, PlayerSummary } from "@/lib/types";
+import type { Clip, ClipWithFilm, Player, PlayerSummary } from "@/lib/types";
+import type { Stroke } from "@/pen/strokes";
 import type { AuthConfig } from "./config";
 import type { SessionSubject } from "./session";
 
@@ -46,8 +47,7 @@ export function canViewPlayer(viewer: Viewer, playerId: string): boolean {
 /**
  * A clip as a player may see it. Built field by field (never spread), so a field added to clips later
  * stays out until someone decides a player may see it: the coach note, transcript, unresolved names,
- * the other players in the clip and how it was made are all left out. The coach's drawings are kept: they
- * are part of what the coach is showing the player.
+ * the other players in the clip and how it was made are all left out.
  */
 export function clipForPlayer(clip: ClipWithFilm, playerId: string): ClipWithFilm {
   return {
@@ -63,14 +63,6 @@ export function clipForPlayer(clip: ClipWithFilm, playerId: string): ClipWithFil
     transcript: null,
     unresolved: [],
     playerIds: [playerId],
-    strokes: clip.strokes.map((s) => ({
-      id: s.id,
-      tool: s.tool,
-      color: s.color,
-      atSec: s.atSec,
-      frozen: s.frozen,
-      points: s.points,
-    })),
     createdAt: clip.createdAt,
     updatedAt: clip.updatedAt,
     film: {
@@ -110,4 +102,26 @@ export async function loadPlayerPage(viewer: Viewer, slug: string, store: Player
     return { player, clips, summary, roster: await store.listPlayers(), coach: true };
   }
   return { player, clips: clips.map((c) => clipForPlayer(c, player.id)), summary, roster: [player], coach: false };
+}
+
+/** A stroke as a player may see it, built field by field like `clipForPlayer`. */
+function strokeForPlayer(s: Stroke): Stroke {
+  return { id: s.id, tool: s.tool, color: s.color, atSec: s.atSec, frozen: s.frozen, points: s.points };
+}
+
+export interface ClipStrokesStore {
+  getClip(id: string): Promise<Clip | null>;
+  listStrokes(clipId: string): Promise<Stroke[]>;
+}
+
+/**
+ * A clip's drawings, loaded when the clip is played. The coach gets any clip's; a player only those of an
+ * accepted clip they are in, as on their page. Null means 404.
+ */
+export async function loadClipStrokes(viewer: Viewer, clipId: string, store: ClipStrokesStore): Promise<Stroke[] | null> {
+  const clip = await store.getClip(clipId);
+  if (!clip) return null;
+  if (viewer.role === "coach") return store.listStrokes(clipId);
+  if (clip.status !== "accepted" || !clip.playerIds.includes(viewer.player.id)) return null;
+  return (await store.listStrokes(clipId)).map(strokeForPlayer);
 }

@@ -266,8 +266,9 @@ The agent and the summaries only depend on that interface, which is also how the
 
 ## Drawing on clips
 
-On the review screen, **Draw** (or `D`) turns on the pen layer for the clip being reviewed: the one last played from its card, or, if none, the latest clip the video is inside.
-Drawing needs a clip, so mark one first (or play one); the toolbar under the video says which clip the drawing goes to.
+On the review screen, **Draw** (or `D`) turns on the pen layer for the clip being reviewed: the one last played from its card or the timeline.
+Drawing needs a clip being played, so play one first; the toolbar under the video says which clip the drawing goes to.
+A stroke stays with the clip it was started on, even if playback runs past the clip before the pen lifts.
 
 - **Pen or highlighter**, in yellow, red, blue or white.
   Mouse, touch and stylus all draw (pointer events), on a phone too.
@@ -277,7 +278,8 @@ Drawing needs a clip, so mark one first (or play one); the toolbar under the vid
   **Done** (or `D`) turns the pen off.
   While the pen is on it covers YouTube's own controls, so the toolbar has a play/pause button (`Space` works too), and tracking boxes are hidden.
 
-Each stroke is saved as soon as it is drawn, one request per stroke, and the clip card shows "Drawn on".
+Each stroke is saved as soon as it is drawn, one request per stroke.
+Clip lists (the review screen, voice turns, player pages) carry no drawings: a clip's drawings are loaded when it is played (`GET /api/clips/<id>/strokes`), and it starts once they are in.
 Points are stored as fractions of the 16:9 player picture, the box YouTube draws the video in, so a drawing lines up at any player size (letterboxed footage sits in the same place inside it at every size).
 Times are on the video clock: the embed reports its time only about four times a second, so the drawing layer reads it every animation frame and runs on smoothly between reports (`src/lib/playback-clock.ts`).
 Strokes live in the `clip_strokes` table, one row per stroke, and are deleted with their clip.
