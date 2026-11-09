@@ -17,7 +17,7 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
 - Local dev needs no database or keys: leave `DATABASE_URL` unset (embedded PGlite in `.data/`) and set `LLM_PROVIDER=mock`.
 - Schema lives in `src/db/schema.ts`; after changing it run `npm run db:generate` and commit the SQL in `drizzle/`.
   Keep `.enableRLS()` on every table (Supabase exposes `public` through its Data API) and never use `.prepare()`: the transaction pooler forbids prepared statements. Connection options live in `poolConfigFor` (`src/db/connect.ts`).
-- Pure logic with colocated tests: `src/lib/` (clip ranges, roster matching, video clock), `src/agent/` (graph, segmentation, commands), `src/summary/`, `src/voice/` (speech providers, Whisper chunking).
+- Pure logic with colocated tests: `src/lib/` (clip ranges, roster matching, video clock, playback clock), `src/agent/` (graph, segmentation, commands), `src/summary/`, `src/voice/` (speech providers, Whisper chunking), `src/pen/` (stroke timing, freeze-frame replay, canvas drawing).
 - Speech providers implement `SpeechProvider` (`src/voice/provider.ts`) and hand the hook final words already on the video clock; the agent never sees provider details. Whisper runs in a Web Worker behind the `WhisperEngine` interface, which tests fake.
 - The agent graph is `src/agent/graph.ts`. The LLM is only reached through `LlmClient` (`src/llm/`), so tests pass a fake; keep it that way.
 - Drafted clips are stored as `pending` and only count on player pages once the reviewer accepts them. Names the agent cannot resolve go in `clips.unresolved`; never guess them.
@@ -26,13 +26,17 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   The tracking result schema lives in `src/tracking/schema.ts`; after changing it run `npm run tracking:schema` and commit the regenerated JSON Schemas in `tracker/src/film_room_tracker/schema/`.
   Tracker tests use a fake detector on synthetic videos; keep GPU and PyTorch out of the default test run.
 - Team login (README "Team login"): coach and player roles, resolved per request in `src/auth/server.ts`.
-  Every API route starts with `coachOnly()` (or tracking's `requireCoach()`) and every page with `coachPage()`/`pageViewer()`; `src/app/access.test.ts` checks every route and page as signed out, player and coach, so a new one without its check fails there.
-  Anything sent to a player goes through `loadPlayerPage`/`clipForPlayer` (`src/auth/viewer.ts`); never send a player coach notes, transcripts, other players or tracking data, and never feed `coachNote` to the summary.
+  Every API route starts with `coachOnly()` (or tracking's `requireCoach()`, or `requireSignedIn()` for the drawings read under "Pen layer") and every page with `coachPage()`/`pageViewer()`; `src/app/access.test.ts` checks every route and page as signed out, player and coach, so a new one without its check fails there.
+  Anything sent to a player goes through `loadPlayerPage`/`clipForPlayer`/`loadClipStrokes` (`src/auth/viewer.ts`); never send a player coach notes, transcripts, other players or tracking data, and never feed `coachNote` to the summary.
   Locally, with `SUPABASE_URL` unset, `/sign-in` offers a development "sign in as" for the coach or any player.
 - Tracking in the app is coach-only and off by default (`TRACKING_ENABLED`; `src/tracking/config.ts`, `server.ts`).
   Every tracking route calls `requireCoach()` from `src/tracking/server.ts` first; never read tracking data from a player-facing page.
   Every import goes through `prepareRun` with a `TrackingSource` (`src/tracking/import.ts`). The hosted site gets runs by browser upload (`src/tracking/upload.ts`), staged one part per request because Vercel caps a request body at 4.5 MB; never send a whole run in one request. Label logic (time-ranged labels, break suggestions) is pure in `src/tracking/labels.ts`; the follow-crop camera in `src/tracking/follow.ts`; throws (disc flights to named players and draft clips) in `src/tracking/throws.ts`.
-- Out of scope for v1 (planned follow-ups): pen/drawing layer, video upload and export.
+- Pen layer (README "Drawing on clips"): strokes belong to a clip (`clip_strokes`), points are fractions of the 16:9 player box and times are on the video clock.
+  Clip lists never carry strokes; a screen loads a clip's strokes when it is played (`GET /api/clips/[id]/strokes`, `src/components/use-clip-strokes.ts`).
+  That GET is the one API route a player may call; access goes through `loadClipStrokes` (`src/auth/viewer.ts`).
+  The canvas sits over the YouTube iframe (`src/components/stroke-layer.tsx`) and reads the player every animation frame through `PlaybackClock`, since the embed reports time only about 4 times a second.
+- Out of scope for v1 (planned follow-ups): video upload and export.
 
 ## Maintaining this file
 

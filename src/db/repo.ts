@@ -13,6 +13,7 @@ import type {
   SummaryContent,
   UnresolvedMention,
 } from "@/lib/types";
+import { MAX_CLIP_STROKES, type Stroke } from "@/pen/strokes";
 import { clipsFingerprint } from "@/summary/fingerprint";
 import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
@@ -24,6 +25,7 @@ import {
   authRateLimits,
   clipPlayers,
   clips,
+  clipStrokes,
   films,
   playerSummaries,
   players,
@@ -35,6 +37,7 @@ import {
 } from "./schema";
 
 type ClipRow = typeof clips.$inferSelect;
+type StrokeRow = typeof clipStrokes.$inferSelect;
 type FilmRow = typeof films.$inferSelect;
 type RunRow = typeof trackingRuns.$inferSelect;
 type PlayerRow = typeof players.$inferSelect;
@@ -89,6 +92,18 @@ const toFilm = (r: FilmRow): Film => ({
   filmedOn: r.filmedOn,
   durationSec: r.durationSec,
 });
+
+const toStroke = (r: StrokeRow): Stroke => ({
+  id: r.id,
+  tool: r.tool,
+  color: r.color,
+  atSec: r.atSec,
+  frozen: r.frozen,
+  points: r.points,
+});
+
+/** What saving a stroke did. */
+export type SaveStrokeResult = "saved" | "no-clip" | "full" | "taken";
 
 const toClip = (r: ClipRow, playerIds: string[]): Clip => ({
   id: r.id,
@@ -279,6 +294,52 @@ export function createRepo(db: Db) {
     async deleteClip(id: string): Promise<boolean> {
       const rows = await db.delete(clips).where(eq(clips.id, id)).returning({ id: clips.id });
       return rows.length > 0;
+    },
+
+    // ---- strokes (the pen layer) ----
+    /** A clip's strokes in the order drawn. Loaded on their own, so clip lists stay small. */
+    async listStrokes(clipId: string): Promise<Stroke[]> {
+      const rows = await db
+        .select()
+        .from(clipStrokes)
+        .where(eq(clipStrokes.clipId, clipId))
+        .orderBy(asc(clipStrokes.createdAt), asc(clipStrokes.id));
+      return rows.map(toStroke);
+    },
+
+    /**
+     * Store a stroke on a clip. Saving the same stroke again is a no-op; a stroke id already used on
+     * another clip is refused ("taken"), as is a stroke past the clip's limit ("full").
+     */
+    async saveStroke(clipId: string, stroke: Stroke): Promise<SaveStrokeResult> {
+      return db.transaction(async (tx) => {
+        // Locks the clip row, so two saves at once cannot both squeeze under the limit.
+        const [clip] = await tx.select({ id: clips.id }).from(clips).where(eq(clips.id, clipId)).for("update");
+        if (!clip) return "no-clip";
+        const [existing] = await tx.select({ clipId: clipStrokes.clipId }).from(clipStrokes).where(eq(clipStrokes.id, stroke.id));
+        if (existing) return existing.clipId === clipId ? "saved" : "taken";
+        const [total] = await tx.select({ n: count() }).from(clipStrokes).where(eq(clipStrokes.clipId, clipId));
+        if ((total?.n ?? 0) >= MAX_CLIP_STROKES) return "full";
+        await tx.insert(clipStrokes).values({ ...stroke, clipId });
+        return "saved";
+      });
+    },
+
+    /** Remove one stroke (undo); false when the clip has no such stroke. */
+    async deleteStroke(clipId: string, strokeId: string): Promise<boolean> {
+      const rows = await db
+        .delete(clipStrokes)
+        .where(and(eq(clipStrokes.id, strokeId), eq(clipStrokes.clipId, clipId)))
+        .returning({ id: clipStrokes.id });
+      return rows.length > 0;
+    },
+
+    /** Remove every stroke on a clip; false when there is no such clip. */
+    async clearStrokes(clipId: string): Promise<boolean> {
+      const [clip] = await db.select({ id: clips.id }).from(clips).where(eq(clips.id, clipId));
+      if (!clip) return false;
+      await db.delete(clipStrokes).where(eq(clipStrokes.clipId, clipId));
+      return true;
     },
 
     async latestClip(filmId: string, opts?: { voiceOnly?: boolean }): Promise<Clip | null> {

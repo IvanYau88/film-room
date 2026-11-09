@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   customType,
   date,
   doublePrecision,
@@ -15,6 +16,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
+import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
 import type { TrackEnds } from "@/tracking/labels";
 
 export const clipTagEnum = pgEnum("clip_tag", ["positive", "negative", "coaching"]);
@@ -85,6 +87,32 @@ export const clipPlayers = pgTable(
       .references(() => players.id, { onDelete: "cascade" }),
   },
   (t) => [primaryKey({ columns: [t.clipId, t.playerId] }), index("clip_players_player_idx").on(t.playerId)],
+).enableRLS();
+
+export const strokeToolEnum = pgEnum("stroke_tool", PEN_TOOLS);
+
+/**
+ * The coach's drawings on a clip (`src/pen/strokes.ts`), one row per stroke, in the order drawn. A player
+ * sees them on their own accepted clips; only the coach adds or removes them.
+ */
+export const clipStrokes = pgTable(
+  "clip_strokes",
+  {
+    /** Made by the browser that drew the stroke, so a retried save stores it once. */
+    id: uuid("id").primaryKey(),
+    clipId: uuid("clip_id")
+      .notNull()
+      .references(() => clips.id, { onDelete: "cascade" }),
+    tool: strokeToolEnum("tool").notNull(),
+    color: text("color").$type<PenColor>().notNull(),
+    /** Video time of the first point. */
+    atSec: doublePrecision("at_sec").notNull(),
+    /** Drawn on a paused frame. */
+    frozen: boolean("frozen").notNull(),
+    points: jsonb("points").$type<StrokePoint[]>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("clip_strokes_clip_idx").on(t.clipId, t.createdAt)],
 ).enableRLS();
 
 export const playerSummaries = pgTable("player_summaries", {

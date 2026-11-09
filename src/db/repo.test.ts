@@ -1,7 +1,11 @@
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MAX_CLIP_STROKES, type Stroke } from "@/pen/strokes";
 import { connectPglite, migrateAndSeed, type DbHandle } from "./connect";
 import { ROSTER_SEED } from "./roster";
 import { createRepo, type Repo } from "./repo";
+import { clipStrokes } from "./schema";
 
 let handle: DbHandle;
 let repo: Repo;
@@ -118,6 +122,75 @@ describe("clips and per-player pages", () => {
     expect((await repo.getClip(clip.id))!.playerIds).toEqual([]);
     await repo.deleteFilm(film.id);
     expect(await repo.getClip(clip.id)).toBeNull();
+  });
+});
+
+describe("strokes", () => {
+  const stroke = (over: Partial<Stroke> = {}): Stroke => ({
+    id: randomUUID(),
+    tool: "pen",
+    color: "red",
+    atSec: 3,
+    frozen: false,
+    points: [
+      [0.1, 0.2, 0],
+      [0.3, 0.4, 0.25],
+    ],
+    ...over,
+  });
+
+  it("saves strokes on the clip in the order drawn, outside clip lists; saving one again is harmless", async () => {
+    const film = await repo.createFilm({ title: "P", youtubeId: "ggggggggggg", filmedOn: "2026-09-06" });
+    const clip = await repo.createClip(film.id, { startSec: 1, endSec: 9, tag: "coaching" });
+    const first = stroke({ tool: "highlighter", color: "yellow", frozen: true, points: [[0.5, 0.5, 0]] });
+    const second = stroke();
+    expect(await repo.saveStroke(clip.id, first)).toBe("saved");
+    expect(await repo.saveStroke(clip.id, second)).toBe("saved");
+    expect(await repo.saveStroke(clip.id, first)).toBe("saved");
+    expect((await repo.listStrokes(clip.id))).toEqual([first, second]);
+    expect((await repo.listFilmClips(film.id))[0]).not.toHaveProperty("strokes");
+  });
+
+  it("refuses a stroke for a missing clip, an id used on another clip, or past the limit", async () => {
+    const film = await repo.createFilm({ title: "Q", youtubeId: "hhhhhhhhhhh", filmedOn: "2026-09-07" });
+    const a = await repo.createClip(film.id, { startSec: 1, endSec: 9, tag: "coaching" });
+    const b = await repo.createClip(film.id, { startSec: 10, endSec: 19, tag: "coaching" });
+    const s = stroke();
+    expect(await repo.saveStroke(randomUUID(), stroke())).toBe("no-clip");
+    expect(await repo.saveStroke(a.id, s)).toBe("saved");
+    expect(await repo.saveStroke(b.id, s)).toBe("taken");
+    for (let i = 0; i < MAX_CLIP_STROKES; i++) await repo.saveStroke(b.id, stroke());
+    expect(await repo.saveStroke(b.id, stroke())).toBe("full");
+    expect((await repo.listStrokes(b.id))).toHaveLength(MAX_CLIP_STROKES);
+  });
+
+  it("undoes one stroke, clears a clip, and goes with the clip", async () => {
+    const film = await repo.createFilm({ title: "R", youtubeId: "iiiiiiiiiii", filmedOn: "2026-09-08" });
+    const a = await repo.createClip(film.id, { startSec: 1, endSec: 9, tag: "coaching" });
+    const b = await repo.createClip(film.id, { startSec: 10, endSec: 19, tag: "coaching" });
+    const [s1, s2, s3] = [stroke(), stroke(), stroke()];
+    for (const s of [s1!, s2!]) await repo.saveStroke(a.id, s);
+    await repo.saveStroke(b.id, s3!);
+
+    expect(await repo.deleteStroke(b.id, s2!.id)).toBe(false);
+    expect(await repo.deleteStroke(a.id, s2!.id)).toBe(true);
+    expect((await repo.listStrokes(a.id))).toEqual([s1]);
+
+    expect(await repo.clearStrokes(a.id)).toBe(true);
+    expect((await repo.listStrokes(a.id))).toEqual([]);
+    expect(await repo.clearStrokes(randomUUID())).toBe(false);
+
+    await repo.deleteClip(b.id);
+    expect(await handle.db.select().from(clipStrokes).where(eq(clipStrokes.id, s3!.id))).toEqual([]);
+  });
+});
+
+describe("schema", () => {
+  it("keeps row level security on for every table (Supabase exposes public through its Data API)", async () => {
+    const res = (await handle.db.execute(
+      sql`select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity`,
+    )) as unknown as { rows: Array<{ relname: string }> };
+    expect(res.rows.map((r) => r.relname)).toEqual([]);
   });
 });
 

@@ -5,17 +5,21 @@ import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
 import { completeMark, formatTime } from "@/lib/clip-range";
 import type { Clip, Film, Player } from "@/lib/types";
+import type { PenColor, PenTool, Stroke } from "@/pen/strokes";
 import type { SpeechConfig } from "@/voice/config";
 import { useVoiceAgent, type TurnResult } from "@/voice/use-voice-agent";
 import { ClipCard } from "./clip-card";
 import { ClipEditor, type ClipFormValue, type ClipPatch } from "./clip-editor";
 import { FilmHeader } from "./film-header";
 import { FollowView } from "./follow-view";
+import { PenIcon, PenToolbar } from "./pen-toolbar";
+import { StrokeLayer } from "./stroke-layer";
 import { Timeline } from "./timeline";
 import { TrackIdentify, type LabelScope } from "./track-identify";
 import { TrackingOverlay } from "./tracking-overlay";
 import { ThrowsPanel } from "./throws-panel";
 import { TrackingPanel, type TrackingState } from "./tracking-panel";
+import { useClipStrokes } from "./use-clip-strokes";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
@@ -30,6 +34,8 @@ interface Props {
   /** Present only while tracking is enabled on the server; without it the screen works as before. */
   tracking?: TrackingState;
 }
+
+const NO_STROKES: Stroke[] = [];
 
 const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.localeCompare(b.createdAt);
 
@@ -57,6 +63,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   const [activity, setActivity] = useState<Array<{ id: number; event: AgentEvent }>>([]);
   const activityId = useRef(0);
   const savedDuration = useRef(film.durationSec !== null);
+  const [drawing, setDrawing] = useState(false);
+  const [penTool, setPenTool] = useState<PenTool>("pen");
+  const [penColor, setPenColor] = useState<PenColor>("yellow");
+  const { strokes, load: loadStrokes, update: setClipStrokes } = useClipStrokes(setError);
+  const strokeQueue = useRef<Promise<void>>(Promise.resolve());
+  // Bumped each time a clip is played from its card, so its paused-frame drawings pause again.
+  const [playPass, setPlayPass] = useState(0);
 
   const getTime = useCallback(() => playerRef.current?.getTime() ?? 0, []);
 
@@ -105,10 +118,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
 
   const replace = (clip: Clip) => setClips((cs) => cs.map((c) => (c.id === clip.id ? clip : c)));
 
-  const playClip = useCallback((clip: Clip) => {
-    setActiveId(clip.id);
-    playerRef.current?.playClip({ start: clip.startSec, end: clip.endSec });
-  }, []);
+  // A clip plays once its drawings are in (or after a short wait), so a drawing on its first frame still pauses there.
+  const playSeq = useRef(0);
+  const playClip = useCallback(
+    (clip: Clip) => {
+      setActiveId(clip.id);
+      setPlayPass((n) => n + 1);
+      const seq = ++playSeq.current;
+      void loadStrokes(clip.id).then(() => {
+        if (seq === playSeq.current) playerRef.current?.playClip({ start: clip.startSec, end: clip.endSec });
+      });
+    },
+    [loadStrokes],
+  );
 
   const saveClip = (clip: Clip, patch: ClipPatch) =>
     run(async () => {
@@ -139,6 +161,62 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   }, [clips, activeId, nowSec]);
 
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
+
+  // Drawing is on the clip being reviewed (played from its card or the timeline), once its drawings are in.
+  const activeStrokes = activeClip ? strokes.get(activeClip.id) : undefined;
+  const drawClip = activeClip && activeStrokes ? activeClip : null;
+  const strokesOf = (clip: Clip) => strokes.get(clip.id) ?? [];
+
+  /** Strokes are saved one request at a time, in the order drawn, so an undo never overtakes its save. */
+  const queueStrokeSave = (request: () => Promise<unknown>, undo: () => void, what: string) => {
+    strokeQueue.current = strokeQueue.current.then(async () => {
+      try {
+        await request();
+      } catch (e) {
+        undo();
+        setError(`${what}: ${e instanceof Error ? e.message : "something went wrong"}`);
+      }
+    });
+  };
+
+  const addStroke = (clip: Clip, stroke: Stroke) => {
+    setClipStrokes(clip.id, (list) => [...list, stroke]);
+    const { id, ...body } = stroke;
+    queueStrokeSave(
+      () => api(`/api/clips/${clip.id}/strokes/${id}`, { method: "PUT", body }),
+      () => setClipStrokes(clip.id, (list) => list.filter((s) => s.id !== id)),
+      "Could not save the drawing",
+    );
+  };
+
+  const undoStroke = (clip: Clip) => {
+    const list = strokesOf(clip);
+    const last = list[list.length - 1];
+    if (!last) return;
+    setClipStrokes(clip.id, (l) => l.filter((s) => s.id !== last.id));
+    queueStrokeSave(
+      () => api(`/api/clips/${clip.id}/strokes/${last.id}`, { method: "DELETE" }),
+      () => setClipStrokes(clip.id, (l) => [...l, last]),
+      "Could not undo the drawing",
+    );
+  };
+
+  const clearStrokes = (clip: Clip) => {
+    const list = strokesOf(clip);
+    if (!list.length || !window.confirm(`Clear ${list.length === 1 ? "the drawing" : `all ${list.length} drawings`} on this clip?`)) return;
+    setClipStrokes(clip.id, () => []);
+    queueStrokeSave(
+      () => api(`/api/clips/${clip.id}/strokes`, { method: "DELETE" }),
+      () => setClipStrokes(clip.id, () => list),
+      "Could not clear the drawings",
+    );
+  };
+
+  const toggleDrawing = useCallback(() => setDrawing((d) => !d), []);
+  const undoRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    undoRef.current = drawing && drawClip ? () => undoStroke(drawClip) : null;
+  });
 
   const addPlayerToClip = async (clip: Clip, playerId: string) => {
     if (clip.playerIds.includes(playerId)) return;
@@ -226,13 +304,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (el.closest("input, textarea, select, [contenteditable]")) return;
+      if (undoRef.current && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        undoRef.current();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       // The timeline handles its own arrow keys when focused.
       if (el.getAttribute("role") === "slider" && e.key.startsWith("Arrow")) return;
       if (e.key === "s" || e.key === "S") markIn();
       else if (e.key === "e" || e.key === "E") markOut();
       else if (e.key === "m" || e.key === "M") toggleVoice();
+      else if (e.key === "d" || e.key === "D") toggleDrawing();
       else if (e.key === " " && !el.closest("button, a")) {
         e.preventDefault();
         playerRef.current?.toggle();
@@ -243,7 +327,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [markIn, markOut, toggleVoice, getTime]);
+  }, [markIn, markOut, toggleVoice, toggleDrawing, getTime]);
 
   const onReady = useCallback(
     (duration: number) => {
@@ -275,7 +359,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               setPlaying(isPlaying);
             }}
           >
-            {tracking?.run && showTracking && (
+            {tracking?.run && showTracking && !drawing && (
               <TrackingOverlay
                 filmId={film.id}
                 run={tracking.run}
@@ -288,6 +372,12 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                 onSelect={onPickBox}
               />
             )}
+            <StrokeLayer
+              player={playerRef}
+              strokes={activeStrokes ?? NO_STROKES}
+              pass={`${activeClip?.id}:${playPass}`}
+              pen={drawing && drawClip ? { tool: penTool, color: penColor, onStroke: (s) => addStroke(drawClip, s) } : null}
+            />
           </YouTubePlayer>
           <Timeline
             durationSec={durationSec}
@@ -314,8 +404,41 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               Mark end
               <kbd className="hidden rounded border border-turf-ink/40 px-1 font-mono text-xs sm:inline">E</kbd>
             </button>
+            <button
+              type="button"
+              className={drawing ? btnPrimary : btn}
+              aria-pressed={drawing}
+              onClick={toggleDrawing}
+              title="Draw on the clip (D)"
+            >
+              <PenIcon className="size-4" />
+              Draw
+              <kbd className={`hidden rounded border px-1 font-mono text-xs sm:inline ${drawing ? "border-turf-ink/40" : "border-line text-soft"}`}>D</kbd>
+            </button>
             {markStart !== null && <span className="tnum font-mono text-sm text-soft">In at {formatTime(markStart)}</span>}
           </div>
+          {drawing && (
+            <PenToolbar
+              tool={penTool}
+              color={penColor}
+              playing={playing}
+              count={drawClip ? strokesOf(drawClip).length : 0}
+              canDraw={drawClip !== null}
+              status={
+                drawClip
+                  ? `Drawing on the clip at ${rangeLabel({ start: drawClip.startSec, end: drawClip.endSec })}. A drawing made while paused holds its frame on replay.`
+                  : activeClip
+                    ? "Waiting for the clip's drawings. If they do not come, play the clip again."
+                    : "Play a clip first, from its card or the timeline, to draw on it."
+              }
+              onTool={setPenTool}
+              onColor={setPenColor}
+              onTogglePlay={() => playerRef.current?.toggle()}
+              onUndo={() => drawClip && undoStroke(drawClip)}
+              onClear={() => drawClip && clearStrokes(drawClip)}
+              onDone={() => setDrawing(false)}
+            />
+          )}
         </div>
 
         {notice && (
@@ -410,7 +533,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
         <details className="hidden text-sm text-soft lg:block">
           <summary className="cursor-pointer font-medium text-ink">Keyboard shortcuts</summary>
           <p className="mt-1">
-            S mark start, E mark end and add a clip, M toggle voice, Space play or pause, Left and Right skip 5 seconds.
+            S mark start, E mark end and add a clip, M toggle voice, D draw on the clip (Ctrl+Z undoes a drawing), Space
+            play or pause, Left and Right skip 5 seconds.
           </p>
         </details>
       </div>

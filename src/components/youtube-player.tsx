@@ -6,12 +6,18 @@ export interface PlayerHandle {
   getTime(): number;
   getDuration(): number;
   isPlaying(): boolean;
+  getPlaybackRate(): number;
   seekTo(seconds: number): void;
   toggle(): void;
   /** Seek to `start`, play, and pause when `end` is reached. */
   playClip(range: { start: number; end: number }): void;
   /** Switch to another video, optionally playing a clip from it. */
   load(videoId: string, range?: { start: number; end: number }): void;
+  /**
+   * Pause on the frame at `atSec` for `seconds`, then play on (a drawing on a paused frame). A clip being
+   * played still stops at its end. Pressing play, or seeking away, ends the hold early.
+   */
+  hold(atSec: number, seconds: number): void;
 }
 
 interface Props {
@@ -19,7 +25,7 @@ interface Props {
   ref?: Ref<PlayerHandle>;
   onReady?: (durationSec: number) => void;
   onTick?: (timeSec: number, playing: boolean) => void;
-  /** Drawn over the video (the tracking overlay); it must pass clicks through where it draws nothing. */
+  /** Drawn over the video (tracking boxes, drawings); it must pass clicks through where it draws nothing. */
   children?: ReactNode;
 }
 
@@ -41,6 +47,13 @@ function loadYouTubeApi(): Promise<void> {
   return apiPromise;
 }
 
+type Hold = { atSec: number; timer: ReturnType<typeof setTimeout> };
+
+function endHold(hold: { current: Hold | null }) {
+  if (hold.current) clearTimeout(hold.current.timer);
+  hold.current = null;
+}
+
 /** Beyond this many seconds past a clip's end the viewer has seeked on purpose; stop enforcing the stop. */
 const SEEK_AWAY_SECONDS = 1.5;
 
@@ -51,12 +64,14 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, children }: Props
   const pendingRef = useRef<{ videoId: string; range?: { start: number; end: number } } | null>(null);
   const clipRef = useRef<{ start: number; end: number } | null>(null);
   const currentIdRef = useRef(videoId);
+  const holdRef = useRef<Hold | null>(null);
   const callbacks = useRef({ onReady, onTick });
   useEffect(() => {
     callbacks.current = { onReady, onTick };
   });
 
   const apply = (id: string, range?: { start: number; end: number }) => {
+    endHold(holdRef);
     const player = playerRef.current;
     if (!player || !readyRef.current) {
       pendingRef.current = { videoId: id, range };
@@ -77,18 +92,35 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, children }: Props
     getTime: () => playerRef.current?.getCurrentTime?.() ?? 0,
     getDuration: () => playerRef.current?.getDuration?.() ?? 0,
     isPlaying: () => playerRef.current?.getPlayerState?.() === 1,
+    getPlaybackRate: () => playerRef.current?.getPlaybackRate?.() ?? 1,
     seekTo: (s) => {
+      endHold(holdRef);
       clipRef.current = null;
       playerRef.current?.seekTo(s, true);
     },
     toggle: () => {
       const player = playerRef.current;
       if (!player) return;
+      endHold(holdRef);
       if (player.getPlayerState() === 1) player.pauseVideo();
       else player.playVideo();
     },
     playClip: (range) => apply(currentIdRef.current, range),
     load: (id, range) => apply(id, range),
+    hold: (atSec, seconds) => {
+      const player = playerRef.current;
+      if (!player || !readyRef.current) return;
+      endHold(holdRef);
+      const timer = setTimeout(() => {
+        const held = holdRef.current;
+        holdRef.current = null;
+        // Play on only if the viewer left it where it was held.
+        if (held && player.getPlayerState() !== 1 && Math.abs(player.getCurrentTime() - held.atSec) < 0.5) player.playVideo();
+      }, seconds * 1000);
+      holdRef.current = { atSec, timer };
+      player.pauseVideo();
+      player.seekTo(atSec, true);
+    },
   }));
 
   useEffect(() => {
@@ -118,7 +150,9 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, children }: Props
               const duration = playerRef.current?.getDuration() ?? 0;
               if (duration > 0) callbacks.current.onReady?.(duration);
             }
-            if (e.data === YT.PlayerState.PAUSED) clipRef.current = null;
+            // Pausing ends the clip, unless it is a hold on a drawing (the clip plays on after it).
+            if (e.data === YT.PlayerState.PAUSED && !holdRef.current) clipRef.current = null;
+            if (e.data === YT.PlayerState.PLAYING && holdRef.current) endHold(holdRef);
           },
         },
       });
@@ -145,6 +179,7 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, children }: Props
     return () => {
       cancelled = true;
       if (timer) clearInterval(timer);
+      endHold(holdRef);
       playerRef.current?.destroy?.();
       playerRef.current = null;
       readyRef.current = false;
