@@ -33,7 +33,7 @@ describe("roster", () => {
     expect(created.slug).toBe("zed");
     expect((await repo.createPlayer("Zed 2")).slug).toBe("zed-2");
 
-    const renamed = await repo.updatePlayer(created.id, { name: "Zedd" });
+    const renamed = await repo.renamePlayer(created.id, "Zedd");
     expect(renamed).toMatchObject({ name: "Zedd", slug: "zed" });
     expect(await repo.getPlayerBySlug("zed")).toMatchObject({ name: "Zedd" });
 
@@ -45,16 +45,85 @@ describe("roster", () => {
     await expect(repo.createPlayer("josh")).rejects.toThrow();
   });
 
-  it("links one sign-in email per player, kept out of the plain roster", async () => {
-    const josh = (await repo.getPlayerBySlug("josh"))!;
+  it("renames a player, refusing a name another player has", async () => {
     const ryan = (await repo.getPlayerBySlug("ryan"))!;
-    expect(await repo.updatePlayer(josh.id, { email: "josh@example.com" })).toMatchObject({ id: josh.id, email: "josh@example.com" });
-    expect(await repo.getPlayerByEmail("josh@example.com")).toEqual(josh);
-    await expect(repo.updatePlayer(ryan.id, { email: "josh@example.com" })).rejects.toThrow();
-    expect((await repo.listRoster()).find((p) => p.id === josh.id)?.email).toBe("josh@example.com");
-    expect((await repo.listPlayers()).find((p) => p.id === josh.id)).not.toHaveProperty("email");
-    await repo.updatePlayer(josh.id, { email: null });
-    expect(await repo.getPlayerByEmail("josh@example.com")).toBeNull();
+    expect(await repo.renamePlayer(ryan.id, " Ryan B ")).toEqual({ ...ryan, name: "Ryan B" });
+    await expect(repo.renamePlayer(ryan.id, "JOSH")).rejects.toThrow();
+    expect(await repo.renamePlayer(ryan.id, "Ryan")).toEqual(ryan);
+    expect(await repo.renamePlayer(randomUUID(), "Nobody")).toBeNull();
+  });
+});
+
+describe("accounts", () => {
+  const make = (username: string, role: "coach" | "player" | null = null) => repo.createAccount({ username, passwordHash: "hash", role });
+
+  it("are unique by username and never hand out the hash except for sign-in", async () => {
+    const a = (await make("alice"))!;
+    expect(a).toEqual({ id: a.id, username: "alice", role: null, playerId: null, sessionVersion: 1, passwordTemporary: false });
+    expect(await make("alice")).toBeNull();
+    expect(await repo.findAccountForSignIn("alice")).toEqual({ account: a, passwordHash: "hash" });
+    expect(await repo.findAccountForSignIn("nobody")).toBeNull();
+    expect(await repo.getPasswordHash(a.id)).toBe("hash");
+  });
+
+  it("join the team: an invite never demotes a coach, the coach code promotes anyone", async () => {
+    const b = (await make("bob"))!;
+    expect((await repo.joinTeam(b.id, "player"))?.role).toBe("player");
+    const josh = (await repo.getPlayerBySlug("josh"))!;
+    await repo.linkAccount(b.id, josh.id);
+    expect(await repo.joinTeam(b.id, "coach")).toMatchObject({ role: "coach", playerId: null });
+    expect((await repo.joinTeam(b.id, "player"))?.role).toBe("coach");
+  });
+
+  it("link one account per roster player, only for player accounts, and unlink when the player is deleted", async () => {
+    const zed = await repo.createPlayer("Zed2");
+    const c = (await make("carol", "player"))!;
+    const d = (await make("dave", "player"))!;
+    const coach = (await make("erin", "coach"))!;
+    expect((await repo.linkAccount(c.id, zed.id))?.playerId).toBe(zed.id);
+    await expect(repo.linkAccount(d.id, zed.id)).rejects.toThrow();
+    expect(await repo.linkAccount(coach.id, zed.id)).toBeNull();
+    expect(await repo.linkAccount(randomUUID(), zed.id)).toBeNull();
+    await repo.deletePlayer(zed.id);
+    expect((await repo.getAccount(c.id))?.playerId).toBeNull();
+  });
+
+  it("list the team for the coach, coaches first, without waiting accounts", async () => {
+    const team = await repo.listTeamAccounts();
+    expect(team.map((a) => [a.username, a.role])).toEqual([
+      ["bob", "coach"],
+      ["erin", "coach"],
+      ["carol", "player"],
+      ["dave", "player"],
+    ]);
+    expect(team.every((a) => a.player === null)).toBe(true);
+    const ryan = (await repo.getPlayerBySlug("ryan"))!;
+    const dave = team.find((a) => a.username === "dave")!;
+    await repo.linkAccount(dave.id, ryan.id);
+    expect((await repo.listTeamAccounts()).find((a) => a.id === dave.id)?.player).toEqual({ id: ryan.id, name: "Ryan" });
+  });
+
+  it("end every session on a password change or removal from the team", async () => {
+    const f = (await make("frank", "player"))!;
+    const reset = (await repo.setPassword(f.id, "temp-hash", { temporary: true }))!;
+    expect(reset).toMatchObject({ sessionVersion: 2, passwordTemporary: true });
+    expect(await repo.getPasswordHash(f.id)).toBe("temp-hash");
+    expect(await repo.setPassword(f.id, "own-hash", { temporary: false })).toMatchObject({ sessionVersion: 3, passwordTemporary: false });
+    expect(await repo.removeFromTeam(f.id)).toBe(true);
+    expect(await repo.getAccount(f.id)).toMatchObject({ role: null, playerId: null, sessionVersion: 4 });
+    expect(await repo.removeFromTeam(f.id)).toBe(false);
+    expect(await repo.setPassword(randomUUID(), "x", { temporary: false })).toBeNull();
+  });
+});
+
+describe("team invite", () => {
+  it("holds one code at a time", async () => {
+    expect(await repo.getInviteCode()).toBeNull();
+    await repo.setInviteCode("AAAABBBBCCCC");
+    await repo.setInviteCode("DDDDEEEEFFFF");
+    expect(await repo.getInviteCode()).toBe("DDDDEEEEFFFF");
+    await repo.deleteInviteCode();
+    expect(await repo.getInviteCode()).toBeNull();
   });
 });
 

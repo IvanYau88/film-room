@@ -4,9 +4,11 @@ import { z } from "zod";
 /**
  * The app's session cookie: who signed in, signed with `AUTH_SECRET`.
  *
- * It holds the identity only (an email, or a development pick), never a role: the role is looked up on
- * every request (`resolveViewer`), so removing a player's email or a coach from `COACH_EMAILS` takes
- * effect at once. Changing `AUTH_SECRET` signs everyone out.
+ * It holds the identity only (an account id and its session version, or a development pick), never a
+ * role: the role is looked up on every request (`resolveSession`), so taking an account off the team
+ * takes effect at once. Changing a password, the coach's password reset and taking an account off the
+ * team raise the account's session version, which ends its other sessions. Changing `AUTH_SECRET` signs
+ * everyone out.
  *
  * Format: `<base64url JSON payload>.<base64url HMAC-SHA256>`.
  */
@@ -15,7 +17,7 @@ export const SESSION_COOKIE = "film_room_session";
 export const SESSION_DAYS = 90;
 
 const subjectSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("email"), email: z.string().min(3).max(254) }),
+  z.object({ kind: z.literal("account"), accountId: z.uuid(), version: z.int().positive() }),
   /** Development sign-in only (see `AuthConfig.devSignIn`). */
   z.object({ kind: z.literal("dev-coach") }),
   z.object({ kind: z.literal("dev-player"), playerId: z.uuid() }),
@@ -23,10 +25,15 @@ const subjectSchema = z.discriminatedUnion("kind", [
 
 export type SessionSubject = z.infer<typeof subjectSchema>;
 
+/** The session subject for an account, at its current session version. */
+export function accountSession(account: { id: string; sessionVersion: number }): SessionSubject {
+  return { kind: "account", accountId: account.id, version: account.sessionVersion };
+}
+
 const payloadSchema = z.object({ sub: subjectSchema, exp: z.int().positive() });
 
 function mac(secret: string, payload: string): string {
-  return createHmac("sha256", secret).update(`film-room-session:v1:${payload}`).digest("base64url");
+  return createHmac("sha256", secret).update(`film-room-session:v2:${payload}`).digest("base64url");
 }
 
 function safeEqual(a: string, b: string): boolean {

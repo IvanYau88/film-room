@@ -3,9 +3,8 @@ import { redirect } from "next/navigation";
 import { HttpError } from "@/app/api/_lib";
 import { getRepo } from "@/db";
 import { resolveAuthConfig, type AuthConfig } from "./config";
-import { supabaseEmailCodes, type EmailCodeProvider } from "./email-codes";
 import { createSessionToken, readSessionToken, SESSION_COOKIE, SESSION_DAYS, type SessionSubject } from "./session";
-import { resolveViewer, type Viewer } from "./viewer";
+import { resolveSession, type Account, type SignedIn, type Viewer } from "./viewer";
 
 /**
  * Access checks for route handlers and pages. Every API route and page calls one of these first; the
@@ -16,22 +15,36 @@ export function authConfig(): AuthConfig {
   return resolveAuthConfig(process.env);
 }
 
-/** The signed-in viewer, or null (no session, a bad or expired one, or no longer on the team). */
-export async function getViewer(config: AuthConfig = authConfig()): Promise<Viewer | null> {
+/** Whoever holds a valid session, on the team or still waiting; null when signed out. */
+export async function getSignedIn(config: AuthConfig = authConfig()): Promise<SignedIn | null> {
   if (!config.secret) return null;
   const subject = readSessionToken((await cookies()).get(SESSION_COOKIE)?.value, config.secret);
   if (!subject) return null;
-  return resolveViewer(subject, config, await getRepo());
+  return resolveSession(subject, config, await getRepo());
 }
 
-/** API: any signed-in team member (401 otherwise). */
+/** The signed-in team member, or null (signed out, a bad or expired session, or not on the team). */
+export async function getViewer(config: AuthConfig = authConfig()): Promise<Viewer | null> {
+  return (await getSignedIn(config))?.viewer ?? null;
+}
+
+/** API: any signed-in account, on the team or not (401 otherwise). Development sign-ins have none. */
+export async function requireAccount(): Promise<Account> {
+  const signedIn = await getSignedIn();
+  if (!signedIn) throw new HttpError(401, "Sign in first");
+  if (!signedIn.account) throw new HttpError(400, "The development sign-in has no account");
+  return signedIn.account;
+}
+
+/** API: any signed-in team member (401 signed out, 403 for an account not on the team yet). */
 export async function requireSignedIn(): Promise<Viewer> {
-  const viewer = await getViewer();
-  if (!viewer) throw new HttpError(401, "Sign in first");
-  return viewer;
+  const signedIn = await getSignedIn();
+  if (!signedIn) throw new HttpError(401, "Sign in first");
+  if (!signedIn.viewer) throw new HttpError(403, "Your account is not on the team yet");
+  return signedIn.viewer;
 }
 
-/** API: the coach only (401 signed out, 403 for a player). */
+/** API: the coach only (401 signed out, 403 for anyone else). */
 export async function coachOnly(): Promise<Viewer & { role: "coach" }> {
   const viewer = await requireSignedIn();
   if (viewer.role !== "coach") throw new HttpError(403, "Only the coach can do that");
@@ -42,11 +55,22 @@ function signInPath(next: string): string {
   return `/sign-in?next=${encodeURIComponent(next)}`;
 }
 
-/** Page: any signed-in team member; others go to the sign-in page and come back to `next`. */
+/** Page: any signed-in account; others go to the sign-in page and come back to `next`. */
+export async function pageSignedIn(next: string): Promise<SignedIn> {
+  const signedIn = await getSignedIn();
+  if (!signedIn) redirect(signInPath(next));
+  return signedIn;
+}
+
+/**
+ * Page: any signed-in team member. Signed out goes to sign in and back to `next`; an account not on the
+ * team goes to the waiting page; a password the coach reset must be replaced first.
+ */
 export async function pageViewer(next: string): Promise<Viewer> {
-  const viewer = await getViewer();
-  if (!viewer) redirect(signInPath(next));
-  return viewer;
+  const signedIn = await pageSignedIn(next);
+  if (!signedIn.viewer) redirect("/waiting");
+  if (signedIn.account?.passwordTemporary) redirect(`/account?next=${encodeURIComponent(next)}`);
+  return signedIn.viewer;
 }
 
 /** Page: the coach only. A player is sent to their own page; the page itself never renders for them. */
@@ -56,9 +80,9 @@ export async function coachPage(next: string): Promise<Viewer & { role: "coach" 
   return viewer;
 }
 
-export function emailCodeProvider(config: AuthConfig): EmailCodeProvider {
-  if (!config.supabase) throw new HttpError(503, "Email sign-in is not set up on this server");
-  return supabaseEmailCodes(config.supabase);
+/** Where a team member starts: the films for the coach, their own page for a player. */
+export function homeFor(viewer: Viewer): string {
+  return viewer.role === "coach" ? "/" : `/players/${viewer.player.slug}`;
 }
 
 export async function startSession(subject: SessionSubject, config: AuthConfig): Promise<void> {

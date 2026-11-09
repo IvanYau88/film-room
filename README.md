@@ -9,7 +9,7 @@ Paste a YouTube link, talk through the plays while you watch, and every player g
 - **Pen and highlighter.** Draw over the video on a clip, on a paused frame or while it plays; the drawing replays in time with the clip, for the coach and on the player's page.
 - **Team catalog.** Pick a name, see that player's clips grouped by film, and click one to play it in place.
 - **Player summary.** "Summarize" reads all of a player's clips and writes strengths, recurring issues and coaching points. Each point links to the clips it came from.
-- **Team login.** Players sign in with a code sent to their email and see only their own page. The coach sees and edits everything, and can add coach notes that players never see.
+- **Team login.** Players make an account with a username and password and join through the coach's invite link; no email is ever sent. A player sees only their own page. The coach sees and edits everything, and can add coach notes that players never see.
 
 Clips are timestamps only.
 YouTube video cannot be downloaded, so playing a clip seeks the embed to the start and pauses at the end.
@@ -25,7 +25,7 @@ npm run dev
 ```
 
 With `DATABASE_URL` unset, the app uses an embedded Postgres (PGlite) stored in `.data/pglite`, migrates itself and seeds the 22-name roster, so you can try it with nothing else configured.
-Sign-in works without Supabase too: in `npm run dev`, with `SUPABASE_URL` unset, the sign-in page lets you sign in as the coach or as any player (see [Team login](#team-login)).
+Sign-in needs no setup either: in `npm run dev`, with `AUTH_SECRET` unset, the sign-in page also lets you sign in as the coach or as any player (see [Team login](#team-login)).
 
 To use the real services, fill in `.env.local`:
 
@@ -33,9 +33,8 @@ To use the real services, fill in `.env.local`:
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string, in production the Supabase pooled one (see [Database](#database-supabase)). Unset in development uses the embedded database. Required in production. |
 | `DATABASE_CA_CERT` | Optional. The Supabase CA certificate (PEM), so the database connection is verified and not only encrypted. |
-| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Email code sign-in through Supabase Auth (see [Team login](#team-login)). Unset in development uses the development sign-in. Required in production. |
-| `AUTH_SECRET` | Signs the session cookie: at least 32 random characters. Optional only with the development sign-in (no Supabase). Required whenever Supabase is set, and in production. |
-| `COACH_EMAILS` | Comma-separated emails that sign in as the coach. |
+| `AUTH_SECRET` | Signs the session cookie: at least 32 random characters. Required in production. Unset in development turns on the development "sign in as" (see [Team login](#team-login)). |
+| `COACH_SETUP_CODE` | A secret of at least 12 characters: an account made with it typed as its invite code becomes a coach. Only needed to set up a coach account. |
 | `OPENROUTER_API_KEY` | The LLM behind the voice agent and player summaries, called through [OpenRouter](https://openrouter.ai). |
 | `LLM_PROVIDER` | `openrouter` (default), `anthropic` or `mock`. |
 | `LLM_MODEL` | Optional model id for the selected provider. Default `openai/gpt-oss-120b:free` on OpenRouter, `claude-opus-5-5` on Anthropic. |
@@ -149,9 +148,8 @@ No `vercel.json` is needed: Vercel detects Next.js, uses the `vercel-build` scri
    | Variable | Value |
    | --- | --- |
    | `DATABASE_URL` | The Supabase pooled connection string. **Required**: the build runs the migration and fails without it. |
-   | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | **Required** for sign-in. See [Team login](#team-login). |
    | `AUTH_SECRET` | **Required**: the output of `openssl rand -base64 32`. Changing it signs everyone out. |
-   | `COACH_EMAILS` | **Required**: the coaches' emails, comma-separated. |
+   | `COACH_SETUP_CODE` | To make the first coach account: a long random secret, for example `openssl rand -base64 18`. See [Team login](#team-login). |
    | `OPENROUTER_API_KEY` | Your OpenRouter key. **Required** with the default `LLM_PROVIDER`. |
    | `LLM_MODEL` | Recommended: an OpenRouter model id. The free default is rate limited and can return malformed JSON. |
    | `SPEECH_PROVIDER` | Optional. Leave unset for in-browser Whisper. `deepgram` makes Deepgram the default. |
@@ -173,66 +171,68 @@ Vercel applies a changed environment variable only to new deployments, so redepl
 
 ## Team login
 
-Everyone signs in with a one-time code sent to their email, through [Supabase Auth](https://supabase.com/docs/guides/auth) on the same Supabase project as the database.
+Everyone has an account with a username and a password, stored in the app's own database.
+No email is ever sent and nothing needs verifying; a username may be an email address, but it is only a name.
+Players join the team through an invite link from the coach.
 
-| Who | Signs in with | Sees |
+| Who | Gets in by | Sees |
 | --- | --- | --- |
-| Coach | An email listed in `COACH_EMAILS` | Everything, as before: films, the review screen, every player page, the roster, summaries, coach notes and tracking. |
-| Player | The email the coach set next to their name on the roster | Their own page only: their accepted clips with the shared note and the coach's drawings, and their latest summary. Read-only. |
+| Coach | An account made (or joined) with `COACH_SETUP_CODE` | Everything: films, the review screen, every player page, the roster, the Team login panel, summaries, coach notes and tracking. |
+| Player | An account that joined with the invite and that the coach linked to their roster name | Their own page only: their accepted clips with the shared note and the coach's drawings, and their latest summary. Read-only. |
+| Anyone else | An account that has not joined, or a player not linked to a name yet | Only a waiting page (and their own password). |
 
 A player never sees coach notes, voice transcripts, unconfirmed drafts, the other players in a clip, other players' pages, the review screen or anything from tracking.
-Every API route and page checks this on the server (`src/auth/server.ts`), and `src/app/access.test.ts` calls every route and page as a signed-out visitor, a player and the coach.
+Every API route and page checks this on the server (`src/auth/server.ts`), and `src/app/access.test.ts` calls every route and page as a signed-out visitor, an account not on the team, a player and the coach.
 The player's copy of a clip is built field by field in `clipForPlayer` (`src/auth/viewer.ts`), so a field added to clips later stays hidden until someone decides players may see it.
 Summaries are written from the shared notes only, never from coach notes, because players read them.
 
 **Coach notes.** Each clip has a "Coach note" under the shared note in the clip editor.
 It shows on the coach's screens with a dashed outline and is never sent to a player.
 
-**Adding players.** On **Team, Edit roster**, type each player's email next to their name and press Save.
-They can then open the site, enter that email and type the code they are sent.
-Removing the email (or the player) stops them from signing in, straight away, even if they are signed in already.
-Adding or removing a coach means changing `COACH_EMAILS` and redeploying.
+**Inviting players.** On **Team**, under **Team login**, press **Create invite link** and send the link to the team (or read out the code under it).
+A player opens the link, makes an account (or signs in to one they have) and is on the team.
+Their account then shows under **Accounts** as "Needs a roster name": pick their name in the list next to it, and they see their own clips straight away.
+Until then they see a waiting page, so a link that leaks lets nobody see anything without you.
+**New link** replaces the link (the old one stops working) and **Turn off invites** stops it altogether; players who already joined stay on the team.
+**Remove** takes an account off the team at once, even if it is signed in; removing a player from the roster unlinks their account.
 
-**Sessions.** A sign-in lasts 90 days on that browser.
+Why the coach links the name, rather than the player picking it: it is one step for the coach, who knows the team, and a player can never claim someone else's page, by mistake or not.
+
+**Coaches.** The first coach makes an account with `COACH_SETUP_CODE` typed in the "Invite code" field of **Create account** (an account not on the team yet can type it on its waiting page instead).
+Every account made with the code is a coach, so keep it secret; once your coaches have accounts you can remove it from the environment and redeploy, and set it again whenever you need to add a coach.
+A coach can take another coach off the team, but not themselves.
+
+**Passwords.** Passwords need at least 8 characters and are hashed with scrypt (`src/auth/passwords.ts`).
+Anyone signed in can change theirs by clicking their name in the header.
+There is no email reset: a coach presses **Reset password** next to the account and gets a temporary password to pass on in person.
+The account is signed out everywhere, and after signing in with the temporary password it must choose its own before anything else.
+
+**Throttling.** Wrong passwords are capped per username and per network, and so are wrong invite codes and account creation (`src/auth/rate-limit.ts`); the network limits leave room for a whole team signing up at one practice.
+
+**Sessions.** A sign-in lasts 90 days on that browser, in a signed, HttpOnly cookie.
 "Sign out" in the header ends it.
+Changing your password ends your other sessions, and a coach's reset or removal ends all of them.
 Changing `AUTH_SECRET` signs everyone out.
 
-### Why email codes
+**Local development.** With `AUTH_SECRET` unset, `npm run dev` also offers "sign in as" the coach or any player on the sign-in page.
+It never turns on in production, where a missing `AUTH_SECRET` keeps everyone signed out and the sign-in page says so.
 
-- Supabase's built-in email sender only delivers to members of your Supabase organization and allows 2 emails an hour, so it cannot sign in a team of 20 to 30 players ([Supabase: custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp)).
-  Any email method therefore needs a custom SMTP sender, and free ones are enough: Gmail allows about 500 emails a day and Brevo's free plan 300, while a team signs in a few times a season.
-- A code works when the email is read on a phone and the site is open on a laptop, and it cannot be used up by an email scanner that opens links, which breaks magic links in some school and work inboxes.
-- Every player has an email; not every player has, or wants to use, a Google or other account.
+### Setting it up (Vercel)
 
-The browser never talks to Supabase.
-The server checks that an email is on the team before it asks Supabase to send a code, so nobody can use the sign-in form to send emails to strangers or spend the email quota.
-After Supabase confirms a code, the app ends that Supabase session and sets its own signed, HttpOnly cookie, so Supabase is only involved at sign-in.
-Wrong codes are capped per email and per network, and so are code requests (`src/auth/rate-limit.ts`), on top of Supabase's own limits.
+1. Under **Settings, Environment Variables**, add for Production (and Preview, if previews should have sign-in):
+   - `AUTH_SECRET`: the output of `openssl rand -base64 32`.
+   - `COACH_SETUP_CODE`: a long random secret, for example the output of `openssl rand -base64 18`.
 
-### Setting it up (Supabase and Vercel dashboards)
-
-1. **Email sender.** In the Supabase dashboard open **Authentication, Emails, SMTP Settings** and turn on custom SMTP.
-   Free options:
-   - Gmail: use a Google account with 2-Step Verification, create an [app password](https://myaccount.google.com/apppasswords), then host `smtp.gmail.com`, port `465`, username the Gmail address, password the 16-character app password, sender email the same address.
-   - [Brevo](https://www.brevo.com) free plan: verify your sender email in Brevo, then use the SMTP server, port, login and SMTP key from Brevo's **SMTP & API** page.
-
-   Set the sender name to "Film Room".
-2. **Templates.** In **Authentication, Emails, Templates**, edit both **Magic Link** and **Confirm signup** (a player's first sign-in uses the second) so they send the code and no link:
-   - Subject: `Your Film Room sign-in code`
-   - Body: `<p>Your Film Room sign-in code is <strong>{{ .Token }}</strong>.</p><p>It expires in 10 minutes. If you did not ask for it, you can ignore this email.</p>`
-
-   The body must contain `{{ .Token }}` and must not contain `{{ .ConfirmationURL }}`.
-3. **Codes.** In **Authentication, Sign In / Providers, Email**: keep the Email provider and "Allow new users to sign up" on (the app only ever asks for codes for team emails), set **Email OTP Expiration** to `600` seconds, and set **Email OTP Length** to `8`.
-   The sign-in form accepts 6 to 10 digits.
-4. **Rate limits.** In **Authentication, Rate Limits**, raise **Rate limit for sending emails** to about `100` per hour, so the whole team can sign in at the same practice.
-   The default with custom SMTP is 30 per hour.
-5. **Keys.** From **Project Settings, API Keys**, copy the **publishable** key (`sb_publishable_...`; the legacy `anon` key also works) and the project URL, `https://<project-ref>.supabase.co`.
-6. **Vercel.** Under **Settings, Environment Variables**, add `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `AUTH_SECRET` (`openssl rand -base64 32`) and `COACH_EMAILS` for Production (and Preview, if previews should have sign-in), then redeploy.
-   Until they are set, the sign-in page lists what is missing and nobody can sign in.
-7. **Check it, still behind Deployment Protection.** Sign in as the coach.
-   Add your own second email to one player on the roster, then in a private window sign in as that player and check that you see only that player's page, with no coach notes, and that `/`, `/players`, `/roster` and another player's page are refused.
-8. **Then open it up.** Only after step 7, open **Settings, Deployment Protection** and relax Vercel Authentication for Production (for example "Standard Protection", which protects previews only), so teammates can reach the site.
+   Then redeploy.
+   Until `AUTH_SECRET` is set, the sign-in page says what is missing and nobody can sign in.
+2. **Make the coach account, still behind Deployment Protection.** Open the site, choose **Create account**, pick a username and password, and type `COACH_SETUP_CODE` as the invite code.
+3. **Check it.** On **Team**, create the invite link.
+   In a private window, open the link, make a test player account, and check that it sees only the waiting page.
+   Link it to a player on **Team**, reload the private window, and check that you see only that player's page, with no coach notes, and that `/`, `/players`, `/roster` and another player's page are refused.
+   Then press **Remove** on the test account.
+4. **Then open it up.** Only after step 3, open **Settings, Deployment Protection** and relax Vercel Authentication for Production (for example "Standard Protection", which protects previews only), so teammates can reach the site.
    Keep previews protected if they share the production database.
+5. Optional: remove `COACH_SETUP_CODE` and redeploy, so no more coach accounts can be made until you set it again.
 
 ## How the voice agent works
 
@@ -334,7 +334,7 @@ Not yet built: the vision hint provider, and follow-crop on player pages (it is 
 ## Privacy and access
 
 Every page and API route needs a signed-in coach or player, checked on the server; see [Team login](#team-login) for who sees what.
-Keep Vercel Deployment Protection enabled until team login is deployed and checked (steps 7 and 8 of [Setting it up](#setting-it-up-supabase-and-vercel-dashboards)); after that it can be relaxed for Production.
+Keep Vercel Deployment Protection enabled until team login is deployed and checked (steps 3 and 4 of [Setting it up](#setting-it-up-vercel)); after that it can be relaxed for Production.
 
 Only the coach can add or change films, clips, drawings and the roster, or trigger voice and summary requests that use your OpenRouter key (and Deepgram's, if you enabled it).
 Player URLs use a name-based slug, which is fine now: a player who guesses another player's URL gets a 404.
@@ -343,7 +343,7 @@ Tracking routes (`/api/films/<id>/tracking...`) answer 404 while tracking is off
 For tracking footage handling and local service access, see [What leaves the machine](tracker/README.md#what-leaves-the-machine).
 
 Every table has row level security enabled with no policies, so Supabase's Data API exposes nothing; the app connects as the `postgres` role (see [Database](#database-supabase)).
-The Supabase publishable key stays on the server.
+That includes the accounts table: password hashes and invite codes never leave the server.
 
 ## Planned follow-ups
 

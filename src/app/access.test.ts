@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessionToken, SESSION_COOKIE, type SessionSubject } from "@/auth/session";
+import type { Account } from "@/auth/viewer";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
+import { makeAccount, sessionToken } from "@/test/accounts";
 
 /**
- * Every API route and every page, called as a signed-out visitor, a player and the coach. New routes and
- * pages are picked up automatically, so one that forgets its access check fails here.
+ * Every API route and every page, called as a signed-out visitor, an account not on the team, a player
+ * and the coach. New routes and pages are picked up automatically, so one that forgets its access check
+ * fails here.
  */
 
 const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null }));
@@ -22,12 +25,14 @@ vi.mock("next/headers", () => ({
 vi.mock("@/db", () => ({ getRepo: () => state.repo }));
 
 const SECRET = "test-secret-test-secret-test-secret-0123";
-const COACH = "coach@example.com";
-const JOSH = "josh@example.com";
 
-/** Routes anyone may call: signing in and out. */
-const PUBLIC_ROUTES = new Set(["auth/code", "auth/verify", "auth/dev", "auth/sign-out"]);
-const PUBLIC_PAGES = new Set(["sign-in"]);
+/** Routes anyone may call: making an account, signing in and out. */
+const PUBLIC_ROUTES = new Set(["auth/sign-up", "auth/sign-in", "auth/dev", "auth/sign-out"]);
+/** Routes any signed-in account may call, on the team or not: joining it, changing your password. */
+const ACCOUNT_ROUTES = new Set(["auth/join", "account/password"]);
+const PUBLIC_PAGES = new Set(["sign-in", "join/[code]"]);
+/** Pages any signed-in account sees, on the team or not. */
+const ACCOUNT_PAGES = new Set(["waiting", "account"]);
 /** Reads a player may make for their own clips; for anything else (here a random id) they get 404. */
 const PLAYER_READS = new Set(["GET clips/[id]/strokes"]);
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
@@ -51,10 +56,17 @@ let handle: DbHandle;
 let repo: Repo;
 let josh: { id: string; slug: string };
 let ryan: { id: string; slug: string };
+let coach: Account;
+let joshAccount: Account;
+/** Signed up without an invite. */
+let stranger: Account;
+/** Joined with the invite; the coach has not linked a roster name yet. */
+let newcomer: Account;
 
-function signIn(subject: SessionSubject | null) {
+function signIn(who: Account | SessionSubject | null) {
   state.jar.clear();
-  if (subject) state.jar.set(SESSION_COOKIE, createSessionToken(subject, SECRET));
+  if (!who) return;
+  state.jar.set(SESSION_COOKIE, "sessionVersion" in who ? sessionToken(who, SECRET) : createSessionToken(who, SECRET));
 }
 
 async function callRoute(file: string, method: string, params: string[]): Promise<Response> {
@@ -89,7 +101,10 @@ beforeAll(async () => {
   state.repo = Promise.resolve(repo);
   josh = (await repo.getPlayerBySlug("josh"))!;
   ryan = (await repo.getPlayerBySlug("ryan"))!;
-  await repo.updatePlayer(josh.id, { email: JOSH });
+  coach = await makeAccount(repo, "coach", "coach");
+  joshAccount = await makeAccount(repo, "josh", "player", josh.id);
+  stranger = await makeAccount(repo, "stranger", null);
+  newcomer = await makeAccount(repo, "newcomer", "player");
 }, 60_000);
 
 afterAll(async () => {
@@ -98,20 +113,18 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.stubEnv("AUTH_SECRET", SECRET);
-  vi.stubEnv("COACH_EMAILS", COACH);
   vi.stubEnv("TRACKING_ENABLED", "true");
-  vi.stubEnv("SUPABASE_URL", "");
-  vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "");
   return () => vi.unstubAllEnvs();
 });
 
 const guarded = () => routes.filter((r) => !PUBLIC_ROUTES.has(r.path));
+const teamOnly = () => guarded().filter((r) => !ACCOUNT_ROUTES.has(r.path));
 const isTracking = (path: string) => path.includes("/tracking");
 
 describe("API routes", () => {
   it("finds the routes", () => {
     expect(routes.length).toBeGreaterThan(10);
-    expect([...PUBLIC_ROUTES].every((p) => routes.some((r) => r.path === p))).toBe(true);
+    expect([...PUBLIC_ROUTES, ...ACCOUNT_ROUTES].every((p) => routes.some((r) => r.path === p))).toBe(true);
   });
 
   it("refuse a signed-out visitor (401)", async () => {
@@ -125,9 +138,32 @@ describe("API routes", () => {
     }
   });
 
+  it("refuse an account not on the team, or not yet linked to a name: 403, and 404 for tracking", async () => {
+    for (const who of [stranger, newcomer]) {
+      signIn(who);
+      for (const r of teamOnly()) {
+        const mod = await routeModules[r.file]!();
+        for (const method of METHODS.filter((m) => m in mod)) {
+          const res = await callRoute(r.file, method, r.params);
+          expect(res.status, `${who.username}: ${method} /api/${r.path}`).toBe(isTracking(r.path) ? 404 : 403);
+        }
+      }
+    }
+  });
+
+  it("let any signed-in account join the team and change its password", async () => {
+    for (const who of [stranger, newcomer, joshAccount, coach]) {
+      signIn(who);
+      for (const r of guarded().filter((x) => ACCOUNT_ROUTES.has(x.path))) {
+        const res = await callRoute(r.file, "POST", r.params);
+        expect([401, 403], `${who.username}: POST /api/${r.path}`).not.toContain(res.status);
+      }
+    }
+  });
+
   it("refuse a player: 403, and 404 for tracking so players do not learn it exists", async () => {
-    signIn({ kind: "email", email: JOSH });
-    for (const r of guarded()) {
+    signIn(joshAccount);
+    for (const r of teamOnly()) {
       const mod = await routeModules[r.file]!();
       for (const method of METHODS.filter((m) => m in mod)) {
         const res = await callRoute(r.file, method, r.params);
@@ -138,7 +174,7 @@ describe("API routes", () => {
   });
 
   it("let the coach through the access check", async () => {
-    signIn({ kind: "email", email: COACH });
+    signIn(coach);
     for (const r of guarded()) {
       const mod = await routeModules[r.file]!();
       for (const method of METHODS.filter((m) => m in mod)) {
@@ -150,7 +186,7 @@ describe("API routes", () => {
 
   it("answer 404 for tracking while it is off, even to the coach", async () => {
     vi.stubEnv("TRACKING_ENABLED", "");
-    signIn({ kind: "email", email: COACH });
+    signIn(coach);
     for (const r of guarded().filter((x) => isTracking(x.path))) {
       const mod = await routeModules[r.file]!();
       for (const method of METHODS.filter((m) => m in mod)) {
@@ -159,25 +195,28 @@ describe("API routes", () => {
     }
   });
 
-  it("ignore a session signed with another secret, or for an email no longer on the team", async () => {
-    state.jar.set(SESSION_COOKIE, createSessionToken({ kind: "email", email: COACH }, "another-secret-another-secret-another"));
-    expect((await callRoute("./api/players/route.ts", "GET", [])).status).toBe(401);
-    signIn({ kind: "email", email: "someone@example.com" });
-    expect((await callRoute("./api/players/route.ts", "GET", [])).status).toBe(401);
-    vi.stubEnv("COACH_EMAILS", "");
-    signIn({ kind: "email", email: COACH });
-    expect((await callRoute("./api/players/route.ts", "GET", [])).status).toBe(401);
+  it("ignore a forged or stale session: another secret, an old session version, an unknown account", async () => {
+    const players = () => callRoute("./api/players/route.ts", "GET", []);
+    state.jar.set(SESSION_COOKIE, sessionToken(coach, "another-secret-another-secret-another"));
+    expect((await players()).status).toBe(401);
+    signIn({ kind: "account", accountId: coach.id, version: coach.sessionVersion + 1 });
+    expect((await players()).status).toBe(401);
+    signIn({ kind: "account", accountId: randomUUID(), version: 1 });
+    expect((await players()).status).toBe(401);
+    signIn(coach);
+    expect((await players()).status).toBe(200);
   });
 
-  it("accept development sessions only while development sign-in is on", async () => {
-    signIn({ kind: "dev-coach" });
-    expect((await callRoute("./api/players/route.ts", "GET", [])).status).toBe(200);
-    vi.stubEnv("SUPABASE_URL", "https://example.supabase.co");
-    vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
+  it("let nobody in without a usable AUTH_SECRET, and ignore development sessions once it is set", async () => {
+    signIn(coach);
+    vi.stubEnv("AUTH_SECRET", "too-short");
     expect((await callRoute("./api/players/route.ts", "GET", [])).status).toBe(401);
-    vi.stubEnv("SUPABASE_URL", "");
-    vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "");
+    vi.stubEnv("AUTH_SECRET", "");
     vi.stubEnv("NODE_ENV", "production");
+    expect((await callRoute("./api/players/route.ts", "GET", [])).status).toBe(401);
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("AUTH_SECRET", SECRET);
+    signIn({ kind: "dev-coach" });
     expect((await callRoute("./api/players/route.ts", "GET", [])).status).toBe(401);
   });
 });
@@ -186,15 +225,22 @@ describe("pages", () => {
   const paramsFor = (params: string[], slug: string) =>
     Object.fromEntries(params.map((p) => [p, p === "slug" ? slug : randomUUID()]));
 
-  it("show the sign-in page only to someone signed out", async () => {
+  const teamPages = () => pages.filter((x) => !PUBLIC_PAGES.has(x.path) && !ACCOUNT_PAGES.has(x.path));
+
+  it("show the sign-in and invite pages to someone signed out, and send team members on", async () => {
     signIn(null);
     expect(await callPage("./sign-in/page.tsx", {})).toBe("rendered");
-    signIn({ kind: "email", email: JOSH });
+    expect(await callPage("./join/[code]/page.tsx", { code: "ABCDEFGHJKMN" })).toBe("rendered");
+    signIn(joshAccount);
     expect(await callPage("./sign-in/page.tsx", {})).toBe("redirect /");
+    expect(await callPage("./join/[code]/page.tsx", { code: "ABCDEFGHJKMN" })).toBe(`redirect /players/${josh.slug}`);
+    signIn(stranger);
+    expect(await callPage("./sign-in/page.tsx", {})).toBe("redirect /waiting");
+    expect(await callPage("./join/[code]/page.tsx", { code: "ABCDEFGHJKMN" })).toBe("rendered");
   });
 
   it("finds the pages", () => {
-    expect(pages.map((p) => p.path).sort()).toEqual(["", "films/[id]", "players", "players/[slug]", "roster", "sign-in"]);
+    expect(pages.map((p) => p.path).sort()).toEqual(["", "account", "films/[id]", "join/[code]", "players", "players/[slug]", "roster", "sign-in", "waiting"]);
   });
 
   it("send a signed-out visitor to sign in, and back afterwards", async () => {
@@ -205,18 +251,39 @@ describe("pages", () => {
     }
   });
 
+  it("show an account not on the team, or not linked to a name, only the waiting and account pages", async () => {
+    for (const who of [stranger, newcomer]) {
+      signIn(who);
+      for (const p of teamPages()) {
+        expect(await callPage(p.file, paramsFor(p.params, josh.slug)), `${who.username}: ${p.path}`).toBe("redirect /waiting");
+      }
+      expect(await callPage("./waiting/page.tsx", {})).toBe("rendered");
+      expect(await callPage("./account/page.tsx", {})).toBe("rendered");
+    }
+  });
+
   it("show a player only their own page", async () => {
-    signIn({ kind: "email", email: JOSH });
-    for (const p of pages.filter((x) => !PUBLIC_PAGES.has(x.path))) {
+    signIn(joshAccount);
+    for (const p of teamPages()) {
       const outcome = await callPage(p.file, paramsFor(p.params, ryan.slug));
       expect(outcome, p.path).toBe(p.path === "players/[slug]" ? "404" : `redirect /players/${josh.slug}`);
     }
     expect(await callPage("./players/[slug]/page.tsx", { slug: josh.slug })).toBe("rendered");
+    expect(await callPage("./waiting/page.tsx", {})).toBe(`redirect /players/${josh.slug}`);
+    expect(await callPage("./account/page.tsx", {})).toBe("rendered");
+  });
+
+  it("send someone with a temporary password to choose their own first", async () => {
+    const reset = (await repo.setPassword(joshAccount.id, "temp-hash", { temporary: true }))!;
+    signIn(reset);
+    expect(await callPage("./players/[slug]/page.tsx", { slug: josh.slug })).toBe(`redirect /account?next=%2Fplayers%2F${josh.slug}`);
+    expect(await callPage("./account/page.tsx", {})).toBe("rendered");
+    joshAccount = (await repo.setPassword(joshAccount.id, "own-hash", { temporary: false }))!;
   });
 
   it("show the coach every page", async () => {
-    signIn({ kind: "email", email: COACH });
-    for (const p of pages.filter((x) => !PUBLIC_PAGES.has(x.path) && x.path !== "films/[id]")) {
+    signIn(coach);
+    for (const p of teamPages().filter((x) => x.path !== "films/[id]")) {
       expect(await callPage(p.file, paramsFor(p.params, ryan.slug)), p.path).not.toMatch(/^redirect|404/);
     }
     const film = await repo.createFilm({ title: "Pool play", youtubeId: "aaaaaaaaaaa", filmedOn: "2026-10-01" });

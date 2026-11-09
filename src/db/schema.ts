@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   customType,
   date,
   doublePrecision,
@@ -30,17 +31,9 @@ export const players = pgTable(
     // Stable once created so shared player URLs survive renames.
     slug: text("slug").notNull().unique(),
     name: text("name").notNull(),
-    /**
-     * The email this player signs in with (stored lowercased), set by the coach on the roster page.
-     * Never sent to a player's browser except their own.
-     */
-    email: text("email"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [
-    uniqueIndex("players_name_lower_idx").on(sql`lower(${t.name})`),
-    uniqueIndex("players_email_idx").on(t.email),
-  ],
+  (t) => [uniqueIndex("players_name_lower_idx").on(sql`lower(${t.name})`)],
 ).enableRLS();
 
 export const films = pgTable("films", {
@@ -227,8 +220,54 @@ export const trackLabels = pgTable(
   (t) => [index("track_labels_run_track_idx").on(t.runId, t.trackId)],
 ).enableRLS();
 
+export const accountRoleEnum = pgEnum("account_role", ["coach", "player"]);
+
 /**
- * Sign-in throttling (`src/auth/rate-limit.ts`): a counter per key (an email or a client IP, per action)
+ * Sign-in accounts (README "Team login"): a username and a password hash (`src/auth/passwords.ts`).
+ * No email is ever sent; a username may look like an email but is only a name.
+ *
+ * - `role` null: not on the team yet (sees only the waiting page). A team invite makes it a player, the
+ *   coach setup code a coach.
+ * - A player sees their page once the coach links them to a roster player (`player_id`).
+ *
+ * Coach-only: nothing a player sees reads this table except their own row.
+ */
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Stored lowercased (`normalizeUsername`). */
+    username: text("username").notNull().unique(),
+    passwordHash: text("password_hash").notNull(),
+    /** Set by the coach's password reset: the account is asked to choose its own password. */
+    passwordTemporary: boolean("password_temporary").notNull().default(false),
+    role: accountRoleEnum("role"),
+    playerId: uuid("player_id")
+      .unique()
+      .references(() => players.id, { onDelete: "set null" }),
+    /** Carried in every session cookie; raising it signs the account out everywhere. */
+    sessionVersion: integer("session_version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("accounts_player_is_player", sql`${t.playerId} is null or ${t.role} = 'player'`)],
+).enableRLS();
+
+/**
+ * The team's invite code, at most one (the `slot` is always 1). Creating a new one replaces it, which
+ * turns the old link off; deleting the row turns invites off.
+ */
+export const teamInvite = pgTable(
+  "team_invite",
+  {
+    slot: integer("slot").primaryKey().default(1),
+    code: text("code").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("team_invite_one_slot", sql`${t.slot} = 1`)],
+).enableRLS();
+
+/**
+ * Sign-in throttling (`src/auth/rate-limit.ts`): a counter per key (a username or a client IP, per action)
  * in a fixed window. Rows are short-lived; a stale window is reset on its next hit.
  */
 export const authRateLimits = pgTable("auth_rate_limits", {

@@ -3,8 +3,10 @@ import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
 import type { Player } from "@/lib/types";
 import type { Stroke } from "@/pen/strokes";
+import { makeAccount } from "@/test/accounts";
 import { resolveAuthConfig } from "./config";
-import { clipForPlayer, isTeamEmail, loadClipStrokes, loadPlayerPage, resolveViewer, type Viewer } from "./viewer";
+import { accountSession } from "./session";
+import { clipForPlayer, loadClipStrokes, loadPlayerPage, resolveSession, type Viewer } from "./viewer";
 
 let handle: DbHandle;
 let repo: Repo;
@@ -14,13 +16,7 @@ let swingId: string;
 let draftId: string;
 let ryanOnlyId: string;
 
-const prodConfig = resolveAuthConfig({
-  NODE_ENV: "production",
-  SUPABASE_URL: "https://abc.supabase.co",
-  SUPABASE_PUBLISHABLE_KEY: "k",
-  AUTH_SECRET: "s".repeat(40),
-  COACH_EMAILS: "coach@example.com",
-});
+const prodConfig = resolveAuthConfig({ NODE_ENV: "production", AUTH_SECRET: "s".repeat(40) });
 const devConfig = resolveAuthConfig({ NODE_ENV: "development" });
 
 beforeAll(async () => {
@@ -29,8 +25,6 @@ beforeAll(async () => {
   repo = createRepo(handle.db);
   josh = (await repo.getPlayerBySlug("josh"))!;
   ryan = (await repo.getPlayerBySlug("ryan"))!;
-  await repo.updatePlayer(josh.id, { email: "josh@example.com" });
-  await repo.updatePlayer(ryan.id, { email: "ryan@example.com" });
 
   const film = await repo.createFilm({ title: "Regionals", youtubeId: "aaaaaaaaaaa", filmedOn: "2026-10-04" });
   const swing = await repo.createClip(film.id, {
@@ -68,35 +62,56 @@ afterAll(async () => {
 });
 
 describe("who is signed in", () => {
-  it("makes coach emails coaches and linked emails players, fresh on every request", async () => {
-    expect(await resolveViewer({ kind: "email", email: "coach@example.com" }, prodConfig, repo)).toEqual({ role: "coach", email: "coach@example.com" });
-    expect(await resolveViewer({ kind: "email", email: "josh@example.com" }, prodConfig, repo)).toMatchObject({ role: "player", player: { id: josh.id } });
-    expect(await resolveViewer({ kind: "email", email: "stranger@example.com" }, prodConfig, repo)).toBeNull();
-    expect(await isTeamEmail("coach@example.com", prodConfig, repo)).toBe(true);
-    expect(await isTeamEmail("josh@example.com", prodConfig, repo)).toBe(true);
-    expect(await isTeamEmail("stranger@example.com", prodConfig, repo)).toBe(false);
+  const resolve = async (account: { id: string; sessionVersion: number }) => resolveSession(accountSession(account), prodConfig, repo);
+
+  it("lets coaches and linked players in, fresh on every request", async () => {
+    const coach = await makeAccount(repo, "coach-a", "coach");
+    expect(await resolve(coach)).toMatchObject({ viewer: { role: "coach", accountId: coach.id, username: "coach-a" }, waitingFor: null });
+    const player = await makeAccount(repo, "josh-a", "player", josh.id);
+    expect(await resolve(player)).toMatchObject({ viewer: { role: "player", player: { id: josh.id } }, waitingFor: null });
   });
 
-  it("signs a player out of the team when the coach unlinks their email", async () => {
+  it("keeps an account off the team on the waiting page: before an invite, and before the coach links a name", async () => {
+    const stranger = await makeAccount(repo, "stranger-a", null);
+    expect(await resolve(stranger)).toMatchObject({ account: { id: stranger.id }, viewer: null, waitingFor: "invite" });
+    const joined = await makeAccount(repo, "new-a", "player");
+    expect(await resolve(joined)).toMatchObject({ viewer: null, waitingFor: "roster" });
+    await repo.linkAccount(joined.id, ryan.id);
+    expect((await resolve(joined))?.viewer).toMatchObject({ role: "player", player: { id: ryan.id } });
+    await repo.linkAccount(joined.id, null);
+    expect(await resolve(joined)).toMatchObject({ viewer: null, waitingFor: "roster" });
+  });
+
+  it("drops sessions from before a password change or removal, and of deleted roster players' links", async () => {
     const zed = await repo.createPlayer("Zed");
-    await repo.updatePlayer(zed.id, { email: "zed@example.com" });
-    expect(await resolveViewer({ kind: "email", email: "zed@example.com" }, prodConfig, repo)).not.toBeNull();
-    await repo.updatePlayer(zed.id, { email: null });
-    expect(await resolveViewer({ kind: "email", email: "zed@example.com" }, prodConfig, repo)).toBeNull();
+    const account = await makeAccount(repo, "zed-a", "player", zed.id);
+    expect((await resolve(account))?.viewer).not.toBeNull();
+    const changed = (await repo.setPassword(account.id, "new-hash", { temporary: false }))!;
+    expect(await resolve(account)).toBeNull();
+    expect((await resolve(changed))?.viewer).not.toBeNull();
     await repo.deletePlayer(zed.id);
+    expect(await resolve(changed)).toMatchObject({ viewer: null, waitingFor: "roster" });
+    expect(await repo.removeFromTeam(account.id)).toBe(true);
+    expect(await resolve(changed)).toBeNull();
+    expect(await resolve((await repo.getAccount(account.id))!)).toMatchObject({ viewer: null, waitingFor: "invite" });
+    expect(await resolveSession({ kind: "account", accountId: "0b5a3c1e-8a1b-4c55-9a51-0e5d6f0b1a2c", version: 1 }, prodConfig, repo)).toBeNull();
   });
 
   it("honours development sessions only with development sign-in on", async () => {
-    expect(await resolveViewer({ kind: "dev-coach" }, devConfig, repo)).toEqual({ role: "coach", email: null });
-    expect(await resolveViewer({ kind: "dev-player", playerId: josh.id }, devConfig, repo)).toMatchObject({ role: "player", player: { id: josh.id } });
-    expect(await resolveViewer({ kind: "dev-coach" }, prodConfig, repo)).toBeNull();
-    expect(await resolveViewer({ kind: "dev-player", playerId: josh.id }, prodConfig, repo)).toBeNull();
+    expect(await resolveSession({ kind: "dev-coach" }, devConfig, repo)).toEqual({
+      account: null,
+      viewer: { role: "coach", accountId: null, username: null },
+      waitingFor: null,
+    });
+    expect((await resolveSession({ kind: "dev-player", playerId: josh.id }, devConfig, repo))?.viewer).toMatchObject({ role: "player", player: { id: josh.id } });
+    expect(await resolveSession({ kind: "dev-coach" }, prodConfig, repo)).toBeNull();
+    expect(await resolveSession({ kind: "dev-player", playerId: josh.id }, prodConfig, repo)).toBeNull();
   });
 });
 
 describe("player pages", () => {
-  const asJosh = (): Viewer => ({ role: "player", email: "josh@example.com", player: josh });
-  const coach: Viewer = { role: "coach", email: "coach@example.com" };
+  const asJosh = (): Viewer => ({ role: "player", accountId: null, username: "josh", player: josh });
+  const coach: Viewer = { role: "coach", accountId: null, username: "coach" };
 
   it("are not found for another player", async () => {
     expect(await loadPlayerPage(asJosh(), "ryan", repo)).toBeNull();

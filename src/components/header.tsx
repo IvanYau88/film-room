@@ -1,10 +1,12 @@
 import Link from "next/link";
-import { getViewer } from "@/auth/server";
+import { getSignedIn } from "@/auth/server";
 
 const navLink = "rounded-lg px-3 py-2 text-sm font-medium text-soft hover:bg-surface-2 hover:text-ink";
 
 export async function Header() {
-  const viewer = await getViewer();
+  const signedIn = await getSignedIn();
+  const viewer = signedIn?.viewer ?? null;
+  const account = signedIn?.account ?? null;
   const links =
     viewer?.role === "coach"
       ? [
@@ -24,16 +26,26 @@ export async function Header() {
           </span>
           Film Room
         </Link>
-        {viewer && (
+        {signedIn && (
           <nav className="flex min-w-0 items-center gap-1" aria-label="Main">
             {links.map((l) => (
               <Link key={l.href} href={l.href} className={navLink}>
                 {l.label}
               </Link>
             ))}
-            <span className="ml-2 hidden max-w-48 truncate border-l border-line pl-3 text-sm text-soft sm:inline" title={viewer.email ?? undefined}>
-              {viewer.role === "coach" ? "Coach" : viewer.player.name}
-            </span>
+            {account ? (
+              <Link
+                href="/account"
+                className="ml-2 hidden max-w-48 truncate border-l border-line pl-3 text-sm text-soft hover:text-ink hover:underline sm:inline"
+                title={`Signed in as ${account.username}. Change password.`}
+              >
+                {viewer?.role === "player" ? viewer.player.name : account.username}
+              </Link>
+            ) : (
+              <span className="ml-2 hidden max-w-48 truncate border-l border-line pl-3 text-sm text-soft sm:inline">
+                {viewer?.role === "player" ? viewer.player.name : "Coach"}
+              </span>
+            )}
             <form action="/api/auth/sign-out" method="post">
               <button type="submit" className={navLink}>
                 Sign out

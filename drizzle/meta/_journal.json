@@ -57,6 +57,13 @@
       "when": 1794262843143,
       "tag": "0007_thrower_picks",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794264768109,
+      "tag": "0008_accounts",
+      "breakpoints": true
     }
   ]
 }

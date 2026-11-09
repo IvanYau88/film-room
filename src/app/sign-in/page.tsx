@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { safeNext } from "@/auth/config";
-import { authConfig, getViewer } from "@/auth/server";
+import { authConfig, getSignedIn } from "@/auth/server";
 import { DevSignIn, SignInForm } from "@/components/sign-in-form";
 import { getRepo } from "@/db";
 
@@ -10,17 +10,18 @@ export const metadata: Metadata = { title: "Sign in" };
 
 type Props = { searchParams: Promise<{ next?: string | string[] }> };
 
-/** Public. Email code sign-in, or in local development without Supabase, "sign in as". */
+/** Public. Sign in or create an account; in local development without `AUTH_SECRET`, also "sign in as". */
 export default async function SignInPage({ searchParams }: Props) {
   const raw = (await searchParams).next;
   const next = safeNext(Array.isArray(raw) ? raw[0] : raw);
   const config = authConfig();
-  if (await getViewer(config)) redirect(next);
+  const signedIn = await getSignedIn(config);
+  if (signedIn) redirect(signedIn.viewer ? next : "/waiting");
 
   return (
     <div className="mx-auto max-w-sm pt-6 sm:pt-12">
       <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
-      <p className="mt-1 text-soft">Players see their own clips. Your coach adds your email to the roster.</p>
+      <p className="mt-1 text-soft">Players see their own clips. New here? Make an account, then join with your coach&rsquo;s invite link.</p>
       {config.problems.length > 0 && (
         <div role="alert" className="mt-4 space-y-1 rounded-lg bg-negative-bg p-3 text-sm text-negative">
           {config.problems.map((p) => (
@@ -28,12 +29,9 @@ export default async function SignInPage({ searchParams }: Props) {
           ))}
         </div>
       )}
-      <div className="mt-5">
-        {config.devSignIn ? (
-          <DevSignIn next={next} players={(await (await getRepo()).listPlayers()).map(({ id, name }) => ({ id, name }))} />
-        ) : (
-          <SignInForm next={next} />
-        )}
+      <div className="mt-5 space-y-5">
+        <SignInForm next={next} />
+        {config.devSignIn && <DevSignIn next={next} players={(await (await getRepo()).listPlayers()).map(({ id, name }) => ({ id, name }))} />}
       </div>
     </div>
   );

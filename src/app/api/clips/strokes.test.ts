@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSessionToken, SESSION_COOKIE } from "@/auth/session";
+import { SESSION_COOKIE } from "@/auth/session";
+import type { Account } from "@/auth/viewer";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
+import { makeAccount, sessionToken } from "@/test/accounts";
 
 /** The stroke routes as the coach's browser calls them (access is covered by `src/app/access.test.ts`). */
 
@@ -25,6 +27,7 @@ const SECRET = "test-secret-test-secret-test-secret-0123";
 let handle: DbHandle;
 let repo: Repo;
 let clipId: string;
+let coach: Account;
 
 const ctx = (id: string, strokeId?: string) => ({ params: Promise.resolve({ id, strokeId: strokeId ?? "" }) });
 const put = (id: string, strokeId: string, body: unknown) =>
@@ -40,6 +43,7 @@ beforeAll(async () => {
   state.repo = Promise.resolve(repo);
   const film = await repo.createFilm({ title: "Pool play", youtubeId: "aaaaaaaaaaa", filmedOn: "2026-10-01" });
   clipId = (await repo.createClip(film.id, { startSec: 10, endSec: 20, tag: "coaching" })).id;
+  coach = await makeAccount(repo, "coach", "coach");
 }, 60_000);
 
 afterAll(async () => {
@@ -48,8 +52,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.stubEnv("AUTH_SECRET", SECRET);
-  vi.stubEnv("COACH_EMAILS", "coach@example.com");
-  state.jar.set(SESSION_COOKIE, createSessionToken({ kind: "email", email: "coach@example.com" }, SECRET));
+  state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
   return () => vi.unstubAllEnvs();
 });
 
@@ -93,14 +96,14 @@ describe("stroke routes", () => {
 
     const josh = (await repo.getPlayerBySlug("josh"))!;
     const ryan = (await repo.getPlayerBySlug("ryan"))!;
-    await repo.updatePlayer(josh.id, { email: "josh@example.com" });
+    const joshAccount = await makeAccount(repo, "josh", "player", josh.id);
     const film = await repo.createFilm({ title: "Semis", youtubeId: "ccccccccccc", filmedOn: "2026-10-03" });
     const mine = await repo.createClip(film.id, { startSec: 1, endSec: 5, tag: "positive", playerIds: [josh.id] });
     const draft = await repo.createClip(film.id, { startSec: 6, endSec: 9, tag: "coaching", playerIds: [josh.id], status: "pending" });
     const theirs = await repo.createClip(film.id, { startSec: 10, endSec: 14, tag: "negative", playerIds: [ryan.id] });
     for (const c of [mine, draft, theirs]) await put(c.id, randomUUID(), live);
 
-    state.jar.set(SESSION_COOKIE, createSessionToken({ kind: "email", email: "josh@example.com" }, SECRET));
+    state.jar.set(SESSION_COOKIE, sessionToken(joshAccount, SECRET));
     const seen = await get(mine.id);
     expect(seen.status).toBe(200);
     expect(seen.body!.strokes).toEqual([{ id: expect.any(String), ...live }]);
