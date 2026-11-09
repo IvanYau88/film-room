@@ -189,12 +189,12 @@ class DiscSection(_Strict):
     # a phantom "nobody" track `owner_none_box_h` away. The previous flight's receiver, if that flight ended
     # under `owner_chain_max_sec` earlier, counts `owner_chain_gain` times as likely: it just caught the disc.
     # The best `owner_max_candidates` with their share of the likelihood go in the result as
-    # `thrower_candidates`.
+    # `thrower_candidates`, which tracking v1 caps at 3.
     owner_reach_sigma_box_h: float = Field(default=0.5, gt=0)
     owner_none_box_h: float = Field(default=1.0, gt=0)
     owner_chain_gain: float = Field(default=2.0, ge=1)
     owner_chain_max_sec: float = Field(default=8.0, ge=0)
-    owner_max_candidates: int = Field(default=3, ge=1)
+    owner_max_candidates: int = Field(default=3, ge=1, le=3)
     # Apply the job's field polygon (--roi) to the disc too. A high throw can leave it in the image.
     use_roi: bool = True
 

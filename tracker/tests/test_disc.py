@@ -694,7 +694,8 @@ def test_at_most_a_few_candidates_are_kept_and_unlikely_ones_dropped() -> None:
     crowd = [_stand(n, (440 + 5 * n, 370, 456 + 5 * n, 410), times) for n in range(1, 6)]
     assign_owners([f], crowd, _section(owner_max_candidates=3))
     assert len(f.thrower_candidates) == 3
-    assign_owners([f], crowd, _section(owner_max_candidates=5))
+    assign_owners([f], crowd, _section(owner_max_candidates=2))
+    assert len(f.thrower_candidates) <= 2
     assert all(p >= disc.MIN_CANDIDATE_P for _, p in f.thrower_candidates)
 
 

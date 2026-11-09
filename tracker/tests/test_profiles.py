@@ -41,6 +41,8 @@ def test_overrides_are_validated() -> None:
         profile.with_overrides({"tracker.nope": 1})
     with pytest.raises(ValidationError):
         profile.with_overrides({"tracker.algo": "deepsort"})
+    with pytest.raises(ValidationError, match="owner_max_candidates"):
+        profile.with_overrides({"disc.owner_max_candidates": 4})
 
 
 def test_load_by_path_and_unknown_name(tmp_path: Path) -> None:
