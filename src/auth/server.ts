@@ -64,12 +64,11 @@ export async function pageSignedIn(next: string): Promise<SignedIn> {
 
 /**
  * Page: any signed-in team member. Signed out goes to sign in and back to `next`; an account not on the
- * team goes to the waiting page; a password the coach reset must be replaced first.
+ * team goes to the waiting page.
  */
 export async function pageViewer(next: string): Promise<Viewer> {
   const signedIn = await pageSignedIn(next);
   if (!signedIn.viewer) redirect("/waiting");
-  if (signedIn.account?.passwordTemporary) redirect(`/account?next=${encodeURIComponent(next)}`);
   return signedIn.viewer;
 }
 

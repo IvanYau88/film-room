@@ -59,7 +59,7 @@ describe("accounts", () => {
 
   it("are unique by username and never hand out the hash except for sign-in", async () => {
     const a = (await make("alice"))!;
-    expect(a).toEqual({ id: a.id, username: "alice", role: null, playerId: null, sessionVersion: 1, passwordTemporary: false });
+    expect(a).toEqual({ id: a.id, username: "alice", role: null, playerId: null, sessionVersion: 1 });
     expect(await make("alice")).toBeNull();
     expect(await repo.findAccountForSignIn("alice")).toEqual({ account: a, passwordHash: "hash" });
     expect(await repo.findAccountForSignIn("nobody")).toBeNull();
@@ -105,14 +105,13 @@ describe("accounts", () => {
 
   it("end every session on a password change or removal from the team", async () => {
     const f = (await make("frank", "player"))!;
-    const reset = (await repo.setPassword(f.id, "temp-hash", { temporary: true }))!;
-    expect(reset).toMatchObject({ sessionVersion: 2, passwordTemporary: true });
-    expect(await repo.getPasswordHash(f.id)).toBe("temp-hash");
-    expect(await repo.setPassword(f.id, "own-hash", { temporary: false })).toMatchObject({ sessionVersion: 3, passwordTemporary: false });
+    expect(await repo.setPassword(f.id, "reset-hash")).toMatchObject({ sessionVersion: 2 });
+    expect(await repo.getPasswordHash(f.id)).toBe("reset-hash");
+    expect(await repo.setPassword(f.id, "own-hash")).toMatchObject({ sessionVersion: 3 });
     expect(await repo.removeFromTeam(f.id)).toBe(true);
     expect(await repo.getAccount(f.id)).toMatchObject({ role: null, playerId: null, sessionVersion: 4 });
     expect(await repo.removeFromTeam(f.id)).toBe(false);
-    expect(await repo.setPassword(randomUUID(), "x", { temporary: false })).toBeNull();
+    expect(await repo.setPassword(randomUUID(), "x")).toBeNull();
   });
 });
 

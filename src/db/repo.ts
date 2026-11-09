@@ -55,7 +55,6 @@ const toAccount = (r: AccountRow): Account => ({
   role: r.role,
   playerId: r.playerId,
   sessionVersion: r.sessionVersion,
-  passwordTemporary: r.passwordTemporary,
 });
 
 /** Chunks are inserted a few at a time: a 60-minute game is about 360 chunks of 30 to 60 kB. */
@@ -595,13 +594,13 @@ export function createRepo(db: Db) {
     },
 
     /**
-     * Set a new password hash, temporary when the coach set it. Raises the session version, so every
-     * session of the account ends; the caller signs the current browser back in with the returned account.
+     * Set a new password hash. Raises the session version, so every session of the account ends; the
+     * caller signs the current browser back in with the returned account.
      */
-    async setPassword(accountId: string, passwordHash: string, opts: { temporary: boolean }): Promise<Account | null> {
+    async setPassword(accountId: string, passwordHash: string): Promise<Account | null> {
       const [row] = await db
         .update(accounts)
-        .set({ passwordHash, passwordTemporary: opts.temporary, sessionVersion: sql`${accounts.sessionVersion} + 1` })
+        .set({ passwordHash, sessionVersion: sql`${accounts.sessionVersion} + 1` })
         .where(eq(accounts.id, accountId))
         .returning();
       return row ? toAccount(row) : null;
@@ -633,7 +632,6 @@ export function createRepo(db: Db) {
         username: a.username,
         role: a.role!,
         player: a.playerId && playerName !== null ? { id: a.playerId, name: playerName } : null,
-        passwordTemporary: a.passwordTemporary,
         createdAt: a.createdAt.toISOString(),
       }));
     },

@@ -1,5 +1,5 @@
 {
-  "id": "989981fc-3aec-4ad2-9e06-6fef054108b1",
+  "id": "4bfa4833-9022-4ae6-8f57-5d4666b2d7a5",
   "prevId": "4bb973d1-e167-49ca-8f20-059332b4c13d",
   "version": "7",
   "dialect": "postgresql",
@@ -26,13 +26,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "password_temporary": {
-          "name": "password_temporary",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "role": {
           "name": "role",

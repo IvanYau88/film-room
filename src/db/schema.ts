@@ -240,7 +240,6 @@ export const accounts = pgTable(
     username: text("username").notNull().unique(),
     passwordHash: text("password_hash").notNull(),
     /** Set by the coach's password reset: the account is asked to choose its own password. */
-    passwordTemporary: boolean("password_temporary").notNull().default(false),
     role: accountRoleEnum("role"),
     playerId: uuid("player_id")
       .unique()

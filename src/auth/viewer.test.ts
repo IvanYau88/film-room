@@ -86,7 +86,7 @@ describe("who is signed in", () => {
     const zed = await repo.createPlayer("Zed");
     const account = await makeAccount(repo, "zed-a", "player", zed.id);
     expect((await resolve(account))?.viewer).not.toBeNull();
-    const changed = (await repo.setPassword(account.id, "new-hash", { temporary: false }))!;
+    const changed = (await repo.setPassword(account.id, "new-hash"))!;
     expect(await resolve(account)).toBeNull();
     expect((await resolve(changed))?.viewer).not.toBeNull();
     await repo.deletePlayer(zed.id);

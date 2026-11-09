@@ -232,7 +232,7 @@ describe("the coach's Team page", () => {
     expect(await playersStatus()).toBe(403);
   });
 
-  it("resets a forgotten password to a temporary one, signing the player out everywhere", async () => {
+  it("resets a forgotten password to one the coach hands over, signing the player out everywhere", async () => {
     await coachInvite();
     const coachCookie = state.jar.get(SESSION_COOKIE)!;
     const coachId = cookieAccount()!;
@@ -253,12 +253,10 @@ describe("the coach's Team page", () => {
     browser();
     expect(await status(signIn(post({ username: "forgetful", password: "a good password" })))).toBe(400);
     expect(await status(signIn(post({ username: "forgetful", password: temporary })))).toBe(200);
-    expect((await repo.getAccount(forgetful))?.passwordTemporary).toBe(true);
 
     expect(await status(changePassword(post({ current: temporary, password: temporary })))).toBe(400);
     expect(await status(changePassword(post({ current: "not it at all", password: "my own password" })))).toBe(400);
     expect(await status(changePassword(post({ current: temporary, password: "my own password" })))).toBe(200);
-    expect((await repo.getAccount(forgetful))?.passwordTemporary).toBe(false);
     expect(cookieAccount()).toBe(forgetful);
     expect(await status(join(post({ code: "nothing" })))).not.toBe(401);
     browser();

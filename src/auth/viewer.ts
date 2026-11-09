@@ -27,8 +27,6 @@ export interface Account {
   /** The roster player it is linked to (players only). */
   playerId: string | null;
   sessionVersion: number;
-  /** The coach reset the password; the account is asked to choose its own. */
-  passwordTemporary: boolean;
 }
 
 /** Whoever holds a valid session. */

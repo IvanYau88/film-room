@@ -3,7 +3,6 @@ CREATE TABLE "accounts" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"username" text NOT NULL,
 	"password_hash" text NOT NULL,
-	"password_temporary" boolean DEFAULT false NOT NULL,
 	"role" "account_role",
 	"player_id" uuid,
 	"session_version" integer DEFAULT 1 NOT NULL,

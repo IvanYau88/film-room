@@ -173,7 +173,7 @@ function AccountRow({ account, roster, linkedTo, self }: { account: TeamAccount;
     });
 
   const reset = () => {
-    if (!confirm(`Reset the password for ${account.username}? They are signed out and need the temporary password you get next.`)) return;
+    if (!confirm(`Reset the password for ${account.username}? They are signed out and need the new password you get next.`)) return;
     void call(async () => {
       const { password } = await api<{ password: string }>(`/api/team/accounts/${account.id}/password`, { method: "POST" });
       setTemporary(password);
@@ -200,7 +200,6 @@ function AccountRow({ account, roster, linkedTo, self }: { account: TeamAccount;
           <p className="text-sm text-soft">
             {account.role === "coach" ? "Coach" : account.player ? "Player" : <span className="font-medium text-coaching">Needs a roster name</span>}
             {self && " (you)"}
-            {account.passwordTemporary && " - temporary password"}
           </p>
         </div>
         {account.role === "player" && (
@@ -236,8 +235,8 @@ function AccountRow({ account, roster, linkedTo, self }: { account: TeamAccount;
       </div>
       {temporary && (
         <p role="status" className="mt-2 rounded-lg bg-coaching-bg p-2.5 text-sm">
-          Temporary password for {account.username}: <span className="select-all font-mono font-semibold">{temporary}</span>. Tell them in person; they choose their
-          own when they sign in. It is not shown again.
+          New password for {account.username}: <span className="select-all font-mono font-semibold">{temporary}</span>. Tell them in person; they can change it on
+          their account page. It is not shown again.
         </p>
       )}
       {error && (

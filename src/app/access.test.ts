@@ -273,14 +273,6 @@ describe("pages", () => {
     expect(await callPage("./account/page.tsx", {})).toBe("rendered");
   });
 
-  it("send someone with a temporary password to choose their own first", async () => {
-    const reset = (await repo.setPassword(joshAccount.id, "temp-hash", { temporary: true }))!;
-    signIn(reset);
-    expect(await callPage("./players/[slug]/page.tsx", { slug: josh.slug })).toBe(`redirect /account?next=%2Fplayers%2F${josh.slug}`);
-    expect(await callPage("./account/page.tsx", {})).toBe("rendered");
-    joshAccount = (await repo.setPassword(joshAccount.id, "own-hash", { temporary: false }))!;
-  });
-
   it("show the coach every page", async () => {
     signIn(coach);
     for (const p of teamPages().filter((x) => x.path !== "films/[id]")) {

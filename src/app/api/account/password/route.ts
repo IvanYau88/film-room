@@ -26,7 +26,7 @@ export const POST = route(async (req: Request) => {
   });
   if (outcome === "blocked") throw new HttpError(429, "Too many wrong passwords. Wait 15 minutes, then try again.");
   if (outcome === "wrong") throw new HttpError(400, "Your current password is not right");
-  const updated = await repo.setPassword(account.id, await hashPassword(password), { temporary: false });
+  const updated = await repo.setPassword(account.id, await hashPassword(password));
   if (!updated) throw new HttpError(401, "Sign in first");
   await startSession(accountSession(updated), authConfig());
   return NextResponse.json({ changed: true });

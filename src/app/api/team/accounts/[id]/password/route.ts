@@ -5,9 +5,9 @@ import { getRepo } from "@/db";
 import { HttpError, isUuid, route, type Ctx } from "../../../../_lib";
 
 /**
- * Coach: reset a team member's forgotten password, since no email is ever sent. Answers with a temporary
- * password, shown to the coach once, to pass on in person; the account is signed out everywhere and asked
- * to choose its own password on its next sign-in.
+ * Coach: reset a team member's forgotten password, since no email is ever sent. Answers with a new
+ * password, shown to the coach once, to pass on in person; the account is signed out everywhere and can
+ * change the password on its account page.
  */
 export const POST = route(async (_req: Request, { params }: Ctx) => {
   const coach = await coachOnly();
@@ -17,6 +17,6 @@ export const POST = route(async (_req: Request, { params }: Ctx) => {
   const account = isUuid(id) ? await repo.getAccount(id) : null;
   if (!account?.role) throw new HttpError(404, "Account not found");
   const password = temporaryPassword();
-  await repo.setPassword(id, await hashPassword(password), { temporary: true });
+  await repo.setPassword(id, await hashPassword(password));
   return NextResponse.json({ password });
 });

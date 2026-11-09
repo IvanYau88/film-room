@@ -204,8 +204,8 @@ A coach can take another coach off the team, but not themselves.
 
 **Passwords.** Passwords need at least 8 characters and are hashed with scrypt (`src/auth/passwords.ts`).
 Anyone signed in can change theirs by clicking their name in the header.
-There is no email reset: a coach presses **Reset password** next to the account and gets a temporary password to pass on in person.
-The account is signed out everywhere, and after signing in with the temporary password it must choose its own before anything else.
+There is no email reset: a coach presses **Reset password** next to the account and gets a new password to pass on in person.
+The account is signed out everywhere and can change the password once signed back in.
 
 **Throttling.** Wrong passwords are capped per username and per network, and so are wrong invite codes and account creation (`src/auth/rate-limit.ts`); the network limits leave room for a whole team signing up at one practice.
 

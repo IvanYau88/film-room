@@ -52,8 +52,8 @@ export function JoinTeamForm({ code, next = "/" }: { code?: string; next?: strin
   );
 }
 
-/** Change your own password. After the coach's reset, the current password is the temporary one. */
-export function ChangePasswordForm({ next, temporary }: { next: string; temporary: boolean }) {
+/** Change your own password. After the coach's reset, the current password is the one the coach handed over. */
+export function ChangePasswordForm() {
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [done, setDone] = useState(false);
@@ -61,7 +61,6 @@ export function ChangePasswordForm({ next, temporary }: { next: string; temporar
   const submit = () =>
     run(async () => {
       await api("/api/account/password", { body: { current, password } });
-      if (temporary) return go(next);
       setCurrent("");
       setPassword("");
       setDone(true);
@@ -77,11 +76,10 @@ export function ChangePasswordForm({ next, temporary }: { next: string; temporar
       }}
     >
       <PasswordField
-        label={temporary ? "Temporary password" : "Current password"}
+        label="Current password"
         value={current}
         onChange={setCurrent}
         autoComplete="current-password"
-        autoFocus={temporary}
       />
       <PasswordField label="New password" value={password} onChange={setPassword} autoComplete="new-password" hint="At least 8 characters." />
       <button type="submit" className={`${btnPrimary} w-full`} disabled={busy || !current || !password}>

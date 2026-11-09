@@ -89,7 +89,7 @@ export function randomCode(length: number): string {
   return Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
 }
 
-/** A temporary password from the coach's reset: 12 characters (about 59 bits), shown in groups of four. */
+/** A password from the coach's reset: 12 characters (about 59 bits), shown in groups of four. */
 export function temporaryPassword(): string {
   return groupsOfFour(randomCode(12));
 }

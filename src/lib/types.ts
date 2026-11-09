@@ -23,8 +23,6 @@ export interface TeamAccount {
   role: "coach" | "player";
   /** The roster player a player account is linked to; null until the coach links it. */
   player: { id: string; name: string } | null;
-  /** The coach reset the password and the player has not chosen their own yet. */
-  passwordTemporary: boolean;
   createdAt: string;
 }
 
