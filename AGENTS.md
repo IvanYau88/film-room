@@ -25,6 +25,9 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   It runs natively on Windows for the AMD GPU (`tracker/scripts/windows.sh` from WSL), or on Linux with an NVIDIA GPU (`tracker/scripts/cuda.sh`), and is never imported by the app.
   The tracking result schema lives in `src/tracking/schema.ts`; after changing it run `npm run tracking:schema` and commit the regenerated JSON Schemas in `tracker/src/film_room_tracker/schema/`.
   Tracker tests use a fake detector on synthetic videos; keep GPU and PyTorch out of the default test run.
+  People off the field (bench, bags, car park) are left out of results by `src/film_room_tracker/field_filter.py`, which compares the ground brightness under each person's feet with the frame's median (`[field]` in the footage profile; README "Off-field people").
+  It reads pixels in each frame, so it follows a moving drone; a screen-fixed `--roi` does not.
+  Its record is the optional `pipeline.field_filter` in tracking v1.
 - Team login (README "Team login"): coach and player roles, resolved per request in `src/auth/server.ts`.
   Every API route starts with `coachOnly()` (or tracking's `requireCoach()`, or `requireSignedIn()` for the drawings read under "Pen layer") and every page with `coachPage()`/`pageViewer()`; `src/app/access.test.ts` checks every route and page as signed out, player and coach, so a new one without its check fails there.
   Anything sent to a player goes through `loadPlayerPage`/`clipForPlayer`/`loadClipStrokes` (`src/auth/viewer.ts`); never send a player coach notes, transcripts, other players or tracking data, and never feed `coachNote` to the summary.

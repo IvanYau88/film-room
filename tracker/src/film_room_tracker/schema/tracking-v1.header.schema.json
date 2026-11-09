@@ -468,6 +468,87 @@
             }
           ]
         },
+        "field_filter": {
+          "description": "Present when people off the field (bench, bags, a road far off) were left out of the result",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "ground-luma"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "min_ground_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "A person is on the field when the ground at their feet is this bright relative to the median person's"
+            },
+            "max_outside_share": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "A track is left out when it is off the field in at least this share of its judged frames"
+            },
+            "min_reference_tracks": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "min_judged_obs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "excluded": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "first_t": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "last_t": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "obs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "outside_share": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "first_t",
+                  "last_t",
+                  "obs",
+                  "outside_share"
+                ],
+                "additionalProperties": false
+              },
+              "description": "Tracks left out of this result because they were off the field; they have no track_id in it"
+            }
+          },
+          "required": [
+            "method",
+            "version",
+            "min_ground_ratio",
+            "max_outside_share",
+            "min_reference_tracks",
+            "min_judged_obs",
+            "excluded"
+          ],
+          "additionalProperties": false
+        },
         "process_fps": {
           "type": "number",
           "exclusiveMinimum": 0,

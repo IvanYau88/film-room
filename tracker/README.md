@@ -169,12 +169,61 @@ Any setting can also be overridden per job, for example `--set tracker.algo=byte
 Pixel sizes are given at a reference frame height and scale with the real frame height, so either profile works at either resolution if the framing matches.
 Frames are resized so a typical player is about 64 px tall at the detector (1.48x for the 1080p practice footage, 0.74x for the same framing in 4K), then cut into 576 px tiles with 25% overlap.
 Boxes whose height or shape cannot be a player (tiny specks, flat shadows) are dropped: heights from half the expected minimum to three times the expected maximum are kept, because the drone sometimes flies low (players reached 150 px on the practice file).
-An optional field polygon (`--roi`) drops everything whose feet are outside it.
+An optional field polygon (`--roi`) drops everything whose feet are outside it; it is drawn on the screen, so it fits a hovering drone only.
+People who are off the field are left out by a separate check that follows the ground instead (see [Off-field people](#off-field-people)).
 
 Game files are often several drone flights joined together.
 At a hard cut every player jumps somewhere else, so tracking starts over and no track ID continues across it (`[scenes]` in the profile; cut times are listed in the result as `scene_cuts`).
 A cut is a one-frame jump in a small thumbnail's difference from the frame before, with calm frames on both sides; fast drone pans and exposure changes raise the difference over several frames and are not cuts.
 On the whole 10-26 practice this finds 10 cuts, each a real change of flight; the earlier test, without the calm-on-both-sides check, reported 223, almost all during pans, and every false cut restarted every track ID.
+
+### Off-field people
+
+The detector finds every person, so the bench, the bags and a false detection near the car park are tracked like players and show up when the coach names players.
+The `drone-night` profile leaves the tracks of people who are off the field out of the result (`[field]` in the profile, `src/film_room_tracker/field_filter.py`).
+
+**How the field is known on moving drone footage.**
+A polygon (`--roi`) is drawn on the screen, so it covers different ground whenever the drone moves, which was about 40% of the 10-26 practice, and a file of several flights would need a new one for each.
+The filter needs no polygon and no model of the camera's motion.
+It asks each processed frame, on its own pixels, how brightly lit the ground under each person is.
+The practice is lit for the field, so a player stands on lit grass and the bench, the bags and the car park stand on much darker ground.
+Brightness is compared with the other people in the same frame, so the drone's height, exposure and position do not matter, and a flight that starts somewhere else needs nothing new.
+
+1. For each tracked box, the ground brightness is read at ten points around the feet (five across, two just below, spaced by the box height) on a 480 px wide copy of the frame, and the median is kept, so a shadow or a shoe on a few of the points does not matter.
+2. In each frame the reference is the median ground brightness of everyone tracked in it. A frame with fewer than `min_reference_tracks` people is not judged.
+3. A person is off the field in that frame when their ground is less than `min_ground_ratio` times the reference.
+4. After stitching and dropping short tracks, a track is left out when it was off the field in at least `max_outside_share` of the frames it was judged in, and was judged in at least `min_judged_obs` frames (boxes filled in across a gap are not judged).
+   A player who steps into the dark for a few seconds keeps their track, and so does one who starts on the sideline and then plays.
+5. Track IDs are numbered after this, so a left-out person leaves no gap.
+   The header lists them under `pipeline.field_filter.excluded` (first and last time, boxes, share off the field) with the settings used, so a wrong call is visible without a re-run.
+   The key is optional in schema v1 and absent when the filter is off.
+
+| `[field]` setting | `drone-night` | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Off in `drone-night-4k` until measured. `--set field.enabled=false` for one job. |
+| `min_ground_ratio` | 0.6 | Ground this much as bright as the median person's or darker means off the field. |
+| `max_outside_share` | 0.8 | Share of judged frames a track must be off the field in to be left out. |
+| `min_reference_tracks` | 5 | People a frame needs before it is judged. |
+| `min_judged_obs` | 8 | Judged boxes a track needs before it can be left out (about half a second at 15 Hz). |
+
+What the defaults rest on (all on the 10-26 practice, 1080p, checked against the overlay videos; no ground truth beyond that):
+
+- The 45 s test clip (two flights): every player in the stack and the pull line-up had a median ground brightness of 0.77 or more of the reference and was below 0.6 in at most a quarter of their frames (the two players at the dim left edge of the lights in the first flight).
+  Every bench, light-pole and far-road track that could be judged was below 0.6 in at least 99.5% of its frames.
+  The defaults leave out 14 of its 47 tracks and keep all 29 player tracks, and four small far-field tracks (21, 22, 42 and 45: three on lit ground, one too short to judge).
+- The 15 s overlay clip: tracks 15, 16, 17 (the bench by the light pole and the bags), 18, 19, 22 and 23 (the car park and the road) are left out, and tracks 1 to 14 stay.
+  Tracks 8 and 9 start on the sideline by the bags and walk onto the field, where they play: each is below 0.6 in about a third of its frames, so both keep their track, including the seconds they stood on the sideline.
+- Two 8 s windows of the full practice, run through the worker on the CPU, in moving footage: 1234 s (the drone flies fast across the field) and 994 s (with a hard cut at 1000.4 s).
+  Four of 60 tracks were left out: the bench sitter by the light pole, a person far off in the dark, a person standing on the sideline by the pole with a disc, and the bench again after the cut.
+  Everyone else looked like a player on stills of both windows.
+  The bench at 1234 s sits where the lights fall off, at 0.5 to 0.6 of the reference, so two of its tracks were off the field in 76% and 78% of their frames, just under the 0.8 default, and stay.
+
+Limits:
+
+- It is a lighting rule. A bench on lit ground is kept (on the same practice, the bags at 60 s sit at 0.66), and so are people far off on a lit part of the field.
+- A player who spends nearly a whole flight on the dark side of the lights would be left out. Turn the filter off (`--set field.enabled=false`) for a field that is only partly lit.
+- It judges by tracks, not boxes: someone off the field only for the first seconds of their track, like tracks 8 and 9 above, is still shown for those seconds, and a substitute who waits on the sideline for most of a flight and then plays under the same ID is left out for the whole flight.
+- It was measured on one practice at one venue. Check `pipeline.field_filter.excluded` on a new venue before relying on it.
 
 ## Devices and speed
 
@@ -216,6 +265,7 @@ Shared fixtures in `tests/fixtures/schema/` are checked by both test suites.
 - Boxes are `[x, y, w, h]`, top-left, normalized 0 to 1 after rotation metadata; `video.width` and `video.height` are the upright size.
 - Each track has an optional team estimate from torso colour (`A` lighter shirts, `B` darker, or `unknown`), always marked `estimate: true`.
 - Short gaps inside a track are filled in and marked `interp: true` with `conf: null`.
+- When off-field people were left out, `pipeline.field_filter` lists them (see [Off-field people](#off-field-people)); without it the key is absent.
 - When the job looked for the disc, `disc` lists its flights (see [Disc tracking](#disc-tracking-experimental)); without it the key is absent.
 
 ## Choosing defaults
@@ -261,7 +311,8 @@ A hand-labelled test clip (for HOTA, IDF1 and ID-switch counts with `trackers ev
 - **Hard cuts.** The file joins several drone flights. At a cut every track ends and new IDs start, so the coach labels players again in each flight.
   Before cut detection, two IDs jumped onto other players at the cut.
 - **Non-players are tracked.** About 17 boxes per frame for 14 players: the sideline bench, people on the far field and the road are people too.
-  The field polygon (`--roi`) removes them; it is per video because the drone moves.
+  Those on much darker ground than the players are left out by default ([Off-field people](#off-field-people)); a bench or far-field person on lit ground is not.
+  The field polygon (`--roi`) removes anything outside it, but it is per video because the drone moves.
 - **Far players.** At 13 to 30 px tall (far end of the field, high passes) detections flicker, and most remaining mid-field breaks are these.
 - **Tight stacks and marks.** Same-team players a few pixels apart have no cue to tell them apart.
   The spot check of this clip's stack showed no swap, but ID swaps in clusters remain the main risk.

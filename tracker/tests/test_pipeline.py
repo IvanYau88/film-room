@@ -232,3 +232,44 @@ def test_spec_refuses_values_the_result_header_would_reject(
             models_dir=str(tmp_path / "models"),
             **options,
         )
+
+
+# Four players run about on the lit field; a fifth stands still on the dark ground beside it, like the bench.
+_LIT_PLAYERS = [
+    Player(20, 40, 30, 0, 12, 30, LIGHT),
+    Player(120, 60, -20, 10, 12, 30, DARK),
+    Player(60, 120, 15, -5, 12, 30, LIGHT),
+    Player(150, 130, -10, -10, 12, 30, DARK),
+]
+_BENCH = Player(270, 50, 0, 0, 12, 30, LIGHT)
+
+
+def _off_field_video(tmp_path: Path) -> Path:
+    return write_synthetic_video(tmp_path / "bench.mp4", [*_LIT_PLAYERS, _BENCH], dark_from_x=230)
+
+
+def test_a_person_standing_on_dark_ground_is_left_out_of_the_result(
+    fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    profile = fake_profile.with_overrides({"field.min_reference_tracks": 4})
+    result = run_pipeline(_spec(_off_field_video(tmp_path), profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    validate("document", doc)
+
+    assert len(doc["tracks"]) == len(_LIT_PLAYERS)
+    assert all(d["box"][0] * 320 < 230 for f in doc["frames"] for d in f["dets"])
+    record = doc["pipeline"]["field_filter"]
+    assert record["method"] == "ground-luma" and record["min_ground_ratio"] == 0.6
+    assert len(record["excluded"]) == 1
+    assert record["excluded"][0]["outside_share"] == 1.0 and record["excluded"][0]["last_t"] > 2.5
+    # Track IDs stay compact: the person who was left out leaves no gap.
+    assert sorted(t["track_id"] for t in doc["tracks"]) == [1, 2, 3, 4]
+
+
+def test_the_off_field_filter_can_be_turned_off(fake_profile: FootageProfile, tmp_path: Path) -> None:
+    profile = fake_profile.with_overrides({"field.min_reference_tracks": 4, "field.enabled": False})
+    result = run_pipeline(_spec(_off_field_video(tmp_path), profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    validate("document", doc)
+    assert len(doc["tracks"]) == len(_LIT_PLAYERS) + 1
+    assert "field_filter" not in doc["pipeline"]
