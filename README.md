@@ -6,6 +6,7 @@ Paste a YouTube link, talk through the plays while you watch, and every player g
 - **Review screen.** Embeds the YouTube video, with a timeline strip showing every clip and a side list to accept, edit, delete and jump to clips.
 - **Voice tagging.** Your microphone is transcribed while you review, by default by Whisper running inside your browser (free, no account or key), or optionally by Deepgram. A small LangGraph agent turns what you say into draft clips that you confirm in the side list.
 - **Hotkeys.** `S` marks a start, `E` marks the end and opens a new clip, so everything works without voice.
+- **Pen and highlighter.** Draw over the video on a clip, on a paused frame or while it plays; the drawing replays in time with the clip, for the coach and on the player's page.
 - **Team catalog.** Pick a name, see that player's clips grouped by film, and click one to play it in place.
 - **Player summary.** "Summarize" reads all of a player's clips and writes strengths, recurring issues and coaching points. Each point links to the clips it came from.
 - **Team login.** Players sign in with a code sent to their email and see only their own page. The coach sees and edits everything, and can add coach notes that players never see.
@@ -177,7 +178,7 @@ Everyone signs in with a one-time code sent to their email, through [Supabase Au
 | Who | Signs in with | Sees |
 | --- | --- | --- |
 | Coach | An email listed in `COACH_EMAILS` | Everything, as before: films, the review screen, every player page, the roster, summaries, coach notes and tracking. |
-| Player | The email the coach set next to their name on the roster | Their own page only: their accepted clips with the shared note, and their latest summary. Read-only. |
+| Player | The email the coach set next to their name on the roster | Their own page only: their accepted clips with the shared note and the coach's drawings, and their latest summary. Read-only. |
 
 A player never sees coach notes, voice transcripts, unconfirmed drafts, the other players in a clip, other players' pages, the review screen or anything from tracking.
 Every API route and page checks this on the server (`src/auth/server.ts`), and `src/app/access.test.ts` calls every route and page as a signed-out visitor, a player and the coach.
@@ -263,6 +264,28 @@ Free-tier models are rate limited and vary in how well they follow the output sc
 To add another provider, add a file in `src/llm/` that returns an `LlmClient` and one case in `src/llm/index.ts`.
 The agent and the summaries only depend on that interface, which is also how the tests mock them.
 
+## Drawing on clips
+
+On the review screen, **Draw** (or `D`) turns on the pen layer for the clip being reviewed: the one last played from its card, or, if none, the latest clip the video is inside.
+Drawing needs a clip, so mark one first (or play one); the toolbar under the video says which clip the drawing goes to.
+
+- **Pen or highlighter**, in yellow, red, blue or white.
+  Mouse, touch and stylus all draw (pointer events), on a phone too.
+- **While paused**, a drawing is a freeze-frame annotation: when the clip replays, playback pauses on that frame for a few seconds to show it ("Paused on a drawing"), then plays on, and the drawing fades soon after.
+- **While playing**, the line is drawn as the video runs, and replays point by point at the moments it was drawn, then stays two seconds and fades.
+- **Undo** (`Ctrl+Z`/`Cmd+Z`) removes the clip's last drawing; **Clear** removes all of them after a confirmation.
+  **Done** (or `D`) turns the pen off.
+  While the pen is on it covers YouTube's own controls, so the toolbar has a play/pause button (`Space` works too), and tracking boxes are hidden.
+
+Each stroke is saved as soon as it is drawn, one request per stroke, and the clip card shows "Drawn on".
+Points are stored as fractions of the 16:9 player picture, the box YouTube draws the video in, so a drawing lines up at any player size (letterboxed footage sits in the same place inside it at every size).
+Times are on the video clock: the embed reports its time only about four times a second, so the drawing layer reads it every animation frame and runs on smoothly between reports (`src/lib/playback-clock.ts`).
+Strokes live in the `clip_strokes` table, one row per stroke, and are deleted with their clip.
+The logic is in `src/pen/`.
+
+A player sees the drawings on their own accepted clips, replayed the same way, and cannot change them; only the coach can draw, undo or clear (`/api/clips/<id>/strokes...`).
+Drawing on follow-crop playback is not built.
+
 ## Player tracking (in progress)
 
 An offline tracking pass runs once per game on the original drone video and finds every player's box in every frame, with a track ID that stays with the player.
@@ -305,7 +328,7 @@ Not yet built: the vision hint provider, and follow-crop on player pages (it is 
 Every page and API route needs a signed-in coach or player, checked on the server; see [Team login](#team-login) for who sees what.
 Keep Vercel Deployment Protection enabled until team login is deployed and checked (steps 7 and 8 of [Setting it up](#setting-it-up-supabase-and-vercel-dashboards)); after that it can be relaxed for Production.
 
-Only the coach can add or change films, clips and the roster, or trigger voice and summary requests that use your OpenRouter key (and Deepgram's, if you enabled it).
+Only the coach can add or change films, clips, drawings and the roster, or trigger voice and summary requests that use your OpenRouter key (and Deepgram's, if you enabled it).
 Player URLs use a name-based slug, which is fine now: a player who guesses another player's URL gets a 404.
 
 Tracking routes (`/api/films/<id>/tracking...`) answer 404 while tracking is off, 401 when signed out and 404 to a player, and no player page reads tracking or position data.
@@ -318,5 +341,4 @@ The Supabase publishable key stays on the server.
 
 Out of scope for v1:
 
-- A highlighter and pen layer to draw on the film, on freeze-frames and while playing.
 - Raw video uploads and clip export.

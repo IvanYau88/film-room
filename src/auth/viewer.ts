@@ -46,7 +46,8 @@ export function canViewPlayer(viewer: Viewer, playerId: string): boolean {
 /**
  * A clip as a player may see it. Built field by field (never spread), so a field added to clips later
  * stays out until someone decides a player may see it: the coach note, transcript, unresolved names,
- * the other players in the clip and how it was made are all left out.
+ * the other players in the clip and how it was made are all left out. The coach's drawings are kept: they
+ * are part of what the coach is showing the player.
  */
 export function clipForPlayer(clip: ClipWithFilm, playerId: string): ClipWithFilm {
   return {
@@ -62,6 +63,14 @@ export function clipForPlayer(clip: ClipWithFilm, playerId: string): ClipWithFil
     transcript: null,
     unresolved: [],
     playerIds: [playerId],
+    strokes: clip.strokes.map((s) => ({
+      id: s.id,
+      tool: s.tool,
+      color: s.color,
+      atSec: s.atSec,
+      frozen: s.frozen,
+      points: s.points,
+    })),
     createdAt: clip.createdAt,
     updatedAt: clip.updatedAt,
     film: {

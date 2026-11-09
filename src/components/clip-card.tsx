@@ -4,6 +4,7 @@ import { useState } from "react";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player, UnresolvedMention } from "@/lib/types";
 import { ClipEditor, type ClipPatch } from "./clip-editor";
+import { PenIcon } from "./pen-toolbar";
 import { btn, btnDanger, btnPrimary, PlayIcon, TAG_STYLES, TagBadge } from "./ui";
 
 interface Props {
@@ -107,6 +108,12 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           {formatRange({ start: clip.startSec, end: clip.endSec })}
         </button>
         <TagBadge tag={clip.tag} />
+        {clip.strokes.length > 0 && (
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-soft" title="The coach drew on this clip; it plays with the clip">
+            <PenIcon className="size-3.5" />
+            Drawn on
+          </span>
+        )}
         {pending && <span className="text-xs font-medium text-soft">{clip.source === "voice" ? "Drafted from your voice" : clip.source === "tracking" ? "Drafted from a tracked throw" : "Needs review"}</span>}
       </div>
 

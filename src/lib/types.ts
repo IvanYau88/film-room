@@ -1,3 +1,5 @@
+import type { Stroke } from "@/pen/strokes";
+
 export const CLIP_TAGS = ["positive", "negative", "coaching"] as const;
 export type ClipTag = (typeof CLIP_TAGS)[number];
 
@@ -52,6 +54,8 @@ export interface Clip {
   transcript: string | null;
   unresolved: UnresolvedMention[];
   playerIds: string[];
+  /** The coach's drawings, in the order drawn (`src/pen/strokes.ts`). */
+  strokes: Stroke[];
   createdAt: string;
   updatedAt: string;
 }

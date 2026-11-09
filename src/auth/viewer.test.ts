@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
 import type { Player } from "@/lib/types";
+import type { Stroke } from "@/pen/strokes";
 import { resolveAuthConfig } from "./config";
 import { clipForPlayer, isTeamEmail, loadPlayerPage, resolveViewer, type Viewer } from "./viewer";
 
@@ -29,7 +30,7 @@ beforeAll(async () => {
   await repo.updatePlayer(ryan.id, { email: "ryan@example.com" });
 
   const film = await repo.createFilm({ title: "Regionals", youtubeId: "aaaaaaaaaaa", filmedOn: "2026-10-04" });
-  await repo.createClip(film.id, {
+  const swing = await repo.createClip(film.id, {
     startSec: 10,
     endSec: 20,
     tag: "negative",
@@ -39,9 +40,24 @@ beforeAll(async () => {
     playerIds: [josh.id, ryan.id],
   });
   await repo.createClip(film.id, { startSec: 30, endSec: 40, tag: "positive", note: "Great D", playerIds: [ryan.id] });
-  await repo.createClip(film.id, { startSec: 50, endSec: 60, tag: "coaching", note: "Pending draft", playerIds: [josh.id], status: "pending" });
+  const draft = await repo.createClip(film.id, { startSec: 50, endSec: 60, tag: "coaching", note: "Pending draft", playerIds: [josh.id], status: "pending" });
+  await repo.saveStroke(swing.id, { ...SWING_STROKE });
+  await repo.saveStroke(draft.id, { ...SWING_STROKE, id: DRAFT_STROKE_ID });
   await repo.saveSummary(josh.id, { strengths: [], recurringIssues: [], coachingPoints: [] }, "test-model", await repo.listPlayerClips(josh.id));
 }, 60_000);
+
+const SWING_STROKE: Stroke = {
+  id: "5a1b0c3e-0000-4000-8000-000000000001",
+  tool: "highlighter",
+  color: "yellow",
+  atSec: 12,
+  frozen: true,
+  points: [
+    [0.2, 0.3, 0],
+    [0.4, 0.5, 0],
+  ],
+};
+const DRAFT_STROKE_ID = "5a1b0c3e-0000-4000-8000-000000000002";
 
 afterAll(async () => {
   await handle.close();
@@ -98,6 +114,12 @@ describe("player pages", () => {
     expect(page.clips[0]).toMatchObject({ coachNote: "", transcript: null, unresolved: [], playerIds: [josh.id] });
   });
 
+  it("show a player the coach's drawings on their accepted clips, read-only data only", async () => {
+    const page = (await loadPlayerPage(asJosh(), "josh", repo))!;
+    expect(page.clips[0]!.strokes).toEqual([SWING_STROKE]);
+    expect(JSON.stringify(page)).not.toContain(DRAFT_STROKE_ID);
+  });
+
   it("give the coach everything, coach notes included", async () => {
     const page = (await loadPlayerPage(coach, "josh", repo))!;
     expect(page.coach).toBe(true);
@@ -113,7 +135,9 @@ describe("player pages", () => {
 
   it("build the player's copy of a clip field by field", async () => {
     const [clip] = await repo.listPlayerClips(josh.id);
-    const withExtra = { ...clip!, secret: "x" } as typeof clip & { secret: string };
-    expect(clipForPlayer(withExtra, josh.id)).not.toHaveProperty("secret");
+    const withExtra = { ...clip!, secret: "x", strokes: clip!.strokes.map((s) => ({ ...s, secret: "x" })) };
+    const sent = clipForPlayer(withExtra, josh.id);
+    expect(sent).not.toHaveProperty("secret");
+    expect(sent.strokes[0]).not.toHaveProperty("secret");
   });
 });

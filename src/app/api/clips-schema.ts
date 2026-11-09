@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CLIP_TAGS } from "@/lib/types";
+import { MAX_STROKE_POINTS, PEN_COLOR_NAMES, PEN_TOOLS } from "@/pen/strokes";
 
 export const clipFields = {
   startSec: z.number().min(0),
@@ -17,3 +18,15 @@ export const clipFields = {
     }),
   ),
 };
+
+/** A stroke as the browser sends it (its id is in the URL). */
+export const strokeBody = z.object({
+  tool: z.enum(PEN_TOOLS),
+  color: z.enum(PEN_COLOR_NAMES),
+  atSec: z.number().min(0).max(24 * 3600),
+  frozen: z.boolean(),
+  points: z
+    .array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(3600)]))
+    .min(1)
+    .max(MAX_STROKE_POINTS),
+});

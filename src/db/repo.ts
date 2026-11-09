@@ -13,6 +13,7 @@ import type {
   SummaryContent,
   UnresolvedMention,
 } from "@/lib/types";
+import { MAX_CLIP_STROKES, type Stroke } from "@/pen/strokes";
 import { clipsFingerprint } from "@/summary/fingerprint";
 import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
@@ -24,6 +25,7 @@ import {
   authRateLimits,
   clipPlayers,
   clips,
+  clipStrokes,
   films,
   playerSummaries,
   players,
@@ -35,6 +37,7 @@ import {
 } from "./schema";
 
 type ClipRow = typeof clips.$inferSelect;
+type StrokeRow = typeof clipStrokes.$inferSelect;
 type FilmRow = typeof films.$inferSelect;
 type RunRow = typeof trackingRuns.$inferSelect;
 type PlayerRow = typeof players.$inferSelect;
@@ -90,7 +93,19 @@ const toFilm = (r: FilmRow): Film => ({
   durationSec: r.durationSec,
 });
 
-const toClip = (r: ClipRow, playerIds: string[]): Clip => ({
+const toStroke = (r: StrokeRow): Stroke => ({
+  id: r.id,
+  tool: r.tool,
+  color: r.color,
+  atSec: r.atSec,
+  frozen: r.frozen,
+  points: r.points,
+});
+
+/** What saving a stroke did. */
+export type SaveStrokeResult = "saved" | "no-clip" | "full" | "taken";
+
+const toClip = (r: ClipRow, playerIds: string[], strokes: Stroke[]): Clip => ({
   id: r.id,
   filmId: r.filmId,
   startSec: r.startSec,
@@ -103,20 +118,25 @@ const toClip = (r: ClipRow, playerIds: string[]): Clip => ({
   transcript: r.transcript,
   unresolved: r.unresolved,
   playerIds,
+  strokes,
   createdAt: r.createdAt.toISOString(),
   updatedAt: r.updatedAt.toISOString(),
 });
 
 export function createRepo(db: Db) {
-  async function withPlayers(rows: ClipRow[]): Promise<Clip[]> {
+  /** Clips with their players and strokes. */
+  async function withDetails(rows: ClipRow[]): Promise<Clip[]> {
     if (rows.length === 0) return [];
-    const links = await db
-      .select()
-      .from(clipPlayers)
-      .where(inArray(clipPlayers.clipId, rows.map((r) => r.id)));
-    const byClip = new Map<string, string[]>();
-    for (const l of links) byClip.set(l.clipId, [...(byClip.get(l.clipId) ?? []), l.playerId]);
-    return rows.map((r) => toClip(r, byClip.get(r.id) ?? []));
+    const ids = rows.map((r) => r.id);
+    const [links, strokeRows] = await Promise.all([
+      db.select().from(clipPlayers).where(inArray(clipPlayers.clipId, ids)),
+      db.select().from(clipStrokes).where(inArray(clipStrokes.clipId, ids)).orderBy(asc(clipStrokes.createdAt), asc(clipStrokes.id)),
+    ]);
+    const players = new Map<string, string[]>();
+    for (const l of links) players.set(l.clipId, [...(players.get(l.clipId) ?? []), l.playerId]);
+    const strokes = new Map<string, Stroke[]>();
+    for (const s of strokeRows) strokes.set(s.clipId, [...(strokes.get(s.clipId) ?? []), toStroke(s)]);
+    return rows.map((r) => toClip(r, players.get(r.id) ?? [], strokes.get(r.id) ?? []));
   }
 
   async function setClipPlayers(clipId: string, playerIds: string[]) {
@@ -236,12 +256,12 @@ export function createRepo(db: Db) {
     // ---- clips ----
     async listFilmClips(filmId: string): Promise<Clip[]> {
       const rows = await db.select().from(clips).where(eq(clips.filmId, filmId)).orderBy(asc(clips.startSec), asc(clips.createdAt));
-      return withPlayers(rows);
+      return withDetails(rows);
     },
 
     async getClip(id: string): Promise<Clip | null> {
       const [row] = await db.select().from(clips).where(eq(clips.id, id));
-      return row ? (await withPlayers([row]))[0]! : null;
+      return row ? (await withDetails([row]))[0]! : null;
     },
 
     async createClip(filmId: string, data: NewClip): Promise<Clip> {
@@ -281,6 +301,42 @@ export function createRepo(db: Db) {
       return rows.length > 0;
     },
 
+    // ---- strokes (the pen layer) ----
+    /**
+     * Store a stroke on a clip. Saving the same stroke again is a no-op; a stroke id already used on
+     * another clip is refused ("taken"), as is a stroke past the clip's limit ("full").
+     */
+    async saveStroke(clipId: string, stroke: Stroke): Promise<SaveStrokeResult> {
+      return db.transaction(async (tx) => {
+        // Locks the clip row, so two saves at once cannot both squeeze under the limit.
+        const [clip] = await tx.select({ id: clips.id }).from(clips).where(eq(clips.id, clipId)).for("update");
+        if (!clip) return "no-clip";
+        const [existing] = await tx.select({ clipId: clipStrokes.clipId }).from(clipStrokes).where(eq(clipStrokes.id, stroke.id));
+        if (existing) return existing.clipId === clipId ? "saved" : "taken";
+        const [total] = await tx.select({ n: count() }).from(clipStrokes).where(eq(clipStrokes.clipId, clipId));
+        if ((total?.n ?? 0) >= MAX_CLIP_STROKES) return "full";
+        await tx.insert(clipStrokes).values({ ...stroke, clipId });
+        return "saved";
+      });
+    },
+
+    /** Remove one stroke (undo); false when the clip has no such stroke. */
+    async deleteStroke(clipId: string, strokeId: string): Promise<boolean> {
+      const rows = await db
+        .delete(clipStrokes)
+        .where(and(eq(clipStrokes.id, strokeId), eq(clipStrokes.clipId, clipId)))
+        .returning({ id: clipStrokes.id });
+      return rows.length > 0;
+    },
+
+    /** Remove every stroke on a clip; false when there is no such clip. */
+    async clearStrokes(clipId: string): Promise<boolean> {
+      const [clip] = await db.select({ id: clips.id }).from(clips).where(eq(clips.id, clipId));
+      if (!clip) return false;
+      await db.delete(clipStrokes).where(eq(clipStrokes.clipId, clipId));
+      return true;
+    },
+
     async latestClip(filmId: string, opts?: { voiceOnly?: boolean }): Promise<Clip | null> {
       const [row] = await db
         .select()
@@ -288,7 +344,7 @@ export function createRepo(db: Db) {
         .where(and(eq(clips.filmId, filmId), opts?.voiceOnly ? eq(clips.source, "voice") : undefined))
         .orderBy(desc(clips.createdAt))
         .limit(1);
-      return row ? (await withPlayers([row]))[0]! : null;
+      return row ? (await withDetails([row]))[0]! : null;
     },
 
     /** Accepted clips of a player across films, newest film first, each film in playback order. */
@@ -300,7 +356,7 @@ export function createRepo(db: Db) {
         .innerJoin(films, eq(films.id, clips.filmId))
         .where(and(eq(clipPlayers.playerId, playerId), eq(clips.status, "accepted")))
         .orderBy(desc(films.filmedOn), desc(films.createdAt), asc(clips.startSec));
-      const withIds = await withPlayers(rows.map((r) => r.clip));
+      const withIds = await withDetails(rows.map((r) => r.clip));
       return withIds.map((clip, i) => ({ ...clip, film: toFilm(rows[i]!.film) }));
     },
 
