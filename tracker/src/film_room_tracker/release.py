@@ -147,4 +147,3 @@ def find_releases(
         )
         if back:
             f.release = back[-1]
-            f.release_path = back

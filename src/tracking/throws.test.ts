@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TrackLabel } from "./labels";
 import type { TrackingDiscFlight } from "./schema";
-import { discAt, resolveThrows, throwDraft, throwerAlternatives, THROWER_SURE_P, throwStatus } from "./throws";
+import { discAt, resolveThrows, throwDraft, throwerAlternatives, throwStatus } from "./throws";
 
 const flight = (id: number, t0: number, t1: number, thrower: number | null, receiver: number | null): TrackingDiscFlight => ({
   flight_id: id,
@@ -112,11 +112,12 @@ describe("thrower candidates", () => {
     expect(throwDraft(asPicked!, draftNames)).toMatchObject({ note: "Ryan to Noah", playerIds: ["ryan", "noah"] });
   });
 
-  it("offer the others only while the tracker is unsure or after a pick", () => {
+  it("always offer the others, however sure the tracker is", () => {
     const [unsure] = resolveThrows([f()], 0, labels);
     expect(throwerAlternatives(unsure!).map((c) => c.trackId)).toEqual([12, 4]);
-    const [sure] = resolveThrows([ranked([14, THROWER_SURE_P], [12, 0.1])], 0, labels);
-    expect(throwerAlternatives(sure!)).toEqual([]);
+    const [sure] = resolveThrows([ranked([14, 0.95], [12, 0.03])], 0, labels);
+    expect(sure!.thrower.trackId).toBe(14);
+    expect(throwerAlternatives(sure!).map((c) => c.trackId)).toEqual([12]);
     const [pickedSure] = resolveThrows([ranked([14, 0.95], [12, 0.03])], 0, labels, { "1": 12 });
     expect(throwerAlternatives(pickedSure!).map((c) => c.trackId)).toEqual([14]);
     const [alone] = resolveThrows([ranked([14, 0.6])], 0, labels);

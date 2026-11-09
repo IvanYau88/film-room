@@ -33,9 +33,6 @@ export interface ThrowCandidate {
   playerId: string | null;
 }
 
-/** At or above this share the tracker's first candidate is shown on its own, without the runner-up. */
-export const THROWER_SURE_P = 0.8;
-
 export interface Throw {
   flightId: number;
   /** YouTube time of the first and last disc point. */
@@ -100,11 +97,9 @@ export function resolveThrows(
     .sort((a, b) => a.startSec - b.startSec);
 }
 
-/** The other tracks the coach can offer as the thrower: shown when the tracker was unsure, or after a pick. */
+/** The other tracks the coach can pick as the thrower, whatever the tracker's (uncalibrated) confidence. */
 export function throwerAlternatives(t: Throw): ThrowCandidate[] {
-  const [top] = t.throwerCandidates;
-  if (!top || t.throwerCandidates.length < 2) return [];
-  if (!t.throwerPicked && top.p >= THROWER_SURE_P) return [];
+  if (t.throwerCandidates.length < 2) return [];
   return t.throwerCandidates.filter((c) => c.trackId !== t.thrower.trackId);
 }
 

@@ -46,8 +46,8 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
       </div>
       <p className="mt-1 text-xs text-soft">
         Found from the disc&apos;s motion, so some are missed and a few are not throws. A clip is drafted only when both
-        players are named; open a throw and click a box to name someone. Where the tracker is unsure who threw it, the
-        other likely throwers are offered: pick one if it is them.
+        players are named; open a throw and click a box to name someone. The tracker&apos;s best guess at the thrower comes
+        first, with the other likely throwers offered next to it: pick one if it is them.
       </p>
       <ul className="mt-2 max-h-72 divide-y divide-line overflow-y-auto text-sm">
         {throws.map((t, i) => {
@@ -72,7 +72,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
               )}
               {alternatives.length > 0 && (
                 <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-soft">
-                  {t.throwerPicked ? "You picked the thrower. The tracker also considered" : "Not sure who threw it. Could be"}
+                  {t.throwerPicked ? "You picked the thrower. The tracker also considered" : "Or was it"}
                   {alternatives.map((c) => (
                     <button
                       key={c.trackId}

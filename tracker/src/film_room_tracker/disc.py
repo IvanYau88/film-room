@@ -79,10 +79,9 @@ class Flight:
     flight_id: int = 0
     thrower_track_id: int | None = None
     receiver_track_id: int | None = None
-    # Where the disc left the hand as far as the pixels before the flight show (`release.py`), if they do,
-    # and the points of that walk back, newest first. The flight's own points stay what the finder saw.
+    # Where the disc left the hand as far as the pixels before the flight show (`release.py`), if they do.
+    # The flight's own points stay what the finder saw.
     release: DiscPoint | None = None
-    release_path: list[DiscPoint] = field(default_factory=list)
     # Tracks that may have thrown it, best first, with their share of the likelihood.
     thrower_candidates: list[tuple[int, float]] = field(default_factory=list)
 

@@ -368,7 +368,7 @@ What it was tested on, and what that means: the rule was tuned on two throws of 
 It named the right thrower in 16 of those 19 (the old rule: 13), and in 10 of 11 where the labels were clear (old: 7).
 It fixed the marker case four times and broke one, where the marker stood behind the thrower and the walk overshot onto them.
 Receivers were not changed: nothing tried beat the old rule (9 of 11).
-Treat the first candidate as a good suggestion, not a fact, which is why the app shows the runner-up when `p` is under 0.8 and the coach picks.
+Treat the first candidate as a good suggestion, not a fact, which is why the app always shows the other candidates next to it and the coach picks.
 `tests/fixtures/disc/real-1505/` holds the real 15:05 throw (see its README) and checks that the thrower is track 14 with the marker, track 12, as runner-up.
 
 ### What the defaults rest on
