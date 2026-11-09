@@ -80,6 +80,18 @@ describe("sign-in throttles", () => {
     expect(await limitedCodeCheck(repo, "outage@example.com", "10.3.0.1", right)).toBe("blocked");
   });
 
+  it("do not count refused checks, so one locked-out email cannot lock out its network", async () => {
+    const ip = "198.51.100.20";
+    for (let i = 0; i < LIMITS.wrongCodePerEmail.max; i++) expect(await limitedCodeCheck(repo, "locked@example.com", ip, wrong)).toBe("wrong");
+    for (let i = 0; i < 4 * LIMITS.wrongCodePerIp.max; i++) expect(await limitedCodeCheck(repo, "locked@example.com", ip, right)).toBe("blocked");
+    expect(await limitedCodeCheck(repo, "teammate@example.com", ip, right)).toBe("right");
+
+    const busyIp = "198.51.100.21";
+    for (let i = 0; i < LIMITS.wrongCodePerIp.max; i++) expect(await limitedCodeCheck(repo, `e${i}@example.com`, busyIp, wrong)).toBe("wrong");
+    for (let i = 0; i < 4 * LIMITS.wrongCodePerEmail.max; i++) expect(await limitedCodeCheck(repo, "roamer@example.com", busyIp, right)).toBe("blocked");
+    expect(await limitedCodeCheck(repo, "roamer@example.com", "198.51.100.22", right)).toBe("right");
+  });
+
   it("block an IP that tries wrong codes across many emails", async () => {
     for (let i = 0; i < LIMITS.wrongCodePerIp.max; i++) expect(await limitedCodeCheck(repo, `d${i}@example.com`, "192.0.2.1", wrong)).toBe("wrong");
     expect(await limitedCodeCheck(repo, "fresh@example.com", "192.0.2.1", right)).toBe("blocked");

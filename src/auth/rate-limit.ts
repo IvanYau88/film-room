@@ -45,7 +45,8 @@ export async function allowCodeRequest(store: RateLimitStore, email: string, ip:
 /**
  * Check a code under the wrong-code caps. The check is counted before it is made, so concurrent guesses
  * cannot slip past the cap; a right code clears the email and gives the IP its check back, and a check
- * that fails to get an answer (it throws) is taken back. Only a definite wrong answer stays counted.
+ * that is refused or fails to get an answer (it throws) is taken back. Only a definite wrong answer stays
+ * counted.
  */
 export async function limitedCodeCheck(
   store: RateLimitStore,
@@ -58,12 +59,16 @@ export async function limitedCodeCheck(
     store.rateLimitHit(k.wrongEmail, LIMITS.wrongCodePerEmail.windowSec),
     store.rateLimitHit(k.wrongIp, LIMITS.wrongCodePerIp.windowSec),
   ]);
-  if (byEmail > LIMITS.wrongCodePerEmail.max || byIp > LIMITS.wrongCodePerIp.max) return "blocked";
+  const takeBack = () => Promise.all([store.rateLimitRefund(k.wrongEmail), store.rateLimitRefund(k.wrongIp)]);
+  if (byEmail > LIMITS.wrongCodePerEmail.max || byIp > LIMITS.wrongCodePerIp.max) {
+    await takeBack();
+    return "blocked";
+  }
   let right: boolean;
   try {
     right = await check();
   } catch (error) {
-    await Promise.all([store.rateLimitRefund(k.wrongEmail), store.rateLimitRefund(k.wrongIp)]);
+    await takeBack();
     throw error;
   }
   if (!right) return "wrong";
