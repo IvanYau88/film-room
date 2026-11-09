@@ -6,6 +6,7 @@ import {
   matchChunks,
   MAX_UPLOAD_PART_BYTES,
   TrackingUploadError,
+  TrackingUploadOutcomeUnknownError,
   uploadTrackingFolder,
   type UploadFile,
   type UploadProgress,
@@ -60,13 +61,6 @@ describe("picking the job's files", () => {
       [1, "result/chunks/0001.json.gz"],
       [2, "result/chunks/0002.json.gz"],
     ]);
-    // Windows-style separators are fine too.
-    const windows = files.map((f) => ({
-      ...f,
-      path: f.path.replace(/\//g, "\\"),
-    }));
-    expect(matchChunks(windows, findHeader(windows), [0, 1, 2]).chunks).toHaveLength(3);
-
     expect(() => matchChunks(files, findHeader(files), [0, 1, 2, 3, 4, 5, 6])).toThrow(
       "The folder is missing chunks/0003.json.gz, chunks/0004.json.gz, chunks/0005.json.gz and 1 more",
     );
@@ -150,6 +144,14 @@ describe("uploadTrackingFolder", () => {
     expect(calls).toEqual([]);
   });
 
+  it("refuses a header.json over the per-request limit before sending anything", async () => {
+    const { calls, fetch } = fakeServer();
+    const files = resultFolder(1);
+    files[0] = { path: files[0]!.path, file: new Blob([new Uint8Array(MAX_UPLOAD_PART_BYTES + 1)]) };
+    await expect(uploadTrackingFolder(FILM, files, { fetch })).rejects.toThrow(/header\.json is 4\.0 MB, over the 4\.0 MB/);
+    expect(calls).toEqual([]);
+  });
+
   it("shows the server's reason when it refuses the header, and stages nothing", async () => {
     const { calls, fetch } = fakeServer((c) =>
       c.path === base
@@ -190,7 +192,7 @@ describe("uploadTrackingFolder", () => {
     );
   });
 
-  it("retries a dropped connection or a passing server error, then gives up", async () => {
+  it("retries a chunk after a dropped connection or a passing server error, then gives up", async () => {
     const flaky = fakeServer((c, n) => {
       if (c.path.endsWith("/chunks/0") && n === 1) throw new TypeError("Failed to fetch");
       if (c.path.endsWith("/chunks/1") && n === 1) return new Response("busy", { status: 503 });
@@ -207,6 +209,54 @@ describe("uploadTrackingFolder", () => {
     );
     expect(down.calls.filter((c) => c.path.endsWith("/chunks/0"))).toHaveLength(3);
     expect(down.calls.at(-1)).toMatchObject({ method: "DELETE" });
+  });
+
+  it("sends the header once, without retrying", async () => {
+    const busy = fakeServer((c) => (c.path === base ? new Response("busy", { status: 503 }) : undefined));
+    await expect(uploadTrackingFolder(FILM, resultFolder(1), { fetch: busy.fetch })).rejects.toThrow(
+      "Sending header.json failed (503)",
+    );
+    expect(busy.calls).toHaveLength(1);
+
+    const down = fakeServer((c) => {
+      if (c.path === base) throw new TypeError("Failed to fetch");
+      return undefined;
+    });
+    await expect(uploadTrackingFolder(FILM, resultFolder(1), { fetch: down.fetch })).rejects.toThrow(
+      "Could not send header.json: the connection failed",
+    );
+    expect(down.calls).toHaveLength(1);
+  });
+
+  it("does not retry finishing, nor claim the tracking is unchanged, when its answer is lost", async () => {
+    const finishPath = `${base}/${UPLOAD}`;
+    for (const lost of [
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+      () => new Response("Gateway Timeout", { status: 504 }),
+    ]) {
+      const { calls, fetch } = fakeServer((c) => (c.method === "POST" && c.path === finishPath ? lost() : undefined));
+      const error = await uploadTrackingFolder(FILM, resultFolder(2), { fetch }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TrackingUploadOutcomeUnknownError);
+      expect((error as Error).message).toMatch(/may or may not have replaced the film's tracking\. Reload the page/);
+      expect(calls.filter((c) => c.path === finishPath)).toEqual([{ method: "POST", path: finishPath, body: undefined }]);
+    }
+  });
+
+  it("discards the upload when the server refuses to finish it", async () => {
+    const finishPath = `${base}/${UPLOAD}`;
+    const { calls, fetch } = fakeServer((c) =>
+      c.method === "POST" && c.path === finishPath
+        ? Response.json({ error: "Chunk 1 has frames out of order" }, { status: 422 })
+        : undefined,
+    );
+    const error = await uploadTrackingFolder(FILM, resultFolder(2), { fetch }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TrackingUploadError);
+    expect(error).not.toBeInstanceOf(TrackingUploadOutcomeUnknownError);
+    expect((error as Error).message).toBe("Chunk 1 has frames out of order");
+    expect(calls.filter((c) => c.method === "POST" && c.path === finishPath)).toHaveLength(1);
+    expect(calls.at(-1)).toMatchObject({ method: "DELETE", path: finishPath });
   });
 
   it("stops and discards the upload when the coach cancels", async () => {

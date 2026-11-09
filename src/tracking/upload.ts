@@ -15,11 +15,24 @@ export const MAX_UPLOAD_PART_BYTES = 4 * 1024 * 1024;
 
 /** Chunk requests in flight at once. */
 const PARALLEL_CHUNKS = 4;
-/** Tries per request when the network drops or the server has a passing failure (5xx). */
-const ATTEMPTS = 3;
+/** Tries per chunk when the network drops or the server has a passing failure (5xx); sending a chunk again replaces it. */
+const CHUNK_ATTEMPTS = 3;
 
 export class TrackingUploadError extends Error {
   name = "TrackingUploadError";
+
+  /** The server's HTTP status, when it answered. */
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+/** The server got the request to finish but its answer was lost, so the film's run may have been replaced. */
+export class TrackingUploadOutcomeUnknownError extends TrackingUploadError {
+  name = "TrackingUploadOutcomeUnknownError";
 }
 
 /** A chunk's file name in the worker's result folder: `chunks/0007.json.gz`. */
@@ -39,18 +52,17 @@ export interface JobFiles {
   chunks: { index: number; file: UploadFile }[];
 }
 
-const normalize = (path: string) => path.replace(/\\/g, "/").replace(/^\/+/, "");
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 
 /** The header.json nearest the top of the picked folder; its folder is the job's result folder. */
 export function findHeader(files: UploadFile[]): UploadFile {
-  const headers = files.filter((f) => /(^|\/)header\.json$/.test(normalize(f.path)));
+  const headers = files.filter((f) => /(^|\/)header\.json$/.test(f.path));
   if (!headers.length) {
     throw new TrackingUploadError(
       "That folder has no header.json. Choose the finished job's result folder (jobs\\<job id>\\result in the tracker's data folder).",
     );
   }
-  const depth = (f: UploadFile) => normalize(f.path).split("/").length;
+  const depth = (f: UploadFile) => f.path.split("/").length;
   const top = Math.min(...headers.map(depth));
   const nearest = headers.filter((f) => depth(f) === top);
   if (nearest.length > 1) {
@@ -74,10 +86,10 @@ export function listedChunks(headerText: string): number[] {
   return items.map((i) => (i as { index: number }).index);
 }
 
-/** Every chunk the header lists, from `chunks/` next to it; refuses missing or oversized files up front. */
+/** Every chunk the header lists, from `chunks/` next to it; refuses missing or oversized chunks up front. */
 export function matchChunks(files: UploadFile[], header: UploadFile, indexes: number[]): JobFiles {
-  const dir = parentOf(normalize(header.path));
-  const byPath = new Map(files.map((f) => [normalize(f.path), f]));
+  const dir = parentOf(header.path);
+  const byPath = new Map(files.map((f) => [f.path, f]));
   const missing: string[] = [];
   const chunks: JobFiles["chunks"] = [];
   for (const index of indexes) {
@@ -91,10 +103,10 @@ export function matchChunks(files: UploadFile[], header: UploadFile, indexes: nu
       `The folder is missing ${shown} that header.json lists. Choose the folder of a job that finished (status succeeded).`,
     );
   }
-  for (const part of [header, ...chunks.map((c) => c.file)]) {
-    if (part.file.size > MAX_UPLOAD_PART_BYTES) {
+  for (const { index, file } of chunks) {
+    if (file.file.size > MAX_UPLOAD_PART_BYTES) {
       throw new TrackingUploadError(
-        `${normalize(part.path).slice(dir.length)} is ${formatMb(part.file.size)}, over the ${formatMb(MAX_UPLOAD_PART_BYTES)} a single upload request can carry.`,
+        `${chunkFileName(index)} is ${formatMb(file.file.size)}, over the ${formatMb(MAX_UPLOAD_PART_BYTES)} a single upload request can carry.`,
       );
     }
   }
@@ -112,8 +124,9 @@ export interface UploadOptions {
 }
 
 /**
- * Upload a picked job folder into a film's tracking: header, chunks, then finish. On any failure the
- * staged upload is discarded and the film keeps whatever run it had.
+ * Upload a picked job folder into a film's tracking: header, chunks, then finish. Only chunks are retried.
+ * On a failure the staged upload is discarded and the film keeps whatever run it had, except when the
+ * answer to finishing is lost: that is a `TrackingUploadOutcomeUnknownError`, as the run may have been saved.
  */
 export async function uploadTrackingFolder(
   filmId: string,
@@ -130,27 +143,42 @@ export async function uploadTrackingFolder(
   const job = matchChunks(files, header, listedChunks(headerText));
   const base = `/api/films/${filmId}/tracking/uploads`;
 
-  const send = async <T>(what: string, path: string, init: RequestInit): Promise<T> => {
+  const send = async <T>(what: string, path: string, init: RequestInit, attempts = 1): Promise<T> => {
     for (let attempt = 1; ; attempt++) {
       signal?.throwIfAborted();
       let res: Response;
       try {
         res = await doFetch(path, { ...init, signal });
       } catch (error) {
-        if (signal?.aborted || attempt >= ATTEMPTS) {
-          throw signal?.aborted ? error : new TrackingUploadError(`Could not send ${what}: the connection failed`);
-        }
-        continue;
+        if (signal?.aborted) throw error;
+        if (attempt < attempts) continue;
+        throw new TrackingUploadError(`Could not send ${what}: the connection failed`);
       }
       if (res.ok) return (res.status === 204 ? undefined : await res.json()) as T;
-      if (res.status >= 500 && attempt < ATTEMPTS) continue;
+      if (res.status >= 500 && attempt < attempts) continue;
       if (res.status === 413) {
         throw new TrackingUploadError(
           `The server refused ${what} as too large (the limit is ${formatMb(MAX_UPLOAD_PART_BYTES)} per request)`,
+          res.status,
         );
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new TrackingUploadError(data.error ?? `Sending ${what} failed (${res.status})`);
+      throw new TrackingUploadError(data.error ?? `Sending ${what} failed (${res.status})`, res.status);
+    }
+  };
+
+  const finish = async (uploadId: string): Promise<TrackingRunInfo> => {
+    try {
+      const { run } = await send<{ run: TrackingRunInfo }>("the finished upload", `${base}/${uploadId}`, { method: "POST" });
+      return run;
+    } catch (error) {
+      if (error instanceof TrackingUploadError && (error.status === undefined || error.status >= 500)) {
+        throw new TrackingUploadOutcomeUnknownError(
+          `${error.message.replace(/\.$/, "")}, so the uploaded run may or may not have replaced the film's tracking. Reload the page to see the result.`,
+          error.status,
+        );
+      }
+      throw error;
     }
   };
 
@@ -170,11 +198,12 @@ export async function uploadTrackingFolder(
     const worker = async () => {
       for (let next = queue.shift(); next && !failure; next = queue.shift()) {
         try {
-          await send(chunkFileName(next.index), `${base}/${uploadId}/chunks/${next.index}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/gzip" },
-            body: next.file.file,
-          });
+          await send(
+            chunkFileName(next.index),
+            `${base}/${uploadId}/chunks/${next.index}`,
+            { method: "PUT", headers: { "Content-Type": "application/gzip" }, body: next.file.file },
+            CHUNK_ATTEMPTS,
+          );
           onProgress?.({ stage: "chunks", done: ++done, total });
         } catch (error) {
           failure ??= { error };
@@ -184,11 +213,12 @@ export async function uploadTrackingFolder(
     await Promise.all(Array.from({ length: Math.min(PARALLEL_CHUNKS, total) }, worker));
     if (failure) throw (failure as { error: unknown }).error;
     onProgress?.({ stage: "saving", total });
-    const { run } = await send<{ run: TrackingRunInfo }>("the finished upload", `${base}/${uploadId}`, { method: "POST" });
-    return run;
+    return await finish(uploadId);
   } catch (error) {
     // Best effort: the server also discards uploads left for a day, or replaced by a newer one.
-    void doFetch(`${base}/${uploadId}`, { method: "DELETE" }).catch(() => undefined);
+    if (!(error instanceof TrackingUploadOutcomeUnknownError)) {
+      void doFetch(`${base}/${uploadId}`, { method: "DELETE" }).catch(() => undefined);
+    }
     throw error;
   }
 }

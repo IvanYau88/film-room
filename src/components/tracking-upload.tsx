@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { TrackingRunInfo } from "@/tracking/types";
-import { uploadTrackingFolder, type UploadProgress } from "@/tracking/upload";
+import { TrackingUploadOutcomeUnknownError, uploadTrackingFolder, type UploadProgress } from "@/tracking/upload";
 import { btn, btnPrimary } from "./ui";
 
 interface Props {
@@ -52,7 +52,9 @@ export function TrackingUpload({ filmId, disabled, onBusy, onUploaded }: Props) 
       setNotice(
         controller.signal.aborted
           ? { text: "Upload cancelled. The film's tracking is unchanged.", error: false }
-          : {
+          : e instanceof TrackingUploadOutcomeUnknownError
+            ? { text: e.message, error: true }
+            : {
               text: `${(e instanceof Error ? e.message : "The upload failed").replace(/\.$/, "")}. The film's tracking is unchanged.`,
               error: true,
             },
