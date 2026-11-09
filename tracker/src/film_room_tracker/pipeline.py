@@ -17,7 +17,17 @@ import cv2
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from film_room_tracker import __version__, disc, field_filter, output, postprocess, release, teams, tiling, video
+from film_room_tracker import (
+    __version__,
+    disc,
+    field_filter,
+    output,
+    postprocess,
+    release,
+    teams,
+    tiling,
+    video,
+)
 from film_room_tracker.detection import RFDETR_VARIANTS, BoxFilter
 from film_room_tracker.devices import DeviceRequest, OpenedDetector, PrecisionRequest, open_detector
 from film_room_tracker.gpu import GpuGate
