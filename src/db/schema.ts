@@ -136,6 +136,37 @@ export const trackingChunks = pgTable(
   (t) => [primaryKey({ columns: [t.runId, t.index] })],
 ).enableRLS();
 
+/**
+ * A tracking result the coach is uploading from the browser, a header and then one chunk per request
+ * (a function request body is capped at about 4.5 MB on Vercel). Nothing here touches the film's run
+ * until the upload is finished and passes the same checks as any import; a newer upload for the film,
+ * or a day's wait, discards it.
+ */
+export const trackingUploads = pgTable("tracking_uploads", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  filmId: uuid("film_id")
+    .notNull()
+    .references(() => films.id, { onDelete: "cascade" }),
+  /** The worker's header.json as uploaded (schema-checked when the upload starts). */
+  header: jsonb("header").$type<Record<string, unknown>>().notNull(),
+  /** Chunk indexes the header lists, so a chunk request is checked without loading the header. */
+  chunkIndexes: jsonb("chunk_indexes").$type<number[]>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();
+
+/** Chunks of an upload as the worker wrote them (gzipped JSON), checked when the upload is finished. */
+export const trackingUploadChunks = pgTable(
+  "tracking_upload_chunks",
+  {
+    uploadId: uuid("upload_id")
+      .notNull()
+      .references(() => trackingUploads.id, { onDelete: "cascade" }),
+    index: integer("idx").notNull(),
+    data: bytea("data").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.uploadId, t.index] })],
+).enableRLS();
+
 /** Who a tracked box is: (film's run, track id, file-time range) to a roster player. */
 export const trackLabels = pgTable(
   "track_labels",

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { TrackingRunInfo } from "@/tracking/types";
+import { TrackingUpload } from "./tracking-upload";
 import { btn, btnDanger, btnPrimary, field } from "./ui";
 
 export interface TrackingState {
@@ -26,6 +27,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
   const [jobId, setJobId] = useState("");
   const [offset, setOffset] = useState(state.run ? String(state.run.youtubeOffsetSec) : "0");
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function run(fn: () => Promise<void>) {
@@ -37,6 +39,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
       setError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
       setBusy(false);
+      setImporting(false);
     }
   }
 
@@ -55,6 +58,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
 
   const importJob = () =>
     run(async () => {
+      setImporting(true);
       const { run: imported } = await api<{ run: TrackingRunInfo }>(`/api/films/${filmId}/tracking`, { body: { jobId } });
       setOffset(String(imported.youtubeOffsetSec));
       onChange({ ...state, run: imported });
@@ -120,17 +124,27 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
         )}
 
         {state.coach && !state.run && (
-          <div className="space-y-2">
-            {state.canImport ? (
+          <div className="space-y-3">
+            <TrackingUpload
+              filmId={filmId}
+              disabled={busy}
+              onBusy={setBusy}
+              onUploaded={(uploaded) => {
+                setOffset(String(uploaded.youtubeOffsetSec));
+                onChange({ ...state, run: uploaded });
+                onShow(true);
+              }}
+            />
+            {state.canImport && (
               <form
-                className="flex flex-wrap gap-2"
+                className="flex flex-wrap items-center gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void importJob();
                 }}
               >
-                <label className="sr-only" htmlFor="tracker-job">
-                  Tracker job id
+                <label className="text-soft" htmlFor="tracker-job">
+                  Or by job id from the tracker service
                 </label>
                 <input
                   id="tracker-job"
@@ -139,15 +153,10 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
                   value={jobId}
                   onChange={(e) => setJobId(e.target.value)}
                 />
-                <button type="submit" className={btnPrimary} disabled={busy || !jobId.trim()}>
-                  {busy ? "Importing..." : "Import from tracker"}
+                <button type="submit" className={btn} disabled={busy || !jobId.trim()}>
+                  {importing ? "Importing..." : "Import from tracker"}
                 </button>
               </form>
-            ) : (
-              <p className="text-soft">
-                Set <code>TRACKER_URL</code> and <code>TRACKER_API_TOKEN</code> to import from the tracker here, or run{" "}
-                <code className="break-all">npm run tracking:import -- --film {filmId} &lt;job folder&gt;</code>.
-              </p>
             )}
           </div>
         )}
@@ -177,7 +186,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
               <input
                 id="tracking-offset"
                 inputMode="decimal"
-                className={`${field} w-28 font-mono`}
+                className={`${field} max-w-28 font-mono`}
                 value={offset}
                 onChange={(e) => setOffset(e.target.value)}
                 aria-describedby="tracking-offset-help"

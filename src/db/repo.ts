@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, lt, lte, or, sql } from "drizzle-orm";
 import { uniqueSlug } from "@/lib/slug";
 import type {
   Clip,
@@ -19,7 +19,18 @@ import type { TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { Db } from "./connect";
-import { clipPlayers, clips, films, playerSummaries, players, trackingChunks, trackingRuns, trackLabels } from "./schema";
+import {
+  clipPlayers,
+  clips,
+  films,
+  playerSummaries,
+  players,
+  trackingChunks,
+  trackingRuns,
+  trackingUploadChunks,
+  trackingUploads,
+  trackLabels,
+} from "./schema";
 
 type ClipRow = typeof clips.$inferSelect;
 type FilmRow = typeof films.$inferSelect;
@@ -27,6 +38,9 @@ type RunRow = typeof trackingRuns.$inferSelect;
 
 /** Chunks are inserted a few at a time: a 60-minute game is about 360 chunks of 30 to 60 kB. */
 const CHUNK_INSERT_BATCH = 20;
+
+/** A browser upload not finished within this long is discarded when the next one starts. */
+const UPLOAD_TTL_HOURS = 24;
 
 const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   id: r.id,
@@ -345,6 +359,63 @@ export function createRepo(db: Db) {
 
     async deleteTrackingRun(filmId: string): Promise<boolean> {
       const rows = await db.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId)).returning({ id: trackingRuns.id });
+      return rows.length > 0;
+    },
+
+    /**
+     * Stage a browser upload of a tracking result (its header is already schema-checked). It replaces
+     * any unfinished upload for the film, and uploads left unfinished for a day are discarded.
+     */
+    async startTrackingUpload(filmId: string, header: Record<string, unknown>, chunkIndexes: number[]): Promise<string> {
+      return db.transaction(async (tx) => {
+        const stale = new Date(Date.now() - UPLOAD_TTL_HOURS * 3_600_000);
+        await tx.delete(trackingUploads).where(or(eq(trackingUploads.filmId, filmId), lt(trackingUploads.createdAt, stale)));
+        const [row] = await tx
+          .insert(trackingUploads)
+          .values({ filmId, header, chunkIndexes })
+          .returning({ id: trackingUploads.id });
+        return row!.id;
+      });
+    },
+
+    /** The chunk indexes an upload's header lists, or null when the film has no such upload. */
+    async trackingUploadChunkIndexes(filmId: string, uploadId: string): Promise<number[] | null> {
+      const [row] = await db
+        .select({ chunkIndexes: trackingUploads.chunkIndexes })
+        .from(trackingUploads)
+        .where(and(eq(trackingUploads.id, uploadId), eq(trackingUploads.filmId, filmId)));
+      return row?.chunkIndexes ?? null;
+    },
+
+    /** Store one uploaded chunk as sent (gzipped); sending a chunk again replaces it. */
+    async putTrackingUploadChunk(uploadId: string, index: number, data: Buffer): Promise<void> {
+      await db
+        .insert(trackingUploadChunks)
+        .values({ uploadId, index, data })
+        .onConflictDoUpdate({ target: [trackingUploadChunks.uploadId, trackingUploadChunks.index], set: { data } });
+    },
+
+    async getTrackingUploadHeader(filmId: string, uploadId: string): Promise<Record<string, unknown> | null> {
+      const [row] = await db
+        .select({ header: trackingUploads.header })
+        .from(trackingUploads)
+        .where(and(eq(trackingUploads.id, uploadId), eq(trackingUploads.filmId, filmId)));
+      return row?.header ?? null;
+    },
+
+    async getTrackingUploadChunk(uploadId: string, index: number): Promise<Buffer | null> {
+      const [row] = await db
+        .select({ data: trackingUploadChunks.data })
+        .from(trackingUploadChunks)
+        .where(and(eq(trackingUploadChunks.uploadId, uploadId), eq(trackingUploadChunks.index, index)));
+      return row?.data ?? null;
+    },
+
+    async deleteTrackingUpload(filmId: string, uploadId: string): Promise<boolean> {
+      const rows = await db
+        .delete(trackingUploads)
+        .where(and(eq(trackingUploads.id, uploadId), eq(trackingUploads.filmId, filmId)))
+        .returning({ id: trackingUploads.id });
       return rows.length > 0;
     },
 

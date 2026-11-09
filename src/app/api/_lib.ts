@@ -11,6 +11,9 @@ export class HttpError extends Error {
   }
 }
 
+/** Route ids are uuids; anything else is a 404 rather than a database error. */
+export const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
 export type Ctx<P extends string = "id"> = { params: Promise<Record<P, string>> };
 
 export async function parseBody<T>(req: Request, schema: ZodType<T>): Promise<T> {
@@ -21,6 +24,31 @@ export async function parseBody<T>(req: Request, schema: ZodType<T>): Promise<T>
     throw new HttpError(400, "Request body must be JSON");
   }
   return schema.parse(body);
+}
+
+/**
+ * The raw request body, refused with 413 past `maxBytes` (before reading it when Content-Length says
+ * so, and as soon as a streamed body grows past it).
+ */
+export async function readBody(req: Request, maxBytes: number, what: string): Promise<Buffer> {
+  const tooLarge = () =>
+    new HttpError(413, `${what} is over the ${(maxBytes / 1024 / 1024).toFixed(1)} MB one request can carry`);
+  if (Number(req.headers.get("content-length")) > maxBytes) throw tooLarge();
+  if (!req.body) return Buffer.alloc(0);
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  const reader = req.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts);
 }
 
 function isPgError(error: unknown, code: string): boolean {

@@ -149,6 +149,7 @@ No `vercel.json` is needed: Vercel detects Next.js, uses the `vercel-build` scri
    | `DEEPGRAM_API_KEY` | Optional. Only if you want Deepgram offered as an alternative. |
    | `DATABASE_CA_CERT` | Optional. Supabase CA certificate, to verify the database connection. |
    | `WHISPER_MODEL` | Optional. Hugging Face model id for in-browser Whisper. |
+   | `TRACKING_ENABLED`, `COACH_PASSCODE` | Optional. Coach-only [player tracking](#player-tracking-in-progress): the coach uploads each finished job's result folder on the review screen. Leave `TRACKER_URL` unset, since Vercel cannot reach the tracker on the coach's machine. |
 
 5. Click **Deploy**.
    The `vercel-build` script runs `npm run db:migrate` and then `next build`, so each deploy applies new migrations before the new code goes live and seeds the roster into an empty database.
@@ -203,11 +204,14 @@ In the app, tracking is **coach-only and off by default**. With it off, every pa
 | --- | --- |
 | `TRACKING_ENABLED` | `true` turns tracking on (it also needs `COACH_PASSCODE`). |
 | `COACH_PASSCODE` | The coach signs in with it on a film's review screen ("Player tracking") and gets a signed, HttpOnly cookie for 30 days. Changing it signs every coach out. |
-| `TRACKER_URL`, `TRACKER_API_TOKEN` | Optional: import a job straight from the tracker service (`http://127.0.0.1:8765` and its token). Without them, use `npm run tracking:import`. |
+| `TRACKER_URL`, `TRACKER_API_TOKEN` | Optional: also import a job by its id straight from the tracker service (`http://127.0.0.1:8765` and its token). Only for a server that can reach the coach's machine, so not the hosted site; uploading the result folder needs neither. |
 
 How the coach uses it:
 
-1. Run the tracker on the game file, then import the job on the film's review screen (job id) or with `npm run tracking:import`.
+1. Run the tracker on the game file, then on the film's review screen choose **Upload result folder** and pick the finished job's `result` folder: `jobs\<job id>\result` in the tracker's data folder (`%LOCALAPPDATA%\film-room-tracker\data` by default).
+   The browser sends `header.json`, then each `chunks/NNNN.json.gz` in its own request (every request stays under Vercel's 4.5 MB limit), then asks the server to finish, which checks the whole run exactly as any import is checked and only then replaces the film's tracking.
+   A folder with missing chunks, a file over 4 MB, or a result from a newer schema is refused with the reason, and a failed or cancelled upload leaves the film's tracking as it was.
+   Where the server can reach the tracker service (`TRACKER_URL`), the job can be imported by id instead; `npm run tracking:import` does the same from the command line.
 2. Set the **sync offset** if the file and the YouTube video do not start together: YouTube time = file time + offset. "Boxes earlier" and "Boxes later" nudge it by one processed frame.
 3. Pause the video: the tracked boxes appear over it. Click a box and pick the player from the roster.
    The name applies to the whole track, or "From m:ss on" when the tracker swapped two players.
@@ -221,7 +225,7 @@ How the coach uses it:
    Each flight is drafted at most once per run, so dismissing a draft does not bring it back.
 
 Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player; disc flights stay in the run's stored header). Importing again replaces the run and its names.
-Tracking runs locally: importing a long game reads a few hundred chunks, and the tracker service is on the coach's machine.
+An upload in progress is staged in `tracking_uploads` and `tracking_upload_chunks` and deleted once finished; one left unfinished is discarded when the film's next upload starts, or after a day when any upload starts.
 Not yet built: the vision hint provider, and follow-crop on player pages (it is coach-only for now, like the rest of tracking).
 
 ## Privacy and access
