@@ -194,9 +194,23 @@ Brightness is compared with the other people in the same frame, so the drone's h
 3. A person is off the field in that frame when their ground is less than `min_ground_ratio` times the reference.
 4. After stitching and dropping short tracks, a track is left out when it was off the field in at least `max_outside_share` of the frames it was judged in, and was judged in at least `min_judged_obs` frames (boxes filled in across a gap are not judged).
    A player who steps into the dark for a few seconds keeps their track, and so does one who starts on the sideline and then plays.
-5. Track IDs are numbered after this, so a left-out person leaves no gap.
-   The header lists them under `pipeline.field_filter.excluded` (first and last time, boxes, share off the field) with the settings used, so a wrong call is visible without a re-run.
+5. After that, a second rule leaves out strays (see below).
+6. Track IDs are numbered after this, so a left-out person leaves no gap.
+   The header lists them under `pipeline.field_filter.excluded` (first and last time, boxes, share off the field, and a `reason`: `ground` or `stray`) with the settings used, so a wrong call is visible without a re-run.
    The key is optional in schema v1 and absent when the filter is off.
+
+**Strays: tiny, brief and far from the players.**
+A false person far down the lit field stands on lit ground, and when it lasts about a second the ground rule cannot judge it, so it would stay and show up as a red box nowhere near the play.
+After the ground rule, a track is a stray, and left out, when all three hold:
+
+- it is short-lived: it lasted at most `stray_max_sec`;
+- it is tiny: its median box height is at most `stray_max_height_ratio` of the median height of everyone else in the same frames;
+- it is alone: its median distance to the nearest other kept person is at least `stray_min_gap_heights` player heights.
+
+Frames with fewer than `min_reference_tracks` other people are not compared, and a track with no such frame is kept.
+The bench and the like do not count as company, because only tracks that passed the ground rule are compared with.
+A player who is far from the others, or hidden for a moment, still has a player's size; a player who is small in the frame (flying low, or at the edge) is as small as the others around them; and tracks 8 and 9 walk on from the sideline beside the others and last the whole flight.
+A stray's `outside_share` is 0, since the ground did not decide it.
 
 | `[field]` setting | `drone-night` | Meaning |
 | --- | --- | --- |
@@ -205,13 +219,18 @@ Brightness is compared with the other people in the same frame, so the drone's h
 | `max_outside_share` | 0.8 | Share of judged frames a track must be off the field in to be left out. |
 | `min_reference_tracks` | 5 | People a frame needs before it is judged. |
 | `min_judged_obs` | 8 | Judged boxes a track needs before it can be left out (about half a second at 15 Hz). |
+| `stray_max_sec` | 3.0 | Longest a stray can last, in seconds. 0 turns the stray rule off. |
+| `stray_max_height_ratio` | 0.5 | A stray's median box height over everyone else's in the same frames, at most. |
+| `stray_min_gap_heights` | 2.0 | A stray's median distance to the nearest other person, in player heights, at least. |
 
 What the defaults rest on (all on the 10-26 practice, 1080p, checked against the overlay videos; no ground truth beyond that):
 
 - The 45 s test clip (two flights): every player in the stack and the pull line-up had a median ground brightness of 0.77 or more of the reference and was below 0.6 in at most a quarter of their frames (the two players at the dim left edge of the lights in the first flight).
   Every bench, light-pole and far-road track that could be judged was below 0.6 in at least 99.5% of its frames.
-  The defaults leave out 14 of its 47 tracks and keep all 29 player tracks, and four small far-field tracks (21, 22, 42 and 45: three on lit ground, one too short to judge).
+  Before the stray rule the defaults left out 14 of its 47 tracks and kept all 29 player tracks, and four small far-field tracks (21, 22, 42 and 45: three on lit ground, one too short to judge); the strays below are what that rule is for.
 - The 15 s overlay clip: tracks 15, 16, 17 (the bench by the light pole and the bags), 18, 19, 22 and 23 (the car park and the road) are left out, and tracks 1 to 14 stay.
+  In its first 10 s (the real-run test fixture), tracks 21 (a red box at 7 to 8 s, far from anyone playing) and 22 are strays: a second or two long, about 0.2 of the other people's height (medians 0.22 and 0.19), and 3 player heights from the nearest one (3.0 and 3.1).
+  Every player track had a median height of at least 0.74 of the others' and stayed within 0.8 player heights of the nearest other player (medians), so the thresholds (0.5 and 2.0) sit well clear of both groups.
   Tracks 8 and 9 start on the sideline by the bags and walk onto the field, where they play: each is below 0.6 in about a third of its frames, so both keep their track, including the seconds they stood on the sideline.
 - Two 8 s windows of the full practice, run through the worker on the CPU, in moving footage: 1234 s (the drone flies fast across the field) and 994 s (with a hard cut at 1000.4 s).
   Four of 60 tracks were left out: the bench sitter by the light pole, a person far off in the dark, a person standing on the sideline by the pole with a disc, and the bench again after the cut.
@@ -220,7 +239,8 @@ What the defaults rest on (all on the 10-26 practice, 1080p, checked against the
 
 Limits:
 
-- It is a lighting rule. A bench on lit ground is kept (on the same practice, the bags at 60 s sit at 0.66), and so are people far off on a lit part of the field.
+- The ground rule is a lighting rule. A bench on lit ground is kept (on the same practice, the bags at 60 s sit at 0.66), and so are people far off on a lit part of the field, unless they are short-lived, tiny and alone (strays).
+- The stray thresholds rest on two strays and the players of one 10 s window. A long-lived false detection far off on lit ground is still kept, and so is a stray that is only small because the drone is high while every player is small too (the comparison is with the others in the same frames, so it is not).
 - A player who spends nearly a whole flight on the dark side of the lights would be left out. Turn the filter off (`--set field.enabled=false`) for a field that is only partly lit.
 - It judges by tracks, not boxes: someone off the field only for the first seconds of their track, like tracks 8 and 9 above, is still shown for those seconds, and a substitute who waits on the sideline for most of a flight and then plays under the same ID is left out for the whole flight.
 - It was measured on one practice at one venue. Check `pipeline.field_filter.excluded` on a new venue before relying on it.

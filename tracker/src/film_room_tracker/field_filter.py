@@ -18,6 +18,16 @@ off the field only while a shot is starting) keeps their track. Frames with fewe
 `min_reference_tracks` people, and tracks judged in fewer than `min_judged_obs` frames, are never judged,
 which keeps the filter from guessing when it has little to go on. Every error it can make is on the side of
 keeping a track.
+
+Strays. The ground rule cannot judge a track that lasts a second, and a false detection far down the lit
+field (a speck of a person well away from the play) is on lit ground, so it passes. A second, geometric
+rule catches those. After the ground rule, a track is a stray when all three hold: it is short-lived
+(`stray_max_sec`), its boxes are much smaller than the players' in the same frames (the median of its
+height over the median height of everyone else, at most `stray_max_height_ratio`), and it stays far from
+every other player (the median distance to the nearest other kept box, in player heights, at least
+`stray_min_gap_heights`). A real player is not short-lived, or is as tall as the others, or is near them
+at some point: a player who is far off or briefly hidden is still as tall as the others, and the walk-on
+players start at the sideline right beside the bags.
 """
 
 from __future__ import annotations
@@ -30,7 +40,9 @@ import numpy as np
 from film_room_tracker.postprocess import RawTrack
 
 METHOD = "ground-luma"
-VERSION = 1
+VERSION = 2
+REASON_GROUND = "ground"  # off the lit field for most of its life
+REASON_STRAY = "stray"  # short-lived, tiny and far from the players
 # Ground is read at these offsets from a person's feet, in box heights: left and right of the feet, and
 # below them. Their median is taken, so a shadow or a shoe on a few of the points does not matter.
 GROUND_DX = (-1.0, -0.5, 0.0, 0.5, 1.0)
@@ -40,11 +52,19 @@ WORK_MAX_WIDTH = 480
 
 
 @dataclass(frozen=True)
+class StrayParams:
+    max_sec: float
+    max_height_ratio: float
+    min_gap_heights: float
+
+
+@dataclass(frozen=True)
 class FieldParams:
     min_ground_ratio: float
     max_outside_share: float
     min_reference_tracks: int
     min_judged_obs: int
+    stray: StrayParams | None = None  # None: only the ground rule
 
 
 @dataclass(frozen=True)
@@ -54,6 +74,7 @@ class ExcludedTrack:
     last_t: float
     obs: int  # boxes the track had when it was left out, filled-in ones included
     outside_share: float
+    reason: str = REASON_GROUND
 
 
 class GroundSampler:
@@ -114,25 +135,86 @@ def exclude_off_field(
             excluded.append(ExcludedTrack(tr.track_id, tr.first_t, tr.last_t, len(tr.obs), round(share, 3)))
         else:
             kept.append(tr)
+    if params.stray is not None:
+        kept, strays = _split_strays(kept, params.stray, params.min_reference_tracks)
+        excluded.extend(strays)
     return kept, excluded
+
+
+def _split_strays(
+    tracks: list[RawTrack], params: StrayParams, min_reference_tracks: int
+) -> tuple[list[RawTrack], list[ExcludedTrack]]:
+    """Split off the short, tiny tracks that stay far from every other track (see the module docstring).
+
+    Others are the tracks that passed the ground rule, so a bench person does not count as company.
+    """
+    by_frame: dict[int, list[tuple[int, np.ndarray, float]]] = {}
+    for tr in tracks:
+        for o in tr.obs:
+            by_frame.setdefault(o.i, []).append((tr.track_id, o.center, o.height))
+    kept: list[RawTrack] = []
+    excluded: list[ExcludedTrack] = []
+    for tr in tracks:
+        if tr.last_t - tr.first_t > params.max_sec or not _is_stray(
+            tr, by_frame, params, min_reference_tracks
+        ):
+            kept.append(tr)
+        else:
+            excluded.append(
+                ExcludedTrack(tr.track_id, tr.first_t, tr.last_t, len(tr.obs), 0.0, reason=REASON_STRAY)
+            )
+    return kept, excluded
+
+
+def _is_stray(
+    tr: RawTrack,
+    by_frame: dict[int, list[tuple[int, np.ndarray, float]]],
+    params: StrayParams,
+    min_reference_tracks: int,
+) -> bool:
+    ratios: list[float] = []
+    gaps: list[float] = []
+    for o in tr.obs:
+        others = [(c, h) for tid, c, h in by_frame[o.i] if tid != tr.track_id]
+        if len(others) < min_reference_tracks:
+            continue
+        ref_h = float(np.median([h for _, h in others]))
+        if ref_h <= 0:
+            continue
+        ratios.append(o.height / ref_h)
+        gaps.append(min(float(np.linalg.norm(c - o.center)) for c, _ in others) / ref_h)
+    if not ratios:
+        return False  # nobody to compare with: keep
+    return (
+        float(np.median(ratios)) <= params.max_height_ratio
+        and float(np.median(gaps)) >= params.min_gap_heights
+    )
 
 
 def to_document(params: FieldParams, excluded: list[ExcludedTrack]) -> dict[str, object]:
     """The `pipeline.field_filter` record of the result header: settings, and what was left out."""
-    return {
+    doc: dict[str, object] = {
         "method": METHOD,
         "version": VERSION,
         "min_ground_ratio": params.min_ground_ratio,
         "max_outside_share": params.max_outside_share,
         "min_reference_tracks": params.min_reference_tracks,
         "min_judged_obs": params.min_judged_obs,
-        "excluded": [
-            {
-                "first_t": round(e.first_t, 3),
-                "last_t": round(e.last_t, 3),
-                "obs": e.obs,
-                "outside_share": e.outside_share,
-            }
-            for e in excluded
-        ],
     }
+    if params.stray is not None:
+        doc["stray"] = {
+            "max_sec": params.stray.max_sec,
+            "max_height_ratio": params.stray.max_height_ratio,
+            "min_gap_heights": params.stray.min_gap_heights,
+        }
+    doc["excluded"] = [
+        {
+            "first_t": round(e.first_t, 3),
+            "last_t": round(e.last_t, 3),
+            "obs": e.obs,
+            "outside_share": e.outside_share,
+            "reason": e.reason,
+        }
+        for e in excluded
+    ]
+    return doc

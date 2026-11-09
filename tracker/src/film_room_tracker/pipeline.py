@@ -225,6 +225,13 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                 profile.field.max_outside_share,
                 profile.field.min_reference_tracks,
                 profile.field.min_judged_obs,
+                field_filter.StrayParams(
+                    profile.field.stray_max_sec,
+                    profile.field.stray_max_height_ratio,
+                    profile.field.stray_min_gap_heights,
+                )
+                if profile.field.stray_max_sec > 0
+                else None,
             )
             if profile.field.enabled
             else None

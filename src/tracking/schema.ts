@@ -148,8 +148,27 @@ export const pipelineSchema = z.object({
       max_outside_share: unit.describe("A track is left out when it is off the field in at least this share of its judged frames"),
       min_reference_tracks: positiveInt,
       min_judged_obs: positiveInt,
+      stray: z
+        .object({
+          max_sec: z.number().min(0).describe("Only tracks that lasted at most this long can be strays"),
+          max_height_ratio: unit.describe("A stray's boxes are at most this tall relative to the other people's in the same frames (median)"),
+          min_gap_heights: z.number().min(0).describe("A stray stays at least this far from every other person, in player heights (median)"),
+        })
+        .optional()
+        .describe("Settings of the second rule, which leaves out short-lived, tiny tracks far from the players; absent when it was off"),
       excluded: z
-        .array(z.object({ first_t: seconds, last_t: seconds, obs: positiveInt, outside_share: unit }))
+        .array(
+          z.object({
+            first_t: seconds,
+            last_t: seconds,
+            obs: positiveInt,
+            outside_share: unit,
+            reason: z
+              .enum(["ground", "stray"])
+              .optional()
+              .describe("ground: off the lit field for most of its life; stray: short-lived, tiny and far from the players (outside_share is 0). Absent in version 1"),
+          }),
+        )
         .describe("Tracks left out of this result because they were off the field; they have no track_id in it"),
     })
     .optional()
