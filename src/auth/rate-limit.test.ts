@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPglite, migrate, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
-import { allowCodeRequest, limitedCodeCheck, LIMITS } from "./rate-limit";
+import { allowSignUp, limitedCheck, LIMITS, type Secret } from "./rate-limit";
 
 let handle: DbHandle;
 let repo: Repo;
@@ -30,32 +30,36 @@ describe("rate limit counters", () => {
   });
 });
 
-describe("sign-in throttles", () => {
-  it("cap codes per email", async () => {
-    for (let i = 0; i < LIMITS.codePerEmail.max; i++) expect(await allowCodeRequest(repo, "a@example.com", `10.0.0.${i}`)).toBe(true);
-    expect(await allowCodeRequest(repo, "a@example.com", "10.0.1.1")).toBe(false);
-    expect(await allowCodeRequest(repo, "b@example.com", "10.0.1.1")).toBe(true);
+describe("sign-up throttles", () => {
+  it("cap attempts per username", async () => {
+    for (let i = 0; i < LIMITS.signUpPerUsername.max; i++) expect(await allowSignUp(repo, "a", `10.0.0.${i}`)).toBe(true);
+    expect(await allowSignUp(repo, "a", "10.0.1.1")).toBe(false);
+    expect(await allowSignUp(repo, "b", "10.0.1.1")).toBe(true);
   });
 
-  it("let a whole team ask for codes from one network, within reason", async () => {
-    for (let i = 0; i < 30; i++) expect(await allowCodeRequest(repo, `p${i}@example.com`, "198.51.100.7")).toBe(true);
+  it("let a whole team sign up from one network, within reason", async () => {
+    for (let i = 0; i < 30; i++) expect(await allowSignUp(repo, `p${i}`, "198.51.100.7")).toBe(true);
+    for (let i = 30; i < LIMITS.signUpPerIp.max; i++) await allowSignUp(repo, `p${i}`, "198.51.100.7");
+    expect(await allowSignUp(repo, "one-too-many", "198.51.100.7")).toBe(false);
   });
+});
 
+describe("password and team code throttles", () => {
   const wrong = async () => false;
   const right = async () => true;
 
-  it("block checking codes after too many wrong ones for an email, until a right one clears it", async () => {
-    for (let i = 0; i < LIMITS.wrongCodePerEmail.max; i++) expect(await limitedCodeCheck(repo, "c@example.com", `10.1.0.${i}`, wrong)).toBe("wrong");
+  it("block checking passwords after too many wrong ones for a username, until a right one clears it", async () => {
+    for (let i = 0; i < LIMITS.wrongPasswordPerAccount.max; i++) expect(await limitedCheck(repo, "password", "c@example.com", `10.1.0.${i}`, wrong)).toBe("wrong");
     let asked = false;
     const spy = async () => (asked = true);
-    expect(await limitedCodeCheck(repo, "c@example.com", "10.1.9.9", spy)).toBe("blocked");
+    expect(await limitedCheck(repo, "password", "c@example.com", "10.1.9.9", spy)).toBe("blocked");
     expect(asked).toBe(false);
-    await repo.rateLimitReset("wrong-code:email:c@example.com");
-    expect(await limitedCodeCheck(repo, "c@example.com", "10.1.9.9", right)).toBe("right");
-    for (let i = 0; i < LIMITS.wrongCodePerEmail.max; i++) expect(await limitedCodeCheck(repo, "c@example.com", "10.1.9.9", wrong)).toBe("wrong");
+    await repo.rateLimitReset("wrong-password:username:c@example.com");
+    expect(await limitedCheck(repo, "password", "c@example.com", "10.1.9.9", right)).toBe("right");
+    for (let i = 0; i < LIMITS.wrongPasswordPerAccount.max; i++) expect(await limitedCheck(repo, "password", "c@example.com", "10.1.9.9", wrong)).toBe("wrong");
   });
 
-  it("let no more concurrent code checks through than the cap", async () => {
+  it("let no more concurrent checks through than the cap", async () => {
     let asked = 0;
     const slowWrong = async () => {
       asked++;
@@ -63,44 +67,52 @@ describe("sign-in throttles", () => {
       return false;
     };
     const results = await Promise.all(
-      Array.from({ length: 4 * LIMITS.wrongCodePerEmail.max }, (_, i) => limitedCodeCheck(repo, "burst@example.com", `10.2.0.${i}`, slowWrong)),
+      Array.from({ length: 4 * LIMITS.wrongPasswordPerAccount.max }, (_, i) => limitedCheck(repo, "password", "burst@example.com", `10.2.0.${i}`, slowWrong)),
     );
-    expect(asked).toBe(LIMITS.wrongCodePerEmail.max);
-    expect(results.filter((r) => r === "wrong")).toHaveLength(LIMITS.wrongCodePerEmail.max);
+    expect(asked).toBe(LIMITS.wrongPasswordPerAccount.max);
+    expect(results.filter((r) => r === "wrong")).toHaveLength(LIMITS.wrongPasswordPerAccount.max);
   });
 
   it("do not count a check that got no answer", async () => {
     const down = async (): Promise<boolean> => {
-      throw new Error("Supabase is down");
+      throw new Error("database is down");
     };
-    for (let i = 0; i < 3 * LIMITS.wrongCodePerEmail.max; i++) {
-      await expect(limitedCodeCheck(repo, "outage@example.com", "10.3.0.1", down)).rejects.toThrow("Supabase is down");
+    for (let i = 0; i < 3 * LIMITS.wrongPasswordPerAccount.max; i++) {
+      await expect(limitedCheck(repo, "password", "outage@example.com", "10.3.0.1", down)).rejects.toThrow("database is down");
     }
-    for (let i = 0; i < LIMITS.wrongCodePerEmail.max; i++) expect(await limitedCodeCheck(repo, "outage@example.com", "10.3.0.1", wrong)).toBe("wrong");
-    expect(await limitedCodeCheck(repo, "outage@example.com", "10.3.0.1", right)).toBe("blocked");
+    for (let i = 0; i < LIMITS.wrongPasswordPerAccount.max; i++) expect(await limitedCheck(repo, "password", "outage@example.com", "10.3.0.1", wrong)).toBe("wrong");
+    expect(await limitedCheck(repo, "password", "outage@example.com", "10.3.0.1", right)).toBe("blocked");
   });
 
-  it("do not count refused checks, so one locked-out email cannot lock out its network", async () => {
+  it("do not count refused checks, so one locked-out username cannot lock out its network", async () => {
     const ip = "198.51.100.20";
-    for (let i = 0; i < LIMITS.wrongCodePerEmail.max; i++) expect(await limitedCodeCheck(repo, "locked@example.com", ip, wrong)).toBe("wrong");
-    for (let i = 0; i < 4 * LIMITS.wrongCodePerIp.max; i++) expect(await limitedCodeCheck(repo, "locked@example.com", ip, right)).toBe("blocked");
-    expect(await limitedCodeCheck(repo, "teammate@example.com", ip, right)).toBe("right");
+    for (let i = 0; i < LIMITS.wrongPasswordPerAccount.max; i++) expect(await limitedCheck(repo, "password", "locked@example.com", ip, wrong)).toBe("wrong");
+    for (let i = 0; i < 4 * LIMITS.wrongPasswordPerIp.max; i++) expect(await limitedCheck(repo, "password", "locked@example.com", ip, right)).toBe("blocked");
+    expect(await limitedCheck(repo, "password", "teammate@example.com", ip, right)).toBe("right");
 
     const busyIp = "198.51.100.21";
-    for (let i = 0; i < LIMITS.wrongCodePerIp.max; i++) expect(await limitedCodeCheck(repo, `e${i}@example.com`, busyIp, wrong)).toBe("wrong");
-    for (let i = 0; i < 4 * LIMITS.wrongCodePerEmail.max; i++) expect(await limitedCodeCheck(repo, "roamer@example.com", busyIp, right)).toBe("blocked");
-    expect(await limitedCodeCheck(repo, "roamer@example.com", "198.51.100.22", right)).toBe("right");
+    for (let i = 0; i < LIMITS.wrongPasswordPerIp.max; i++) expect(await limitedCheck(repo, "password", `e${i}@example.com`, busyIp, wrong)).toBe("wrong");
+    for (let i = 0; i < 4 * LIMITS.wrongPasswordPerAccount.max; i++) expect(await limitedCheck(repo, "password", "roamer@example.com", busyIp, right)).toBe("blocked");
+    expect(await limitedCheck(repo, "password", "roamer@example.com", "198.51.100.22", right)).toBe("right");
   });
 
-  it("block an IP that tries wrong codes across many emails", async () => {
-    for (let i = 0; i < LIMITS.wrongCodePerIp.max; i++) expect(await limitedCodeCheck(repo, `d${i}@example.com`, "192.0.2.1", wrong)).toBe("wrong");
-    expect(await limitedCodeCheck(repo, "fresh@example.com", "192.0.2.1", right)).toBe("blocked");
-    expect(await limitedCodeCheck(repo, "fresh@example.com", "192.0.2.2", right)).toBe("right");
+  it("block an IP that tries wrong passwords across many usernames", async () => {
+    for (let i = 0; i < LIMITS.wrongPasswordPerIp.max; i++) expect(await limitedCheck(repo, "password", `d${i}@example.com`, "192.0.2.1", wrong)).toBe("wrong");
+    expect(await limitedCheck(repo, "password", "fresh@example.com", "192.0.2.1", right)).toBe("blocked");
+    expect(await limitedCheck(repo, "password", "fresh@example.com", "192.0.2.2", right)).toBe("right");
   });
 
-  it("let a whole team sign in with right codes from one network", async () => {
-    for (let i = 0; i < 2 * LIMITS.wrongCodePerIp.max; i++) {
-      expect(await limitedCodeCheck(repo, `team${i}@example.com`, "198.51.100.9", right)).toBe("right");
+  it("let a whole team sign in with right passwords from one network", async () => {
+    for (let i = 0; i < 2 * LIMITS.wrongPasswordPerIp.max; i++) {
+      expect(await limitedCheck(repo, "password", `team${i}@example.com`, "198.51.100.9", right)).toBe("right");
     }
+  });
+
+  it("count wrong passwords and wrong team codes separately", async () => {
+    const both: Secret[] = ["password", "code"];
+    for (let i = 0; i < LIMITS.wrongPasswordPerAccount.max; i++) await limitedCheck(repo, "password", "split", "10.4.0.1", wrong);
+    expect(await limitedCheck(repo, "password", "split", "10.4.0.1", right)).toBe("blocked");
+    expect(await limitedCheck(repo, "code", "split", "10.4.0.1", right)).toBe("right");
+    for (const secret of both) await repo.rateLimitReset(`wrong-${secret}:username:split`);
   });
 });

@@ -1,148 +1,217 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { api } from "@/lib/api";
 import { btn, btnPrimary, field } from "./ui";
 
-/** A full load, so the header and every server-rendered page pick up the new session. */
-const go = (next: string) => window.location.assign(next);
+/**
+ * A full load, so the header and every server-rendered page pick up the new session. Returned from a
+ * `useSubmit` action, it keeps the form busy until the page is gone.
+ */
+export function go(next: string): "leaving" {
+  window.location.assign(next);
+  return "leaving";
+}
 
-export function SignInForm({ next }: { next: string }) {
-  const [step, setStep] = useState<"email" | "code">("email");
-  const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
+const tab = (on: boolean) =>
+  `min-h-10 rounded-lg px-3 text-sm font-medium transition-colors ${on ? "bg-surface text-ink shadow-sm ring-1 ring-line" : "text-soft hover:text-ink"}`;
+
+export function ErrorNote({ error, className = "" }: { error: string | null; className?: string }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className={`rounded-lg bg-negative-bg p-2.5 text-sm text-negative ${className}`}>
+      {error}
+    </p>
+  );
+}
+
+/** Run `fn` with a busy flag, keeping its error message for the form to show. */
+export function useSubmit() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  async function run(fn: () => Promise<void>) {
+  async function run(fn: () => Promise<void | "leaving">) {
     setBusy(true);
     setError(null);
     try {
-      await fn();
+      if ((await fn()) === "leaving") return;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
+  return { busy, error, setError, run };
+}
 
-  const sendCode = () =>
-    run(async () => {
-      await api("/api/auth/code", { body: { email } });
-      setCode("");
-      setStep("code");
-    });
-
-  const verify = () =>
-    run(async () => {
-      await api("/api/auth/verify", { body: { email, code } });
-      go(next);
-    });
-
+/** A password field with a "Show" toggle, so a typo is caught without typing it twice. */
+export function PasswordField({
+  label,
+  value,
+  onChange,
+  autoComplete,
+  hint,
+  autoFocus,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: "current-password" | "new-password";
+  hint?: string;
+  autoFocus?: boolean;
+}) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
   return (
-    <div className="rounded-2xl border border-line bg-surface p-4">
-      {step === "email" ? (
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void sendCode();
-          }}
+    <div>
+      <label className="block text-sm font-medium" htmlFor={id}>
+        {label}
+      </label>
+      <div className="relative mt-1">
+        <input
+          id={id}
+          type={shown ? "text" : "password"}
+          className={`${field} pr-16`}
+          autoComplete={autoComplete}
+          autoFocus={autoFocus}
+          required
+          maxLength={200}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-describedby={hint ? `${id}-hint` : undefined}
+        />
+        <button
+          type="button"
+          className="absolute inset-y-0 right-0 rounded-r-lg px-3 text-sm font-medium text-soft hover:text-ink"
+          aria-pressed={shown}
+          aria-label={shown ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          onClick={() => setShown((s) => !s)}
         >
-          <label className="block text-sm font-medium" htmlFor="sign-in-email">
-            Email
-          </label>
-          <input
-            id="sign-in-email"
-            type="email"
-            className={field}
-            autoComplete="email"
-            autoFocus
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          <button type="submit" className={`${btnPrimary} w-full`} disabled={busy || !email.trim()}>
-            {busy ? "Sending..." : "Email me a code"}
-          </button>
-        </form>
-      ) : (
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void verify();
-          }}
-        >
-          <p className="text-sm">
-            We emailed a code to <span className="font-medium">{email}</span>. It can take a minute; check spam too.
-          </p>
-          <label className="block text-sm font-medium" htmlFor="sign-in-code">
-            Code
-          </label>
-          <input
-            id="sign-in-code"
-            className={`${field} tnum font-mono tracking-widest`}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            autoFocus
-            required
-            maxLength={12}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-          />
-          <button type="submit" className={`${btnPrimary} w-full`} disabled={busy || code.replace(/\s/g, "").length < 6}>
-            {busy ? "Checking..." : "Sign in"}
-          </button>
-          <div className="flex flex-wrap justify-between gap-2 text-sm">
-            <button type="button" className="font-medium text-soft underline underline-offset-2 hover:text-ink" disabled={busy} onClick={() => void sendCode()}>
-              Send a new code
-            </button>
-            <button
-              type="button"
-              className="font-medium text-soft underline underline-offset-2 hover:text-ink"
-              disabled={busy}
-              onClick={() => {
-                setStep("email");
-                setError(null);
-              }}
-            >
-              Use a different email
-            </button>
-          </div>
-        </form>
-      )}
-      {error && (
-        <p role="alert" className="mt-3 rounded-lg bg-negative-bg p-2.5 text-sm text-negative">
-          {error}
+          {shown ? "Hide" : "Show"}
+        </button>
+      </div>
+      {hint && (
+        <p id={`${id}-hint`} className="mt-1 text-sm text-soft">
+          {hint}
         </p>
       )}
     </div>
   );
 }
 
-/** Local development without Supabase: pick who to be. The server refuses this outside development. */
-export function DevSignIn({ next, players }: { next: string; players: Array<{ id: string; name: string }> }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+/**
+ * Sign in, or create an account. `code` is the team invite from an invite link: it goes along either way,
+ * so the account joins the team as it signs in. Without one, a new account can type an invite code.
+ */
+export function SignInForm({ next, code, initialMode = "sign-in" }: { next: string; code?: string; initialMode?: "sign-in" | "sign-up" }) {
+  const [mode, setMode] = useState(initialMode);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [typedCode, setTypedCode] = useState("");
+  const { busy, error, setError, run } = useSubmit();
+  const creating = mode === "sign-up";
 
-  async function signIn(body: { as: "coach" } | { as: "player"; playerId: string }) {
-    setBusy(true);
-    setError(null);
-    try {
+  const submit = () =>
+    run(async () => {
+      const teamCode = code ?? (creating ? typedCode.trim() : "");
+      await api(creating ? "/api/auth/sign-up" : "/api/auth/sign-in", {
+        body: { username, password, ...(teamCode ? { code: teamCode } : {}) },
+      });
+      return go(next);
+    });
+
+  return (
+    <div className="rounded-2xl border border-line bg-surface p-4">
+      <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1">
+        {(["sign-in", "sign-up"] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            className={tab(mode === m)}
+            aria-pressed={mode === m}
+            onClick={() => {
+              setMode(m);
+              setError(null);
+            }}
+          >
+            {m === "sign-in" ? "Sign in" : "Create account"}
+          </button>
+        ))}
+      </div>
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <div>
+          <label className="block text-sm font-medium" htmlFor="sign-in-username">
+            Username or email
+          </label>
+          <input
+            id="sign-in-username"
+            className={`${field} mt-1`}
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            required
+            maxLength={254}
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            aria-describedby={creating ? "sign-in-username-hint" : undefined}
+          />
+          {creating && (
+            <p id="sign-in-username-hint" className="mt-1 text-sm text-soft">
+              Anything your coach will recognise. An email works too; nothing is ever sent to it.
+            </p>
+          )}
+        </div>
+        <PasswordField
+          label="Password"
+          value={password}
+          onChange={setPassword}
+          autoComplete={creating ? "new-password" : "current-password"}
+          hint={creating ? "At least 8 characters." : undefined}
+        />
+        {creating && !code && (
+          <div>
+            <label className="block text-sm font-medium" htmlFor="sign-in-code">
+              Invite code <span className="font-normal text-soft">(if your coach gave you one)</span>
+            </label>
+            <input
+              id="sign-in-code"
+              className={`${field} mt-1 font-mono uppercase tracking-wider`}
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              maxLength={200}
+              value={typedCode}
+              onChange={(e) => setTypedCode(e.target.value)}
+            />
+          </div>
+        )}
+        <button type="submit" className={`${btnPrimary} w-full`} disabled={busy || !username.trim() || !password}>
+          {busy ? (creating ? "Creating..." : "Signing in...") : creating ? (code ? "Create account and join" : "Create account") : code ? "Sign in and join" : "Sign in"}
+        </button>
+      </form>
+      <ErrorNote error={error} className="mt-3" />
+      {!creating && <p className="mt-3 text-sm text-soft">Forgot your password? Ask your coach to reset it.</p>}
+    </div>
+  );
+}
+
+/** Local development without `AUTH_SECRET`: pick who to be. The server refuses this outside development. */
+export function DevSignIn({ next, players }: { next: string; players: Array<{ id: string; name: string }> }) {
+  const { busy, error, run } = useSubmit();
+  const signIn = (body: { as: "coach" } | { as: "player"; playerId: string }) =>
+    run(async () => {
       await api("/api/auth/dev", { body });
-      go(next);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
-      setBusy(false);
-    }
-  }
+      return go(next);
+    });
 
   return (
     <div className="space-y-4 rounded-2xl border border-dashed border-line bg-surface p-4">
-      <p className="text-sm text-soft">
-        Local development: Supabase is not configured, so pick who to sign in as. This never appears in production.
-      </p>
+      <p className="text-sm text-soft">Local development: AUTH_SECRET is not set, so you can also pick who to sign in as. This never appears in production.</p>
       <button type="button" className={`${btnPrimary} w-full`} disabled={busy} onClick={() => void signIn({ as: "coach" })}>
         Sign in as the coach
       </button>
@@ -158,11 +227,7 @@ export function DevSignIn({ next, players }: { next: string; players: Array<{ id
           ))}
         </ul>
       </div>
-      {error && (
-        <p role="alert" className="rounded-lg bg-negative-bg p-2.5 text-sm text-negative">
-          {error}
-        </p>
-      )}
+      <ErrorNote error={error} />
     </div>
   );
 }

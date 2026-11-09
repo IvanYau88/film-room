@@ -1,15 +1,21 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { coachPage } from "@/auth/server";
+import { TeamAccess } from "@/components/team-access";
 import { getRepo } from "@/db";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Team" };
 
 export default async function PlayersPage() {
-  await coachPage("/players");
+  const coach = await coachPage("/players");
   const repo = await getRepo();
-  const [players, counts] = await Promise.all([repo.listPlayers(), repo.acceptedClipCounts()]);
+  const [players, counts, invite, accounts] = await Promise.all([
+    repo.listPlayers(),
+    repo.acceptedClipCounts(),
+    repo.getInviteCode(),
+    repo.listTeamAccounts(),
+  ]);
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -40,6 +46,7 @@ export default async function PlayersPage() {
           );
         })}
       </ul>
+      <TeamAccess invite={invite} accounts={accounts} roster={players.map(({ id, name }) => ({ id, name }))} selfId={coach.accountId} />
     </div>
   );
 }

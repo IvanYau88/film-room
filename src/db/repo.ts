@@ -1,4 +1,5 @@
-import { and, asc, count, desc, eq, gt, inArray, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import type { Account, AccountRole } from "@/auth/viewer";
 import { uniqueSlug } from "@/lib/slug";
 import type {
   Clip,
@@ -9,8 +10,8 @@ import type {
   Film,
   Player,
   PlayerSummary,
-  RosterEntry,
   SummaryContent,
+  TeamAccount,
   UnresolvedMention,
 } from "@/lib/types";
 import { MAX_CLIP_STROKES, type Stroke } from "@/pen/strokes";
@@ -22,6 +23,7 @@ import type { ThrowDraft } from "@/tracking/throws";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { Db } from "./connect";
 import {
+  accounts,
   authRateLimits,
   clipPlayers,
   clips,
@@ -29,6 +31,7 @@ import {
   films,
   playerSummaries,
   players,
+  teamInvite,
   trackingChunks,
   trackingRuns,
   trackingUploadChunks,
@@ -41,8 +44,18 @@ type StrokeRow = typeof clipStrokes.$inferSelect;
 type FilmRow = typeof films.$inferSelect;
 type RunRow = typeof trackingRuns.$inferSelect;
 type PlayerRow = typeof players.$inferSelect;
+type AccountRow = typeof accounts.$inferSelect;
 
 const toPlayer = (r: PlayerRow): Player => ({ id: r.id, slug: r.slug, name: r.name });
+
+/** Everything but the password hash, which only `findAccountForSignIn` and `getPasswordHash` return. */
+const toAccount = (r: AccountRow): Account => ({
+  id: r.id,
+  username: r.username,
+  role: r.role,
+  playerId: r.playerId,
+  sessionVersion: r.sessionVersion,
+});
 
 /** Chunks are inserted a few at a time: a 60-minute game is about 360 chunks of 30 to 60 kB. */
 const CHUNK_INSERT_BATCH = 20;
@@ -151,12 +164,6 @@ export function createRepo(db: Db) {
       return rows.map(toPlayer);
     },
 
-    /** The roster with each player's sign-in email: for the coach only. */
-    async listRoster(): Promise<RosterEntry[]> {
-      const rows = await db.select().from(players).orderBy(asc(sql`lower(${players.name})`));
-      return rows.map((r) => ({ ...toPlayer(r), email: r.email }));
-    },
-
     async getPlayer(id: string): Promise<Player | null> {
       const [row] = await db.select().from(players).where(eq(players.id, id));
       return row ? toPlayer(row) : null;
@@ -167,25 +174,10 @@ export function createRepo(db: Db) {
       return row ? toPlayer(row) : null;
     },
 
-    /** The player who signs in with `email` (already lowercased). */
-    async getPlayerByEmail(email: string): Promise<Player | null> {
-      const [row] = await db.select().from(players).where(eq(players.email, email));
+    /** Rename a player. Names are unique regardless of case. */
+    async renamePlayer(id: string, name: string): Promise<Player | null> {
+      const [row] = await db.update(players).set({ name: name.trim() }).where(eq(players.id, id)).returning();
       return row ? toPlayer(row) : null;
-    },
-
-    /**
-     * Rename a player and/or link (with null, unlink) the email they sign in with, in one statement so a
-     * refused change saves nothing. Names are unique regardless of case and emails across the roster.
-     */
-    async updatePlayer(id: string, patch: { name?: string; email?: string | null }): Promise<RosterEntry | null> {
-      const set = {
-        ...(patch.name !== undefined && { name: patch.name.trim() }),
-        ...(patch.email !== undefined && { email: patch.email }),
-      };
-      const [row] = Object.keys(set).length
-        ? await db.update(players).set(set).where(eq(players.id, id)).returning()
-        : await db.select().from(players).where(eq(players.id, id));
-      return row ? { ...toPlayer(row), email: row.email } : null;
     },
 
     async acceptedClipCounts(): Promise<Record<string, number>> {
@@ -576,6 +568,112 @@ export function createRepo(db: Db) {
         }
       });
       return repo.listTrackLabels(runId);
+    },
+
+    // ---- accounts and the team invite (src/auth/) ----
+    /** A new account, or null when the username (already normalized) is taken. */
+    async createAccount(data: { username: string; passwordHash: string; role: AccountRole | null }): Promise<Account | null> {
+      const [row] = await db.insert(accounts).values(data).onConflictDoNothing({ target: accounts.username }).returning();
+      return row ? toAccount(row) : null;
+    },
+
+    async getAccount(id: string): Promise<Account | null> {
+      const [row] = await db.select().from(accounts).where(eq(accounts.id, id));
+      return row ? toAccount(row) : null;
+    },
+
+    /** The account signing in as `username` (already normalized) with its password hash. */
+    async findAccountForSignIn(username: string): Promise<{ account: Account; passwordHash: string } | null> {
+      const [row] = await db.select().from(accounts).where(eq(accounts.username, username));
+      return row ? { account: toAccount(row), passwordHash: row.passwordHash } : null;
+    },
+
+    async getPasswordHash(accountId: string): Promise<string | null> {
+      const [row] = await db.select({ hash: accounts.passwordHash }).from(accounts).where(eq(accounts.id, accountId));
+      return row?.hash ?? null;
+    },
+
+    /**
+     * Set a new password hash. Raises the session version, so every session of the account ends; the
+     * caller signs the current browser back in with the returned account.
+     */
+    async setPassword(accountId: string, passwordHash: string): Promise<Account | null> {
+      const [row] = await db
+        .update(accounts)
+        .set({ passwordHash, sessionVersion: sql`${accounts.sessionVersion} + 1` })
+        .where(eq(accounts.id, accountId))
+        .returning();
+      return row ? toAccount(row) : null;
+    },
+
+    /**
+     * Put an account on the team. A player code only lets in an account that is not on the team yet (it
+     * never turns a coach into a player); the coach code makes any account a coach, dropping a roster link.
+     */
+    async joinTeam(accountId: string, role: AccountRole): Promise<Account | null> {
+      if (role === "coach") {
+        await db.update(accounts).set({ role: "coach", playerId: null }).where(eq(accounts.id, accountId));
+      } else {
+        await db.update(accounts).set({ role: "player" }).where(and(eq(accounts.id, accountId), isNull(accounts.role)));
+      }
+      return repo.getAccount(accountId);
+    },
+
+    /** Everyone on the team, coaches first, for the coach's Team page. */
+    async listTeamAccounts(): Promise<TeamAccount[]> {
+      const rows = await db
+        .select({ account: accounts, playerName: players.name })
+        .from(accounts)
+        .leftJoin(players, eq(players.id, accounts.playerId))
+        .where(isNotNull(accounts.role))
+        .orderBy(asc(accounts.role), asc(accounts.username));
+      return rows.map(({ account: a, playerName }) => ({
+        id: a.id,
+        username: a.username,
+        role: a.role!,
+        player: a.playerId && playerName !== null ? { id: a.playerId, name: playerName } : null,
+        createdAt: a.createdAt.toISOString(),
+      }));
+    },
+
+    /**
+     * Link a player account to a roster player (null unlinks it). Null when there is no such player
+     * account; a roster player already linked to another account is refused by `accounts_player_id_unique`.
+     */
+    async linkAccount(accountId: string, playerId: string | null): Promise<Account | null> {
+      const [row] = await db
+        .update(accounts)
+        .set({ playerId })
+        .where(and(eq(accounts.id, accountId), eq(accounts.role, "player")))
+        .returning();
+      return row ? toAccount(row) : null;
+    },
+
+    /** Take an account off the team (it sees only the waiting page again) and end its sessions. */
+    async removeFromTeam(accountId: string): Promise<boolean> {
+      const rows = await db
+        .update(accounts)
+        .set({ role: null, playerId: null, sessionVersion: sql`${accounts.sessionVersion} + 1` })
+        .where(and(eq(accounts.id, accountId), isNotNull(accounts.role)))
+        .returning({ id: accounts.id });
+      return rows.length > 0;
+    },
+
+    async getInviteCode(): Promise<string | null> {
+      const [row] = await db.select({ code: teamInvite.code }).from(teamInvite);
+      return row?.code ?? null;
+    },
+
+    /** Replace the invite code, which turns the old one off. */
+    async setInviteCode(code: string): Promise<void> {
+      await db
+        .insert(teamInvite)
+        .values({ slot: 1, code })
+        .onConflictDoUpdate({ target: teamInvite.slot, set: { code, createdAt: sql`now()` } });
+    },
+
+    async deleteInviteCode(): Promise<void> {
+      await db.delete(teamInvite);
     },
 
     // ---- sign-in throttling (src/auth/rate-limit.ts) ----

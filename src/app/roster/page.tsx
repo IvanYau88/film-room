@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Edit roster" };
 
 export default async function RosterPage() {
   await coachPage("/roster");
-  const players = await (await getRepo()).listRoster();
+  const players = await (await getRepo()).listPlayers();
   return (
     <div className="mx-auto max-w-2xl">
       <Link href="/players" className="text-sm text-soft underline underline-offset-2 hover:text-ink">
@@ -20,7 +20,11 @@ export default async function RosterPage() {
         The voice agent matches spoken names against this list. Renaming keeps a player&rsquo;s link and clips.
       </p>
       <p className="mb-4 text-soft">
-        Add each player&rsquo;s email so they can sign in: they get a code by email and see only their own clips, never coach notes.
+        Players sign in with their own accounts: share the invite link and link each account to a name on the{" "}
+        <Link href="/players" className="underline underline-offset-2 hover:text-ink">
+          Team page
+        </Link>
+        . They see only their own clips, never coach notes.
       </p>
       <RosterEditor players={players} />
     </div>
