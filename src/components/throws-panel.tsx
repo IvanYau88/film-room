@@ -2,7 +2,7 @@
 
 import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
-import { throwStatus, type Throw, type ThrowStatus } from "@/tracking/throws";
+import { throwerAlternatives, throwStatus, type Throw, type ThrowCandidate, type ThrowStatus } from "@/tracking/throws";
 import { btn, btnPrimary } from "./ui";
 
 interface Props {
@@ -14,6 +14,8 @@ interface Props {
   onGo: (t: Throw) => void;
   onPlay: (t: Throw) => void;
   onDraft: () => void;
+  /** Use another of the tracker's candidates as the thrower. */
+  onPickThrower: (t: Throw, trackId: number) => void;
 }
 
 const STATUS_TEXT: Record<ThrowStatus, string> = {
@@ -24,12 +26,13 @@ const STATUS_TEXT: Record<ThrowStatus, string> = {
 };
 
 /** The disc flights the tracker found, and one button to draft clips for those between named players. */
-export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft }: Props) {
+export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft, onPickThrower }: Props) {
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const done = new Set(drafted);
   const statuses = throws.map((t) => throwStatus(t, names, done));
   const ready = statuses.filter((s) => s === "ready").length;
   const end = (e: Throw["thrower"]) => (e.playerId ? (names.get(e.playerId) ?? "Unknown") : e.trackId ? `track ${e.trackId}` : "?");
+  const candidate = (c: ThrowCandidate) => (c.playerId ? (names.get(c.playerId) ?? "Unknown") : `track ${c.trackId}`);
 
   return (
     <section aria-label="Throws" className="rounded-xl border border-line bg-surface p-3">
@@ -43,11 +46,13 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
       </div>
       <p className="mt-1 text-xs text-soft">
         Found from the disc&apos;s motion, so some are missed and a few are not throws. A clip is drafted only when both
-        players are named; open a throw and click a box to name someone.
+        players are named; open a throw and click a box to name someone. Where the tracker is unsure who threw it, the
+        other likely throwers are offered: pick one if it is them.
       </p>
       <ul className="mt-2 max-h-72 divide-y divide-line overflow-y-auto text-sm">
         {throws.map((t, i) => {
           const status = statuses[i]!;
+          const alternatives = status === "drafted" ? [] : throwerAlternatives(t);
           return (
             <li key={t.flightId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
               <button type="button" className="tnum font-mono text-turf underline" onClick={() => onPlay(t)} title="Play this throw">
@@ -64,6 +69,23 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                 <button type="button" className={`${btn} min-h-9`} onClick={() => onGo(t)}>
                   Name
                 </button>
+              )}
+              {alternatives.length > 0 && (
+                <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-soft">
+                  {t.throwerPicked ? "You picked the thrower. The tracker also considered" : "Not sure who threw it. Could be"}
+                  {alternatives.map((c) => (
+                    <button
+                      key={c.trackId}
+                      type="button"
+                      className={`${btn} min-h-9 px-2.5`}
+                      disabled={busy}
+                      onClick={() => onPickThrower(t, c.trackId)}
+                      title={`Use ${candidate(c)} as the thrower (${Math.round(c.p * 100)}% likely)`}
+                    >
+                      {candidate(c)}?
+                    </button>
+                  ))}
+                </span>
               )}
             </li>
           );

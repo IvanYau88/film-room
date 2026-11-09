@@ -157,6 +157,8 @@ export const trackingRuns = pgTable("tracking_runs", {
   header: jsonb("header").$type<Record<string, unknown>>().notNull(),
   /** Disc flights already drafted as clips, so a dismissed draft is not drafted again. */
   draftedFlights: jsonb("drafted_flights").$type<number[]>().notNull().default([]),
+  /** Throwers the coach chose from a flight's candidates, flight id -> track id. Never set by the worker. */
+  throwerPicks: jsonb("thrower_picks").$type<Record<string, number>>().notNull().default({}),
   importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 

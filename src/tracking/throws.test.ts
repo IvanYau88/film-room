@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TrackLabel } from "./labels";
 import type { TrackingDiscFlight } from "./schema";
-import { discAt, resolveThrows, throwDraft, throwStatus } from "./throws";
+import { discAt, resolveThrows, throwDraft, throwerAlternatives, THROWER_SURE_P, throwStatus } from "./throws";
 
 const flight = (id: number, t0: number, t1: number, thrower: number | null, receiver: number | null): TrackingDiscFlight => ({
   flight_id: id,
@@ -65,6 +65,68 @@ describe("resolveThrows", () => {
     expect(throwStatus(a!, names, new Set([1]))).toBe("drafted");
     expect(throwStatus(b!, names, new Set())).toBe("needs-names");
     expect(throwStatus(c!, names, new Set())).toBe("no-players");
+  });
+});
+
+/** The 15:05 throw as the tracker now reports it: the marker (12) next to the thrower (14), neither sure. */
+const ranked = (...p: Array<[number, number]>): TrackingDiscFlight => ({
+  ...flight(1, 5.9, 7.3, p[0]![0], 9),
+  release: { t: 5.47, xy: [0.27, 0.38] },
+  thrower_candidates: p.map(([track_id, prob]) => ({ track_id, p: prob })),
+});
+
+describe("thrower candidates", () => {
+  const labels = [label(14, "josh", 0, 20), label(12, "ryan", 0, 20)];
+  const f = () => ranked([14, 0.43], [12, 0.29], [4, 0.22]);
+
+  it("keep the tracker's order, name each track as of the release, and lead with the tracker's first", () => {
+    const [t] = resolveThrows([f()], 899.13, labels);
+    expect(t!.thrower).toEqual({ trackId: 14, playerId: "josh" });
+    expect(t!.throwerPicked).toBe(false);
+    expect(t!.throwerCandidates).toEqual([
+      { trackId: 14, p: 0.43, playerId: "josh" },
+      { trackId: 12, p: 0.29, playerId: "ryan" },
+      { trackId: 4, p: 0.22, playerId: null },
+    ]);
+    expect(t!.releaseSec).toBeCloseTo(904.6);
+    // Judged at the release, not the first disc point: track 14 is Josh only until 5.6 s.
+    const [early] = resolveThrows([f()], 0, [label(14, "josh", 0, 5.6), label(14, "noah", 5.6, 20)]);
+    expect(early!.thrower.playerId).toBe("josh");
+  });
+
+  it("let the coach pick another candidate, but never a track the tracker did not offer", () => {
+    const [t] = resolveThrows([f()], 899.13, labels, { "1": 12 });
+    expect(t!.thrower).toEqual({ trackId: 12, playerId: "ryan" });
+    expect(t!.throwerPicked).toBe(true);
+    expect(t!.throwerCandidates.map((c) => c.trackId)).toEqual([14, 12, 4]);
+    expect(resolveThrows([f()], 0, labels, { "1": 77 })[0]!.thrower.trackId).toBe(14);
+    expect(resolveThrows([f()], 0, labels, { "2": 12 })[0]!.thrower.trackId).toBe(14);
+  });
+
+  it("drafts a clip with the coach's thrower", () => {
+    const all = [...labels, label(9, "noah", 0, 20)];
+    const draftNames = new Map([["ryan", "Ryan"], ["josh", "Josh"], ["noah", "Noah"]]);
+    const [asTracked] = resolveThrows([f()], 899.13, all);
+    expect(throwDraft(asTracked!, draftNames)).toMatchObject({ note: "Josh to Noah" });
+    const [asPicked] = resolveThrows([f()], 899.13, all, { "1": 12 });
+    expect(throwDraft(asPicked!, draftNames)).toMatchObject({ note: "Ryan to Noah", playerIds: ["ryan", "noah"] });
+  });
+
+  it("offer the others only while the tracker is unsure or after a pick", () => {
+    const [unsure] = resolveThrows([f()], 0, labels);
+    expect(throwerAlternatives(unsure!).map((c) => c.trackId)).toEqual([12, 4]);
+    const [sure] = resolveThrows([ranked([14, THROWER_SURE_P], [12, 0.1])], 0, labels);
+    expect(throwerAlternatives(sure!)).toEqual([]);
+    const [pickedSure] = resolveThrows([ranked([14, 0.95], [12, 0.03])], 0, labels, { "1": 12 });
+    expect(throwerAlternatives(pickedSure!).map((c) => c.trackId)).toEqual([14]);
+    const [alone] = resolveThrows([ranked([14, 0.6])], 0, labels);
+    expect(throwerAlternatives(alone!)).toEqual([]);
+  });
+
+  it("change nothing for runs from before the tracker ranked throwers", () => {
+    const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 899.13, [label(12, "josh", 0, 20)], { "1": 12 });
+    expect(t).toMatchObject({ thrower: { trackId: 12, playerId: "josh" }, throwerCandidates: [], throwerPicked: false, releaseSec: null });
+    expect(throwerAlternatives(t!)).toEqual([]);
   });
 });
 

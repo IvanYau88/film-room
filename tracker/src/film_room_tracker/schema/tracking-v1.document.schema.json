@@ -858,7 +858,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "Track closest to where the flight starts, if one is close"
+                "description": "Best guess at who threw it: the first of thrower_candidates when present, else the track closest to where the flight starts, if one is close"
               },
               "receiver_track_id": {
                 "anyOf": [
@@ -872,6 +872,66 @@
                   }
                 ],
                 "description": "Track closest to where the flight ends, if one is close"
+              },
+              "thrower_candidates": {
+                "description": "Tracks that may have thrown it, most likely first; the first is thrower_track_id",
+                "maxItems": 3,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "track_id": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "p": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1,
+                      "description": "Share of the likelihood among the candidates and a phantom 'nobody' (a rough confidence, not calibrated)"
+                    }
+                  },
+                  "required": [
+                    "track_id",
+                    "p"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "release": {
+                "description": "Where and when the disc left the hand, followed back through the pixels before the first point",
+                "type": "object",
+                "properties": {
+                  "t": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "xy": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    ],
+                    "additionalItems": false,
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "Disc centre [x, y] at the release, normalized 0 to 1"
+                  }
+                },
+                "required": [
+                  "t",
+                  "xy"
+                ],
+                "additionalProperties": false
               },
               "estimate": {
                 "type": "boolean",

@@ -19,8 +19,11 @@ Per processed frame (`DiscFinder.update`):
 
 After the run (`link_flights`): candidates are chained frame to frame with a constant-velocity gate,
 chains broken by a short occlusion are joined, and chains that are too short, slow, fast, sparse or
-crooked are dropped. Gaps inside a flight are filled in and marked. `assign_owners` then names the
-player track closest to each end of a flight as its thrower and receiver, as an estimate.
+crooked are dropped. Gaps inside a flight are filled in and marked.
+
+Then `release.py` follows each flight back through the pixels to where the disc left the hand (the finder
+only sees the disc after it clears the players), and `assign_owners` names the player tracks at each end of a
+flight as its thrower and receiver, as estimates, with a ranked list of thrower candidates.
 """
 
 from __future__ import annotations
@@ -45,6 +48,8 @@ VERSION = 1
 WORK_PLAYER_PX = 48.0
 # Camera motion is estimated on a copy at most this wide.
 CMC_MAX_SIDE = 960
+# A thrower candidate with less than this share of the likelihood is not worth showing the coach.
+MIN_CANDIDATE_P = 0.02
 # Points a chain needs before its prediction is trusted enough to claim candidates for itself.
 CONFIRMED = 3
 
@@ -74,6 +79,12 @@ class Flight:
     flight_id: int = 0
     thrower_track_id: int | None = None
     receiver_track_id: int | None = None
+    # Where the disc left the hand as far as the pixels before the flight show (`release.py`), if they do,
+    # and the points of that walk back, newest first. The flight's own points stay what the finder saw.
+    release: DiscPoint | None = None
+    release_path: list[DiscPoint] = field(default_factory=list)
+    # Tracks that may have thrown it, best first, with their share of the likelihood.
+    thrower_candidates: list[tuple[int, float]] = field(default_factory=list)
 
     @property
     def first_t(self) -> float:
@@ -184,6 +195,7 @@ class DiscFinder:
     ) -> None:
         self.section = section
         self.width, self.height = width, height
+        self.reference_height_px, self.typical_player_px = reference_height_px, typical_player_px
         self.k = height / reference_height_px  # profile pixels -> source pixels
         self.scale = min(1.0, WORK_PLAYER_PX / max(typical_player_px, 1e-6))  # source -> work pixels
         self.work_size = (max(1, round(width * self.scale)), max(1, round(height * self.scale)))
@@ -204,6 +216,27 @@ class DiscFinder:
         self._prev_boxes = np.zeros((0, 4), dtype=np.float32)
         self.candidates: list[DiscCandidate] = []
         self.noisy_frames = 0
+
+    def release_finder(self) -> DiscFinder:
+        """A finder for the look back from a flight's start toward the release (`release.py`).
+
+        Same sizes, lower thresholds, no player-box mask or isolation test (the disc is at its hand or just
+        past a body there), and no field polygon.
+        """
+        s = self.section
+        relaxed = s.model_copy(
+            update={
+                "min_rise": s.release_min_rise,
+                "min_luma": s.release_min_luma,
+                "min_blob_luma": s.release_min_luma,
+                "min_area_px": s.release_min_area_px,
+                "max_area_px": s.release_max_area_px,
+                "isolation_max_px": 1e9,
+                "max_candidates_per_frame": 200,
+                "use_roi": False,
+            }
+        )
+        return DiscFinder(relaxed, self.width, self.height, self.reference_height_px, self.typical_player_px)
 
     def reset(self) -> None:
         """Forget the previous frame (a scene cut: comparing across it is meaningless)."""
@@ -541,34 +574,83 @@ def _dist_to_box_h(x: float, y: float, box: np.ndarray) -> float:
     return math.hypot(dx, dy) / max(y2 - y1, 1e-6)
 
 
-def assign_owners(
-    flights: list[Flight], tracks: list[RawTrack], max_dist_box_h: float, window_sec: float
-) -> None:
-    """Thrower: the track closest to the disc's path traced back from where the flight starts, over the
-    `window_sec` before it (the disc is usually first seen a few frames after the release). Receiver: the
-    same traced forward from where it ends. Only tracks within `max_dist_box_h` of that path count."""
+def assign_owners(flights: list[Flight], tracks: list[RawTrack], section: DiscSection) -> None:
+    """Name the tracks at both ends of every flight, as estimates.
+
+    Receiver: the track closest to the disc's path traced forward from where the flight ends, over
+    `owner_window_sec` after it, within `owner_max_dist_box_h` box heights.
+
+    Thrower: every track near the release gets a likelihood and the flight keeps the best few, best first
+    (`thrower_candidates`), the first being `thrower_track_id`. Where the flight has a `release` (found by
+    following the disc back through the pixels, `release.py`), the distance is that of the track's box from
+    the release at that moment; otherwise (or when nobody is near it) it is the distance from the path
+    traced back from the flight's start over `owner_window_sec`, as for receivers. A Gaussian of that
+    distance competes with a phantom "nobody" track, and the previous flight's receiver counts extra when
+    that flight ended shortly before: whoever just caught the disc is the likely next thrower.
+    """
     by_time: dict[float, list[tuple[int, np.ndarray]]] = defaultdict(list)
     for tr in tracks:
         for o in tr.obs:
             by_time[o.t].append((tr.track_id, o.box))
     times = sorted(by_time)
+    max_dist, window = section.owner_max_dist_box_h, section.owner_window_sec
 
-    def closest(p: DiscPoint, v: tuple[float, float] | None, t0: float, t1: float) -> int | None:
-        best: tuple[float, int] | None = None
+    def near(p: DiscPoint, v: tuple[float, float] | None, t0: float, t1: float) -> dict[int, float]:
+        """Distance in box heights to each track within reach of the path through p at some time in t0..t1."""
+        out: dict[int, float] = {}
         for t in times[bisect.bisect_left(times, t0 - 1e-6) : bisect.bisect_right(times, t1 + 1e-6)]:
             dt = t - p.t
             x, y = (p.x + v[0] * dt, p.y + v[1] * dt) if v is not None else (p.x, p.y)
             for tid, box in by_time[t]:
                 d = min(_dist_to_box_h(x, y, box), _dist_to_box_h(p.x, p.y, box))
-                if d <= max_dist_box_h and (best is None or d < best[0]):
-                    best = (d, tid)
-        return None if best is None else best[1]
+                if d <= max_dist and d < out.get(tid, math.inf):
+                    out[tid] = d
+        return out
 
-    for f in flights:
+    def at_release(r: DiscPoint) -> dict[int, float]:
+        """Distance in box heights from the release to each track's box in the frame of the release."""
+        k = bisect.bisect_left(times, r.t - 1e-6)
+        if k >= len(times) or abs(times[k] - r.t) > 1e-3:
+            return {}
+        dists = {tid: _dist_to_box_h(r.x, r.y, box) for tid, box in by_time[times[k]]}
+        return {tid: d for tid, d in dists.items() if d <= max_dist}
+
+    ordered = sorted(flights, key=lambda f: f.first_t)
+    for f in ordered:
         obs = f.observed
-        a, b = obs[0], obs[-1]
-        f.thrower_track_id = closest(a, _fit_velocity(obs[:6]), a.t - window_sec, a.t)
-        f.receiver_track_id = closest(b, _fit_velocity(obs[-6:]), b.t, b.t + window_sec)
+        b = obs[-1]
+        best = min(
+            near(b, _fit_velocity(obs[-6:]), b.t, b.t + window).items(), key=lambda kv: kv[1], default=None
+        )
+        f.receiver_track_id = None if best is None else best[0]
+
+    sigma, none_ll = (
+        section.owner_reach_sigma_box_h,
+        -0.5 * (section.owner_none_box_h / section.owner_reach_sigma_box_h) ** 2,
+    )
+    chain_bonus = math.log(section.owner_chain_gain)
+    for n, f in enumerate(ordered):
+        obs = f.observed
+        a = obs[0]
+        dists = at_release(f.release) if f.release else {}
+        if not dists:
+            dists = near(a, _fit_velocity(obs[:6]), a.t - window, a.t)
+        t0 = f.release.t if f.release else a.t
+        prev = ordered[n - 1] if n else None
+        caught = (
+            prev.receiver_track_id
+            if prev is not None and 0 <= t0 - prev.last_t <= section.owner_chain_max_sec
+            else None
+        )
+        lls = {
+            tid: -0.5 * (d / sigma) ** 2 + (chain_bonus if tid == caught else 0.0) for tid, d in dists.items()
+        }
+        total = sum(math.exp(ll) for ll in lls.values()) + math.exp(none_ll)
+        ranked = sorted(((tid, math.exp(ll) / total) for tid, ll in lls.items()), key=lambda kv: -kv[1])
+        f.thrower_candidates = [kv for kv in ranked if kv[1] >= MIN_CANDIDATE_P][
+            : section.owner_max_candidates
+        ]
+        f.thrower_track_id = f.thrower_candidates[0][0] if f.thrower_candidates else None
 
 
 def _unit(v: float) -> float:
@@ -593,16 +675,24 @@ def to_document(
         obs = f.observed
         dur = obs[-1].t - obs[0].t
         chord = math.hypot(obs[-1].x - obs[0].x, obs[-1].y - obs[0].y)
-        out.append(
-            {
-                "flight_id": f.flight_id,
-                "first_t": points[0]["t"],
-                "last_t": points[-1]["t"],
-                "points": points,
-                "speed": round(chord / dur / height, 3) if dur > 0 else 0.0,
-                "thrower_track_id": f.thrower_track_id,
-                "receiver_track_id": f.receiver_track_id,
-                "estimate": True,
+        entry = {
+            "flight_id": f.flight_id,
+            "first_t": points[0]["t"],
+            "last_t": points[-1]["t"],
+            "points": points,
+            "speed": round(chord / dur / height, 3) if dur > 0 else 0.0,
+            "thrower_track_id": f.thrower_track_id,
+            "receiver_track_id": f.receiver_track_id,
+            "estimate": True,
+        }
+        if f.thrower_candidates:
+            entry["thrower_candidates"] = [
+                {"track_id": tid, "p": round(p, 3)} for tid, p in f.thrower_candidates
+            ]
+        if f.release:
+            entry["release"] = {
+                "t": round(f.release.t, 3),
+                "xy": [_unit(f.release.x / width), _unit(f.release.y / height)],
             }
-        )
+        out.append(entry)
     return {"method": METHOD, "version": VERSION, "params": params, "candidates": candidates, "flights": out}

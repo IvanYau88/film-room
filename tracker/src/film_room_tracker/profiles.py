@@ -168,6 +168,33 @@ class DiscSection(_Strict):
     # looking this far before the start and after the end.
     owner_max_dist_box_h: float = Field(default=0.75, ge=0)
     owner_window_sec: float = Field(default=0.5, ge=0)
+    # The finder only sees the disc once it clears every player box, so a flight starts past the marker and
+    # the marker gets named as the thrower. With `release_search` on, a second, short look at the pixels
+    # before each flight follows the disc back toward the release: newly bright blobs (no player-box mask,
+    # lower thresholds) nearest the straight-line prediction within `release_gate_px`, heading the same way
+    # (cosine of at least `release_min_cos`) at no less than `release_min_speed_ratio` of the flight's
+    # speed, for at most `release_max_sec`, stopping after `release_max_misses` frames in a row without one.
+    release_search: bool = True
+    release_min_rise: float = Field(default=12, gt=0, lt=255)
+    release_min_luma: float = Field(default=100, ge=0, lt=255)
+    release_min_area_px: float = Field(default=2, gt=0)
+    release_max_area_px: float = Field(default=150, gt=0)
+    release_gate_px: float = Field(default=10, gt=0)
+    release_max_sec: float = Field(default=0.8, gt=0)
+    release_max_misses: int = Field(default=2, ge=1)
+    release_min_cos: float = Field(default=0.8, gt=0, le=1)
+    release_min_speed_ratio: float = Field(default=0.5, gt=0, le=1)
+    # Thrower candidates are scored by how far each track's box is from the release (or, when the search
+    # found nothing, from the traced-back path): a Gaussian of `owner_reach_sigma_box_h` box heights against
+    # a phantom "nobody" track `owner_none_box_h` away. The previous flight's receiver, if that flight ended
+    # under `owner_chain_max_sec` earlier, counts `owner_chain_gain` times as likely: it just caught the disc.
+    # The best `owner_max_candidates` with their share of the likelihood go in the result as
+    # `thrower_candidates`.
+    owner_reach_sigma_box_h: float = Field(default=0.5, gt=0)
+    owner_none_box_h: float = Field(default=1.0, gt=0)
+    owner_chain_gain: float = Field(default=2.0, ge=1)
+    owner_chain_max_sec: float = Field(default=8.0, ge=0)
+    owner_max_candidates: int = Field(default=3, ge=1)
     # Apply the job's field polygon (--roi) to the disc too. A high throw can leave it in the image.
     use_roi: bool = True
 
@@ -177,6 +204,8 @@ class DiscSection(_Strict):
             raise ValueError("disc.min_area_px must not exceed disc.max_area_px")
         if self.min_speed_px_s >= self.max_speed_px_s:
             raise ValueError("disc.min_speed_px_s must be below disc.max_speed_px_s")
+        if self.release_min_area_px > self.release_max_area_px:
+            raise ValueError("disc.release_min_area_px must not exceed disc.release_max_area_px")
         return self
 
 

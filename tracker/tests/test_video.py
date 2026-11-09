@@ -4,7 +4,7 @@ import av.logging
 import numpy as np
 import pytest
 
-from film_room_tracker.video import cut, iter_frames, probe
+from film_room_tracker.video import cut, iter_frames, iter_windows, probe
 
 from .conftest import LIGHT, Player, set_mp4_rotation, write_synthetic_video
 
@@ -29,6 +29,17 @@ def test_probe_and_window(synthetic_video: Path) -> None:
     frames = list(iter_frames(synthetic_video, stride=3, start_sec=1.0, end_sec=2.0))
     assert [f.index for f in frames] == list(range(30, 60, 3))
     assert all(1.0 <= f.t < 2.0 for f in frames) and frames[0].rgb.shape == (192, 320, 3)
+
+
+def test_windows_are_read_by_seeking_and_keep_the_clock_of_iter_frames(synthetic_video: Path) -> None:
+    every = {round(f.t, 4): f.rgb for f in iter_frames(synthetic_video, stride=1)}
+    got = list(iter_windows(synthetic_video, [(1.5, 1.8), (0.2, 0.3), (1.5, 1.6)]))
+    assert [n for n, _t, _rgb in got] == [0] * 10 + [1] * 4 + [2] * 4  # in the order the windows were given
+    for _n, t, rgb in got:
+        assert round(t, 4) in every and np.array_equal(rgb, every[round(t, 4)])
+    first = [t for n, t, _ in got if n == 0]
+    assert first[0] >= 1.5 and first[-1] <= 1.8
+    assert list(iter_windows(synthetic_video, [])) == []
 
 
 def test_cut_copies_a_segment(synthetic_video: Path, tmp_path: Path) -> None:

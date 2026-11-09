@@ -338,10 +338,38 @@ How it works (`src/film_room_tracker/disc.py`):
 3. A blob is a candidate when it is disc-sized and bright, outside every player box grown by `box_margin` (white shoes and shirts move too), not in a cluster of change that the players do not explain, and inside the field polygon when the job has one.
 4. After the run, candidates are chained with a constant-velocity prediction, chains broken for up to 0.6 s (behind a player) are joined, and only chains that are long, fast, dense and straight enough are kept as flights.
    A burst of overlapping flights (more than `max_concurrent_flights` at once) is the background during a camera move the motion estimate could not follow, and is dropped.
-5. Each flight's thrower and receiver are the player tracks closest to its path traced back from where it starts and forward from where it ends (0.5 s each way), within 0.75 box heights.
+5. Each flight is followed back through the pixels to the release (below), and the player tracks around it are ranked as the thrower.
+   The receiver is the player track closest to the path traced forward from where the flight ends (0.5 s), within 0.75 box heights.
 
 In the result, `disc.flights` holds normalized centre points (gaps filled in and marked `interp: true`), the mean speed in frame heights per second, and `thrower_track_id` and `receiver_track_id` (or null), every flight marked `estimate: true`.
+A flight may also carry `thrower_candidates` (up to three `{track_id, p}`, most likely first; the first is `thrower_track_id`) and `release` (`{t, xy}`, where the disc left the hand).
+Both are optional additions to `tracking-v1`: results from before them stay valid, and the app shows the candidates only when they are there.
 `disc.params` records every setting used.
+
+### Who threw it: following the flight back to the release
+
+The finder only keeps blobs outside every player box, so a flight starts after the disc has cleared the thrower and whoever stands next to the release.
+Its first point therefore sits just past the marker, and "the track closest to the start of the path" names the marker (it did on the 15:05 throw of the test clip).
+Box geometry alone cannot fix that: the marker is nearer the path than the thrower, and the evidence is in the pixels before the first point.
+
+So `release.py` takes a second, short look (`disc.release_search`, on whenever the disc is): for each flight it decodes the 0.8 s or so before the first point (seeking to it, so a long file costs about 30 short decodes for 30 flights) and walks backward in time.
+At each processed frame it accepts the newly bright blob nearest the straight-line prediction, using lower thresholds than the finder (`release_min_rise` 12, `release_min_luma` 100, blobs of 2 to 150 px) and no player-box mask.
+A blob counts only within `release_gate_px` (10 px at 1080p) of the prediction, heading the way the flight does (cosine of at least `release_min_cos`) and at least `release_min_speed_ratio` as fast.
+The walk stops after `release_max_misses` frames in a row without one, at a scene cut, or after `release_max_sec`.
+The farthest point back is the `release`.
+
+`assign_owners` then gives each track whose box is within `owner_max_dist_box_h` of the release a likelihood: a Gaussian of its distance in box heights (`owner_reach_sigma_box_h`), against a phantom "nobody" track `owner_none_box_h` away.
+The previous flight's receiver counts `owner_chain_gain` times as likely when that flight ended under `owner_chain_max_sec` earlier (whoever just caught it throws next: on the test clip track 9 catches at 7.3 s and throws at 9.7 s).
+`p` is a track's share of the total, so it is a rough confidence, not calibrated odds.
+The team estimate is deliberately not used: on this footage it follows lighting and distance, not shirts.
+When the walk finds nothing, or nobody stands near where it ended, the path traced back 0.5 s from the first point decides, as before.
+
+What it was tested on, and what that means: the rule was tuned on two throws of the test clip and checked on 19 more from the whole practice, with thrower and receiver read off video by eye (not by the coach).
+It named the right thrower in 16 of those 19 (the old rule: 13), and in 10 of 11 where the labels were clear (old: 7).
+It fixed the marker case four times and broke one, where the marker stood behind the thrower and the walk overshot onto them.
+Receivers were not changed: nothing tried beat the old rule (9 of 11).
+Treat the first candidate as a good suggestion, not a fact, which is why the app shows the runner-up when `p` is under 0.8 and the coach picks.
+`tests/fixtures/disc/real-1505/` holds the real 15:05 throw (see its README) and checks that the thrower is track 14 with the marker, track 12, as runner-up.
 
 ### What the defaults rest on
 
@@ -386,7 +414,8 @@ Two throws is a small sample; the 45 s test clip from the original file, run thr
 - **Not yet run on the original file or through the whole worker.** The numbers above come from a capture of the YouTube copy, with the worker's own player boxes for 10 s of it.
 - **Drone footage only.** On a hand-held sideline phone video (Apr 26 game, 12 s, 1080p) every flight it reported was background during a pan: the camera's motion is not a flat shift there, because near and far things move differently. The burst filter cut those from 28 to 5, but none were the disc.
 - **The disc in a hand is not tracked.** It sits inside a player box, so a flight starts just after the release and ends at the catch.
-- **Thrower and receiver are the closest box.** A marker or a defender who is closer than the thrower or receiver gets named instead (it happened on the 15:05 throw).
+- **The receiver is the closest box.** A defender who is closer than the receiver gets named instead.
+  The thrower is ranked from the release (above), but a release the walk overshoots (a marker behind the thrower) or that it never finds still names the wrong track, hence the candidate list.
 - **High throws can leave the field polygon** in the image. `--set disc.use_roi=false` looks everywhere, at the cost of flights from cars and passers-by.
 - **Frames where the drone's motion cannot be estimated** (fast pans, too few features) produce noise; frames with more than `max_candidates_per_frame` candidates are skipped.
 - **Short throws are dropped.** A flight needs 5 sightings over 0.3 s at 15 Hz.

@@ -322,6 +322,8 @@ How the coach uses it:
    YouTube's embed cannot supply the video frames needed for the follow crop, so this plays the coach's own copy of the tracked file, chosen with "Choose the video file". The file is opened in the browser and never uploaded; the choice lasts until the page is reloaded, and a warning shows if its length or size does not match the tracked file.
    Without the file it shows a schematic of the tracked boxes over the clip.
 6. **Throws**, when the job ran with disc tracking (`--set disc.enabled=true`, tracker README "Disc tracking"): the disc shows as a yellow dot with a short trail, and the Throws panel lists each flight with the players at both ends.
+   Where the tracker followed the disc back to the release it ranks the likely throwers (tracker README, "Who threw it"); when the first is under 80% sure the row offers the runner-up ("Could be track 12?"), and one click picks that track as the thrower.
+   The pick is kept with the run, never made by the tracker, and a throw without those candidates (an older result) works as before.
    "Name" pauses on the release so the coach can name the thrower and receiver. "Draft clips" creates a pending clip ("Josh to Ryan", a coaching point, from 2 s before the release to 1.5 s after the catch) for each throw whose two players are both named; throws with an unnamed end are left for the coach, never guessed.
    Each flight is drafted at most once per run, so dismissing a draft does not bring it back.
 

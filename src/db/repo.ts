@@ -397,12 +397,32 @@ export function createRepo(db: Db) {
       return row?.tracks ?? [];
     },
 
-    async getDiscFlights(runId: string): Promise<{ flights: TrackingDiscFlight[]; drafted: number[] }> {
+    async getDiscFlights(
+      runId: string,
+    ): Promise<{ flights: TrackingDiscFlight[]; drafted: number[]; picks: Record<string, number> }> {
       const [row] = await db
-        .select({ header: trackingRuns.header, drafted: trackingRuns.draftedFlights })
+        .select({ header: trackingRuns.header, drafted: trackingRuns.draftedFlights, picks: trackingRuns.throwerPicks })
         .from(trackingRuns)
         .where(eq(trackingRuns.id, runId));
-      return row ? { flights: discFlights(row.header), drafted: row.drafted } : { flights: [], drafted: [] };
+      return row
+        ? { flights: discFlights(row.header), drafted: row.drafted, picks: row.picks }
+        : { flights: [], drafted: [], picks: {} };
+    },
+
+    /** The thrower the coach chose for a flight from its candidates; null goes back to the tracker's own pick. */
+    async setThrowerPick(runId: string, flightId: number, trackId: number | null): Promise<void> {
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ picks: trackingRuns.throwerPicks })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId))
+          .for("update");
+        if (!row) return;
+        const picks = { ...row.picks };
+        if (trackId === null) delete picks[String(flightId)];
+        else picks[String(flightId)] = trackId;
+        await tx.update(trackingRuns).set({ throwerPicks: picks }).where(eq(trackingRuns.id, runId));
+      });
     },
 
     /**

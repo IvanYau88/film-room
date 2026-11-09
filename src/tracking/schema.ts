@@ -11,7 +11,8 @@ import { z } from "zod";
  * - Boxes are `[x, y, w, h]`, top-left corner, normalized 0 to 1 against the frame size.
  * - Team labels are per track and always an estimate.
  * - `disc` (optional, experimental) lists flights of the disc as normalized centre points; each flight,
- *   and its thrower and receiver, is an estimate.
+ *   and its thrower and receiver, is an estimate. A flight may also carry `thrower_candidates` (a ranked
+ *   shortlist, the first being `thrower_track_id`) and the `release` the thrower was judged from.
  *
  * Adding an optional field keeps version 1 (the app ignores fields it does not know). Renaming,
  * removing or changing the meaning of a field bumps the version, and the app refuses versions it
@@ -176,14 +177,34 @@ export const discPointSchema = z.object({
   interp: z.literal(true).optional().describe("Present when the point was filled in across a short gap"),
 });
 
+export const discThrowerCandidateSchema = z.object({
+  track_id: positiveInt,
+  p: unit.describe("Share of the likelihood among the candidates and a phantom 'nobody' (a rough confidence, not calibrated)"),
+});
+
+export const discReleaseSchema = z.object({
+  t: seconds,
+  xy: z.tuple([unit, unit]).describe("Disc centre [x, y] at the release, normalized 0 to 1"),
+});
+
 export const discFlightSchema = z.object({
   flight_id: positiveInt.describe("Unique within this run only"),
   first_t: seconds,
   last_t: seconds,
   points: z.array(discPointSchema).min(2),
   speed: z.number().min(0).describe("Mean speed in frame heights per second"),
-  thrower_track_id: positiveInt.nullable().describe("Track closest to where the flight starts, if one is close"),
+  thrower_track_id: positiveInt
+    .nullable()
+    .describe("Best guess at who threw it: the first of thrower_candidates when present, else the track closest to where the flight starts, if one is close"),
   receiver_track_id: positiveInt.nullable().describe("Track closest to where the flight ends, if one is close"),
+  thrower_candidates: z
+    .array(discThrowerCandidateSchema)
+    .max(3)
+    .optional()
+    .describe("Tracks that may have thrown it, most likely first; the first is thrower_track_id"),
+  release: discReleaseSchema
+    .optional()
+    .describe("Where and when the disc left the hand, followed back through the pixels before the first point"),
   estimate: z.literal(true),
 });
 
@@ -340,6 +361,17 @@ function discIssues(disc: TrackingDisc | undefined, trackIds: Set<number>): stri
     for (const key of ["thrower_track_id", "receiver_track_id"] as const) {
       const id = flight[key];
       if (id !== null && !trackIds.has(id)) issues.push(`${at}: unknown ${key} ${id}`);
+    }
+    const candidates = flight.thrower_candidates ?? [];
+    for (const [c, cand] of candidates.entries()) {
+      if (!trackIds.has(cand.track_id)) issues.push(`${at}.thrower_candidates.${c}: unknown track_id ${cand.track_id}`);
+      if (candidates.findIndex((o) => o.track_id === cand.track_id) !== c) {
+        issues.push(`${at}.thrower_candidates.${c}: duplicate track_id ${cand.track_id}`);
+      }
+      if (c > 0 && cand.p > candidates[c - 1]!.p) issues.push(`${at}.thrower_candidates.${c}: candidates must be in order of falling p`);
+    }
+    if (candidates.length > 0 && flight.thrower_track_id !== candidates[0]!.track_id) {
+      issues.push(`${at}: thrower_track_id must be the first of thrower_candidates`);
     }
   }
   return issues;

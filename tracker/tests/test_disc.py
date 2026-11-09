@@ -7,8 +7,16 @@ import cv2
 import numpy as np
 import pytest
 
-from film_room_tracker import disc
-from film_room_tracker.disc import DiscCandidate, DiscFinder, LinkParams, assign_owners, link_flights
+from film_room_tracker import disc, release, video
+from film_room_tracker.disc import (
+    DiscCandidate,
+    DiscFinder,
+    DiscPoint,
+    Flight,
+    LinkParams,
+    assign_owners,
+    link_flights,
+)
 from film_room_tracker.evaluate import disc_quality
 from film_room_tracker.output import read_document, validate
 from film_room_tracker.pipeline import PipelineSpec, run_pipeline
@@ -305,9 +313,9 @@ def test_thrower_and_receiver_are_the_closest_tracks_at_each_end() -> None:
         standing(2, end.x + 5, end.y),
         standing(3, 900, 900),
     )
-    assign_owners(flights, [bystander, thrower, receiver], max_dist_box_h=0.75, window_sec=0.3)
+    assign_owners(flights, [bystander, thrower, receiver], _section(owner_window_sec=0.3))
     assert (f.thrower_track_id, f.receiver_track_id) == (1, 2)
-    assign_owners(flights, [bystander], max_dist_box_h=0.75, window_sec=0.3)
+    assign_owners(flights, [bystander], _section(owner_window_sec=0.3))
     assert (f.thrower_track_id, f.receiver_track_id) == (None, None)
 
 
@@ -318,9 +326,9 @@ def test_the_thrower_is_found_by_tracing_the_flight_back_to_the_release() -> Non
     thrower = RawTrack(track_id=7)
     for k, t in enumerate(times):
         thrower.obs.append(Obs(i=k, t=t, box=np.array([326, 370, 338, 406.0]), conf=0.8))
-    assign_owners(flights, [thrower], max_dist_box_h=0.75, window_sec=0.5)
+    assign_owners(flights, [thrower], _section(owner_window_sec=0.5))
     assert flights[0].thrower_track_id == 7
-    assign_owners(flights, [thrower], max_dist_box_h=0.75, window_sec=0.1)
+    assign_owners(flights, [thrower], _section(owner_window_sec=0.1))
     assert flights[0].thrower_track_id is None
 
 
@@ -366,6 +374,38 @@ def _write_throw_video(path: Path, seconds: float = 3.0) -> tuple[Path, list[flo
         for packet in stream.encode():
             out.mux(packet)
     return path, [release, catch]
+
+
+def _write_marked_throw_video(path: Path, seconds: float = 3.0) -> Path:
+    """The thrower releases the disc just above their head with a taller marker right in front of them, in
+    the disc's way, and throws to a receiver far away. The disc is only seen after it clears the marker,
+    and the marker's box is nearer to the path than the thrower's."""
+    world = _texture(seed=11)
+    n = round(seconds * FPS)
+    thrower, marker, receiver = (150, 170), (168, 170), (470, 150)  # feet, world pixels
+    release, catch = 0.8, 2.0
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=Fraction(FPS))
+        stream.width, stream.height, stream.pix_fmt = W, H, "yuv420p"
+        stream.options = {"crf": "12", "preset": "ultrafast", "g": str(FPS)}
+        for k in range(n):
+            t = k / FPS
+            cam = (round(30 * t), round(8 * t))
+            img = world.copy()
+            for fx, fy, top in ((*thrower, 34), (*marker, 38), (*receiver, 34)):
+                img[fy - top : fy - 17, fx - 6 : fx + 6] = (235, 225, 200)
+                img[fy - 17 : fy, fx - 6 : fx + 6] = (150, 150, 150)
+            if release <= t <= catch:
+                f = (t - release) / (catch - release)
+                hand = (thrower[0], thrower[1] - 38)
+                goal = (receiver[0] - 12, receiver[1] - 24)
+                _disc_at(img, hand[0] + (goal[0] - hand[0]) * f, hand[1] + (goal[1] - hand[1]) * f)
+            frame = av.VideoFrame.from_ndarray(_frame(img, cam), format="rgb24")
+            for packet in stream.encode(frame):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    return path
 
 
 @pytest.fixture
@@ -451,3 +491,285 @@ def test_quality_report_counts_flights_and_owners() -> None:
     }
     doc.pop("disc")
     assert disc_quality(doc) is None
+
+
+def _marked_run(tmp_path: Path, profile: FootageProfile) -> dict:  # type: ignore[type-arg]
+    path = _write_marked_throw_video(tmp_path / "marked.mp4")
+    result = run_pipeline(_spec(path, profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    validate("document", doc)
+    return doc
+
+
+def test_the_release_search_names_the_thrower_not_the_marker_in_the_disc_s_way(
+    disc_profile: FootageProfile, tmp_path: Path
+) -> None:
+    doc = _marked_run(tmp_path, disc_profile)
+    by_x = sorted(doc["tracks"], key=lambda tr: _first_box(doc, tr["track_id"])[0])
+    assert len(by_x) == 3
+    thrower, marker, receiver = (tr["track_id"] for tr in by_x)
+    (flight,) = doc["disc"]["flights"]
+    assert flight["receiver_track_id"] == receiver
+    assert flight["first_t"] > 0.8 + 0.05  # the disc is only seen once it is past the marker
+    # Followed back through the pixels to the thrower's hand.
+    assert flight["release"]["t"] == pytest.approx(0.8, abs=0.1)
+    assert flight["release"]["t"] < flight["first_t"]
+    assert flight["thrower_track_id"] == thrower
+    ranked = [c["track_id"] for c in flight["thrower_candidates"]]
+    assert ranked[0] == thrower and marker in ranked
+    ps = [c["p"] for c in flight["thrower_candidates"]]
+    assert ps == sorted(ps, reverse=True) and all(0 < p <= 1 for p in ps) and sum(ps) <= 1
+
+
+def test_without_the_release_search_the_flight_starts_past_the_marker(
+    disc_profile: FootageProfile, tmp_path: Path
+) -> None:
+    doc = _marked_run(tmp_path, disc_profile.with_overrides({"disc.release_search": False}))
+    (flight,) = doc["disc"]["flights"]
+    assert "release" not in flight
+    assert flight["first_t"] > 0.8 + 0.05
+
+
+# ----------------------------------------------------------------------------- following a flight back
+
+
+def _walk(
+    frames: list[tuple[float, list[tuple[float, float]]]], start: list[DiscPoint], **kw: float
+) -> list[DiscPoint]:
+    cands = [(t, [DiscCandidate(0, t, x, y, 20, 200) for x, y in xy]) for t, xy in frames]
+    args: dict[str, float] = {
+        "gate": 10.0,
+        "max_sec": 0.8,
+        "max_misses": 2,
+        "min_cos": 0.8,
+        "min_speed_ratio": 0.5,
+    }
+    return release.follow_back(start, cands, **{**args, **kw})  # type: ignore[arg-type]
+
+
+def _flight_start(
+    t0: float = 1.0, x0: float = 600.0, y0: float = 400.0, vx: float = 450.0, vy: float = -60.0
+) -> list[DiscPoint]:
+    return [
+        DiscPoint(round(t0 + k / PROCESS_FPS, 4), x0 + vx * k / PROCESS_FPS, y0 + vy * k / PROCESS_FPS)
+        for k in range(6)
+    ]
+
+
+def _before(start: list[DiscPoint], k: int) -> tuple[float, float, float]:
+    """Time and position k frames before the start of a straight flight."""
+    a, b = start[0], start[1]
+    return round(a.t - k / PROCESS_FPS, 4), a.x - k * (b.x - a.x), a.y - k * (b.y - a.y)
+
+
+def test_following_back_takes_the_blob_nearest_the_prediction_at_each_frame() -> None:
+    start = _flight_start()
+    frames = []
+    for k in range(6, 0, -1):
+        t, x, y = _before(start, k)
+        frames.append((t, [(x + 4, y - 3), (x + 30, y + 20), (900.0, 100.0)]))  # one in the gate, two decoys
+    back = _walk(sorted(frames), start)
+    assert [p.t for p in back] == [_before(start, k)[0] for k in range(1, 7)]  # newest first
+    assert back[0].x == pytest.approx(_before(start, 1)[1] + 4)
+    assert all(not p.interp for p in back)
+    # Only as far back as max_sec.
+    assert len(_walk(sorted(frames), start, max_sec=0.15)) == 2
+
+
+def test_following_back_ignores_blobs_outside_the_gate_or_going_the_wrong_way() -> None:
+    start = _flight_start()
+    t1, x1, y1 = _before(start, 1)
+    assert _walk([(t1, [(x1 + 25, y1)])], start) == []  # too far from where the flight predicts
+    # Within the gate but the step from it to the flight points backward (the disc would have to turn round).
+    a = start[0]
+    assert _walk([(t1, [(a.x + 3, a.y)])], start, gate=20.0) == []
+    # And too slow: a blob that barely moved is a shoe, not the disc.
+    assert _walk([(t1, [(a.x - 3, a.y)])], start, gate=20.0, min_cos=0.1) == []
+
+
+def test_following_back_stops_after_two_missed_frames_in_a_row() -> None:
+    start = _flight_start()
+
+    def frame(k: int, hit: bool) -> tuple[float, list[tuple[float, float]]]:
+        t, x, y = _before(start, k)
+        return t, [(x, y)] if hit else []
+
+    one_gap = _walk([frame(4, True), frame(3, True), frame(2, False), frame(1, True)], start)
+    assert len(one_gap) == 3  # a single missed frame is stepped over, extrapolating from the last hit
+    two_gaps = _walk([frame(4, True), frame(3, True), frame(2, False), frame(1, False)], start)
+    assert two_gaps == []
+    # Two misses end the walk even when blobs follow: only what was found before them counts.
+    later = _walk([frame(5, True), frame(4, True), frame(3, False), frame(2, False), frame(1, True)], start)
+    assert [p.t for p in later] == [_before(start, 1)[0]]
+    assert (
+        len(_walk([frame(4, True), frame(3, True), frame(2, False), frame(1, True)], start, max_misses=1))
+        == 1
+    )
+
+
+def test_following_back_ignores_frames_at_or_after_the_start_and_needs_a_velocity() -> None:
+    start = _flight_start()
+    inside = (start[1].t, [(start[1].x, start[1].y)])
+    assert _walk([inside], start) == []
+    assert _walk([], [start[0]]) == []
+    still = [DiscPoint(1.0 + k / PROCESS_FPS, 300.0, 300.0) for k in range(5)]
+    assert _walk([(0.9, [(300.0, 300.0)])], still) == []
+
+
+def _stand(track_id: int, box: tuple[float, float, float, float], times: list[float]) -> RawTrack:
+    tr = RawTrack(track_id=track_id)
+    for k, t in enumerate(times):
+        tr.obs.append(Obs(i=k, t=t, box=np.array(box, dtype=np.float64), conf=0.9))
+    return tr
+
+
+def _flight(points: list[DiscPoint], flight_id: int = 1, **kw: object) -> Flight:
+    return Flight(points, flight_id=flight_id, **kw)  # type: ignore[arg-type]
+
+
+def test_thrower_candidates_rank_tracks_by_their_reach_from_the_release() -> None:
+    times = _times(40)
+    pts = [DiscPoint(times[10 + k], 600 + 30 * k, 400.0) for k in range(8)]
+    # The marker stands under the first point; the thrower, in the open, 150 px back where the disc left.
+    f = _flight(pts, release=DiscPoint(times[5], 450.0, 400.0))
+    marker, thrower, far = (
+        _stand(12, (590, 370, 606, 410), times),
+        _stand(14, (442, 370, 458, 410), times),
+        _stand(3, (1500, 100, 1516, 140), times),
+    )
+    assign_owners([f], [far, marker, thrower], _section())
+    assert f.thrower_track_id == 14
+    assert [tid for tid, _p in f.thrower_candidates] == [14]  # the marker is 3.5 box heights from the release
+    # With the marker nearer the release too, both are offered, best first, as shares of one likelihood.
+    marker_close = _stand(12, (470, 370, 486, 410), times)
+    assign_owners([f], [marker_close, thrower], _section())
+    ranked = f.thrower_candidates
+    assert [tid for tid, _ in ranked] == [14, 12]
+    assert ranked[0][1] > ranked[1][1] > 0 and sum(p for _, p in ranked) < 1  # the rest is "nobody"
+
+
+def test_without_a_release_the_trace_back_rule_decides_and_nobody_near_means_no_thrower() -> None:
+    times = _times(40)
+    pts = [DiscPoint(times[10 + k], 600 + 30 * k, 400.0) for k in range(8)]
+    marker = _stand(12, (590, 370, 606, 410), times)
+    f = _flight(pts)
+    assign_owners([f], [marker], _section())
+    assert f.thrower_track_id == 12 and f.thrower_candidates[0][0] == 12
+    # A release nobody stands near falls back to the trace as well, instead of leaving the flight unnamed.
+    f2 = _flight(pts, release=DiscPoint(times[5], 100.0, 100.0))
+    assign_owners([f2], [marker], _section())
+    assert f2.thrower_track_id == 12
+    assign_owners([f2], [_stand(9, (1500, 100, 1516, 140), times)], _section())
+    assert f2.thrower_track_id is None and f2.thrower_candidates == []
+
+
+def test_who_just_caught_the_disc_is_the_likely_next_thrower_if_it_was_a_moment_ago() -> None:
+    times = _times(150)
+    first = _flight([DiscPoint(times[10 + k], 200 + 30 * k, 400.0) for k in range(8)], flight_id=1)
+    # Two players equally close to the second release, one of them the previous flight's receiver.
+    rel = DiscPoint(times[70], 700.0, 400.0)
+    second = _flight(
+        [DiscPoint(times[75 + k], 760 + 30 * k, 400.0) for k in range(8)], flight_id=2, release=rel
+    )
+    walker = RawTrack(track_id=9)  # catches at the end of the first flight, then walks to the next release
+    for k, t in enumerate(times):
+        x = min(440 + 6 * k, 700)
+        walker.obs.append(Obs(i=k, t=t, box=np.array([x, 360, x + 16, 400.0]), conf=0.9))
+    other = _stand(5, (704, 360, 720, 400), times)
+    assign_owners([first, second], [walker, other], _section())
+    assert first.receiver_track_id == 9
+    assert second.thrower_track_id == 9
+    p9, p5 = dict(second.thrower_candidates)[9], dict(second.thrower_candidates)[5]
+    assert p9 > p5 > 0
+    # Too long ago, and it is a coin toss again.
+    assign_owners([first, second], [walker, other], _section(owner_chain_max_sec=1.0))
+    p9, p5 = dict(second.thrower_candidates)[9], dict(second.thrower_candidates)[5]
+    assert p9 == pytest.approx(p5, rel=0.2)
+
+
+def test_at_most_a_few_candidates_are_kept_and_unlikely_ones_dropped() -> None:
+    times = _times(40)
+    pts = [DiscPoint(times[10 + k], 600 + 30 * k, 400.0) for k in range(8)]
+    f = _flight(pts, release=DiscPoint(times[5], 450.0, 400.0))
+    crowd = [_stand(n, (440 + 5 * n, 370, 456 + 5 * n, 410), times) for n in range(1, 6)]
+    assign_owners([f], crowd, _section(owner_max_candidates=3))
+    assert len(f.thrower_candidates) == 3
+    assign_owners([f], crowd, _section(owner_max_candidates=5))
+    assert all(p >= disc.MIN_CANDIDATE_P for _, p in f.thrower_candidates)
+
+
+def test_document_carries_candidates_and_the_release_only_when_there_are_any() -> None:
+    times = _times(20)
+    flights = link_flights(_line(times[2:12], 960, 540, 480, 0), times, _params())
+    (f,) = flights
+    plain = disc.to_document(flights, 1, {}, 1920, 1080)["flights"][0]
+    assert "thrower_candidates" not in plain and "release" not in plain
+    f.thrower_candidates = [(4, 0.61234), (7, 0.2)]
+    f.thrower_track_id = 4
+    f.release = DiscPoint(times[1], 480.0, 270.0)
+    out = disc.to_document(flights, 1, {}, 1920, 1080)["flights"][0]
+    assert out["thrower_candidates"] == [{"track_id": 4, "p": 0.612}, {"track_id": 7, "p": 0.2}]
+    assert out["release"] == {"t": round(times[1], 3), "xy": [0.25, 0.25]}
+    assert out["thrower_track_id"] == 4
+
+
+# -------------------------------------------------------------------- the 15:05 throw on the real clip
+
+REAL_1505 = Path(__file__).parent / "fixtures" / "disc" / "real-1505"
+
+
+def _real_1505(release_search: bool, scene_cuts: tuple[float, ...] = ()) -> tuple[list[Flight], DiscFinder]:
+    """The 10-26 practice's 15:05 throw, from the real 45 s test clip: its pixels (a crop of the throw
+    pasted on a black 1080p frame, frames 144 to 222 of the clip) and the GPU run's player boxes, which
+    include the red-shirt thrower (track 14), the marker next to them (track 12) and the catcher (track 9).
+    Run through the same steps as the worker, the flight starts past the marker."""
+    meta = json.loads((REAL_1505 / "boxes.json").read_text())
+    w, h = meta["width"], meta["height"]
+    boxes = {int(k): v for k, v in meta["boxes"].items()}
+    profile = load_profile("drone-night").with_overrides(
+        {"disc.enabled": True, "disc.release_search": release_search}
+    )
+    lo, hi = profile.player_px_at(h)
+    finder = DiscFinder(profile.disc, w, h, profile.footage.reference_height_px, (lo * hi) ** 0.5)
+    times: list[float] = []
+    tracks: dict[int, RawTrack] = {}
+    for fr in video.iter_frames(REAL_1505 / "clip.mp4", stride=2):
+        here = boxes.get(fr.index, [])
+        finder.update(
+            fr.rgb, fr.index, fr.t, np.array([b[1:] for b in here], dtype=np.float32).reshape(-1, 4)
+        )
+        times.append(fr.t)
+        for track_id, *box in here:
+            tracks.setdefault(track_id, RawTrack(track_id=track_id)).obs.append(
+                Obs(i=fr.index, t=fr.t, box=np.array(box), conf=0.9)
+            )
+    fps = 29.97 / 2
+    flights = link_flights(finder.candidates, times, finder.link_params(fps))
+    release.find_releases(flights, REAL_1505 / "clip.mp4", finder, times, fps, scene_cuts)
+    assign_owners(flights, list(tracks.values()), finder.section)
+    return flights, finder
+
+
+def test_real_1505_throw_is_followed_back_to_the_thrower_not_the_marker() -> None:
+    flights, _ = _real_1505(release_search=True)
+    (f,) = flights
+    assert f.first_t == pytest.approx(1.2, abs=0.1)  # 15:05.9 on the clip: past the marker
+    assert f.release is not None and f.release.t == pytest.approx(0.667, abs=0.1)  # 15:05.4: in the hand
+    assert f.release.x == pytest.approx(517, abs=15) and f.release.y == pytest.approx(408, abs=15)
+    assert f.thrower_track_id == 14
+    ranked = [tid for tid, _p in f.thrower_candidates]
+    assert ranked[:2] == [14, 12]  # the marker is the runner-up the coach can pick instead
+    assert f.thrower_candidates[0][1] < 0.8  # not sure enough to be shown as one name
+    assert f.receiver_track_id == 9
+
+
+def test_real_1505_throw_without_the_search_names_someone_else() -> None:
+    (f,), _ = _real_1505(release_search=False)
+    assert f.release is None
+    assert f.thrower_track_id != 14 and 14 not in [tid for tid, _ in f.thrower_candidates]
+
+
+def test_real_1505_throw_is_not_followed_back_across_a_scene_cut() -> None:
+    # A cut between the release (0.67 s) and the first disc point (1.2 s) ends the look back at the cut.
+    (f,), _ = _real_1505(release_search=True, scene_cuts=(0.9,))
+    assert f.release is None or f.release.t >= 0.9

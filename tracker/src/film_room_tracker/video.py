@@ -131,6 +131,44 @@ def iter_frames(
             yield Frame(index=index, t=t, rgb=rgb)
 
 
+def iter_windows(path: Path, windows: list[tuple[float, float]]) -> Iterator[tuple[int, float, np.ndarray]]:
+    """Every decoded frame inside each (start_sec, end_sec) window, as (window index, t, upright RGB).
+
+    Times are on the same clock as `iter_frames` (seconds from the first frame). Each window is reached by
+    seeking to the keyframe before it, so a few short windows in a long file cost a few short decodes.
+    Windows are visited in the order given and a frame inside two windows is yielded for each.
+    """
+    if not windows:
+        return
+    with _open(path) as first:  # the clock starts at the first frame; a seek loses sight of it
+        s0 = first.streams.video[0]
+        first_pts: int | None = None
+        for frame in first.decode(s0):
+            first_pts = frame.pts if frame.pts is not None else frame.dts
+            break
+    base = first_pts or 0
+    with _open(path) as container:
+        s = container.streams.video[0]
+        s.thread_type = "AUTO"
+        tb = s.time_base
+        for n, (start, end) in enumerate(windows):
+            container.seek(base + int(start / tb), stream=s, backward=True, any_frame=False)
+            for frame in container.decode(s):
+                pts = frame.pts if frame.pts is not None else frame.dts
+                if pts is None:
+                    continue
+                t = float((pts - base) * tb)
+                if t > end:
+                    break
+                if t < start:
+                    continue
+                rgb = frame.to_ndarray(format="rgb24")
+                turns = _quarter_turns(frame)
+                if turns:
+                    rgb = np.rot90(rgb, turns).copy()
+                yield n, t, rgb
+
+
 def sha256_file(path: Path, on_progress: Callable[[int, int], None] | None = None) -> str:
     total = path.stat().st_size
     h = hashlib.sha256()

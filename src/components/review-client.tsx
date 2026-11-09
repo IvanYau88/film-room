@@ -279,8 +279,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   const goToThrow = (t: Throw) => {
     const player = playerRef.current;
     if (!player) return;
-    // A moment before the first disc point, when the thrower usually still holds it.
-    player.seekTo(Math.max(0, t.startSec - 0.3));
+    // A moment before the release (or, if the tracker did not find it, the first disc point), when the
+    // thrower still holds the disc.
+    player.seekTo(Math.max(0, (t.releaseSec ?? t.startSec) - 0.3));
     if (player.isPlaying()) player.toggle();
     setShowTracking(true);
     setNotice({ text: "Paused on the release: click the thrower's and the receiver's boxes to name them." });
@@ -292,6 +293,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       setClips((cs) => [...cs, ...res.clips]);
       setThrowData((d) => (d ? { ...d, drafted: res.drafted } : d));
       setNotice({ text: res.clips.length ? `Drafted ${res.clips.length} throw clip${res.clips.length === 1 ? "" : "s"} for review.` : "No new throws to draft." });
+    });
+
+  const pickThrower = (t: Throw, trackId: number) =>
+    run(async () => {
+      const res = await api<{ throws: Throw[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`, {
+        method: "PUT",
+        body: { flightId: t.flightId, trackId },
+      });
+      setThrowData((d) => (d ? { ...d, ...res } : d));
     });
 
   const markIn = useCallback(() => setMarkStart(getTime()), [getTime]);
@@ -507,6 +517,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             roster={roster}
             busy={busy}
             onGo={goToThrow}
+            onPickThrower={pickThrower}
             onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
             onDraft={draftThrows}
           />
