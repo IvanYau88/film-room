@@ -215,8 +215,8 @@ interface Query {
 }
 
 /**
- * Enumerations larger than this many search steps are not attempted: the cluster falls back to each track's
- * own posterior (`trackPosterior`).
+ * Enumerations larger than this many search steps are not attempted: the cluster gets no suggestion, since a
+ * track's own posterior would overstate a player that an overlapping track might also be.
  */
 const SEARCH_BUDGET = 200_000;
 
@@ -269,13 +269,6 @@ function clusterPosterior(queries: Query[]): number[][] | null {
   walk(0, 0);
   if (overBudget) return null;
   return totals.map((row) => row.map((x) => Math.exp(x - grand)));
-}
-
-/** Posterior of each option of one query on its own, over all its options and "someone else". */
-function trackPosterior(q: Query): number[] {
-  const logWeights = [...q.options.map((o) => o.logWeight), q.elseLogWeight];
-  const total = logSumExp(...logWeights);
-  return logWeights.map((w) => Math.exp(w - total));
 }
 
 /**
@@ -334,31 +327,15 @@ export function suggestLabels(
 
   const out = new Map<number, Suggestion>();
   for (const cluster of clusters(queries)) {
-    const joint = clusterPosterior(cluster);
-    if (joint) {
-      cluster.forEach((q, i) => {
-        const suggestion = suggestionFrom(q, joint[i] ?? [], params);
-        if (suggestion) out.set(q.track.trackId, suggestion);
-      });
-      continue;
-    }
-    // Too many to weigh together: each track on its own, never naming one player for two tracks at once.
-    const alone = cluster.map((q) => suggestionFrom(q, trackPosterior(q), params));
+    const posterior = clusterPosterior(cluster);
+    if (!posterior) continue;
     cluster.forEach((q, i) => {
-      const suggestion = alone[i];
-      if (!suggestion) return;
-      const contested = cluster.some(
-        (other, j) =>
-          j !== i && overlap(q.track, other.track) && namesOf(alone[j]).some((p) => namesOf(suggestion).includes(p)),
-      );
-      if (!contested) out.set(q.track.trackId, suggestion);
+      const suggestion = suggestionFrom(q, posterior[i] ?? [], params);
+      if (suggestion) out.set(q.track.trackId, suggestion);
     });
   }
   return out;
 }
-
-const namesOf = (s: Suggestion | null | undefined): string[] =>
-  s ? [s.playerId, ...(s.alternative ? [s.alternative.playerId] : [])] : [];
 
 /** Queries that could take the same player at the same time, grouped. */
 function clusters(queries: Query[]): Query[][] {

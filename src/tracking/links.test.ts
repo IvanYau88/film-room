@@ -188,28 +188,18 @@ describe("suggestLabels", () => {
       for (let k = 0; k < 30; k++) expect(s.get(200 + k)).toMatchObject({ playerId: "josh", fromTrackId: 100 + k });
     });
 
-    it("stays honest about a crowd too big to weigh together", () => {
+    it("names nobody in a crowd too big to weigh together", () => {
       // Eight players leave from one spot and eight tracks come back there: too many to enumerate jointly.
-      // Nearby, one track comes back between josh and ryan, who stood 1.5 box heights apart.
+      // Nearby, one track comes back on top of sam, and another, two box heights off, could be sam too.
       const bh = 0.1 / ASPECT;
       const crowd = Array.from({ length: 8 }, (_, k) => ended(10 + k, 10, 0.3, 0.5));
       const back = Array.from({ length: 8 }, (_, k) => started(30 + k, 10.5, 0.3, 0.5));
-      const josh = ended(1, 10, 0.3 + 3 * bh, 0.5);
-      const ryan = ended(3, 10, 0.3 + 4.5 * bh, 0.5);
-      const between = started(2, 10.5, 0.3 + 3.75 * bh, 0.5);
-      const labels = [
-        label(1, "josh", 0, 10),
-        label(3, "ryan", 0, 10),
-        ...crowd.map((t, k) => label(t.trackId, `p${k}`, 0, 10)),
-      ];
-      const s = suggest([...crowd, ...back, josh, ryan, between], labels);
-      // Each crowd track is any of eight players: no name.
-      for (const t of back) expect(s.has(t.trackId)).toBe(false);
-      // The track between two players is offered as one of them, never named alone.
-      const got = s.get(2)!;
-      expect(got).toBeDefined();
-      expect(got.confidence).toBeLessThan(0.9);
-      expect(new Set([got.playerId, got.alternative?.playerId])).toEqual(new Set(["josh", "ryan"]));
+      const sam = ended(1, 10, 0.3 + 3 * bh, 0.5);
+      const onSam = started(2, 10.5, 0.3 + 3 * bh, 0.5);
+      const nearSam = started(3, 10.5, 0.3 + 5 * bh, 0.5);
+      const labels = [label(1, "sam", 0, 10), ...crowd.map((t, k) => label(t.trackId, `p${k}`, 0, 10))];
+      const s = suggest([...crowd, ...back, sam, onSam, nearSam], labels);
+      expect(s.size).toBe(0);
     });
 
     it("offers the two players when it cannot tell which is which", () => {
