@@ -214,8 +214,14 @@ interface Query {
   elseLogWeight: number;
 }
 
-/** Enumerations larger than this many search steps are not attempted (the cluster gets no suggestion). */
+/**
+ * Enumerations larger than this many search steps are not attempted: the cluster falls back to each track's
+ * own posterior (`trackPosterior`).
+ */
 const SEARCH_BUDGET = 200_000;
+
+/** Tracks that are on screen at the same time, so cannot both be the same player. */
+const overlap = (a: TrackEnds, b: TrackEnds) => a.firstT <= b.lastT && b.firstT <= a.lastT;
 
 /**
  * Posterior of each option of each query in one cluster of queries that compete for the same players
@@ -235,8 +241,7 @@ function clusterPosterior(queries: Query[]): number[][] | null {
   let steps = 0;
   let overBudget = false;
 
-  const free = (player: string, t: TrackEnds) =>
-    !(assigned.get(player) ?? []).some((o) => o.firstT <= t.lastT && t.firstT <= o.lastT);
+  const free = (player: string, t: TrackEnds) => !(assigned.get(player) ?? []).some((o) => overlap(o, t));
 
   const walk = (i: number, logW: number) => {
     if (overBudget) return;
@@ -264,6 +269,13 @@ function clusterPosterior(queries: Query[]): number[][] | null {
   walk(0, 0);
   if (overBudget) return null;
   return totals.map((row) => row.map((x) => Math.exp(x - grand)));
+}
+
+/** Posterior of each option of one query on its own, over all its options and "someone else". */
+function trackPosterior(q: Query): number[] {
+  const logWeights = [...q.options.map((o) => o.logWeight), q.elseLogWeight];
+  const total = logSumExp(...logWeights);
+  return logWeights.map((w) => Math.exp(w - total));
 }
 
 /**
@@ -322,20 +334,33 @@ export function suggestLabels(
 
   const out = new Map<number, Suggestion>();
   for (const cluster of clusters(queries)) {
-    const posterior = clusterPosterior(cluster) ?? clusterPosterior(cluster.map(topOnly));
-    if (!posterior) continue;
+    const joint = clusterPosterior(cluster);
+    if (joint) {
+      cluster.forEach((q, i) => {
+        const suggestion = suggestionFrom(q, joint[i] ?? [], params);
+        if (suggestion) out.set(q.track.trackId, suggestion);
+      });
+      continue;
+    }
+    // Too many to weigh together: each track on its own, never naming one player for two tracks at once.
+    const alone = cluster.map((q) => suggestionFrom(q, trackPosterior(q), params));
     cluster.forEach((q, i) => {
-      const suggestion = suggestionFrom(q, posterior[i] ?? [], params);
-      if (suggestion) out.set(q.track.trackId, suggestion);
+      const suggestion = alone[i];
+      if (!suggestion) return;
+      const contested = cluster.some(
+        (other, j) =>
+          j !== i && overlap(q.track, other.track) && namesOf(alone[j]).some((p) => namesOf(suggestion).includes(p)),
+      );
+      if (!contested) out.set(q.track.trackId, suggestion);
     });
   }
   return out;
 }
 
-/** The same query with only its best option (a smaller search for a crowded cluster). */
-const topOnly = (q: Query): Query => ({ ...q, options: q.options.slice(0, 1) });
+const namesOf = (s: Suggestion | null | undefined): string[] =>
+  s ? [s.playerId, ...(s.alternative ? [s.alternative.playerId] : [])] : [];
 
-/** Queries that share a candidate player, grouped. */
+/** Queries that could take the same player at the same time, grouped. */
 function clusters(queries: Query[]): Query[][] {
   const parent = queries.map((_, i) => i);
   const find = (i: number): number => {
@@ -343,12 +368,13 @@ function clusters(queries: Query[]): Query[][] {
     if (p === i) return i;
     return (parent[i] = find(p));
   };
-  const owner = new Map<string, number>();
+  const byPlayer = new Map<string, number[]>();
   queries.forEach((q, i) => {
     for (const o of q.options) {
-      const j = owner.get(o.playerId);
-      if (j === undefined) owner.set(o.playerId, i);
-      else parent[find(i)] = find(j);
+      const others = byPlayer.get(o.playerId) ?? [];
+      for (const j of others) if (overlap(q.track, queries[j]!.track)) parent[find(i)] = find(j);
+      others.push(i);
+      byPlayer.set(o.playerId, others);
     }
   });
   const groups = new Map<number, Query[]>();
