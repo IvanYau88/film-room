@@ -14,7 +14,7 @@ describe("buildOverlayFrames", () => {
       },
     ];
     const labels = [{ id: "a", trackId: 1, playerId: "josh", startT: 0, endT: 5 }];
-    const suggestions = new Map([[2, { playerId: "ryan", fromTrackId: 7 }]]);
+    const suggestions = new Map([[2, { playerId: "ryan", fromTrackId: 7, confidence: 0.95 }]]);
     const tracks = [
       { trackId: 1, firstT: 0, lastT: 5, firstBox: [0, 0, 0, 0], lastBox: [0, 0, 0, 0], team: "A" as const },
     ] as Parameters<typeof buildOverlayFrames>[4];

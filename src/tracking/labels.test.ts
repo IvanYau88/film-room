@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { labelAt, planLabel, suggestLabels, type Box, type TrackEnds, type TrackLabel } from "./labels";
+import { labelAt, planLabel, type TrackLabel } from "./labels";
 
 const label = (id: string, trackId: number, playerId: string, startT: number, endT: number): TrackLabel => ({
   id,
@@ -52,55 +52,5 @@ describe("planLabel", () => {
   it("drops leftovers too short to matter", () => {
     const existing = [label("a", 1, "josh", 2.02, 9.99)];
     expect(planLabel(existing, { startT: 2.04, endT: 9.98 }, "ryan").remove).toEqual(["a"]);
-  });
-});
-
-describe("suggestLabels", () => {
-  const box = (x: number, y: number, h = 0.04): Box => [x, y, h / 3, h];
-  const track = (trackId: number, firstT: number, lastT: number, first: Box, last: Box): TrackEnds => ({
-    trackId,
-    firstT,
-    lastT,
-    firstBox: first,
-    lastBox: last,
-    team: null,
-  });
-
-  it("suggests the player of a labelled track that broke just before, nearby", () => {
-    const tracks = [
-      track(1, 0, 10, box(0.2, 0.5), box(0.3, 0.5)),
-      track(2, 11, 20, box(0.31, 0.51), box(0.4, 0.5)), // starts right where 1 ended
-      track(3, 11, 20, box(0.8, 0.2), box(0.8, 0.2)), // far away
-    ];
-    const s = suggestLabels(tracks, [label("a", 1, "josh", 0, 10)], []);
-    expect(s.get(2)).toEqual({ playerId: "josh", fromTrackId: 1 });
-    expect(s.has(3)).toBe(false);
-    expect(s.has(1)).toBe(false);
-  });
-
-  it("picks the closest of two candidates", () => {
-    const tracks = [
-      track(1, 0, 10, box(0.2, 0.5), box(0.3, 0.5)),
-      track(2, 0, 10, box(0.4, 0.5), box(0.36, 0.5)),
-      track(3, 10.5, 20, box(0.355, 0.5), box(0.4, 0.5)),
-    ];
-    const labels = [label("a", 1, "josh", 0, 10), label("b", 2, "ryan", 0, 10)];
-    expect(suggestLabels(tracks, labels, []).get(3)?.playerId).toBe("ryan");
-  });
-
-  it("does not suggest across a scene cut, after a long gap, or a player already placed", () => {
-    const a = track(1, 0, 10, box(0.2, 0.5), box(0.3, 0.5));
-    const b = track(2, 11, 20, box(0.3, 0.5), box(0.4, 0.5));
-    const labels = [label("a", 1, "josh", 0, 10)];
-    expect(suggestLabels([a, b], labels, [10.5]).size).toBe(0);
-    expect(suggestLabels([a, { ...b, firstT: 15 }], labels, []).size).toBe(0);
-    const other = track(3, 9, 30, box(0.7, 0.5), box(0.7, 0.5));
-    expect(suggestLabels([a, b, other], [...labels, label("c", 3, "josh", 10.5, 30)], []).has(2)).toBe(false);
-  });
-
-  it("skips tracks that already have a label where they start", () => {
-    const tracks = [track(1, 0, 10, box(0.2, 0.5), box(0.3, 0.5)), track(2, 11, 20, box(0.3, 0.5), box(0.4, 0.5))];
-    const labels = [label("a", 1, "josh", 0, 10), label("b", 2, "ryan", 11, 20)];
-    expect(suggestLabels(tracks, labels, []).size).toBe(0);
   });
 });

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { Box, TrackEnds } from "./labels";
+import { trailingVelocity } from "./links";
 import {
   parseTrackingChunk,
   parseTrackingHeader,
@@ -54,6 +55,7 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   const header: TrackingHeader = parseTrackingHeader(await source.header());
   const team = new Map(header.tracks.map((t) => [t.track_id, t.team?.label ?? null]));
   const ends = new Map<number, TrackEnds>();
+  const tails = new Map<number, Array<[number, number, number]>>();
   const chunks: PreparedChunk[] = [];
   for (const item of header.chunks.items) {
     // Errors name the chunk's file, as the coach sees it in the job's result folder.
@@ -73,13 +75,17 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
       throw error;
     }
     if (chunk.index !== item.index) throw new TrackingImportError(`${file} holds chunk ${chunk.index} instead`);
-    for (const frame of chunk.frames) noteEnds(ends, frame, team);
+    for (const frame of chunk.frames) noteEnds(ends, tails, frame, team);
     chunks.push({
       index: item.index,
       startT: item.start_t,
       endT: item.end_t,
       data: gzipSync(JSON.stringify({ frames: chunk.frames })),
     });
+  }
+  for (const [trackId, tail] of tails) {
+    const vel = trailingVelocity(tail);
+    if (vel) ends.get(trackId)!.lastVel = vel;
   }
   const rest: Record<string, unknown> = { ...header };
   delete rest.chunks;
@@ -98,7 +104,15 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   };
 }
 
-function noteEnds(ends: Map<number, TrackEnds>, frame: TrackingFrame, team: Map<number, TrackEnds["team"]>) {
+/** How far back a track's end velocity looks; `trailingVelocity` uses the same window. */
+const TAIL_SEC = 0.5;
+
+function noteEnds(
+  ends: Map<number, TrackEnds>,
+  tails: Map<number, Array<[number, number, number]>>,
+  frame: TrackingFrame,
+  team: Map<number, TrackEnds["team"]>,
+) {
   for (const det of frame.dets) {
     const box = det.box as Box;
     const e = ends.get(det.track_id);
@@ -114,7 +128,12 @@ function noteEnds(ends: Map<number, TrackEnds>, frame: TrackingFrame, team: Map<
     } else if (frame.t >= e.lastT) {
       e.lastT = frame.t;
       e.lastBox = box;
-    }
+    } else continue;
+    // Frames arrive in time order, so the tail only ever grows at the end.
+    const tail = tails.get(det.track_id) ?? [];
+    tail.push([frame.t, box[0] + box[2] / 2, box[1] + box[3] / 2]);
+    while (tail.length > 1 && tail[0]![0] < frame.t - TAIL_SEC - 1e-9) tail.shift();
+    tails.set(det.track_id, tail);
   }
 }
 

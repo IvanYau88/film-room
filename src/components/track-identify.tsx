@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { formatTime } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
+import type { SuggestionOption } from "@/tracking/labels";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
 
@@ -25,7 +26,10 @@ export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onCanc
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const current = box.playerId ? names.get(box.playerId) : undefined;
-  const guess = box.suggestion ? names.get(box.suggestion.playerId) : undefined;
+  // A sure suggestion is one button; an unsure one offers its two players, side by side.
+  const options = [box.suggestion, box.suggestion?.alternative]
+    .filter((o): o is SuggestionOption => Boolean(o) && names.has(o!.playerId))
+    .map((o) => ({ ...o, name: names.get(o.playerId)! }));
   const assign = (id: string | null) => onAssign(id, scope, Boolean(clip) && addToClip && id !== null);
 
   return (
@@ -42,11 +46,22 @@ export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onCanc
         </button>
       </div>
 
-      {guess && !current && (
-        <button type="button" className={`${btnPrimary} mb-3 w-full sm:w-auto`} disabled={busy} onClick={() => assign(box.suggestion!.playerId)}>
-          Yes, it&apos;s {guess}
-          <span className="font-normal opacity-80">(continues track {box.suggestion!.fromTrackId})</span>
-        </button>
+      {options.length > 0 && !current && (
+        <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Suggested names">
+          {options.length > 1 && <span className="text-sm font-medium text-soft">Name?</span>}
+          {options.map((o, i) => (
+            <button
+              key={o.playerId}
+              type="button"
+              className={`${i === 0 ? btnPrimary : btn} w-full sm:w-auto`}
+              disabled={busy}
+              onClick={() => assign(o.playerId)}
+            >
+              {options.length > 1 ? o.name : `Yes, it's ${o.name}`}
+              <span className="font-normal opacity-80">(continues track {o.fromTrackId})</span>
+            </button>
+          ))}
+        </div>
       )}
 
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Roster">

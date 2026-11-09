@@ -15,6 +15,11 @@ export interface TrackEnds {
   lastT: number;
   firstBox: Box;
   lastBox: Box;
+  /**
+   * Velocity of the box centre over the track's last 0.5 s, in normalized frame units per second.
+   * Missing on runs imported before it was recorded, and on tracks too short to tell.
+   */
+  lastVel?: [number, number] | null;
   /** Torso-colour estimate from the worker; never ground truth. */
   team: "A" | "B" | "unknown" | null;
 }
@@ -68,57 +73,19 @@ export function planLabel(
   return change;
 }
 
-export interface SuggestParams {
-  /** A new track may continue one that ended at most this long before it starts. */
-  maxGapSec: number;
-  /** ...and at most this many box heights from where that one was last seen. */
-  maxDistBoxH: number;
-}
-
-export const DEFAULT_SUGGEST: SuggestParams = { maxGapSec: 3, maxDistBoxH: 4 };
-
-export interface Suggestion {
+/** A player a new track may be, with how likely that is (0 to 1). */
+export interface SuggestionOption {
   playerId: string;
   /** The labelled track that ended just before, near where this one starts. */
   fromTrackId: number;
+  confidence: number;
 }
 
-const center = (b: Box) => [b[0] + b[2] / 2, b[1] + b[3] / 2] as const;
-
 /**
- * When a labelled track breaks, the tracker starts a new, unlabelled track for the same player nearby.
- * For each unlabelled track, suggest the player of the closest labelled track that ended shortly before
- * it started, near where it starts, unless that player is already labelled on another track by then.
- * Suggestions are for the coach to confirm, never applied on their own.
+ * Who a new, unlabelled track probably is (`links.ts`). With an `alternative` the model is unsure between
+ * two players and the coach is offered both; on its own the name is near certain. Either way it is only
+ * ever applied by the coach.
  */
-export function suggestLabels(
-  tracks: TrackEnds[],
-  labels: TrackLabel[],
-  sceneCuts: number[],
-  params: SuggestParams = DEFAULT_SUGGEST,
-): Map<number, Suggestion> {
-  const out = new Map<number, Suggestion>();
-  for (const t of tracks) {
-    if (labelAt(labels, t.trackId, t.firstT)) continue;
-    let best: { d: number; s: Suggestion } | undefined;
-    for (const prev of tracks) {
-      if (prev.trackId === t.trackId) continue;
-      const gap = t.firstT - prev.lastT;
-      if (gap <= 0 || gap > params.maxGapSec) continue;
-      if (sceneCuts.some((c) => prev.lastT < c && c <= t.firstT)) continue;
-      const label = labelAt(labels, prev.trackId, prev.lastT);
-      if (!label) continue;
-      const busy = labels.some(
-        (l) => l.playerId === label.playerId && l.trackId !== prev.trackId && l.startT <= t.firstT && t.firstT <= l.endT,
-      );
-      if (busy) continue;
-      const [ax, ay] = center(prev.lastBox);
-      const [bx, by] = center(t.firstBox);
-      const d = Math.hypot(ax - bx, ay - by) / Math.max(prev.lastBox[3], 1e-6);
-      if (d > params.maxDistBoxH) continue;
-      if (!best || d < best.d) best = { d, s: { playerId: label.playerId, fromTrackId: prev.trackId } };
-    }
-    if (best) out.set(t.trackId, best.s);
-  }
-  return out;
+export interface Suggestion extends SuggestionOption {
+  alternative?: SuggestionOption;
 }

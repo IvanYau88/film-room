@@ -101,13 +101,16 @@ export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedT
           const [x, y, w, h] = b.box;
           const name = b.playerId ? names.get(b.playerId) : undefined;
           const guess = !name && b.suggestion ? names.get(b.suggestion.playerId) : undefined;
+          const other = guess && b.suggestion?.alternative ? names.get(b.suggestion.alternative.playerId) : undefined;
           const selected = b.trackId === selectedTrack;
           const tone = name
             ? "border-turf bg-turf/10"
             : guess
               ? "border-dashed border-coaching"
               : "border-white/80";
-          const label = name ?? (guess ? `${guess}?` : null);
+          const label = name ?? (guess ? (other ? `${guess} or ${other}?` : `${guess}?`) : null);
+          // A box at the frame's edge (a player walking in or out) keeps its tag inside the picture.
+          const tagAt = x + w / 2 > 0.9 ? "right-0" : x + w / 2 < 0.1 ? "left-0" : "left-1/2 -translate-x-1/2";
           return (
             <button
               key={b.trackId}
@@ -131,7 +134,7 @@ export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedT
             >
               {label && (
                 <span
-                  className={`absolute bottom-full left-1/2 mb-0.5 -translate-x-1/2 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${
+                  className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${
                     name ? "bg-turf text-turf-ink" : "bg-coaching text-black"
                   }`}
                 >
