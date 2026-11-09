@@ -28,6 +28,9 @@ let repo: Repo;
 /** What the fake Supabase accepts as the code for each email. */
 const codes = new Map<string, string>();
 const supabaseCalls: string[] = [];
+/** How many more code checks the fake Supabase fails with a 503 before answering again. */
+let verifyOutages = 0;
+let testNumber = 0;
 
 const post = (body: unknown) =>
   new Request("http://localhost/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -46,8 +49,9 @@ afterAll(async () => {
 
 beforeEach(() => {
   state.jar.clear();
-  state.ip = `203.0.113.${Math.floor(Math.random() * 250)}`;
+  state.ip = `203.0.113.${++testNumber}`;
   supabaseCalls.length = 0;
+  verifyOutages = 0;
   vi.stubEnv("AUTH_SECRET", "test-secret-test-secret-test-secret-0123");
   vi.stubEnv("COACH_EMAILS", "coach@example.com");
   vi.stubEnv("SUPABASE_URL", "https://abc.supabase.co");
@@ -61,6 +65,10 @@ beforeEach(() => {
       return Response.json({});
     }
     if (path === "/auth/v1/verify") {
+      if (verifyOutages > 0) {
+        verifyOutages--;
+        return Response.json({ msg: "upstream down" }, { status: 503 });
+      }
       return codes.get(body.email!) === body.token
         ? Response.json({ access_token: "at", user: { email: body.email } })
         : Response.json({ error_code: "otp_expired" }, { status: 403 });
@@ -113,6 +121,16 @@ describe("email code sign-in", () => {
     expect(statuses.filter((s) => s === 400)).toHaveLength(5);
     expect(statuses.filter((s) => s === 429)).toHaveLength(15);
     await repo.rateLimitReset("wrong-code:email:josh@example.com");
+  });
+
+  it("does not count checks Supabase could not answer as wrong codes", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await sendCode(post({ email: "coach@example.com" }));
+    verifyOutages = 6;
+    for (let i = 0; i < 6; i++) expect((await verify(post({ email: "coach@example.com", code: "123456" }))).status).toBe(503);
+    expect((await verify(post({ email: "coach@example.com", code: "123456" }))).status).toBe(200);
+    expect(state.jar.has(SESSION_COOKIE)).toBe(true);
+    vi.mocked(console.error).mockRestore();
   });
 
   it("does not check codes for emails off the team", async () => {

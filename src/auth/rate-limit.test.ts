@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPglite, migrate, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
-import { allowCodeCheck, allowCodeRequest, codeCheckPassed, LIMITS } from "./rate-limit";
+import { allowCodeRequest, limitedCodeCheck, LIMITS } from "./rate-limit";
 
 let handle: DbHandle;
 let repo: Repo;
@@ -41,30 +41,54 @@ describe("sign-in throttles", () => {
     for (let i = 0; i < 30; i++) expect(await allowCodeRequest(repo, `p${i}@example.com`, "198.51.100.7")).toBe(true);
   });
 
+  const wrong = async () => false;
+  const right = async () => true;
+
   it("block checking codes after too many wrong ones for an email, until a right one clears it", async () => {
-    for (let i = 0; i < LIMITS.wrongCodePerEmail.max; i++) expect(await allowCodeCheck(repo, "c@example.com", `10.1.0.${i}`)).toBe(true);
-    expect(await allowCodeCheck(repo, "c@example.com", "10.1.9.9")).toBe(false);
-    await codeCheckPassed(repo, "c@example.com", "10.1.9.9");
-    expect(await allowCodeCheck(repo, "c@example.com", "10.1.9.9")).toBe(true);
+    for (let i = 0; i < LIMITS.wrongCodePerEmail.max; i++) expect(await limitedCodeCheck(repo, "c@example.com", `10.1.0.${i}`, wrong)).toBe("wrong");
+    let asked = false;
+    const spy = async () => (asked = true);
+    expect(await limitedCodeCheck(repo, "c@example.com", "10.1.9.9", spy)).toBe("blocked");
+    expect(asked).toBe(false);
+    await repo.rateLimitReset("wrong-code:email:c@example.com");
+    expect(await limitedCodeCheck(repo, "c@example.com", "10.1.9.9", right)).toBe("right");
+    for (let i = 0; i < LIMITS.wrongCodePerEmail.max; i++) expect(await limitedCodeCheck(repo, "c@example.com", "10.1.9.9", wrong)).toBe("wrong");
   });
 
   it("let no more concurrent code checks through than the cap", async () => {
+    let asked = 0;
+    const slowWrong = async () => {
+      asked++;
+      await new Promise((r) => setTimeout(r, 5));
+      return false;
+    };
     const results = await Promise.all(
-      Array.from({ length: 4 * LIMITS.wrongCodePerEmail.max }, (_, i) => allowCodeCheck(repo, "burst@example.com", `10.2.0.${i}`)),
+      Array.from({ length: 4 * LIMITS.wrongCodePerEmail.max }, (_, i) => limitedCodeCheck(repo, "burst@example.com", `10.2.0.${i}`, slowWrong)),
     );
-    expect(results.filter(Boolean)).toHaveLength(LIMITS.wrongCodePerEmail.max);
+    expect(asked).toBe(LIMITS.wrongCodePerEmail.max);
+    expect(results.filter((r) => r === "wrong")).toHaveLength(LIMITS.wrongCodePerEmail.max);
+  });
+
+  it("do not count a check that got no answer", async () => {
+    const down = async (): Promise<boolean> => {
+      throw new Error("Supabase is down");
+    };
+    for (let i = 0; i < 3 * LIMITS.wrongCodePerEmail.max; i++) {
+      await expect(limitedCodeCheck(repo, "outage@example.com", "10.3.0.1", down)).rejects.toThrow("Supabase is down");
+    }
+    for (let i = 0; i < LIMITS.wrongCodePerEmail.max; i++) expect(await limitedCodeCheck(repo, "outage@example.com", "10.3.0.1", wrong)).toBe("wrong");
+    expect(await limitedCodeCheck(repo, "outage@example.com", "10.3.0.1", right)).toBe("blocked");
   });
 
   it("block an IP that tries wrong codes across many emails", async () => {
-    for (let i = 0; i < LIMITS.wrongCodePerIp.max; i++) expect(await allowCodeCheck(repo, `d${i}@example.com`, "192.0.2.1")).toBe(true);
-    expect(await allowCodeCheck(repo, "fresh@example.com", "192.0.2.1")).toBe(false);
-    expect(await allowCodeCheck(repo, "fresh@example.com", "192.0.2.2")).toBe(true);
+    for (let i = 0; i < LIMITS.wrongCodePerIp.max; i++) expect(await limitedCodeCheck(repo, `d${i}@example.com`, "192.0.2.1", wrong)).toBe("wrong");
+    expect(await limitedCodeCheck(repo, "fresh@example.com", "192.0.2.1", right)).toBe("blocked");
+    expect(await limitedCodeCheck(repo, "fresh@example.com", "192.0.2.2", right)).toBe("right");
   });
 
   it("let a whole team sign in with right codes from one network", async () => {
     for (let i = 0; i < 2 * LIMITS.wrongCodePerIp.max; i++) {
-      expect(await allowCodeCheck(repo, `team${i}@example.com`, "198.51.100.9")).toBe(true);
-      await codeCheckPassed(repo, `team${i}@example.com`, "198.51.100.9");
+      expect(await limitedCodeCheck(repo, `team${i}@example.com`, "198.51.100.9", right)).toBe("right");
     }
   });
 });

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { normalizeEmail } from "@/auth/config";
-import { allowCodeCheck, codeCheckPassed } from "@/auth/rate-limit";
+import { limitedCodeCheck } from "@/auth/rate-limit";
 import { authConfig, clientIp, emailCodeProvider, startSession } from "@/auth/server";
 import { isTeamEmail } from "@/auth/viewer";
 import { getRepo } from "@/db";
@@ -27,13 +27,11 @@ export const POST = route(async (req: Request) => {
   if (!(await isTeamEmail(email, config, repo))) {
     throw new HttpError(403, "That email is not on the team. Ask your coach to add it next to your name on the roster.");
   }
-  if (!(await allowCodeCheck(repo, email, ip))) {
-    throw new HttpError(429, "Too many wrong codes. Wait 15 minutes, then ask for a new code.");
-  }
-  if (!(await withEmailCodes(() => provider.verifyCode(email, body.code)))) {
+  const outcome = await limitedCodeCheck(repo, email, ip, () => withEmailCodes(() => provider.verifyCode(email, body.code)));
+  if (outcome === "blocked") throw new HttpError(429, "Too many wrong codes. Wait 15 minutes, then ask for a new code.");
+  if (outcome === "wrong") {
     throw new HttpError(400, "That code is wrong or has expired. Use the newest email, or ask for a new code.");
   }
-  await codeCheckPassed(repo, email, ip);
   await startSession({ kind: "email", email }, config);
   return NextResponse.json({ signedIn: true });
 });

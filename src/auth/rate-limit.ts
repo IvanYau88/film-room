@@ -42,18 +42,31 @@ export async function allowCodeRequest(store: RateLimitStore, email: string, ip:
   return byEmail <= LIMITS.codePerEmail.max && byIp <= LIMITS.codePerIp.max;
 }
 
-/** Count a code check before making it; false when the email or IP has had too many wrong codes lately. */
-export async function allowCodeCheck(store: RateLimitStore, email: string, ip: string): Promise<boolean> {
+/**
+ * Check a code under the wrong-code caps. The check is counted before it is made, so concurrent guesses
+ * cannot slip past the cap; a right code clears the email and gives the IP its check back, and a check
+ * that fails to get an answer (it throws) is taken back. Only a definite wrong answer stays counted.
+ */
+export async function limitedCodeCheck(
+  store: RateLimitStore,
+  email: string,
+  ip: string,
+  check: () => Promise<boolean>,
+): Promise<"right" | "wrong" | "blocked"> {
   const k = keys(email, ip);
   const [byEmail, byIp] = await Promise.all([
     store.rateLimitHit(k.wrongEmail, LIMITS.wrongCodePerEmail.windowSec),
     store.rateLimitHit(k.wrongIp, LIMITS.wrongCodePerIp.windowSec),
   ]);
-  return byEmail <= LIMITS.wrongCodePerEmail.max && byIp <= LIMITS.wrongCodePerIp.max;
-}
-
-/** A right code was not a wrong one: the email starts with a clean slate and the IP gets its check back. */
-export async function codeCheckPassed(store: RateLimitStore, email: string, ip: string): Promise<void> {
-  const k = keys(email, ip);
+  if (byEmail > LIMITS.wrongCodePerEmail.max || byIp > LIMITS.wrongCodePerIp.max) return "blocked";
+  let right: boolean;
+  try {
+    right = await check();
+  } catch (error) {
+    await Promise.all([store.rateLimitRefund(k.wrongEmail), store.rateLimitRefund(k.wrongIp)]);
+    throw error;
+  }
+  if (!right) return "wrong";
   await Promise.all([store.rateLimitReset(k.wrongEmail), store.rateLimitRefund(k.wrongIp)]);
+  return "right";
 }
