@@ -211,6 +211,7 @@ How the coach uses it:
 1. Run the tracker on the game file, then on the film's review screen choose **Upload result folder** and pick the finished job's `result` folder: `jobs\<job id>\result` in the tracker's data folder (`%LOCALAPPDATA%\film-room-tracker\data` by default).
    The browser sends `header.json`, then each `chunks/NNNN.json.gz` in its own request (every request stays under Vercel's 4.5 MB limit), then asks the server to finish, which checks the whole run exactly as any import is checked and only then replaces the film's tracking.
    A folder with missing chunks, a file over 4 MB, or a result from a newer schema is refused with the reason, and a failed or cancelled upload leaves the film's tracking as it was.
+   If the answer to finishing is lost, the run may already have replaced the film's tracking, so the panel asks the coach to reload the page to see the result.
    Where the server can reach the tracker service (`TRACKER_URL`), the job can be imported by id instead; `npm run tracking:import` does the same from the command line.
 2. Set the **sync offset** if the file and the YouTube video do not start together: YouTube time = file time + offset. "Boxes earlier" and "Boxes later" nudge it by one processed frame.
 3. Pause the video: the tracked boxes appear over it. Click a box and pick the player from the roster.
