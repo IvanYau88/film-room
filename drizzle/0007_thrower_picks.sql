@@ -1,0 +1,1 @@
+ALTER TABLE "tracking_runs" ADD COLUMN "thrower_picks" jsonb DEFAULT '{}'::jsonb NOT NULL;

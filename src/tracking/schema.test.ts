@@ -148,6 +148,38 @@ describe("disc flights", () => {
     expect(flight?.points[1]).toMatchObject({ interp: true });
   });
 
+  it("may carry a ranked list of thrower candidates and the release they were judged from", () => {
+    const doc = loadFixture("valid/with-disc-candidates.json") as unknown as TrackingDocument;
+    const flight = parseTrackingDocument(doc).disc?.flights[0];
+    expect(flight).toMatchObject({
+      thrower_track_id: 2,
+      thrower_candidates: [
+        { track_id: 2, p: 0.461 },
+        { track_id: 1, p: 0.318 },
+      ],
+      release: { t: 11.879, xy: [0.3781, 0.5694] },
+    });
+    // Documents without the new fields (older workers) stay valid and have none.
+    expect(parseTrackingDocument(withDisc()).disc?.flights[0]).not.toHaveProperty("thrower_candidates");
+  });
+
+  it("need candidates that are known tracks, best first, led by thrower_track_id", () => {
+    const doc = () => loadFixture("valid/with-disc-candidates.json") as unknown as TrackingDocument;
+    const duplicate = doc();
+    duplicate.disc!.flights[0]!.thrower_candidates![1]!.track_id = 2;
+    expect(() => parseTrackingDocument(duplicate)).toThrow(/duplicate track_id 2/);
+    const unsorted = doc();
+    unsorted.disc!.flights[0]!.thrower_candidates![1]!.p = 0.9;
+    expect(() => parseTrackingDocument(unsorted)).toThrow(/falling p/);
+    const odd = doc();
+    odd.disc!.flights[0]!.thrower_track_id = null;
+    expect(() => parseTrackingDocument(odd)).toThrow(/thrower_track_id must be the first of thrower_candidates/);
+    const { header } = split(doc());
+    expect(parseTrackingHeader(header).disc?.flights[0]?.thrower_candidates).toHaveLength(2);
+    header.disc!.flights[0]!.thrower_candidates![1]!.track_id = 42;
+    expect(() => parseTrackingHeader(header)).toThrow(/unknown track_id 42/);
+  });
+
   it("need points in time order that span first_t to last_t", () => {
     const outOfOrder = withDisc();
     outOfOrder.disc!.flights[0]!.points.reverse();

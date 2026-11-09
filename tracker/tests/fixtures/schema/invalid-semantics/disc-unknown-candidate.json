@@ -1,0 +1,265 @@
+{
+  "schema": "film-room.tracking",
+  "schema_version": 1,
+  "generated_at": "2026-10-29T18:00:00+00:00",
+  "job": {
+    "id": "trk_fixture0001",
+    "backend": "local",
+    "device": "rocm:0 AMD Radeon RX 7800 XT",
+    "worker_version": "0.1.0",
+    "wall_sec": 12.5,
+    "cost_usd": 0.0
+  },
+  "video": {
+    "source_name": "game.mp4",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+    "film_id": "3c1b7a52-6f0e-4d1e-9a0e-2b9d5c7e8f10",
+    "youtube_id": "aBcDeFgHiJk",
+    "width": 1920,
+    "height": 1080,
+    "fps": 29.97,
+    "time_base": "1/30000",
+    "frame_count": 900,
+    "duration_sec": 30.03
+  },
+  "sync": {
+    "youtube_offset_sec": -4.2
+  },
+  "pipeline": {
+    "footage_profile": {
+      "name": "drone-night",
+      "expected_player_px": [
+        25,
+        75
+      ],
+      "reference_height_px": 1080,
+      "expected_players_on_field": 14
+    },
+    "detector": {
+      "name": "rf-detr",
+      "variant": "medium",
+      "package": "rfdetr",
+      "package_version": "1.11.2",
+      "weights_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "license": "Apache-2.0",
+      "classes": [
+        "person"
+      ],
+      "conf_threshold": 0.2,
+      "input_px": 576,
+      "precision": "fp16",
+      "runtime": "torch 2.9.1+rocm7.2.1"
+    },
+    "tiling": {
+      "tile_px": 576,
+      "overlap": 0.25,
+      "scale": 1.478,
+      "tiles_per_frame": 28,
+      "merge": "whole-first-nms",
+      "merge_iou": 0.5,
+      "roi": null
+    },
+    "filters": {
+      "min_box_h_px": 12.5,
+      "max_box_h_px": 150,
+      "min_aspect": 0.6,
+      "max_aspect": 6.0
+    },
+    "tracker": {
+      "name": "botsort",
+      "package": "trackers",
+      "package_version": "2.6.1",
+      "params": {
+        "lost_track_buffer": 60,
+        "frame_rate": 14.985,
+        "cmc": "sparseOptFlow"
+      }
+    },
+    "postprocess": {
+      "stitch_max_gap_sec": 1.5,
+      "stitch_max_dist_box_h": 1.5,
+      "interpolate_max_gap_sec": 1.0,
+      "min_track_sec": 1.0
+    },
+    "team_clustering": {
+      "method": "torso-lab-kmeans",
+      "k": 2,
+      "version": 1,
+      "min_samples": 5
+    },
+    "process_fps": 14.985,
+    "frame_stride": 2,
+    "window": {
+      "start_sec": 0,
+      "end_sec": null
+    }
+  },
+  "stats": {
+    "frames_processed": 3,
+    "detections": 5,
+    "raw_tracks": 2,
+    "stitched_joins": 0,
+    "dropped_short_tracks": 0,
+    "interpolated_boxes": 1
+  },
+  "tracks": [
+    {
+      "track_id": 1,
+      "first_t": 12.012,
+      "last_t": 12.145,
+      "frames": 3,
+      "mean_conf": 0.81,
+      "team": {
+        "label": "A",
+        "color_rgb": [
+          232,
+          222,
+          196
+        ],
+        "confidence": 0.82,
+        "estimate": true
+      }
+    },
+    {
+      "track_id": 2,
+      "first_t": 12.012,
+      "last_t": 12.145,
+      "frames": 2,
+      "mean_conf": 0.6,
+      "team": null
+    }
+  ],
+  "frames": [
+    {
+      "i": 360,
+      "t": 12.012,
+      "dets": [
+        {
+          "track_id": 1,
+          "box": [
+            0.4121,
+            0.5533,
+            0.0081,
+            0.0274
+          ],
+          "conf": 0.83
+        },
+        {
+          "track_id": 2,
+          "box": [
+            0.6012,
+            0.441,
+            0.0077,
+            0.0262
+          ],
+          "conf": 0.58
+        }
+      ]
+    },
+    {
+      "i": 362,
+      "t": 12.079,
+      "dets": [
+        {
+          "track_id": 1,
+          "box": [
+            0.4126,
+            0.5531,
+            0.0081,
+            0.0275
+          ],
+          "conf": null,
+          "interp": true
+        }
+      ]
+    },
+    {
+      "i": 364,
+      "t": 12.145,
+      "dets": [
+        {
+          "track_id": 1,
+          "box": [
+            0.413,
+            0.553,
+            0.0081,
+            0.0275
+          ],
+          "conf": 0.79
+        },
+        {
+          "track_id": 2,
+          "box": [
+            0.602,
+            0.4412,
+            0.0077,
+            0.0262
+          ],
+          "conf": 0.62
+        }
+      ]
+    }
+  ],
+  "disc": {
+    "method": "motion",
+    "version": 1,
+    "params": {
+      "process_fps": 14.985,
+      "cmc": true,
+      "min_rise": 20
+    },
+    "candidates": 7,
+    "flights": [
+      {
+        "flight_id": 1,
+        "first_t": 12.012,
+        "last_t": 12.145,
+        "points": [
+          {
+            "t": 12.012,
+            "xy": [
+              0.4202,
+              0.5521
+            ]
+          },
+          {
+            "t": 12.079,
+            "xy": [
+              0.4655,
+              0.5302
+            ],
+            "interp": true
+          },
+          {
+            "t": 12.145,
+            "xy": [
+              0.5107,
+              0.5083
+            ]
+          }
+        ],
+        "speed": 0.832,
+        "thrower_track_id": 2,
+        "receiver_track_id": null,
+        "estimate": true,
+        "thrower_candidates": [
+          {
+            "track_id": 2,
+            "p": 0.461
+          },
+          {
+            "track_id": 9,
+            "p": 0.318
+          }
+        ],
+        "release": {
+          "t": 11.879,
+          "xy": [
+            0.3781,
+            0.5694
+          ]
+        }
+      }
+    ]
+  }
+}

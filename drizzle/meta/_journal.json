@@ -50,6 +50,13 @@
       "when": 1794248793424,
       "tag": "0006_clip_strokes",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1794262843143,
+      "tag": "0007_thrower_picks",
+      "breakpoints": true
     }
   ]
 }

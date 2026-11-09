@@ -17,7 +17,17 @@ import cv2
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from film_room_tracker import __version__, disc, field_filter, output, postprocess, teams, tiling, video
+from film_room_tracker import (
+    __version__,
+    disc,
+    field_filter,
+    output,
+    postprocess,
+    release,
+    teams,
+    tiling,
+    video,
+)
 from film_room_tracker.detection import RFDETR_VARIANTS, BoxFilter
 from film_room_tracker.devices import DeviceRequest, OpenedDetector, PrecisionRequest, open_detector
 from film_room_tracker.gpu import GpuGate
@@ -396,7 +406,9 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             [t for _, t in processed],
             disc_finder.link_params(process_fps, tuple(scene_cuts)),
         )
-        disc.assign_owners(flights, tracks, profile.disc.owner_max_dist_box_h, profile.disc.owner_window_sec)
+        hooks.on_phase("finalizing", "following the disc back to the release")
+        release.find_releases(flights, path, disc_finder, [t for _, t in processed], process_fps, scene_cuts)
+        disc.assign_owners(flights, tracks, profile.disc)
         disc_doc = disc.to_document(
             flights,
             len(disc_finder.candidates),
@@ -405,10 +417,11 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             info.height,
         )
         log.info(
-            "disc: %d candidates (%d noisy frames skipped), %d flights",
+            "disc: %d candidates (%d noisy frames skipped), %d flights, %d followed back to a release",
             len(disc_finder.candidates),
             disc_finder.noisy_frames,
             len(flights),
+            sum(1 for f in flights if f.release),
         )
 
     frames = output.build_frames(tracks, info.width, info.height)

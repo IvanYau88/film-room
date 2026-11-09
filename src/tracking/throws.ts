@@ -5,8 +5,11 @@ import type { TrackingDiscFlight } from "./schema";
  * Throws: the tracker's disc flights, put on the YouTube clock and matched to named players. Pure, so
  * the review screen and the draft route share it and tests need no database.
  *
- * A flight's thrower and receiver are the tracker's guesses (the track nearest where the disc's path
- * starts and ends). Only a track the coach has named becomes a player; nothing here guesses a name.
+ * A flight's thrower and receiver are the tracker's guesses (the receiver is the track nearest where the
+ * disc's path ends; the thrower is the likeliest of the `thrower_candidates` when the tracker followed the
+ * disc back to the release, else the track nearest where the path starts). The coach can pick another of the
+ * candidates for the thrower; the tracker's list is never applied on its own. Only a track the coach has
+ * named becomes a player; nothing here guesses a name.
  */
 
 export interface DiscPoint {
@@ -22,31 +25,82 @@ export interface ThrowEnd {
   playerId: string | null;
 }
 
+/** A track that may have thrown the disc, with the tracker's rough confidence and who the coach named it. */
+export interface ThrowCandidate {
+  trackId: number;
+  /** Share of the likelihood among the candidates and "nobody", 0 to 1. A rough guide, not a calibrated odds. */
+  p: number;
+  playerId: string | null;
+}
+
 export interface Throw {
   flightId: number;
   /** YouTube time of the first and last disc point. */
   startSec: number;
   endSec: number;
+  /** YouTube time the disc left the hand, when the tracker followed it back before the first point. */
+  releaseSec: number | null;
   points: DiscPoint[];
+  /** Who threw it: the coach's pick if there is one, else the tracker's first candidate. */
   thrower: ThrowEnd;
+  /**
+   * Every track the tracker thinks may have thrown it, best first (empty for runs from before the tracker
+   * ranked them). Only these can be picked.
+   */
+  throwerCandidates: ThrowCandidate[];
+  /** The coach chose `thrower` from the candidates instead of leaving the tracker's first. */
+  throwerPicked: boolean;
   receiver: ThrowEnd;
 }
 
-export function resolveThrows(flights: TrackingDiscFlight[], offsetSec: number, labels: TrackLabel[]): Throw[] {
-  const end = (trackId: number | null, fileT: number): ThrowEnd => ({
-    trackId,
-    playerId: trackId === null ? null : (labelAt(labels, trackId, fileT)?.playerId ?? null),
-  });
+/**
+ * Flights on the YouTube clock with the players named at each end. `picks` maps a flight id to the
+ * thrower track the coach chose; a pick that is no longer one of the flight's candidates is ignored.
+ */
+export function resolveThrows(
+  flights: TrackingDiscFlight[],
+  offsetSec: number,
+  labels: TrackLabel[],
+  picks: Readonly<Record<string, number>> = {},
+): Throw[] {
+  const player = (trackId: number, fileT: number) => labelAt(labels, trackId, fileT)?.playerId ?? null;
   return flights
-    .map((f) => ({
-      flightId: f.flight_id,
-      startSec: f.first_t + offsetSec,
-      endSec: f.last_t + offsetSec,
-      points: f.points.map((p) => ({ t: p.t + offsetSec, xy: p.xy, interp: p.interp === true })),
-      thrower: end(f.thrower_track_id, f.first_t),
-      receiver: end(f.receiver_track_id, f.last_t),
-    }))
+    .map((f) => {
+      // Who held the disc is judged at the release when the tracker found it, else where the flight starts.
+      const throwT = f.release?.t ?? f.first_t;
+      const candidates = (f.thrower_candidates ?? []).map((c) => ({
+        trackId: c.track_id,
+        p: c.p,
+        playerId: player(c.track_id, throwT),
+      }));
+      const pick = picks[String(f.flight_id)];
+      const picked = pick !== undefined && candidates.some((c) => c.trackId === pick);
+      const throwerTrack = picked ? pick! : f.thrower_track_id;
+      return {
+        flightId: f.flight_id,
+        startSec: f.first_t + offsetSec,
+        endSec: f.last_t + offsetSec,
+        releaseSec: f.release ? f.release.t + offsetSec : null,
+        points: f.points.map((p) => ({ t: p.t + offsetSec, xy: p.xy, interp: p.interp === true })),
+        thrower: {
+          trackId: throwerTrack,
+          playerId: throwerTrack === null ? null : player(throwerTrack, throwT),
+        },
+        throwerCandidates: candidates,
+        throwerPicked: picked,
+        receiver: {
+          trackId: f.receiver_track_id,
+          playerId: f.receiver_track_id === null ? null : player(f.receiver_track_id, f.last_t),
+        },
+      };
+    })
     .sort((a, b) => a.startSec - b.startSec);
+}
+
+/** The other tracks the coach can pick as the thrower, whatever the tracker's (uncalibrated) confidence. */
+export function throwerAlternatives(t: Throw): ThrowCandidate[] {
+  if (t.throwerCandidates.length < 2) return [];
+  return t.throwerCandidates.filter((c) => c.trackId !== t.thrower.trackId);
 }
 
 /** Context kept around a throw when it becomes a clip: the set-up before the release and the catch. */
