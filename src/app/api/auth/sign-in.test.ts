@@ -37,7 +37,7 @@ beforeAll(async () => {
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
   state.repo = Promise.resolve(repo);
-  await repo.setPlayerEmail((await repo.getPlayerBySlug("josh"))!.id, "josh@example.com");
+  await repo.updatePlayer((await repo.getPlayerBySlug("josh"))!.id, { email: "josh@example.com" });
 }, 60_000);
 
 afterAll(async () => {
@@ -103,6 +103,18 @@ describe("email code sign-in", () => {
     await repo.rateLimitReset("wrong-code:email:coach@example.com");
   });
 
+  it("never asks Supabase about more wrong codes than the cap, even all at once", async () => {
+    await sendCode(post({ email: "josh@example.com" }));
+    supabaseCalls.length = 0;
+    const statuses = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => verify(post({ email: "josh@example.com", code: String(100000 + i) }))).map(async (r) => (await r).status),
+    );
+    expect(supabaseCalls.filter((p) => p === "/auth/v1/verify")).toHaveLength(5);
+    expect(statuses.filter((s) => s === 400)).toHaveLength(5);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(15);
+    await repo.rateLimitReset("wrong-code:email:josh@example.com");
+  });
+
   it("does not check codes for emails off the team", async () => {
     expect((await verify(post({ email: "stranger@example.com", code: "123456" }))).status).toBe(403);
     expect(supabaseCalls).toEqual([]);
@@ -133,7 +145,7 @@ describe("email code sign-in", () => {
 });
 
 describe("linking a player's email", () => {
-  it("refuses an email already linked to another player, changing nothing", async () => {
+  it("refuses an email or name another player has, changing nothing", async () => {
     vi.stubEnv("SUPABASE_URL", "");
     vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "");
     await devSignIn(post({ as: "coach" }));
@@ -141,8 +153,13 @@ describe("linking a player's email", () => {
     const ryan = (await repo.getPlayerBySlug("ryan"))!;
     const ctx = { params: Promise.resolve({ id: ryan.id }) };
     const patch = (body: unknown) => PATCH(new Request("http://localhost/api/players", { method: "PATCH", body: JSON.stringify(body) }), ctx);
-    expect((await patch({ name: "Ryan B", email: "JOSH@example.com" })).status).toBe(409);
-    expect(await repo.getPlayer(ryan.id)).toMatchObject({ name: "Ryan" });
+    const emailTaken = await patch({ name: "Ryan B", email: "JOSH@example.com" });
+    expect(emailTaken.status).toBe(409);
+    expect(await emailTaken.json()).toEqual({ error: "That email is already linked to another player" });
+    const nameTaken = await patch({ name: "josh", email: "ryan@example.com" });
+    expect(nameTaken.status).toBe(409);
+    expect(await nameTaken.json()).toEqual({ error: "Another player already has that name" });
+    expect((await repo.listRoster()).find((p) => p.id === ryan.id)).toMatchObject({ name: "Ryan", email: null });
     const ok = await patch({ email: " Ryan@Example.com " });
     expect(ok.status).toBe(200);
     expect(((await ok.json()) as { player: { email: string } }).player.email).toBe("ryan@example.com");

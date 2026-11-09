@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { getViewer, pageViewer } from "@/auth/server";
 import { loadPlayerPage } from "@/auth/viewer";
 import { PlayerClient } from "@/components/player-client";
@@ -10,18 +11,22 @@ export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ slug: string }> };
 
-export async function generateMetadata({ params }: Params): Promise<Metadata> {
-  const { slug } = await params;
+/** Loaded once per request, shared by the title and the page. */
+const playerPage = cache(async (slug: string) => {
   const viewer = await getViewer();
-  const page = viewer ? await loadPlayerPage(viewer, slug, await getRepo()) : null;
+  return viewer ? loadPlayerPage(viewer, slug, await getRepo()) : null;
+});
+
+export async function generateMetadata({ params }: Params): Promise<Metadata> {
+  const page = await playerPage((await params).slug);
   return { title: page?.player.name ?? "Player" };
 }
 
 /** The coach sees any player's page, with coach notes; a player sees only their own, without them. */
 export default async function PlayerPage({ params }: Params) {
   const { slug } = await params;
-  const viewer = await pageViewer(`/players/${slug}`);
-  const page = await loadPlayerPage(viewer, slug, await getRepo());
+  await pageViewer(`/players/${slug}`);
+  const page = await playerPage(slug);
   if (!page) notFound();
 
   return (

@@ -87,7 +87,7 @@ beforeAll(async () => {
   state.repo = Promise.resolve(repo);
   josh = (await repo.getPlayerBySlug("josh"))!;
   ryan = (await repo.getPlayerBySlug("ryan"))!;
-  await repo.setPlayerEmail(josh.id, JOSH);
+  await repo.updatePlayer(josh.id, { email: JOSH });
 }, 60_000);
 
 afterAll(async () => {

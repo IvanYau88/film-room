@@ -25,8 +25,8 @@ beforeAll(async () => {
   repo = createRepo(handle.db);
   josh = (await repo.getPlayerBySlug("josh"))!;
   ryan = (await repo.getPlayerBySlug("ryan"))!;
-  await repo.setPlayerEmail(josh.id, "josh@example.com");
-  await repo.setPlayerEmail(ryan.id, "ryan@example.com");
+  await repo.updatePlayer(josh.id, { email: "josh@example.com" });
+  await repo.updatePlayer(ryan.id, { email: "ryan@example.com" });
 
   const film = await repo.createFilm({ title: "Regionals", youtubeId: "aaaaaaaaaaa", filmedOn: "2026-10-04" });
   await repo.createClip(film.id, {
@@ -59,9 +59,9 @@ describe("who is signed in", () => {
 
   it("signs a player out of the team when the coach unlinks their email", async () => {
     const zed = await repo.createPlayer("Zed");
-    await repo.setPlayerEmail(zed.id, "zed@example.com");
+    await repo.updatePlayer(zed.id, { email: "zed@example.com" });
     expect(await resolveViewer({ kind: "email", email: "zed@example.com" }, prodConfig, repo)).not.toBeNull();
-    await repo.setPlayerEmail(zed.id, null);
+    await repo.updatePlayer(zed.id, { email: null });
     expect(await resolveViewer({ kind: "email", email: "zed@example.com" }, prodConfig, repo)).toBeNull();
     await repo.deletePlayer(zed.id);
   });

@@ -1,14 +1,15 @@
 /**
  * Throttles on sign-in, kept in Postgres (`auth_rate_limits`) so they hold across server instances.
  *
- * Codes are guessable only by brute force, so wrong codes are capped per email and per client IP. Sending
+ * Codes are guessable only by brute force, so wrong codes are capped per email and per client IP. Each
+ * check is counted before Supabase sees it, so concurrent guesses cannot slip past the cap. Sending
  * codes is capped too, so nobody can spend the project's email quota or flood a player's inbox. The IP
  * limits are loose enough for a whole team signing in on one network at once.
  */
 
 export interface RateLimitStore {
   rateLimitHit(key: string, windowSec: number): Promise<number>;
-  rateLimitCount(key: string, windowSec: number): Promise<number>;
+  rateLimitRefund(key: string): Promise<void>;
   rateLimitReset(key: string): Promise<void>;
 }
 
@@ -41,25 +42,18 @@ export async function allowCodeRequest(store: RateLimitStore, email: string, ip:
   return byEmail <= LIMITS.codePerEmail.max && byIp <= LIMITS.codePerIp.max;
 }
 
-/** Whether too many wrong codes were tried for this email or from this IP to check another. */
-export async function codeChecksBlocked(store: RateLimitStore, email: string, ip: string): Promise<boolean> {
+/** Count a code check before making it; false when the email or IP has had too many wrong codes lately. */
+export async function allowCodeCheck(store: RateLimitStore, email: string, ip: string): Promise<boolean> {
   const k = keys(email, ip);
   const [byEmail, byIp] = await Promise.all([
-    store.rateLimitCount(k.wrongEmail, LIMITS.wrongCodePerEmail.windowSec),
-    store.rateLimitCount(k.wrongIp, LIMITS.wrongCodePerIp.windowSec),
-  ]);
-  return byEmail >= LIMITS.wrongCodePerEmail.max || byIp >= LIMITS.wrongCodePerIp.max;
-}
-
-export async function recordWrongCode(store: RateLimitStore, email: string, ip: string): Promise<void> {
-  const k = keys(email, ip);
-  await Promise.all([
     store.rateLimitHit(k.wrongEmail, LIMITS.wrongCodePerEmail.windowSec),
     store.rateLimitHit(k.wrongIp, LIMITS.wrongCodePerIp.windowSec),
   ]);
+  return byEmail <= LIMITS.wrongCodePerEmail.max && byIp <= LIMITS.wrongCodePerIp.max;
 }
 
-/** After a successful sign-in, the email starts with a clean slate (the IP's count stands). */
-export async function clearWrongCodes(store: RateLimitStore, email: string): Promise<void> {
-  await store.rateLimitReset(keys(email, "").wrongEmail);
+/** A right code was not a wrong one: the email starts with a clean slate and the IP gets its check back. */
+export async function codeCheckPassed(store: RateLimitStore, email: string, ip: string): Promise<void> {
+  const k = keys(email, ip);
+  await Promise.all([store.rateLimitReset(k.wrongEmail), store.rateLimitRefund(k.wrongIp)]);
 }

@@ -22,7 +22,7 @@ export interface AuthConfig {
   problems: string[];
 }
 
-/** Signs development sessions when `AUTH_SECRET` is unset; never accepted in production. */
+/** Signs sessions when `AUTH_SECRET` is unset, only with the development sign-in (never with Supabase or in production). */
 const DEV_SECRET = "film-room-development-only-secret-not-for-production";
 export const MIN_SECRET_LENGTH = 32;
 
@@ -53,8 +53,8 @@ export function resolveAuthConfig(env: Record<string, string | undefined>): Auth
     secret = null;
   }
   if (!rawSecret) {
-    if (production) problems.push("AUTH_SECRET is not set.");
-    else secret = DEV_SECRET;
+    if (devSignIn) secret = DEV_SECRET;
+    else problems.push("AUTH_SECRET is not set.");
   }
 
   const coachEmails = new Set(
@@ -70,6 +70,6 @@ export function resolveAuthConfig(env: Record<string, string | undefined>): Auth
 
 /** A same-site path to return to after signing in; anything else falls back to the home page. */
 export function safeNext(next: string | null | undefined): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return "/";
+  if (!next || !next.startsWith("/") || next.startsWith("//") || /[\\\s\x00-\x1f\x7f]/.test(next)) return "/";
   return next.startsWith("/sign-in") ? "/" : next;
 }

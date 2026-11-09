@@ -51,9 +51,12 @@ export async function readBody(req: Request, maxBytes: number, what: string): Pr
   return Buffer.concat(parts);
 }
 
-function isPgError(error: unknown, code: string): boolean {
-  const e = error as { code?: string; cause?: { code?: string } };
-  return e?.code === code || e?.cause?.code === code;
+/** A Postgres error with `code`, optionally on `constraint` (also when wrapped by Drizzle). */
+export function isPgError(error: unknown, code: string, constraint?: string): boolean {
+  type PgError = { code?: string; constraint?: string };
+  const e = error as PgError & { cause?: PgError };
+  const pg = e?.code === code ? e : e?.cause?.code === code ? e.cause : null;
+  return pg !== null && (constraint === undefined || pg.constraint === constraint);
 }
 
 /** Wraps a route handler so thrown errors become tidy JSON responses. */

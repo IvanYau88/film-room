@@ -33,7 +33,7 @@ To use the real services, fill in `.env.local`:
 | `DATABASE_URL` | Postgres connection string, in production the Supabase pooled one (see [Database](#database-supabase)). Unset in development uses the embedded database. Required in production. |
 | `DATABASE_CA_CERT` | Optional. The Supabase CA certificate (PEM), so the database connection is verified and not only encrypted. |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Email code sign-in through Supabase Auth (see [Team login](#team-login)). Unset in development uses the development sign-in. Required in production. |
-| `AUTH_SECRET` | Signs the session cookie: at least 32 random characters. Optional in development. Required in production. |
+| `AUTH_SECRET` | Signs the session cookie: at least 32 random characters. Optional only with the development sign-in (no Supabase). Required whenever Supabase is set, and in production. |
 | `COACH_EMAILS` | Comma-separated emails that sign in as the coach. |
 | `OPENROUTER_API_KEY` | The LLM behind the voice agent and player summaries, called through [OpenRouter](https://openrouter.ai). |
 | `LLM_PROVIDER` | `openrouter` (default), `anthropic` or `mock`. |

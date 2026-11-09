@@ -158,9 +158,18 @@ export function createRepo(db: Db) {
       return row ? toPlayer(row) : null;
     },
 
-    /** Link (or with null, unlink) the email a player signs in with. Emails are unique across the roster. */
-    async setPlayerEmail(id: string, email: string | null): Promise<RosterEntry | null> {
-      const [row] = await db.update(players).set({ email }).where(eq(players.id, id)).returning();
+    /**
+     * Rename a player and/or link (with null, unlink) the email they sign in with, in one statement so a
+     * refused change saves nothing. Names are unique regardless of case and emails across the roster.
+     */
+    async updatePlayer(id: string, patch: { name?: string; email?: string | null }): Promise<RosterEntry | null> {
+      const set = {
+        ...(patch.name !== undefined && { name: patch.name.trim() }),
+        ...(patch.email !== undefined && { email: patch.email }),
+      };
+      const [row] = Object.keys(set).length
+        ? await db.update(players).set(set).where(eq(players.id, id)).returning()
+        : await db.select().from(players).where(eq(players.id, id));
       return row ? { ...toPlayer(row), email: row.email } : null;
     },
 
@@ -181,11 +190,6 @@ export function createRepo(db: Db) {
         .values({ name: name.trim(), slug: uniqueSlug(name, taken) })
         .returning();
       return toPlayer(row!);
-    },
-
-    async renamePlayer(id: string, name: string): Promise<Player | null> {
-      const [row] = await db.update(players).set({ name: name.trim() }).where(eq(players.id, id)).returning();
-      return row ? toPlayer(row) : null;
     },
 
     async deletePlayer(id: string): Promise<boolean> {
@@ -512,11 +516,12 @@ export function createRepo(db: Db) {
       return row!.count;
     },
 
-    /** Hits on `key` in its current window (0 when it has expired). */
-    async rateLimitCount(key: string, windowSec: number, now: Date = new Date()): Promise<number> {
-      const [row] = await db.select().from(authRateLimits).where(eq(authRateLimits.key, key));
-      if (!row || row.windowStart.getTime() <= now.getTime() - windowSec * 1000) return 0;
-      return row.count;
+    /** Take back one hit on `key`. */
+    async rateLimitRefund(key: string): Promise<void> {
+      await db
+        .update(authRateLimits)
+        .set({ count: sql`greatest(${authRateLimits.count} - 1, 0)` })
+        .where(eq(authRateLimits.key, key));
     },
 
     async rateLimitReset(key: string): Promise<void> {

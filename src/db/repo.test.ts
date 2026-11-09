@@ -29,7 +29,7 @@ describe("roster", () => {
     expect(created.slug).toBe("zed");
     expect((await repo.createPlayer("Zed 2")).slug).toBe("zed-2");
 
-    const renamed = await repo.renamePlayer(created.id, "Zedd");
+    const renamed = await repo.updatePlayer(created.id, { name: "Zedd" });
     expect(renamed).toMatchObject({ name: "Zedd", slug: "zed" });
     expect(await repo.getPlayerBySlug("zed")).toMatchObject({ name: "Zedd" });
 
@@ -44,12 +44,12 @@ describe("roster", () => {
   it("links one sign-in email per player, kept out of the plain roster", async () => {
     const josh = (await repo.getPlayerBySlug("josh"))!;
     const ryan = (await repo.getPlayerBySlug("ryan"))!;
-    expect(await repo.setPlayerEmail(josh.id, "josh@example.com")).toMatchObject({ id: josh.id, email: "josh@example.com" });
+    expect(await repo.updatePlayer(josh.id, { email: "josh@example.com" })).toMatchObject({ id: josh.id, email: "josh@example.com" });
     expect(await repo.getPlayerByEmail("josh@example.com")).toEqual(josh);
-    await expect(repo.setPlayerEmail(ryan.id, "josh@example.com")).rejects.toThrow();
+    await expect(repo.updatePlayer(ryan.id, { email: "josh@example.com" })).rejects.toThrow();
     expect((await repo.listRoster()).find((p) => p.id === josh.id)?.email).toBe("josh@example.com");
     expect((await repo.listPlayers()).find((p) => p.id === josh.id)).not.toHaveProperty("email");
-    await repo.setPlayerEmail(josh.id, null);
+    await repo.updatePlayer(josh.id, { email: null });
     expect(await repo.getPlayerByEmail("josh@example.com")).toBeNull();
   });
 });
@@ -122,7 +122,7 @@ describe("clips and per-player pages", () => {
 });
 
 describe("player summaries", () => {
-  it("is stale as soon as the player's clips change", async () => {
+  it("is stale as soon as what it was written from changes, but not for a coach note", async () => {
     const parker = (await repo.getPlayerBySlug("parker"))!;
     const film = await repo.createFilm({ title: "S", youtubeId: "fffffffffff", filmedOn: "2026-09-05" });
     const first = await repo.createClip(film.id, { startSec: 1, endSec: 6, tag: "positive", note: "Nice", playerIds: [parker.id] });
@@ -133,6 +133,10 @@ describe("player summaries", () => {
     await repo.saveSummary(parker.id, content, "fake", await repo.listPlayerClips(parker.id));
     let summary = await repo.getSummary(parker.id, await repo.listPlayerClips(parker.id));
     expect(summary).toMatchObject({ stale: false, clipCount: 1, model: "fake", content });
+
+    await repo.updateClip(first.id, { coachNote: "Private: ask about the injury" });
+    summary = await repo.getSummary(parker.id, await repo.listPlayerClips(parker.id));
+    expect(summary!.stale).toBe(false);
 
     await repo.updateClip(first.id, { note: "Nice cut" });
     summary = await repo.getSummary(parker.id, await repo.listPlayerClips(parker.id));
