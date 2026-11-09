@@ -1,10 +1,12 @@
 import Link from "next/link";
-import { getViewer } from "@/auth/server";
+import { getSignedIn } from "@/auth/server";
 
 const navLink = "rounded-lg px-3 py-2 text-sm font-medium text-soft hover:bg-surface-2 hover:text-ink";
 
 export async function Header() {
-  const viewer = await getViewer();
+  const signedIn = await getSignedIn();
+  const viewer = signedIn?.viewer ?? null;
+  const account = signedIn?.account ?? null;
   const links =
     viewer?.role === "coach"
       ? [
@@ -14,6 +16,8 @@ export async function Header() {
       : viewer
         ? [{ href: `/players/${viewer.player.slug}`, label: "My clips" }]
         : [];
+  // The divider separates the name from the nav links, so it goes when there are none (/waiting).
+  const nameClass = `hidden max-w-48 truncate text-sm text-soft sm:inline${links.length > 0 ? " ml-2 border-l border-line pl-3" : ""}`;
 
   return (
     <header className="border-b border-line bg-surface">
@@ -24,16 +28,26 @@ export async function Header() {
           </span>
           Film Room
         </Link>
-        {viewer && (
+        {signedIn && (
           <nav className="flex min-w-0 items-center gap-1" aria-label="Main">
             {links.map((l) => (
               <Link key={l.href} href={l.href} className={navLink}>
                 {l.label}
               </Link>
             ))}
-            <span className="ml-2 hidden max-w-48 truncate border-l border-line pl-3 text-sm text-soft sm:inline" title={viewer.email ?? undefined}>
-              {viewer.role === "coach" ? "Coach" : viewer.player.name}
-            </span>
+            {account ? (
+              <Link
+                href="/account"
+                className={`${nameClass} hover:text-ink hover:underline`}
+                title={`Signed in as ${account.username}. Change password.`}
+              >
+                {viewer?.role === "player" ? viewer.player.name : account.username}
+              </Link>
+            ) : (
+              <span className={nameClass}>
+                {viewer?.role === "player" ? viewer.player.name : "Coach"}
+              </span>
+            )}
             <form action="/api/auth/sign-out" method="post">
               <button type="submit" className={navLink}>
                 Sign out

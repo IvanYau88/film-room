@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSessionToken, SESSION_COOKIE } from "@/auth/session";
+import { SESSION_COOKIE } from "@/auth/session";
+import type { Account } from "@/auth/viewer";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
+import { makeAccount, sessionToken } from "@/test/accounts";
 import { prepareRun } from "@/tracking/import";
 
 /** The throws route as the coach's browser calls it (access is covered by `src/app/access.test.ts`). */
@@ -25,6 +27,7 @@ const SECRET = "test-secret-test-secret-test-secret-0123";
 const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
 let handle: DbHandle;
 let repo: Repo;
+let coach: Account;
 let filmId: string;
 let runId: string;
 
@@ -74,6 +77,7 @@ beforeAll(async () => {
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
   state.repo = Promise.resolve(repo);
+  coach = await makeAccount(repo, "coach", "coach");
 }, 60_000);
 
 afterAll(async () => {
@@ -82,9 +86,8 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.stubEnv("AUTH_SECRET", SECRET);
-  vi.stubEnv("COACH_EMAILS", "coach@example.com");
   vi.stubEnv("TRACKING_ENABLED", "true");
-  state.jar.set(SESSION_COOKIE, createSessionToken({ kind: "email", email: "coach@example.com" }, SECRET));
+  state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
   return () => vi.unstubAllEnvs();
 });
 

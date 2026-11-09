@@ -16,9 +16,14 @@ export interface Player {
   name: string;
 }
 
-/** A roster row as the coach sees it: with the email the player signs in with. */
-export interface RosterEntry extends Player {
-  email: string | null;
+/** A team member's sign-in account as the coach sees it on the Team page. */
+export interface TeamAccount {
+  id: string;
+  username: string;
+  role: "coach" | "player";
+  /** The roster player a player account is linked to; null until the coach links it. */
+  player: { id: string; name: string } | null;
+  createdAt: string;
 }
 
 export interface Film {

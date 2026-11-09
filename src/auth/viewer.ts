@@ -9,35 +9,67 @@ import type { SessionSubject } from "./session";
  * - The coach can do everything.
  * - A player sees their own page and the accepted clips they are in, read-only, without coach notes,
  *   transcripts, other players, the review screen or anything from tracking.
+ * - An account that is not on the team yet, or a player the coach has not linked to a roster name, sees
+ *   only the waiting page.
  */
-export type Viewer = { role: "coach"; email: string | null } | { role: "player"; email: string | null; player: Player };
+export type Viewer =
+  | { role: "coach"; accountId: string | null; username: string | null }
+  | { role: "player"; accountId: string | null; username: string | null; player: Player };
 
-export interface ViewerStore {
-  getPlayer(id: string): Promise<Player | null>;
-  getPlayerByEmail(email: string): Promise<Player | null>;
+export type AccountRole = "coach" | "player";
+
+/** An account as sign-in sees it (never its password hash). */
+export interface Account {
+  id: string;
+  username: string;
+  /** Null until it joins the team. */
+  role: AccountRole | null;
+  /** The roster player it is linked to (players only). */
+  playerId: string | null;
+  sessionVersion: number;
 }
 
-/** The role of a signed-in identity, looked up fresh on every request; null when it is not on the team. */
-export async function resolveViewer(subject: SessionSubject, config: AuthConfig, store: ViewerStore): Promise<Viewer | null> {
+/** Whoever holds a valid session. */
+export interface SignedIn {
+  /** Null for a development sign-in. */
+  account: Account | null;
+  /** On the team and let in; null while waiting. */
+  viewer: Viewer | null;
+  /** Why `viewer` is null: no invite used yet, or a player not yet linked to a roster name. */
+  waitingFor: "invite" | "roster" | null;
+}
+
+export interface SessionStore {
+  getAccount(id: string): Promise<Account | null>;
+  getPlayer(id: string): Promise<Player | null>;
+}
+
+const DEV = { accountId: null, username: null };
+
+/**
+ * Who a session belongs to and what they may do, looked up fresh on every request; null when the
+ * session no longer counts (the account is gone, or its session version moved on).
+ */
+export async function resolveSession(subject: SessionSubject, config: AuthConfig, store: SessionStore): Promise<SignedIn | null> {
   switch (subject.kind) {
-    case "email": {
-      if (config.coachEmails.has(subject.email)) return { role: "coach", email: subject.email };
-      const player = await store.getPlayerByEmail(subject.email);
-      return player ? { role: "player", email: subject.email, player } : null;
+    case "account": {
+      const account = await store.getAccount(subject.accountId);
+      if (!account || account.sessionVersion !== subject.version) return null;
+      const signedIn = (viewer: Viewer | null, waitingFor: SignedIn["waitingFor"]): SignedIn => ({ account, viewer, waitingFor });
+      const who = { accountId: account.id, username: account.username };
+      if (account.role === "coach") return signedIn({ role: "coach", ...who }, null);
+      if (account.role === null) return signedIn(null, "invite");
+      const player = account.playerId ? await store.getPlayer(account.playerId) : null;
+      return player ? signedIn({ role: "player", ...who, player }, null) : signedIn(null, "roster");
     }
     case "dev-coach":
-      return config.devSignIn ? { role: "coach", email: null } : null;
+      return config.devSignIn ? { account: null, viewer: { role: "coach", ...DEV }, waitingFor: null } : null;
     case "dev-player": {
       if (!config.devSignIn) return null;
       const player = await store.getPlayer(subject.playerId);
-      return player ? { role: "player", email: null, player } : null;
+      return player ? { account: null, viewer: { role: "player", ...DEV, player }, waitingFor: null } : null;
     }
   }
-}
-
-/** Whether an email may be sent a sign-in code: a coach's, or one the coach linked to a player. */
-export async function isTeamEmail(email: string, config: AuthConfig, store: ViewerStore): Promise<boolean> {
-  return config.coachEmails.has(email) || (await store.getPlayerByEmail(email)) !== null;
 }
 
 export function canViewPlayer(viewer: Viewer, playerId: string): boolean {

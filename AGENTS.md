@@ -29,10 +29,10 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   It reads pixels in each frame, so it follows a moving drone; a screen-fixed `--roi` does not.
   A second, geometric rule drops strays: short-lived tracks much smaller than the players and far from every other player (`stray_*` in `[field]`), which the ground rule cannot judge.
   Its record is the optional `pipeline.field_filter` in tracking v1.
-- Team login (README "Team login"): coach and player roles, resolved per request in `src/auth/server.ts`.
-  Every API route starts with `coachOnly()` (or tracking's `requireCoach()`, or `requireSignedIn()` for the drawings read under "Pen layer") and every page with `coachPage()`/`pageViewer()`; `src/app/access.test.ts` checks every route and page as signed out, player and coach, so a new one without its check fails there.
+- Team login (README "Team login"): username and password accounts in our own `accounts` table (scrypt, `src/auth/passwords.ts`), no email ever sent. An account joins through the coach's invite (player, then linked to a roster name on the Team page) or `COACH_SETUP_CODE` (coach); role and session version are resolved per request in `src/auth/server.ts`, and anything not on the team sees only `/waiting`.
+  Every API route starts with `coachOnly()` (or tracking's `requireCoach()`, `requireSignedIn()` for the drawings read under "Pen layer", or `requireAccount()` for joining and changing your password) and every page with `coachPage()`/`pageViewer()`/`pageSignedIn()`; `src/app/access.test.ts` checks every route and page as signed out, not on the team, player and coach, so a new one without its check fails there.
   Anything sent to a player goes through `loadPlayerPage`/`clipForPlayer`/`loadClipStrokes` (`src/auth/viewer.ts`); never send a player coach notes, transcripts, other players or tracking data, and never feed `coachNote` to the summary.
-  Locally, with `SUPABASE_URL` unset, `/sign-in` offers a development "sign in as" for the coach or any player.
+  Locally, with `AUTH_SECRET` unset, `/sign-in` also offers a development "sign in as" for the coach or any player.
 - Tracking in the app is coach-only and off by default (`TRACKING_ENABLED`; `src/tracking/config.ts`, `server.ts`).
   Every tracking route calls `requireCoach()` from `src/tracking/server.ts` first; never read tracking data from a player-facing page.
   Every import goes through `prepareRun` with a `TrackingSource` (`src/tracking/import.ts`). The hosted site gets runs by browser upload (`src/tracking/upload.ts`), staged one part per request because Vercel caps a request body at 4.5 MB; never send a whole run in one request. Label logic (time-ranged labels) is pure in `src/tracking/labels.ts`; break suggestions in `links.ts` (likelihood model, one player per track, "Name? A or B"; its numbers are `DEFAULT_LINKS`, fitted on the 45 s drone clip, and it needs `TrackEnds.lastVel`, recorded by `prepareRun`); the follow-crop camera in `src/tracking/follow.ts`; throws (disc flights to named players and draft clips) in `src/tracking/throws.ts`.
@@ -40,7 +40,7 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   Receivers are still the closest box.
 - Pen layer (README "Drawing on clips"): strokes belong to a clip (`clip_strokes`), points are fractions of the 16:9 player box and times are on the video clock.
   Clip lists never carry strokes; a screen loads a clip's strokes when it is played (`GET /api/clips/[id]/strokes`, `src/components/use-clip-strokes.ts`).
-  That GET is the one API route a player may call; access goes through `loadClipStrokes` (`src/auth/viewer.ts`).
+  That GET is the one team API route a player may call; access goes through `loadClipStrokes` (`src/auth/viewer.ts`).
   The canvas sits over the YouTube iframe (`src/components/stroke-layer.tsx`) and reads the player every animation frame through `PlaybackClock`, since the embed reports time only about 4 times a second.
 - Out of scope for v1 (planned follow-ups): video upload and export.
 

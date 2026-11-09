@@ -6,7 +6,7 @@ import { HttpError, parseBody, route } from "../../_lib";
 
 const bodySchema = z.union([z.object({ as: z.literal("coach") }), z.object({ as: z.literal("player"), playerId: z.uuid() })]);
 
-/** Local development without Supabase only: sign in as the coach or any player. 404 everywhere else. */
+/** Local development without `AUTH_SECRET` only: sign in as the coach or any player. 404 everywhere else. */
 export const POST = route(async (req: Request) => {
   const config = authConfig();
   if (!config.devSignIn) throw new HttpError(404, "Not found");

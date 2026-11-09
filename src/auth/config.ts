@@ -1,20 +1,19 @@
 /**
  * Team login settings, read from the environment (README "Team login").
  *
- * - Sign-in is an emailed one-time code from Supabase Auth (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`),
- *   called only from the server. The session is then the app's own signed cookie (`AUTH_SECRET`).
- * - Coaches are the emails in `COACH_EMAILS`; players are the emails the coach sets on the roster.
- * - Without Supabase, outside production, a development sign-in lets you pick the coach or any player.
- *   It never turns on in production, where a missing setting keeps everyone signed out.
+ * - Accounts are a username and a password kept in our own database; no email is ever sent.
+ *   The session is the app's own signed cookie (`AUTH_SECRET`).
+ * - An account joins the team as a player through the coach's invite, or as a coach with `COACH_SETUP_CODE`.
+ * - Outside production with `AUTH_SECRET` unset, a development sign-in also lets you pick the coach or any
+ *   player. It never turns on in production, where a missing secret keeps everyone signed out.
  */
 
 export interface AuthConfig {
   /** Signs session cookies; null when unusable, which keeps everyone signed out. */
   secret: string | null;
-  supabase: { url: string; key: string } | null;
-  /** Lowercased. */
-  coachEmails: ReadonlySet<string>;
-  /** "Sign in as" buttons instead of email codes: local development without Supabase only. */
+  /** Makes the account that enters it a coach; null when unset or too short. */
+  coachSetupCode: string | null;
+  /** "Sign in as" buttons beside the account forms: local development without `AUTH_SECRET` only. */
   devSignIn: boolean;
   /** Secure cookies (HTTPS only) in production. */
   production: boolean;
@@ -22,31 +21,18 @@ export interface AuthConfig {
   problems: string[];
 }
 
-/** Signs sessions when `AUTH_SECRET` is unset, only with the development sign-in (never with Supabase or in production). */
+/** Signs sessions when `AUTH_SECRET` is unset, only with the development sign-in (never in production). */
 const DEV_SECRET = "film-room-development-only-secret-not-for-production";
 export const MIN_SECRET_LENGTH = 32;
-
-export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-/** A plausible single address: no spaces, one "@", a dot in the domain. Supabase has the final say. */
-export function looksLikeEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
-}
+/** The setup code is only throttled, so it must be too long to guess. */
+export const MIN_SETUP_CODE_LENGTH = 12;
 
 export function resolveAuthConfig(env: Record<string, string | undefined>): AuthConfig {
   const production = env.NODE_ENV === "production";
   const problems: string[] = [];
 
-  const url = env.SUPABASE_URL?.trim().replace(/\/+$/, "") || null;
-  const key = env.SUPABASE_PUBLISHABLE_KEY?.trim() || null;
-  if (Boolean(url) !== Boolean(key)) problems.push("Set both SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY.");
-  const supabase = url && key ? { url, key } : null;
-  const devSignIn = !production && !supabase;
-  if (production && !supabase) problems.push("Sign-in is not set up: SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY are missing.");
-
   const rawSecret = env.AUTH_SECRET?.trim() || null;
+  const devSignIn = !production && !rawSecret;
   let secret: string | null = rawSecret;
   if (rawSecret && rawSecret.length < MIN_SECRET_LENGTH) {
     problems.push(`AUTH_SECRET must be at least ${MIN_SECRET_LENGTH} characters.`);
@@ -54,18 +40,16 @@ export function resolveAuthConfig(env: Record<string, string | undefined>): Auth
   }
   if (!rawSecret) {
     if (devSignIn) secret = DEV_SECRET;
-    else problems.push("AUTH_SECRET is not set.");
+    else problems.push("Sign-in is not set up: AUTH_SECRET is not set.");
   }
 
-  const coachEmails = new Set(
-    (env.COACH_EMAILS ?? "")
-      .split(/[,;\s]+/)
-      .map(normalizeEmail)
-      .filter(Boolean),
-  );
-  if (supabase && coachEmails.size === 0) problems.push("COACH_EMAILS is empty, so nobody can sign in as the coach.");
+  let coachSetupCode = env.COACH_SETUP_CODE?.trim() || null;
+  if (coachSetupCode && coachSetupCode.length < MIN_SETUP_CODE_LENGTH) {
+    problems.push(`COACH_SETUP_CODE must be at least ${MIN_SETUP_CODE_LENGTH} characters.`);
+    coachSetupCode = null;
+  }
 
-  return { secret, supabase, coachEmails, devSignIn, production, problems };
+  return { secret, coachSetupCode, devSignIn, production, problems };
 }
 
 /** A same-site path to return to after signing in; anything else falls back to the home page. */

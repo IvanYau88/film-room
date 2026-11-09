@@ -1,10 +1,11 @@
 /**
- * Throttles on sign-in, kept in Postgres (`auth_rate_limits`) so they hold across server instances.
+ * Throttles on sign-in and sign-up, kept in Postgres (`auth_rate_limits`) so they hold across server
+ * instances.
  *
- * Codes are guessable only by brute force, so wrong codes are capped per email and per client IP. Each
- * check is counted before Supabase sees it, so concurrent guesses cannot slip past the cap. Sending
- * codes is capped too, so nobody can spend the project's email quota or flood a player's inbox. The IP
- * limits are loose enough for a whole team signing in on one network at once.
+ * Passwords and team codes are guessable only by brute force, so wrong ones are capped per username and
+ * per client IP. Each check is counted before it is made, so concurrent guesses cannot slip past the cap.
+ * Creating accounts is capped too, so nobody can fill the database or probe usernames in bulk. The IP
+ * limits are loose enough for a whole team signing up at one practice on one network.
  */
 
 export interface RateLimitStore {
@@ -19,48 +20,54 @@ export interface Limit {
 }
 
 export const LIMITS = {
-  codePerEmail: { max: 5, windowSec: 3600 },
-  codePerIp: { max: 40, windowSec: 3600 },
-  wrongCodePerEmail: { max: 5, windowSec: 900 },
+  signUpPerUsername: { max: 5, windowSec: 3600 },
+  signUpPerIp: { max: 40, windowSec: 3600 },
+  wrongPasswordPerAccount: { max: 5, windowSec: 900 },
+  wrongPasswordPerIp: { max: 20, windowSec: 900 },
+  wrongCodePerAccount: { max: 5, windowSec: 900 },
   wrongCodePerIp: { max: 20, windowSec: 900 },
 } satisfies Record<string, Limit>;
 
-const keys = (email: string, ip: string) => ({
-  codeEmail: `code:email:${email}`,
-  codeIp: `code:ip:${ip}`,
-  wrongEmail: `wrong-code:email:${email}`,
-  wrongIp: `wrong-code:ip:${ip}`,
-});
-
-/** Count a code request; false when the email or IP has asked for too many lately. */
-export async function allowCodeRequest(store: RateLimitStore, email: string, ip: string): Promise<boolean> {
-  const k = keys(email, ip);
-  const [byEmail, byIp] = await Promise.all([
-    store.rateLimitHit(k.codeEmail, LIMITS.codePerEmail.windowSec),
-    store.rateLimitHit(k.codeIp, LIMITS.codePerIp.windowSec),
+/** Count a sign-up attempt; false when the username or IP has tried too many lately. */
+export async function allowSignUp(store: RateLimitStore, username: string, ip: string): Promise<boolean> {
+  const [byUsername, byIp] = await Promise.all([
+    store.rateLimitHit(`sign-up:username:${username}`, LIMITS.signUpPerUsername.windowSec),
+    store.rateLimitHit(`sign-up:ip:${ip}`, LIMITS.signUpPerIp.windowSec),
   ]);
-  return byEmail <= LIMITS.codePerEmail.max && byIp <= LIMITS.codePerIp.max;
+  return byUsername <= LIMITS.signUpPerUsername.max && byIp <= LIMITS.signUpPerIp.max;
 }
 
+export type Checked = "right" | "wrong" | "blocked";
+
+/** What is being checked: passwords and team codes are counted separately. */
+export type Secret = "password" | "code";
+
+const CAPS: Record<Secret, { account: Limit; ip: Limit }> = {
+  password: { account: LIMITS.wrongPasswordPerAccount, ip: LIMITS.wrongPasswordPerIp },
+  code: { account: LIMITS.wrongCodePerAccount, ip: LIMITS.wrongCodePerIp },
+};
+
 /**
- * Check a code under the wrong-code caps. The check is counted before it is made, so concurrent guesses
- * cannot slip past the cap; a right code clears the email and gives the IP its check back, and a check
- * that is refused or fails to get an answer (it throws) is taken back. Only a definite wrong answer stays
- * counted.
+ * Check a password or team code under the wrong-guess caps, per username and per IP. The check is
+ * counted before it is made, so concurrent guesses cannot slip past the cap; a right answer clears the
+ * username and gives the IP its check back, and a check that is refused or fails to get an answer (it
+ * throws) is taken back. Only a definite wrong answer stays counted.
  */
-export async function limitedCodeCheck(
+export async function limitedCheck(
   store: RateLimitStore,
-  email: string,
+  secret: Secret,
+  username: string,
   ip: string,
   check: () => Promise<boolean>,
-): Promise<"right" | "wrong" | "blocked"> {
-  const k = keys(email, ip);
-  const [byEmail, byIp] = await Promise.all([
-    store.rateLimitHit(k.wrongEmail, LIMITS.wrongCodePerEmail.windowSec),
-    store.rateLimitHit(k.wrongIp, LIMITS.wrongCodePerIp.windowSec),
+): Promise<Checked> {
+  const caps = CAPS[secret];
+  const k = { account: `wrong-${secret}:username:${username}`, ip: `wrong-${secret}:ip:${ip}` };
+  const [byAccount, byIp] = await Promise.all([
+    store.rateLimitHit(k.account, caps.account.windowSec),
+    store.rateLimitHit(k.ip, caps.ip.windowSec),
   ]);
-  const takeBack = () => Promise.all([store.rateLimitRefund(k.wrongEmail), store.rateLimitRefund(k.wrongIp)]);
-  if (byEmail > LIMITS.wrongCodePerEmail.max || byIp > LIMITS.wrongCodePerIp.max) {
+  const takeBack = () => Promise.all([store.rateLimitRefund(k.account), store.rateLimitRefund(k.ip)]);
+  if (byAccount > caps.account.max || byIp > caps.ip.max) {
     await takeBack();
     return "blocked";
   }
@@ -72,6 +79,6 @@ export async function limitedCodeCheck(
     throw error;
   }
   if (!right) return "wrong";
-  await Promise.all([store.rateLimitReset(k.wrongEmail), store.rateLimitRefund(k.wrongIp)]);
+  await Promise.all([store.rateLimitReset(k.account), store.rateLimitRefund(k.ip)]);
   return "right";
 }

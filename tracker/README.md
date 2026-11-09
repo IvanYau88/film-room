@@ -60,7 +60,7 @@ tracker/scripts/windows.sh doctor          # expect device=rocm ... RX 7800 XT
 tracker/scripts/windows.sh serve           # leave running
 
 # 2. App (second WSL terminal). The film must already exist in the app with its YouTube link.
-export TRACKING_ENABLED=true LLM_PROVIDER=mock   # no SUPABASE_URL: development sign-in
+export TRACKING_ENABLED=true LLM_PROVIDER=mock   # no AUTH_SECRET: development sign-in
 export TRACKER_URL=http://127.0.0.1:8765 TRACKER_API_TOKEN=<same token>
 npm run dev
 
