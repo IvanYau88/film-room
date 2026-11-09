@@ -140,6 +140,20 @@ export const pipelineSchema = z.object({
   team_clustering: z
     .object({ method: z.string().min(1), k: positiveInt, version: positiveInt, min_samples: positiveInt })
     .nullable(),
+  field_filter: z
+    .object({
+      method: z.literal("ground-luma"),
+      version: positiveInt,
+      min_ground_ratio: unit.describe("A person is on the field when the ground at their feet is this bright relative to the median person's"),
+      max_outside_share: unit.describe("A track is left out when it is off the field in at least this share of its judged frames"),
+      min_reference_tracks: positiveInt,
+      min_judged_obs: positiveInt,
+      excluded: z
+        .array(z.object({ first_t: seconds, last_t: seconds, obs: positiveInt, outside_share: unit }))
+        .describe("Tracks left out of this result because they were off the field; they have no track_id in it"),
+    })
+    .optional()
+    .describe("Present when people off the field (bench, bags, a road far off) were left out of the result"),
   process_fps: z.number().positive().describe("Rate actually processed; frame_stride 2 on 29.97 fps is 14.985"),
   frame_stride: positiveInt,
   window: z

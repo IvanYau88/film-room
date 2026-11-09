@@ -90,6 +90,28 @@ class TeamsSection(_Strict):
     min_samples: int = Field(default=5, ge=1)
 
 
+class FieldSection(_Strict):
+    """Leave out tracks of people off the field (`field_filter.py`, tracker README "Off-field people").
+
+    A person is on the field in a frame when the ground at their feet is at least `min_ground_ratio` as
+    bright as the median person's in that frame: the practice is lit for the field, so the bench, the
+    bags and the car park stand on much darker ground. Measured on the 10-26 practice (1080p): a
+    player's ground was below 0.6 of the median in a quarter of their frames or fewer, except two who
+    started on the sideline (37% at most), and every bench or far-off track that could be judged was
+    below 0.6 in at least 99.5% of its frames.
+    """
+
+    enabled: bool = False
+    min_ground_ratio: float = Field(default=0.6, gt=0, lt=1)
+    # A track is dropped when it is off the field in at least this share of the frames it was judged in,
+    # so a player who steps out of the light for a moment keeps their track.
+    max_outside_share: float = Field(default=0.8, gt=0, le=1)
+    # Frames with fewer people than this are not judged (the median would be a guess), and neither are
+    # tracks judged in fewer frames than min_judged_obs.
+    min_reference_tracks: int = Field(default=5, ge=2)
+    min_judged_obs: int = Field(default=8, ge=1)
+
+
 class DiscSection(_Strict):
     """The experimental disc-in-flight finder (`disc.py`, tracker README "Disc tracking"), off by default.
 
@@ -169,6 +191,7 @@ class FootageProfile(_Strict):
     postprocess: PostprocessSection = PostprocessSection()
     scenes: ScenesSection = ScenesSection()
     teams: TeamsSection = TeamsSection()
+    field: FieldSection = FieldSection()
     disc: DiscSection = DiscSection()
 
     def player_px_at(self, frame_height: int) -> tuple[float, float]:

@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from film_room_tracker import __version__, disc, output, postprocess, teams, tiling, video
+from film_room_tracker import __version__, disc, field_filter, output, postprocess, teams, tiling, video
 from film_room_tracker.detection import RFDETR_VARIANTS, BoxFilter
 from film_room_tracker.devices import DeviceRequest, OpenedDetector, PrecisionRequest, open_detector
 from film_room_tracker.gpu import GpuGate
@@ -219,6 +219,17 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             if profile.disc.enabled
             else None
         )
+        field_params = (
+            field_filter.FieldParams(
+                profile.field.min_ground_ratio,
+                profile.field.max_outside_share,
+                profile.field.min_reference_tracks,
+                profile.field.min_judged_obs,
+            )
+            if profile.field.enabled
+            else None
+        )
+        ground = field_filter.GroundSampler(info.width, info.height) if field_params is not None else None
         tparams = TrackerParams(
             algo=profile.tracker.algo,
             process_fps=process_fps,
@@ -300,12 +311,21 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                 bgr = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR) if profile.tracker.cmc else None
                 ids = tracker.update(xyxy, conf, bgr, frame.t)
                 processed.append((frame.index, frame.t))
-                for box, c, tid in zip(xyxy, conf, ids, strict=True):
+                ground_luma = ground.sample(ground.prepare(frame.rgb), xyxy) if ground is not None else None
+                for k, (box, c, tid) in enumerate(zip(xyxy, conf, ids, strict=True)):
                     if tid < 0:
                         continue
                     key = id_base + int(tid)
                     tr = raw.setdefault(key, postprocess.RawTrack(track_id=key))
-                    tr.obs.append(postprocess.Obs(i=frame.index, t=frame.t, box=box.copy(), conf=float(c)))
+                    tr.obs.append(
+                        postprocess.Obs(
+                            i=frame.index,
+                            t=frame.t,
+                            box=box.copy(),
+                            conf=float(c),
+                            ground=None if ground_luma is None else float(ground_luma[k]),
+                        )
+                    )
                     if profile.teams.enabled and box[3] - box[1] >= MIN_COLOR_BOX_PX:
                         lab = teams.torso_lab(frame.rgb, box)
                         if lab is not None:
@@ -353,6 +373,11 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         ),
     )
     tracks, dropped = postprocess.drop_short(tracks, pp.min_track_sec)
+    field_doc: dict[str, Any] | None = None
+    if field_params is not None:
+        tracks, off_field = field_filter.exclude_off_field(tracks, field_params)
+        field_doc = field_filter.to_document(field_params, off_field)
+        log.info("field: left out %d tracks that are mostly off the field", len(off_field))
     interpolated = postprocess.interpolate(tracks, processed, pp.interpolate_max_gap_sec)
     tracks = postprocess.renumber(tracks)
     team_estimates = teams.estimate_teams(tracks, profile.teams.min_samples) if profile.teams.enabled else {}
@@ -479,6 +504,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         "scene_cuts": [round(t, 3) for t in scene_cuts],
         "tracks": output.track_summaries(tracks, team_estimates),
     }
+    if field_doc is not None:
+        header["pipeline"]["field_filter"] = field_doc
     if disc_doc is not None:
         header["disc"] = disc_doc
     written = output.write_result(

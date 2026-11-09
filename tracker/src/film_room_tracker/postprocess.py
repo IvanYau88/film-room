@@ -22,6 +22,8 @@ class Obs:
     box: np.ndarray  # xyxy, source pixels
     conf: float | None
     interp: bool = False
+    # Brightness of the ground around the feet (`field.py`); None when not measured or filled in.
+    ground: float | None = None
 
     @property
     def center(self) -> np.ndarray:

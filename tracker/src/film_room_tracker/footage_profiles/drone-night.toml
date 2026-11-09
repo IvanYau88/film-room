@@ -62,6 +62,14 @@ cut_min_ratio = 4.0
 enabled = true
 min_samples = 5
 
+[field]
+# Leave out people who are not on the field (the bench, the bags, a road far off): tracks whose feet stand on
+# much darker ground than the other people's in at least max_outside_share of their frames (tracker README,
+# "Off-field people"). Turn off per job with --set field.enabled=false.
+enabled = true
+min_ground_ratio = 0.6
+max_outside_share = 0.8
+
 [disc]
 # Experimental, off by default: the disc in flight, found from motion (tracker README, "Disc tracking").
 # Turn on per job with --set disc.enabled=true. Every setting and its default is in DiscSection (profiles.py).

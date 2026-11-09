@@ -38,11 +38,13 @@ def write_synthetic_video(
     fps: int = 30,
     size: tuple[int, int] = (320, 192),
     cut: tuple[float, list[Player]] | None = None,
+    dark_from_x: int | None = None,
 ) -> Path:
     """A small H.264 file: dark field, solid rectangles as players (torso in the shirt colour, legs grey).
 
     `cut=(t, other_players)` switches to a brighter field and other players at time t, like a file
-    made of two drone flights.
+    made of two drone flights. `dark_from_x` makes the ground from that column on much darker, like the
+    unlit side of a field.
     """
     width, height = size
     n = round(seconds * fps)
@@ -55,6 +57,8 @@ def write_synthetic_video(
             after_cut = cut is not None and t >= cut[0]
             field = (45, 75, 45) if after_cut else (20, 40, 20)
             img = np.full((height, width, 3), field, dtype=np.uint8)
+            if dark_from_x is not None:
+                img[:, dark_from_x:] = (6, 10, 6)
             for p in cut[1] if cut is not None and after_cut else players:
                 x1, y1, x2, y2 = (round(v) for v in p.box_at(t))
                 x1, y1, x2, y2 = max(0, x1), max(0, y1), min(width, x2), min(height, y2)
