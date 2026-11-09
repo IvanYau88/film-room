@@ -2,7 +2,15 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { Box, TrackEnds } from "./labels";
-import { parseTrackingChunk, parseTrackingHeader, type TrackingFrame, type TrackingHeader } from "./schema";
+import {
+  parseTrackingChunk,
+  parseTrackingHeader,
+  TrackingSchemaError,
+  type TrackingChunk,
+  type TrackingFrame,
+  type TrackingHeader,
+} from "./schema";
+import { chunkFileName } from "./upload";
 
 /** Where a tracking result comes from: the worker's header and its chunks, one at a time. */
 export interface TrackingSource {
@@ -48,15 +56,23 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   const ends = new Map<number, TrackEnds>();
   const chunks: PreparedChunk[] = [];
   for (const item of header.chunks.items) {
+    // Errors name the chunk's file, as the coach sees it in the job's result folder.
+    const file = chunkFileName(item.index);
+    const data = await source.chunk(item.index);
     let raw: unknown;
     try {
-      raw = JSON.parse(gunzipSync(await source.chunk(item.index)).toString("utf8"));
-    } catch (error) {
-      if (error instanceof TrackingImportError) throw error;
-      throw new TrackingImportError(`Chunk ${item.index} is not gzipped JSON`);
+      raw = JSON.parse(gunzipSync(data).toString("utf8"));
+    } catch {
+      throw new TrackingImportError(`${file} is not gzipped JSON`);
     }
-    const chunk = parseTrackingChunk(raw, header);
-    if (chunk.index !== item.index) throw new TrackingImportError(`Chunk ${item.index} says it is chunk ${chunk.index}`);
+    let chunk: TrackingChunk;
+    try {
+      chunk = parseTrackingChunk(raw, header);
+    } catch (error) {
+      if (error instanceof TrackingSchemaError) throw new TrackingSchemaError(`${file}: ${error.message}`);
+      throw error;
+    }
+    if (chunk.index !== item.index) throw new TrackingImportError(`${file} holds chunk ${chunk.index} instead`);
     for (const frame of chunk.frames) noteEnds(ends, frame, team);
     chunks.push({
       index: item.index,
@@ -111,7 +127,22 @@ export function readChunk(data: Buffer): TrackingFrame[] {
 export function directorySource(dir: string): TrackingSource {
   return {
     header: async () => JSON.parse(await readFile(join(dir, "header.json"), "utf8")),
-    chunk: (index) => readFile(join(dir, "chunks", `${String(index).padStart(4, "0")}.json.gz`)),
+    chunk: (index) => readFile(join(dir, ...chunkFileName(index).split("/"))),
+  };
+}
+
+/**
+ * A job the coach uploaded from the browser (`upload.ts`), staged in the database: the header.json it
+ * sent, and a reader for the chunks it sent (null for one that never arrived).
+ */
+export function uploadSource(header: unknown, readStagedChunk: (index: number) => Promise<Buffer | null>): TrackingSource {
+  return {
+    header: async () => header,
+    chunk: async (index) => {
+      const data = await readStagedChunk(index);
+      if (!data) throw new TrackingImportError(`${chunkFileName(index)} was not uploaded`);
+      return data;
+    },
   };
 }
 

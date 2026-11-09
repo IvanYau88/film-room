@@ -364,5 +364,6 @@ The job ID, job record and result format do not change.
 No footage or frames are sent to remote providers.
 Running the tracker on a rented or shared GPU server (see [On Linux with an NVIDIA GPU](#on-linux-with-an-nvidia-gpu)) means copying the game file to that machine yourself; the tracker sends it nowhere else.
 The tracker reads the video from local disk (or from an upload on the same machine), and results stay in `TRACKER_DATA_DIR` until a client fetches them.
+When the coach uploads a job's result folder on the app's review screen, the browser sends only `header.json` and `chunks/` (boxes, times, and the source file's name and hash; no footage) to the app.
 Ollama receives status requests and, when enabled, unload requests at `OLLAMA_BASE_URL` (localhost by default), with no footage attached. Setup downloads dependencies and model weights.
 Keep the API bound to localhost for local-only uploads and result access.

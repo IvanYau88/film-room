@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
-import { prepareRun, readChunk, TrackingImportError, type TrackingSource } from "./import";
+import { prepareRun, readChunk, TrackingImportError, uploadSource, type TrackingSource } from "./import";
 import { TrackingSchemaError } from "./schema";
 import { resolveThrows, throwDraft } from "./throws";
 
@@ -41,6 +42,37 @@ describe("prepareRun", () => {
     await expect(prepareRun(source(undefined, () => Buffer.from("nope")))).rejects.toThrow(TrackingImportError);
     await expect(prepareRun(source(undefined, () => gzipSync("{}")))).rejects.toThrow(TrackingSchemaError);
     await expect(prepareRun(source((h) => (h.schema_version = 2)))).rejects.toThrow(/newer than this app supports/);
+  });
+});
+
+describe("uploadSource", () => {
+  /** The real header cut down to `n` chunks. */
+  const header = (n: number) => {
+    const h = realHeader();
+    h.chunks.items = h.chunks.items.slice(0, n);
+    return h;
+  };
+
+  it("feeds a staged upload through the same checks as any import", async () => {
+    const run = await prepareRun(uploadSource(header(1), async (i) => (i === 0 ? realChunk() : null)));
+    expect(run.chunks).toHaveLength(1);
+    expect(run.jobId).toBe(realHeader().job.id);
+  });
+
+  it("names a chunk that never arrived, and refuses a broken one", async () => {
+    await expect(prepareRun(uploadSource(header(2), async (i) => (i === 0 ? realChunk() : null)))).rejects.toThrow(
+      new TrackingImportError("chunks/0001.json.gz was not uploaded"),
+    );
+    await expect(prepareRun(uploadSource(header(1), async () => Buffer.from("nope")))).rejects.toThrow(
+      "chunks/0000.json.gz is not gzipped JSON",
+    );
+    await expect(prepareRun(uploadSource(header(1), async () => gzipSync("{}")))).rejects.toThrow(
+      new TrackingSchemaError('chunks/0000.json.gz: Not a tracking file: expected schema "film-room.tracking.chunk", got undefined'),
+    );
+    // The real chunk 0 sent again as chunk 1 (a file picked twice) is caught by its index.
+    await expect(prepareRun(uploadSource(header(2), async () => realChunk()))).rejects.toThrow(
+      "chunks/0001.json.gz holds chunk 0 instead",
+    );
   });
 });
 
@@ -90,6 +122,67 @@ describe("tracking storage", () => {
     expect(await repo.listTrackLabels(run.id)).toEqual([]);
     await repo.deleteFilm(film.id);
     expect(await repo.getTrackingRun(film.id)).toBeNull();
+  });
+
+  it("stages a browser upload apart from the film's run until it is finished", async () => {
+    const film = await repo.createFilm({ title: "upload", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
+    const other = await repo.createFilm({ title: "other", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
+    const existing = await repo.saveTrackingRun(film.id, await prepareRun(source()));
+    const header = realHeader();
+    header.chunks.items = header.chunks.items.slice(0, 2);
+    const uploadId = await repo.startTrackingUpload(film.id, header, [0, 1]);
+    expect(await repo.trackingUploadChunkIndexes(film.id, uploadId)).toEqual([0, 1]);
+    expect(await repo.trackingUploadChunkIndexes(other.id, uploadId)).toBeNull();
+
+    // Sending a chunk again replaces it.
+    await repo.putTrackingUploadChunk(uploadId, 0, Buffer.from("first try"));
+    await repo.putTrackingUploadChunk(uploadId, 0, realChunk());
+    expect(await repo.getTrackingUploadChunk(uploadId, 0)).toEqual(realChunk());
+    expect(await repo.getTrackingUploadChunk(uploadId, 1)).toBeNull();
+
+    // Half-finished: finishing fails and the film keeps its run.
+    const staged = (await repo.getTrackingUploadHeader(film.id, uploadId))!;
+    expect(staged).toEqual(header);
+    const finish = () => prepareRun(uploadSource(staged, (i) => repo.getTrackingUploadChunk(uploadId, i)));
+    await expect(finish()).rejects.toThrow("chunks/0001.json.gz was not uploaded");
+    expect(await repo.getTrackingRun(film.id)).toMatchObject({ id: existing.id });
+
+    // A newer upload for the film discards this one; deleting the film removes its uploads.
+    const newer = await repo.startTrackingUpload(film.id, header, [0, 1]);
+    expect(await repo.getTrackingUploadHeader(film.id, uploadId)).toBeNull();
+    expect(await repo.getTrackingUploadChunk(uploadId, 0)).toBeNull();
+    expect(await repo.deleteTrackingUpload(other.id, newer)).toBe(false);
+    await repo.deleteFilm(film.id);
+    expect(await repo.getTrackingUploadHeader(film.id, newer)).toBeNull();
+    await repo.deleteFilm(other.id);
+  });
+
+  it("discards uploads left unfinished for a day when the next one starts", async () => {
+    const [stale, fresh, next] = await Promise.all(
+      ["stale", "fresh", "next"].map((title) => repo.createFilm({ title, youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" })),
+    );
+    const staleUpload = await repo.startTrackingUpload(stale!.id, realHeader(), [0]);
+    const freshUpload = await repo.startTrackingUpload(fresh!.id, realHeader(), [0]);
+    await handle.db.execute(sql`update tracking_uploads set created_at = now() - interval '25 hours' where id = ${staleUpload}`);
+    await repo.startTrackingUpload(next!.id, realHeader(), [0]);
+    expect(await repo.getTrackingUploadHeader(stale!.id, staleUpload)).toBeNull();
+    expect(await repo.getTrackingUploadHeader(fresh!.id, freshUpload)).not.toBeNull();
+    for (const film of [stale, fresh, next]) await repo.deleteFilm(film!.id);
+  });
+
+  it("finishes an upload into a run like an import", async () => {
+    const film = await repo.createFilm({ title: "finish", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
+    const header = realHeader();
+    header.chunks.items = header.chunks.items.slice(0, 1);
+    const uploadId = await repo.startTrackingUpload(film.id, header, [0]);
+    await repo.putTrackingUploadChunk(uploadId, 0, realChunk());
+    const staged = (await repo.getTrackingUploadHeader(film.id, uploadId))!;
+    const prepared = await prepareRun(uploadSource(staged, (i) => repo.getTrackingUploadChunk(uploadId, i)));
+    const run = await repo.saveTrackingRun(film.id, prepared);
+    expect(run).toMatchObject({ jobId: header.job.id, trackCount: prepared.tracks.length });
+    expect((await repo.trackingFrames(run.id, 2, 3)).length).toBeGreaterThan(10);
+    expect(await repo.deleteTrackingUpload(film.id, uploadId)).toBe(true);
+    await repo.deleteFilm(film.id);
   });
 
   it("keeps the disc flights and drafts each throw between named players once", async () => {

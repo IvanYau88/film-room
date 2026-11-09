@@ -26,7 +26,8 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   The tracking result schema lives in `src/tracking/schema.ts`; after changing it run `npm run tracking:schema` and commit the regenerated JSON Schemas in `tracker/src/film_room_tracker/schema/`.
   Tracker tests use a fake detector on synthetic videos; keep GPU and PyTorch out of the default test run.
 - Tracking in the app is coach-only and off by default (`TRACKING_ENABLED`, `COACH_PASSCODE`; `src/tracking/coach.ts`, `server.ts`).
-  Every tracking route calls `requireCoach()`; never read tracking data from a player-facing page. Label logic (time-ranged labels, break suggestions) is pure in `src/tracking/labels.ts`; the follow-crop camera in `src/tracking/follow.ts`; throws (disc flights to named players and draft clips) in `src/tracking/throws.ts`.
+  Every tracking route calls `requireCoach()`; never read tracking data from a player-facing page.
+  Every import goes through `prepareRun` with a `TrackingSource` (`src/tracking/import.ts`). The hosted site gets runs by browser upload (`src/tracking/upload.ts`), staged one part per request because Vercel caps a request body at 4.5 MB; never send a whole run in one request. Label logic (time-ranged labels, break suggestions) is pure in `src/tracking/labels.ts`; the follow-crop camera in `src/tracking/follow.ts`; throws (disc flights to named players and draft clips) in `src/tracking/throws.ts`.
 - Out of scope for v1 (planned follow-ups): pen/drawing layer, team login, video upload and export.
 
 ## Maintaining this file
