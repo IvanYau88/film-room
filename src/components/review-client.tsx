@@ -118,7 +118,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
 
   const replace = (clip: Clip) => setClips((cs) => cs.map((c) => (c.id === clip.id ? clip : c)));
 
-  // A clip plays once its drawings are in, so a drawing on its first frame still pauses there.
+  // A clip plays once its drawings are in (or after a short wait), so a drawing on its first frame still pauses there.
   const playSeq = useRef(0);
   const playClip = useCallback(
     (clip: Clip) => {

@@ -279,7 +279,8 @@ A stroke stays with the clip it was started on, even if playback runs past the c
   While the pen is on it covers YouTube's own controls, so the toolbar has a play/pause button (`Space` works too), and tracking boxes are hidden.
 
 Each stroke is saved as soon as it is drawn, one request per stroke.
-Clip lists (the review screen, voice turns, player pages) carry no drawings: a clip's drawings are loaded when it is played (`GET /api/clips/<id>/strokes`), and it starts once they are in.
+Clip lists (the review screen, voice turns, player pages) carry no drawings: a clip's drawings are loaded when it is played (`GET /api/clips/<id>/strokes`).
+A clip starts once they are in, or after 1.5 seconds at most, and drawings that come later still show; a request that fails or takes over 10 seconds is dropped, so playing the clip again retries.
 Points are stored as fractions of the 16:9 player picture, the box YouTube draws the video in, so a drawing lines up at any player size (letterboxed footage sits in the same place inside it at every size).
 Times are on the video clock: the embed reports its time only about four times a second, so the drawing layer reads it every animation frame and runs on smoothly between reports (`src/lib/playback-clock.ts`).
 Strokes live in the `clip_strokes` table, one row per stroke, and are deleted with their clip.

@@ -41,7 +41,7 @@ export function PlayerClient({ player, clips, roster, summary, coach }: Props) {
     return [...map.values()];
   }, [clips]);
 
-  // A clip plays once its drawings are in, so a drawing on its first frame still pauses there.
+  // A clip plays once its drawings are in (or after a short wait), so a drawing on its first frame still pauses there.
   const play = useCallback(
     (clip: ClipWithFilm) => {
       setActiveId(clip.id);
