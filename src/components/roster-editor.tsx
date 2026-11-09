@@ -1,25 +1,31 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { RosterEntry } from "@/lib/types";
 import { btn, btnDanger, btnPrimary, field } from "./ui";
 
-function Row({ player, onChanged, onError }: { player: RosterEntry; onChanged: () => void; onError: (m: string | null) => void }) {
+function Row({ player, onChanged }: { player: RosterEntry; onChanged: () => void }) {
   const [name, setName] = useState(player.name);
   const [email, setEmail] = useState(player.email ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  // The row may sit at the bottom of the screen, so bring its refusal into view.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
   const nameChanged = name.trim() !== player.name && name.trim().length > 0;
   const emailChanged = email.trim().toLowerCase() !== (player.email ?? "");
   const dirty = nameChanged || emailChanged;
 
   async function call(fn: () => Promise<unknown>) {
-    onError(null);
+    setError(null);
     try {
       await fn();
       onChanged();
     } catch (e) {
-      onError(e instanceof Error ? e.message : "Something went wrong");
+      setError(e instanceof Error ? e.message : "Something went wrong");
     }
   }
 
@@ -63,6 +69,11 @@ function Row({ player, onChanged, onError }: { player: RosterEntry; onChanged: (
       >
         Remove
       </button>
+      {error && (
+        <p ref={errorRef} role="alert" className="col-span-full text-sm text-negative">
+          {error}
+        </p>
+      )}
     </li>
   );
 }
@@ -101,7 +112,7 @@ export function RosterEditor({ players }: { players: RosterEntry[] }) {
       )}
       <ul className="space-y-4 sm:space-y-2">
         {players.map((p) => (
-          <Row key={`${p.id}:${p.name}:${p.email ?? ""}`} player={p} onChanged={refresh} onError={setError} />
+          <Row key={`${p.id}:${p.name}:${p.email ?? ""}`} player={p} onChanged={refresh} />
         ))}
       </ul>
     </div>
