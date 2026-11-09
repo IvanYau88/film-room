@@ -3,7 +3,7 @@
  *
  * Every (named player that went missing, new unnamed track) pair is scored with a log-likelihood, and
  * compared against an explicit "someone else" explanation (a bench player, a spectator, an unnamed
- * player). Tracks that start around the same time compete for the same players, so the posterior is
+ * player). Tracks that are on screen at the same time compete for the same players, so the posterior is
  * computed jointly: a player continues at most one track at a time.
  *
  * - Motion: where the player should be when the new track starts, from the last 0.5 s of their motion,
