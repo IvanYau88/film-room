@@ -40,7 +40,7 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   Receivers are still the closest box.
 - Pen layer (README "Drawing on clips"): strokes belong to a clip (`clip_strokes`), points are fractions of the 16:9 player box and times are on the video clock.
   Clip lists never carry strokes; a screen loads a clip's strokes when it is played (`GET /api/clips/[id]/strokes`, `src/components/use-clip-strokes.ts`).
-  That GET is the one team API route a player may call; access goes through `loadClipStrokes` (`src/auth/viewer.ts`).
+  That GET and the follow route above are the only team API routes a player may call; access goes through `loadClipStrokes` (`src/auth/viewer.ts`).
   The canvas sits over the YouTube iframe (`src/components/stroke-layer.tsx`) and reads the player every animation frame through `PlaybackClock`, since the embed reports time only about 4 times a second.
 - Out of scope for v1 (planned follow-ups): video upload and export.
 
