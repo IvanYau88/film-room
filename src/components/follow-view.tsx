@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
 import { PlaybackClock } from "@/lib/playback-clock";
-import { cropTransform, EMBED_SCALE, FollowCamera, FULL_FRAME, intoPlayerBox, playerBoxAt, playersInFrames, type Crop } from "@/tracking/follow";
+import { boxOnPath, cropTransform, EMBED_SCALE, FollowCamera, FULL_FRAME, intoPlayerBox, pathOf, playersInFrames, type Crop } from "@/tracking/follow";
 import { contentRect } from "@/tracking/overlay";
 import { discAt, type Throw } from "@/tracking/throws";
 import type { OverlayFrame, TrackingRunInfo } from "@/tracking/types";
@@ -58,14 +58,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
   const embedClock = useMemo(() => new PlaybackClock(), []);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const clockRef = useRef({ t: clip.startSec, playing: false, last: 0 });
   const camera = useMemo(() => new FollowCamera(), []);
-  const throwsRef = useRef(throws);
-  const settings = useRef({ follow, showBoxes, playerId });
-  useEffect(() => {
-    settings.current = { follow, showBoxes, playerId };
-    throwsRef.current = throws;
-  });
 
   const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
@@ -92,6 +85,14 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
     };
   }, [filmId, clip.startSec, clip.endSec, clip.playerIds]);
 
+  const path = useMemo(() => (frames && playerId ? pathOf(frames, playerId) : []), [frames, playerId]);
+  const throwsRef = useRef(throws);
+  const settings = useRef({ follow, showBoxes, playerId, path });
+  useEffect(() => {
+    settings.current = { follow, showBoxes, playerId, path };
+    throwsRef.current = throws;
+  });
+
   const options = useMemo(() => {
     const present = frames ? playersInFrames(frames) : [];
     return [...clip.playerIds.filter((id) => present.includes(id)), ...present.filter((id) => !clip.playerIds.includes(id))];
@@ -104,14 +105,10 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
     if (v) {
       v.currentTime = Math.max(0, fileTime(clip.startSec));
       void v.play().catch(() => setPlaying(false));
-    } else if (embed) {
-      embedRef.current?.load(youtubeId, { start: clip.startSec, end: clip.endSec });
     } else {
-      clockRef.current = { t: clip.startSec, playing: true, last: performance.now() };
-      setPlaying(true);
+      embedRef.current?.load(youtubeId, { start: clip.startSec, end: clip.endSec });
     }
-    const id = settings.current.playerId;
-    camera.reset(id && frames ? playerBoxAt(frames, id, clip.startSec) : null);
+    camera.reset(boxOnPath(settings.current.path, clip.startSec));
   };
 
   const toggle = () => {
@@ -123,16 +120,11 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
       } else v.pause();
       return;
     }
-    if (embed) {
-      const e = embedRef.current;
-      if (e && !e.isPlaying() && e.getTime() >= clip.endSec - 0.1) restart();
-      else e?.toggle();
-      return;
-    }
-    const c = clockRef.current;
-    if (!c.playing && c.t >= clip.endSec - 0.05) return restart();
-    clockRef.current = { ...c, playing: !c.playing, last: performance.now() };
-    setPlaying(!c.playing);
+    const e = embedRef.current;
+    if (!e) return;
+    if (e.isPlaying()) e.toggle();
+    else if (e.getTime() >= clip.endSec - 0.1) restart();
+    else e.playClip({ start: e.getTime(), end: clip.endSec });
   };
 
   // The render loop: read the clock, move the camera, draw the boxes.
@@ -151,25 +143,13 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
           v.pause();
           v.currentTime = fileTime(clip.endSec);
         }
-      } else if (embed) {
-        const e = embedRef.current;
-        const isPlaying = e?.isPlaying() ?? false;
-        if (e) embedClock.observe(e.getTime(), isPlaying, e.getPlaybackRate(), now);
-        yt = embedClock.timeAt(now);
       } else {
-        const c = clockRef.current;
-        if (c.playing) {
-          c.t = Math.min(clip.endSec, c.t + (now - c.last) / 1000);
-          c.last = now;
-          if (c.t >= clip.endSec) {
-            c.playing = false;
-            setPlaying(false);
-          }
-        }
-        yt = c.t;
+        const e = embedRef.current;
+        if (e) embedClock.observe(e.getTime(), e.isPlaying(), e.getPlaybackRate(), now);
+        yt = embedClock.timeAt(now);
       }
       const s = settings.current;
-      const box = s.playerId ? playerBoxAt(frames, s.playerId, yt) : null;
+      const box = boxOnPath(s.path, yt);
       const crop: Crop = s.follow ? camera.update(box, dt) : FULL_FRAME;
       if (stageRef.current) stageRef.current.style.transform = cropTransform(crop, embed ? 1 / EMBED_SCALE : 1);
 
@@ -184,7 +164,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
         }
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         const frame = nearest(frames, yt);
-        if (frame && (s.showBoxes || (!v && !embed))) {
+        if (frame && s.showBoxes) {
           // Drawn at screen resolution outside the zoomed layer, so lines and names stay sharp.
           const dpr = devicePixelRatio;
           const sx = (vx: number) => ((vx - crop.x) / crop.size) * canvas.width;
@@ -200,10 +180,6 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
             const mine = b.playerId !== null && b.playerId === s.playerId;
             ctx.strokeStyle = mine ? "#4fc38a" : b.playerId ? "rgba(79,195,138,0.7)" : "rgba(255,255,255,0.75)";
             ctx.lineWidth = (mine ? 3 : 1.5) * dpr;
-            if (!v && !embed) {
-              ctx.fillStyle = mine ? "#4fc38a" : "rgba(255,255,255,0.55)";
-              ctx.fillRect(rx, ry, rw, rh);
-            }
             ctx.strokeRect(rx, ry, rw, rh);
             const name = b.playerId ? names.get(b.playerId) : undefined;
             if (name) {
@@ -212,7 +188,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
             }
           }
         }
-        const disc = s.showBoxes || (!v && !embed) ? discAt(throwsRef.current, yt) : null;
+        const disc = s.showBoxes ? discAt(throwsRef.current, yt) : null;
         if (disc) {
           const dpr = devicePixelRatio;
           const px = ([x, y]: [number, number]): [number, number] => [

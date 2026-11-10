@@ -93,11 +93,6 @@ export function boxOnPath(path: PathPoint[], t: number, maxGapSec = 0.6): Box | 
   return near.sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0]?.box ?? null;
 }
 
-/** A player's box at YouTube time t, interpolated between frames up to `maxGapSec` apart. */
-export function playerBoxAt(frames: OverlayFrame[], playerId: string, t: number, maxGapSec = 0.6): Box | null {
-  return boxOnPath(pathOf(frames, playerId), t, maxGapSec);
-}
-
 /** Players labelled anywhere in these frames, most often seen first. */
 export function playersInFrames(frames: OverlayFrame[]): string[] {
   const seen = new Map<string, number>();

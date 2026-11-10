@@ -7,7 +7,6 @@ import {
   FULL_FRAME,
   labelledIn,
   pathOf,
-  playerBoxAt,
   playerPath,
   playersInFrames,
   targetCrop,
@@ -21,7 +20,7 @@ const frame = (t: number, boxes: Array<[string | null, Box]>): OverlayFrame => (
   boxes: boxes.map(([playerId, box], i) => ({ trackId: i + 1, box, interp: false, playerId, suggestion: null, team: null })),
 });
 
-describe("playerBoxAt", () => {
+describe("boxOnPath over pathOf", () => {
   const frames = [
     frame(10, [["josh", [0.1, 0.5, 0.01, 0.04]], ["ryan", [0.8, 0.2, 0.01, 0.04]]]),
     frame(10.2, [["josh", [0.2, 0.5, 0.01, 0.04]]]),
@@ -29,15 +28,15 @@ describe("playerBoxAt", () => {
   ];
 
   it("interpolates between nearby frames", () => {
-    const b = playerBoxAt(frames, "josh", 10.1)!;
+    const b = boxOnPath(pathOf(frames, "josh"), 10.1)!;
     expect(b[0]).toBeCloseTo(0.15);
   });
 
   it("holds the nearest box briefly but not across a long gap", () => {
-    expect(playerBoxAt(frames, "josh", 10.4)![0]).toBeCloseTo(0.2);
-    expect(playerBoxAt(frames, "josh", 11)).toBeNull();
-    expect(playerBoxAt(frames, "ryan", 10.2)).toEqual([0.8, 0.2, 0.01, 0.04]);
-    expect(playerBoxAt(frames, "noah", 10)).toBeNull();
+    expect(boxOnPath(pathOf(frames, "josh"), 10.4)![0]).toBeCloseTo(0.2);
+    expect(boxOnPath(pathOf(frames, "josh"), 11)).toBeNull();
+    expect(boxOnPath(pathOf(frames, "ryan"), 10.2)).toEqual([0.8, 0.2, 0.01, 0.04]);
+    expect(boxOnPath(pathOf(frames, "noah"), 10)).toBeNull();
   });
 
   it("lists labelled players, most seen first", () => {
@@ -104,10 +103,13 @@ describe("boxOnPath", () => {
     expect(boxOnPath([], 1)).toBeNull();
   });
 
-  it("matches playerBoxAt on the frames the path came from", () => {
-    const frames = [frame(1, [["josh", [0.1, 0.5, 0.01, 0.04]]]), frame(1.4, [["ryan", [0.5, 0.5, 0.01, 0.04]], ["josh", [0.3, 0.5, 0.01, 0.04]]])];
-    expect(pathOf(frames, "josh").map((p) => p.t)).toEqual([1, 1.4]);
-    expect(boxOnPath(pathOf(frames, "josh"), 1.2)).toEqual(playerBoxAt(frames, "josh", 1.2));
+  it("keeps only the player's own boxes from the frames, in time order", () => {
+    const frames = [frame(1.4, [["ryan", [0.5, 0.5, 0.01, 0.04]], ["josh", [0.3, 0.5, 0.01, 0.04]]]), frame(1, [["josh", [0.1, 0.5, 0.01, 0.04]]])];
+    expect(pathOf(frames, "josh")).toEqual([
+      { t: 1, box: [0.1, 0.5, 0.01, 0.04] },
+      { t: 1.4, box: [0.3, 0.5, 0.01, 0.04] },
+    ]);
+    expect(boxOnPath(pathOf(frames, "josh"), 1.2)![0]).toBeCloseTo(0.2);
   });
 });
 

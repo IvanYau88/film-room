@@ -72,8 +72,10 @@ export function FollowFrame({ videoId, range, path, strokes = [], pass = 0 }: Pr
   const restart = () => setRun((n) => n + 1);
   const toggle = () => {
     const p = player.current;
-    if (p && !p.isPlaying() && p.getTime() >= range.end - 0.1) restart();
-    else p?.toggle();
+    if (!p) return;
+    if (p.isPlaying()) p.toggle();
+    else if (p.getTime() >= range.end - 0.1) restart();
+    else p.playClip({ start: p.getTime(), end: range.end });
   };
 
   return (
