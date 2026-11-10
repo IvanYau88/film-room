@@ -75,7 +75,7 @@ export function FollowFrame({ videoId, range, path, strokes = [], pass = 0 }: Pr
     if (!p) return;
     if (p.isPlaying()) p.toggle();
     else if (p.getTime() >= range.end - 0.1) restart();
-    else p.playClip({ start: p.getTime(), end: range.end });
+    else p.playClip({ start: Math.max(range.start, p.getTime()), end: range.end });
   };
 
   return (

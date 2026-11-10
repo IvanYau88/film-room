@@ -124,7 +124,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
     if (!e) return;
     if (e.isPlaying()) e.toggle();
     else if (e.getTime() >= clip.endSec - 0.1) restart();
-    else e.playClip({ start: e.getTime(), end: clip.endSec });
+    else e.playClip({ start: Math.max(clip.startSec, e.getTime()), end: clip.endSec });
   };
 
   // The render loop: read the clock, move the camera, draw the boxes.
