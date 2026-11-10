@@ -1,5 +1,9 @@
 import type { Clip, ClipWithFilm, Player, PlayerSummary } from "@/lib/types";
 import type { Stroke } from "@/pen/strokes";
+import { labelledIn, playerPath, type PathPoint } from "@/tracking/follow";
+import type { TrackLabel } from "@/tracking/labels";
+import type { TrackingFrame } from "@/tracking/schema";
+import type { TrackingRunInfo } from "@/tracking/types";
 import type { AuthConfig } from "./config";
 import type { SessionSubject } from "./session";
 
@@ -107,7 +111,14 @@ export function clipForPlayer(clip: ClipWithFilm, playerId: string): ClipWithFil
   };
 }
 
-export interface PlayerPageStore {
+/** What a player's follow view needs from tracking; see `loadClipFollow`. */
+export interface FollowStore {
+  getTrackingRun(filmId: string): Promise<TrackingRunInfo | null>;
+  listTrackLabels(runId: string): Promise<TrackLabel[]>;
+  trackingFrames(runId: string, fromT: number, toT: number): Promise<TrackingFrame[]>;
+}
+
+export interface PlayerPageStore extends Pick<FollowStore, "getTrackingRun" | "listTrackLabels"> {
   getPlayerBySlug(slug: string): Promise<Player | null>;
   listPlayerClips(playerId: string): Promise<ClipWithFilm[]>;
   getSummary(playerId: string, clips: ClipWithFilm[]): Promise<PlayerSummary | null>;
@@ -122,18 +133,50 @@ export interface PlayerPageData {
   roster: Player[];
   /** Coach view: coach notes shown, summary can be (re)written. */
   coach: boolean;
+  /**
+   * The player's clips that offer "Follow me": tracking is on and the film's tracking has a track named
+   * as this player in the clip. Worked out from the labels alone; no boxes are read or sent here.
+   */
+  followClipIds: string[];
+}
+
+/** Clips the player is named in on their film's tracking, by labels only. */
+async function followableClips(clips: ClipWithFilm[], playerId: string, store: Pick<FollowStore, "getTrackingRun" | "listTrackLabels">) {
+  const byFilm = new Map<string, Promise<{ run: TrackingRunInfo; labels: TrackLabel[] } | null>>();
+  const tracking = (filmId: string) => {
+    let found = byFilm.get(filmId);
+    if (!found) {
+      found = store.getTrackingRun(filmId).then(async (run) => (run ? { run, labels: await store.listTrackLabels(run.id) } : null));
+      byFilm.set(filmId, found);
+    }
+    return found;
+  };
+  const ids: string[] = [];
+  for (const clip of clips) {
+    const t = await tracking(clip.film.id);
+    if (!t) continue;
+    const offset = t.run.youtubeOffsetSec;
+    if (labelledIn(t.labels, playerId, clip.startSec - offset, clip.endSec - offset)) ids.push(clip.id);
+  }
+  return ids;
 }
 
 /** Everything a player page shows, already cut down to what `viewer` may see; null means 404. */
-export async function loadPlayerPage(viewer: Viewer, slug: string, store: PlayerPageStore): Promise<PlayerPageData | null> {
+export async function loadPlayerPage(
+  viewer: Viewer,
+  slug: string,
+  store: PlayerPageStore,
+  options: { tracking?: boolean } = {},
+): Promise<PlayerPageData | null> {
   const player = await store.getPlayerBySlug(slug);
   if (!player || !canViewPlayer(viewer, player.id)) return null;
   const clips = await store.listPlayerClips(player.id);
   const summary = await store.getSummary(player.id, clips);
   if (viewer.role === "coach") {
-    return { player, clips, summary, roster: await store.listPlayers(), coach: true };
+    return { player, clips, summary, roster: await store.listPlayers(), coach: true, followClipIds: [] };
   }
-  return { player, clips: clips.map((c) => clipForPlayer(c, player.id)), summary, roster: [player], coach: false };
+  const followClipIds = options.tracking ? await followableClips(clips, player.id, store) : [];
+  return { player, clips: clips.map((c) => clipForPlayer(c, player.id)), summary, roster: [player], coach: false, followClipIds };
 }
 
 /** A stroke as a player may see it, built field by field like `clipForPlayer`. */
@@ -156,4 +199,28 @@ export async function loadClipStrokes(viewer: Viewer, clipId: string, store: Cli
   if (viewer.role === "coach") return store.listStrokes(clipId);
   if (clip.status !== "accepted" || !clip.playerIds.includes(viewer.player.id)) return null;
   return (await store.listStrokes(clipId)).map(strokeForPlayer);
+}
+
+/**
+ * What a player's "Follow me" view is sent for one clip: the boxes of the tracks named as them, between
+ * the clip's start and end, on the YouTube clock, as `{ t, box }` and nothing else. No other player's
+ * boxes, track ids, names, disc data, coach notes or run details. Only for an accepted clip the player is
+ * in; the coach uses the tracking routes instead. Null means 404.
+ */
+export async function loadClipFollow(
+  viewer: Viewer,
+  clipId: string,
+  store: FollowStore & Pick<ClipStrokesStore, "getClip">,
+): Promise<PathPoint[] | null> {
+  if (viewer.role !== "player") return null;
+  const clip = await store.getClip(clipId);
+  if (!clip || clip.status !== "accepted" || !clip.playerIds.includes(viewer.player.id)) return null;
+  const run = await store.getTrackingRun(clip.filmId);
+  if (!run) return null;
+  const offset = run.youtubeOffsetSec;
+  const labels = (await store.listTrackLabels(run.id)).filter((l) => l.playerId === viewer.player.id);
+  if (!labelledIn(labels, viewer.player.id, clip.startSec - offset, clip.endSec - offset)) return null;
+  const frames = await store.trackingFrames(run.id, clip.startSec - offset, clip.endSec - offset);
+  const path = playerPath(frames, labels, viewer.player.id, run, { fromSec: clip.startSec, toSec: clip.endSec });
+  return path.length > 0 ? path : null;
 }

@@ -6,6 +6,7 @@ import { getViewer, pageViewer } from "@/auth/server";
 import { loadPlayerPage } from "@/auth/viewer";
 import { PlayerClient } from "@/components/player-client";
 import { getRepo } from "@/db";
+import { trackingConfig } from "@/tracking/server";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,7 @@ type Params = { params: Promise<{ slug: string }> };
 /** Loaded once per request, shared by the title and the page. */
 const playerPage = cache(async (slug: string) => {
   const viewer = await getViewer();
-  return viewer ? loadPlayerPage(viewer, slug, await getRepo()) : null;
+  return viewer ? loadPlayerPage(viewer, slug, await getRepo(), { tracking: trackingConfig().enabled }) : null;
 });
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
@@ -37,7 +38,7 @@ export default async function PlayerPage({ params }: Params) {
         </Link>
       )}
       <h1 className="mb-4 mt-1 text-3xl font-semibold tracking-tight">{page.player.name}</h1>
-      <PlayerClient player={page.player} clips={page.clips} roster={page.roster} summary={page.summary} coach={page.coach} />
+      <PlayerClient player={page.player} clips={page.clips} roster={page.roster} summary={page.summary} coach={page.coach} followClipIds={page.followClipIds} />
     </div>
   );
 }

@@ -181,7 +181,7 @@ Players join the team through an invite link from the coach.
 | Player | An account that joined with the invite and that the coach linked to their roster name | Their own page only: their accepted clips with the shared note and the coach's drawings, and their latest summary. Read-only. |
 | Anyone else | An account that has not joined, or a player not linked to a name yet | Only a waiting page (and their own password). |
 
-A player never sees coach notes, voice transcripts, unconfirmed drafts, the other players in a clip, other players' pages, the review screen or anything from tracking.
+A player never sees coach notes, voice transcripts, unconfirmed drafts, the other players in a clip, other players' pages, the review screen or anything from tracking except their own follow path (below).
 Every API route and page checks this on the server (`src/auth/server.ts`), and `src/app/access.test.ts` calls every route and page as a signed-out visitor, an account not on the team, a player and the coach.
 The player's copy of a clip is built field by field in `clipForPlayer` (`src/auth/viewer.ts`), so a field added to clips later stays hidden until someone decides players may see it.
 Summaries are written from the shared notes only, never from coach notes, because players read them.
@@ -319,8 +319,11 @@ How the coach uses it:
    It suggests a name only when it is about 90% sure, offers "Name? Alex or Sam" when it is torn between two players, and says nothing for likely non-players or breaks longer than 8 s.
    Runs imported before the model recorded each track's end velocity (re-import to get it) get fewer suggestions in crowds. Nothing is applied without a click.
 5. **Follow player** on a saved clip plays it zoomed in on one named player, with a camera that eases after them and pulls back out when they are lost for over a second. "Boxes" and "Follow" toggle the overlay and the zoom.
-   YouTube's embed cannot supply the video frames needed for the follow crop, so this plays the coach's own copy of the tracked file, chosen with "Choose the video file". The file is opened in the browser and never uploaded; the choice lasts until the page is reloaded, and a warning shows if its length or size does not match the tracked file.
-   Without the file it shows a schematic of the tracked boxes over the clip.
+   By default it plays the YouTube embed itself: the embed is laid out three times larger than its frame (so YouTube serves a sharp stream) and scaled and moved inside a clipped 16:9 frame with a CSS transform, driven by the tracked boxes through the same camera as below.
+   YouTube's own controls are hidden in this view (they would be zoomed too), so it has its own Play and Restart, and it stops at the clip's end.
+   For a sharper picture, "Choose the video file" plays the coach's own copy of the tracked file instead. The file is opened in the browser and never uploaded; the choice lasts until the page is reloaded, and a warning shows if its length or size does not match the tracked file.
+   The follow view needs the film's sync offset to be right (the boxes are matched to the embed's clock).
+   **Follow me** on a player's own page uses the same embed view; see [Privacy and access](#privacy-and-access) for what is sent.
 6. **Throws**, when the job ran with disc tracking (`--set disc.enabled=true`, tracker README "Disc tracking"): the disc shows as a yellow dot with a short trail, and the Throws panel lists each flight with the players at both ends.
    Where the tracker followed the disc back to the release it ranks the likely throwers (tracker README, "Who threw it"); the first is the thrower, the row offers the others ("Or was it track 12?") until the throw is drafted, and one click picks that track as the thrower.
    The pick is kept with the run, never made by the tracker, and a throw without those candidates (an older result) works as before.
@@ -329,7 +332,7 @@ How the coach uses it:
 
 Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player; disc flights stay in the run's stored header). Importing again replaces the run and its names.
 An upload in progress is staged in `tracking_uploads` and `tracking_upload_chunks` and deleted once finished; one left unfinished is discarded when the film's next upload starts, or after a day when any upload starts.
-Not yet built: the vision hint provider, and follow-crop on player pages (it is coach-only for now, like the rest of tracking; team login is what lets players see their own follow-crop clips later).
+Not yet built: the vision hint provider.
 
 ## Privacy and access
 
@@ -339,7 +342,13 @@ Keep Vercel Deployment Protection enabled until team login is deployed and check
 Only the coach can add or change films, clips, drawings and the roster, or trigger voice and summary requests that use your OpenRouter key (and Deepgram's, if you enabled it).
 Player URLs use a name-based slug, which is fine now: a player who guesses another player's URL gets a 404.
 
-Tracking routes (`/api/films/<id>/tracking...`) answer 404 while tracking is off, 401 when signed out and 404 to a player, and no player page reads tracking or position data.
+Tracking routes (`/api/films/<id>/tracking...`) answer 404 while tracking is off, 401 when signed out and 404 to a player, and no player page reads tracking data except the one follow route below.
+
+**Follow me.** On a player's own page, an accepted clip they are in shows "Follow me" when tracking is on and the film's tracking has a track named as that player inside the clip (decided from the labels alone).
+It calls `GET /api/clips/<id>/follow` (`loadClipFollow` in `src/auth/viewer.ts`), which answers only a player, only for an accepted clip they are in, only while tracking is on, and gives everyone else (the coach, other players, pending clips) a 404.
+The answer is `{ path: [{ t, box }] }`: the boxes of the tracks named as that player, between the clip's start and end, on the YouTube clock.
+It holds no other player's boxes, track ids, names, coach notes, disc data or run details, and never the whole run.
+The player's drawings replay on top of the zoomed view.
 For tracking footage handling and local service access, see [What leaves the machine](tracker/README.md#what-leaves-the-machine).
 
 Every table has row level security enabled with no policies, so Supabase's Data API exposes nothing; the app connects as the `postgres` role (see [Database](#database-supabase)).

@@ -473,6 +473,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
           <FollowView
             key={followClip.id}
             filmId={film.id}
+            youtubeId={film.youtubeId}
             run={tracking.run}
             clip={clips.find((c) => c.id === followClip.id) ?? followClip}
             roster={roster}

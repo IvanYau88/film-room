@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { cropTransform, DEFAULT_CAMERA, FollowCamera, FULL_FRAME, playerBoxAt, playersInFrames, targetCrop } from "./follow";
-import type { Box } from "./labels";
+import {
+  boxOnPath,
+  cropTransform,
+  DEFAULT_CAMERA,
+  FollowCamera,
+  FULL_FRAME,
+  labelledIn,
+  pathOf,
+  playerBoxAt,
+  playerPath,
+  playersInFrames,
+  targetCrop,
+} from "./follow";
+import type { Box, TrackLabel } from "./labels";
+import type { TrackingFrame } from "./schema";
 import type { OverlayFrame } from "./types";
 
 const frame = (t: number, boxes: Array<[string | null, Box]>): OverlayFrame => ({
@@ -71,5 +84,75 @@ describe("FollowCamera", () => {
 
   it("turns a crop into a CSS transform", () => {
     expect(cropTransform({ x: 0.25, y: 0.5, size: 0.5 })).toBe("scale(2) translate(-25%, -50%)");
+  });
+});
+
+describe("boxOnPath", () => {
+  const path = [
+    { t: 1, box: [0.1, 0.1, 0.1, 0.1] as Box },
+    { t: 1.5, box: [0.3, 0.1, 0.1, 0.1] as Box },
+    { t: 4, box: [0.9, 0.1, 0.1, 0.1] as Box },
+  ];
+
+  it("interpolates, holds briefly at the ends and gives up in a long gap", () => {
+    expect(boxOnPath(path, 1.25)![0]).toBeCloseTo(0.2);
+    expect(boxOnPath(path, 1)).toEqual(path[0]!.box);
+    expect(boxOnPath(path, 4)).toEqual(path[2]!.box);
+    expect(boxOnPath(path, 1.7)![0]).toBeCloseTo(0.3);
+    expect(boxOnPath(path, 2.5)).toBeNull();
+    expect(boxOnPath(path, 0.5)).toBeNull();
+    expect(boxOnPath([], 1)).toBeNull();
+  });
+
+  it("matches playerBoxAt on the frames the path came from", () => {
+    const frames = [frame(1, [["josh", [0.1, 0.5, 0.01, 0.04]]]), frame(1.4, [["ryan", [0.5, 0.5, 0.01, 0.04]], ["josh", [0.3, 0.5, 0.01, 0.04]]])];
+    expect(pathOf(frames, "josh").map((p) => p.t)).toEqual([1, 1.4]);
+    expect(boxOnPath(pathOf(frames, "josh"), 1.2)).toEqual(playerBoxAt(frames, "josh", 1.2));
+  });
+});
+
+describe("playerPath", () => {
+  const det = (track_id: number, box: Box) => ({ track_id, box, conf: 0.9 });
+  const frames = [
+    { t: 9, dets: [det(1, [0.1, 0.2, 0.02, 0.04]), det(2, [0.5, 0.5, 0.02, 0.04])] },
+    { t: 10, dets: [det(1, [0.12, 0.2, 0.02, 0.04]), det(2, [0.5, 0.5, 0.02, 0.04])] },
+    { t: 11, dets: [det(3, [0.2, 0.25, 0.02, 0.04]), det(2, [0.6, 0.5, 0.02, 0.04])] },
+    { t: 30, dets: [det(3, [0.3, 0.3, 0.02, 0.04])] },
+  ] as unknown as TrackingFrame[];
+  const labels: TrackLabel[] = [
+    { id: "a", trackId: 1, playerId: "josh", startT: 0, endT: 10.5 },
+    { id: "b", trackId: 2, playerId: "ryan", startT: 0, endT: 60 },
+    // Josh's track broke and the coach named the new one.
+    { id: "c", trackId: 3, playerId: "josh", startT: 11, endT: 60 },
+  ];
+  const run = { youtubeOffsetSec: 100, width: 1920, height: 1080 };
+
+  it("sends only the player's own boxes, on the YouTube clock and inside the clip", () => {
+    const path = playerPath(frames, labels, "josh", run, { fromSec: 109.5, toSec: 112 });
+    expect(path).toEqual([
+      { t: 110, box: [0.12, 0.2, 0.02, 0.04] },
+      { t: 111, box: [0.2, 0.25, 0.02, 0.04] },
+    ]);
+    expect(Object.keys(path[0]!)).toEqual(["t", "box"]);
+  });
+
+  it("moves boxes into the 16:9 player box YouTube letterboxes the video in", () => {
+    // A 4:3 video fills the middle three quarters of the player's width.
+    const [p] = playerPath(frames, labels, "josh", { ...run, width: 1440 }, { fromSec: 109, toSec: 109 });
+    expect(p!.box[0]).toBeCloseTo(0.125 + 0.1 * 0.75);
+    expect(p!.box[2]).toBeCloseTo(0.02 * 0.75);
+    expect(p!.box[1]).toBeCloseTo(0.2);
+  });
+
+  it("knows from the labels alone whether a player is named in a range", () => {
+    expect(labelledIn(labels, "josh", 10.6, 10.9)).toBe(false);
+    expect(labelledIn(labels, "josh", 10.4, 10.9)).toBe(true);
+    expect(labelledIn(labels, "noah", 0, 60)).toBe(false);
+  });
+});
+
+describe("cropTransform", () => {
+  it("fits an element laid out at another size before zooming", () => {
+    expect(cropTransform({ x: 0.25, y: 0.5, size: 0.5 }, 0.25)).toBe("scale(0.5) translate(-25%, -50%)");
   });
 });

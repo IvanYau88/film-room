@@ -20,6 +20,8 @@ interface Props {
   onDelete?: (clip: Clip) => void;
   /** Coach-only: play the clip zoomed in on a tracked player. */
   onFollow?: (clip: Clip) => void;
+  /** The follow button's label: "Follow player" for the coach, "Follow me" on a player's own page. */
+  followLabel?: string;
 }
 
 function UnresolvedPrompt({
@@ -67,7 +69,7 @@ function UnresolvedPrompt({
   );
 }
 
-export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onFollow }: Props) {
+export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onFollow, followLabel = "Follow player" }: Props) {
   const [editing, setEditing] = useState(false);
   const pending = clip.status === "pending";
   const names = clip.playerIds.map((id) => roster.find((p) => p.id === id)?.name).filter(Boolean) as string[];
@@ -165,7 +167,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           )}
           {onFollow && (
             <button type="button" className={btn} onClick={() => onFollow(clip)} title="Play this clip zoomed in on a tracked player">
-              Follow player
+              {followLabel}
             </button>
           )}
           {onDelete && (

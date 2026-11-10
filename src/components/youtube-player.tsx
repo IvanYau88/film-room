@@ -25,6 +25,8 @@ interface Props {
   ref?: Ref<PlayerHandle>;
   onReady?: (durationSec: number) => void;
   onTick?: (timeSec: number, playing: boolean) => void;
+  /** YouTube's own controls and keyboard shortcuts. Off in a follow view, which has its own play and pause. */
+  controls?: boolean;
   /** Drawn over the video (tracking boxes, drawings); it must pass clicks through where it draws nothing. */
   children?: ReactNode;
 }
@@ -57,7 +59,7 @@ function endHold(hold: { current: Hold | null }) {
 /** Beyond this many seconds past a clip's end the viewer has seeked on purpose; stop enforcing the stop. */
 const SEEK_AWAY_SECONDS = 1.5;
 
-export function YouTubePlayer({ videoId, ref, onReady, onTick, children }: Props) {
+export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, children }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YT.Player | null>(null);
   const readyRef = useRef(false);
@@ -136,7 +138,13 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, children }: Props
         videoId: currentIdRef.current,
         width: "100%",
         height: "100%",
-        playerVars: { playsinline: 1, rel: 0, modestbranding: 1, origin: window.location.origin },
+        playerVars: {
+          playsinline: 1,
+          rel: 0,
+          modestbranding: 1,
+          origin: window.location.origin,
+          ...(controls ? {} : { controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3 }),
+        },
         events: {
           onReady: () => {
             readyRef.current = true;
@@ -185,7 +193,8 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, children }: Props
       readyRef.current = false;
       if (host) host.innerHTML = "";
     };
-    // The player is created once; later video changes go through the handle.
+    // The player is created once (so `controls` is read once); later video changes go through the handle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

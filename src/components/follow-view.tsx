@@ -4,16 +4,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
-import { cropTransform, FollowCamera, FULL_FRAME, playerBoxAt, playersInFrames, type Crop } from "@/tracking/follow";
+import { PlaybackClock } from "@/lib/playback-clock";
+import { cropTransform, EMBED_SCALE, FollowCamera, FULL_FRAME, intoPlayerBox, playerBoxAt, playersInFrames, type Crop } from "@/tracking/follow";
+import { contentRect } from "@/tracking/overlay";
 import { discAt, type Throw } from "@/tracking/throws";
 import type { OverlayFrame, TrackingRunInfo } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
+import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 
 /** The frames API serves at most 30 s per request. */
 const FETCH_SEC = 25;
 
 interface Props {
   filmId: string;
+  youtubeId: string;
   run: TrackingRunInfo;
   clip: Clip;
   roster: Player[];
@@ -35,13 +39,14 @@ async function loadFrames(filmId: string, from: number, to: number): Promise<Ove
 }
 
 /**
- * Follow-crop playback of one clip: the coach's own copy of the original file, zoomed onto a labelled
- * player with a smoothed camera, boxes optional. Without the file, a schematic of the tracked boxes plays
- * instead. YouTube's embed cannot be zoomed or drawn on, so it is not used here.
+ * Follow-crop playback of one clip, zoomed onto a labelled player with a smoothed camera, boxes optional.
+ * With the coach's own copy of the original file it plays that (the sharper option). Without it, the
+ * YouTube embed is laid out large and scaled and moved inside the clipped frame instead, so the boxes
+ * (given for the video) are moved into the 16:9 player box YouTube letterboxes the video in.
  */
-export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws = [], onClose }: Props) {
+export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickFile, throws = [], onClose }: Props) {
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
-  const [frames, setFrames] = useState<OverlayFrame[] | null>(null);
+  const [rawFrames, setFrames] = useState<OverlayFrame[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [playerId, setPlayerId] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
@@ -49,6 +54,8 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
   const [playing, setPlaying] = useState(false);
   const [mismatch, setMismatch] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const embedRef = useRef<PlayerHandle>(null);
+  const embedClock = useMemo(() => new PlaybackClock(), []);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const clockRef = useRef({ t: clip.startSec, playing: false, last: 0 });
@@ -62,6 +69,13 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
 
   const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
+  const embed = !url;
+  const rect = useMemo(() => (embed ? contentRect(run.width, run.height) : { x: 0, y: 0, w: 1, h: 1 }), [embed, run.width, run.height]);
+  const frames = useMemo(
+    () =>
+      rawFrames && (embed ? rawFrames.map((f) => ({ ...f, boxes: f.boxes.map((b) => ({ ...b, box: intoPlayerBox(b.box, rect) })) })) : rawFrames),
+    [rawFrames, embed, rect],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -90,6 +104,8 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
     if (v) {
       v.currentTime = Math.max(0, fileTime(clip.startSec));
       void v.play().catch(() => setPlaying(false));
+    } else if (embed) {
+      embedRef.current?.load(youtubeId, { start: clip.startSec, end: clip.endSec });
     } else {
       clockRef.current = { t: clip.startSec, playing: true, last: performance.now() };
       setPlaying(true);
@@ -105,6 +121,12 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
         if (v.currentTime + run.youtubeOffsetSec >= clip.endSec - 0.05) restart();
         else void v.play();
       } else v.pause();
+      return;
+    }
+    if (embed) {
+      const e = embedRef.current;
+      if (e && !e.isPlaying() && e.getTime() >= clip.endSec - 0.1) restart();
+      else e?.toggle();
       return;
     }
     const c = clockRef.current;
@@ -129,6 +151,11 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
           v.pause();
           v.currentTime = fileTime(clip.endSec);
         }
+      } else if (embed) {
+        const e = embedRef.current;
+        const isPlaying = e?.isPlaying() ?? false;
+        if (e) embedClock.observe(e.getTime(), isPlaying, e.getPlaybackRate(), now);
+        yt = embedClock.timeAt(now);
       } else {
         const c = clockRef.current;
         if (c.playing) {
@@ -144,7 +171,7 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
       const s = settings.current;
       const box = s.playerId ? playerBoxAt(frames, s.playerId, yt) : null;
       const crop: Crop = s.follow ? camera.update(box, dt) : FULL_FRAME;
-      if (stageRef.current) stageRef.current.style.transform = cropTransform(crop);
+      if (stageRef.current) stageRef.current.style.transform = cropTransform(crop, embed ? 1 / EMBED_SCALE : 1);
 
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext("2d");
@@ -157,7 +184,7 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
         }
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         const frame = nearest(frames, yt);
-        if (frame && (s.showBoxes || !v)) {
+        if (frame && (s.showBoxes || (!v && !embed))) {
           // Drawn at screen resolution outside the zoomed layer, so lines and names stay sharp.
           const dpr = devicePixelRatio;
           const sx = (vx: number) => ((vx - crop.x) / crop.size) * canvas.width;
@@ -173,7 +200,7 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
             const mine = b.playerId !== null && b.playerId === s.playerId;
             ctx.strokeStyle = mine ? "#4fc38a" : b.playerId ? "rgba(79,195,138,0.7)" : "rgba(255,255,255,0.75)";
             ctx.lineWidth = (mine ? 3 : 1.5) * dpr;
-            if (!v) {
+            if (!v && !embed) {
               ctx.fillStyle = mine ? "#4fc38a" : "rgba(255,255,255,0.55)";
               ctx.fillRect(rx, ry, rw, rh);
             }
@@ -185,12 +212,12 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
             }
           }
         }
-        const disc = s.showBoxes || !v ? discAt(throwsRef.current, yt) : null;
+        const disc = s.showBoxes || (!v && !embed) ? discAt(throwsRef.current, yt) : null;
         if (disc) {
           const dpr = devicePixelRatio;
           const px = ([x, y]: [number, number]): [number, number] => [
-            ((x - crop.x) / crop.size) * canvas.width,
-            ((y - crop.y) / crop.size) * canvas.height,
+            ((rect.x + x * rect.w - crop.x) / crop.size) * canvas.width,
+            ((rect.y + y * rect.h - crop.y) / crop.size) * canvas.height,
           ];
           ctx.strokeStyle = "rgba(255,214,10,0.8)";
           ctx.lineWidth = 2 * dpr;
@@ -213,7 +240,18 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
     return () => cancelAnimationFrame(raf);
     // fileTime only depends on the offset, which is part of `run`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frames, run.youtubeOffsetSec, clip.endSec, camera, names]);
+  }, [frames, run.youtubeOffsetSec, clip.endSec, camera, names, embed, embedClock, rect]);
+
+  // Play the clip from YouTube as soon as the tracking is in (the player holds this until it is ready).
+  const started = useRef(false);
+  useEffect(() => {
+    if (embed && frames && !started.current) {
+      started.current = true;
+      restart();
+    }
+    // Once, when the frames first arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [embed, frames]);
 
   const onLoaded = () => {
     const v = videoRef.current;
@@ -229,7 +267,7 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
     restart();
   };
 
-  const aspect = `${run.width} / ${run.height}`;
+  const aspect = embed ? "16 / 9" : `${run.width} / ${run.height}`;
   return (
     <section aria-label="Follow player" className="rounded-xl border-2 border-turf bg-surface p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
@@ -253,11 +291,17 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
       )}
 
       <div className="relative w-full overflow-hidden rounded-lg bg-black" style={{ aspectRatio: aspect }}>
-        <div ref={stageRef} className="absolute inset-0 origin-top-left will-change-transform">
-          {url ? (
+        <div
+          ref={stageRef}
+          className={`absolute origin-top-left will-change-transform ${embed ? "pointer-events-none left-0 top-0" : "inset-0"}`}
+          style={embed ? { width: `${EMBED_SCALE * 100}%`, height: `${EMBED_SCALE * 100}%` } : undefined}
+        >
+          {embed ? (
+            <YouTubePlayer ref={embedRef} videoId={youtubeId} controls={false} onTick={(_t, p) => setPlaying(p)} />
+          ) : (
             <video
               ref={videoRef}
-              src={url}
+              src={url ?? undefined}
               className="absolute inset-0 size-full"
               muted
               playsInline
@@ -265,8 +309,6 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
             />
-          ) : (
-            <div className="absolute inset-0 bg-[#16301f]" aria-hidden />
           )}
         </div>
         <canvas ref={canvasRef} className="absolute inset-0 size-full" />
@@ -306,7 +348,7 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
           Follow
         </label>
         <label className="inline-flex items-center gap-1.5">
-          <input type="checkbox" checked={showBoxes} onChange={(e) => setShowBoxes(e.target.checked)} disabled={!url} />
+          <input type="checkbox" checked={showBoxes} onChange={(e) => setShowBoxes(e.target.checked)} />
           Boxes
         </label>
       </div>
@@ -315,7 +357,7 @@ export function FollowView({ filmId, run, clip, roster, file, onPickFile, throws
         {url ? (
           <>Playing {file?.name} from this device. </>
         ) : (
-          <>Showing tracked positions only. For the footage, choose your copy of {run.sourceName}; it stays on this device. </>
+          <>Playing from YouTube. For a sharper picture, choose your copy of {run.sourceName}; it stays on this device. </>
         )}
         <label className="cursor-pointer font-medium text-turf underline">
           {url ? "Choose another file" : "Choose the video file"}
