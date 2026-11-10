@@ -77,4 +77,15 @@ describe("drawScene", () => {
     drawScene(ctx, [pen, highlight], 30, null, 640, 360);
     expect(marks).toEqual([]);
   });
+
+  it("draws through a zoomed view at the same line width on screen", () => {
+    const moves: Array<[number, number]> = [];
+    const { ctx, marks } = recorder();
+    (ctx as unknown as { moveTo: (x: number, y: number) => void }).moveTo = (x, y) => void moves.push([x, y]);
+    drawScene(ctx, [pen], 10.6, null, 640, 360, { x: 0.05, y: 0.05, size: 0.5 });
+    // (0.1 - 0.05) / 0.5 of the width and height.
+    expect(moves[0]![0]).toBeCloseTo(64);
+    expect(moves[0]![1]).toBeCloseTo(36);
+    expect(marks[1]!.width).toBe(lineWidths(360).pen);
+  });
 });

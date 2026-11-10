@@ -1,10 +1,13 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
+import { api } from "@/lib/api";
 import { formatRange } from "@/lib/clip-range";
 import type { ClipWithFilm, Player, PlayerSummary } from "@/lib/types";
 import type { Stroke } from "@/pen/strokes";
+import type { PathPoint } from "@/tracking/follow";
 import { ClipCard } from "./clip-card";
+import { FollowFrame } from "./follow-frame";
 import { StrokeLayer } from "./stroke-layer";
 import { SummaryPanel } from "./summary-panel";
 import { useClipStrokes } from "./use-clip-strokes";
@@ -19,9 +22,11 @@ interface Props {
   summary: PlayerSummary | null;
   /** The coach's view: may write the summary. A player's page is read-only. */
   coach: boolean;
+  /** Clips that offer "Follow me" (tracking is on and has the player named in them). */
+  followClipIds?: string[];
 }
 
-export function PlayerClient({ player, clips, roster, summary, coach }: Props) {
+export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [] }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [nowPlaying, setNowPlaying] = useState<ClipWithFilm | null>(null);
@@ -30,6 +35,8 @@ export function PlayerClient({ player, clips, roster, summary, coach }: Props) {
   const [error, setError] = useState<string | null>(null);
   const { strokes, load: loadStrokes } = useClipStrokes(setError);
   const playSeq = useRef(0);
+  // The clip being watched zoomed in on the player (their own boxes, fetched when asked for), if any.
+  const [following, setFollowing] = useState<{ clip: ClipWithFilm; path: PathPoint[]; pass: number } | null>(null);
 
   const groups = useMemo(() => {
     const map = new Map<string, { film: ClipWithFilm["film"]; clips: ClipWithFilm[] }>();
@@ -48,11 +55,31 @@ export function PlayerClient({ player, clips, roster, summary, coach }: Props) {
       setNowPlaying(clip);
       setPass((n) => n + 1);
       setError(null);
+      setFollowing(null);
       const seq = ++playSeq.current;
       void loadStrokes(clip.id).then(() => {
         if (seq === playSeq.current) playerRef.current?.load(clip.film.youtubeId, { start: clip.startSec, end: clip.endSec });
       });
       document.getElementById(`clip-${clip.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    },
+    [loadStrokes],
+  );
+
+  // "Follow me": the embed zoomed in on the player, once the drawings and their own boxes are in.
+  const follow = useCallback(
+    async (clip: ClipWithFilm) => {
+      setActiveId(clip.id);
+      setNowPlaying(clip);
+      setError(null);
+      ++playSeq.current;
+      if (playerRef.current?.isPlaying()) playerRef.current.toggle();
+      const seq = playSeq.current;
+      try {
+        const [{ path }] = await Promise.all([api<{ path: PathPoint[] }>(`/api/clips/${clip.id}/follow`), loadStrokes(clip.id)]);
+        if (seq === playSeq.current) setFollowing({ clip, path, pass: Date.now() });
+      } catch (e) {
+        if (seq === playSeq.current) setError(`Could not load your follow view: ${e instanceof Error ? e.message : "something went wrong"}.`);
+      }
     },
     [loadStrokes],
   );
@@ -83,7 +110,15 @@ export function PlayerClient({ player, clips, roster, summary, coach }: Props) {
             <ul className="space-y-2">
               {filmClips.map((clip) => (
                 <div key={clip.id} id={`clip-${clip.id}`}>
-                  <ClipCard clip={clip} roster={roster} active={clip.id === activeId} hidePlayers onPlay={() => play(clip)} />
+                  <ClipCard
+                    clip={clip}
+                    roster={roster}
+                    active={clip.id === activeId}
+                    hidePlayers
+                    onPlay={() => play(clip)}
+                    onFollow={followClipIds.includes(clip.id) ? () => void follow(clip) : undefined}
+                    followLabel="Follow me"
+                  />
                 </div>
               ))}
             </ul>
@@ -92,10 +127,23 @@ export function PlayerClient({ player, clips, roster, summary, coach }: Props) {
       </div>
 
       <div className="sticky top-0 z-20 -mx-4 bg-chalk px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:order-2 lg:top-4 lg:mx-0 lg:p-0">
-        <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId}>
-          {/* The coach's drawings on the clip, replayed in time with it; read-only here. */}
-          <StrokeLayer player={playerRef} strokes={(nowPlaying && strokes.get(nowPlaying.id)) || NO_STROKES} pass={pass} />
-        </YouTubePlayer>
+        {following && (
+          <FollowFrame
+            key={following.pass}
+            videoId={following.clip.film.youtubeId}
+            range={{ start: following.clip.startSec, end: following.clip.endSec }}
+            path={following.path}
+            strokes={strokes.get(following.clip.id) ?? NO_STROKES}
+            pass={following.pass}
+          />
+        )}
+        {/* Kept mounted while following, so going back to a normal clip does not rebuild the embed. */}
+        <div className={following ? "hidden" : undefined}>
+          <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId}>
+            {/* The coach's drawings on the clip, replayed in time with it; read-only here. */}
+            <StrokeLayer player={playerRef} strokes={(nowPlaying && strokes.get(nowPlaying.id)) || NO_STROKES} pass={pass} />
+          </YouTubePlayer>
+        </div>
         <p className="mt-2 text-sm text-soft" aria-live="polite">
           {nowPlaying
             ? `${nowPlaying.film.title} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`

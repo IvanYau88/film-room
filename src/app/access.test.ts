@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessionToken, SESSION_COOKIE, type SessionSubject } from "@/auth/session";
-import type { Account } from "@/auth/viewer";
+import { loadPlayerPage, type Account } from "@/auth/viewer";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
+import { prepareRun, readChunk, type TrackingSource } from "@/tracking/import";
 import { makeAccount, sessionToken } from "@/test/accounts";
 
 /**
@@ -34,7 +36,7 @@ const PUBLIC_PAGES = new Set(["sign-in", "join/[code]"]);
 /** Pages any signed-in account sees, on the team or not. */
 const ACCOUNT_PAGES = new Set(["waiting", "account"]);
 /** Reads a player may make for their own clips; for anything else (here a random id) they get 404. */
-const PLAYER_READS = new Set(["GET clips/[id]/strokes"]);
+const PLAYER_READS = new Set(["GET clips/[id]/strokes", "GET clips/[id]/follow"]);
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -280,5 +282,88 @@ describe("pages", () => {
     }
     const film = await repo.createFilm({ title: "Pool play", youtubeId: "aaaaaaaaaaa", filmedOn: "2026-10-01" });
     expect(await callPage("./films/[id]/page.tsx", { id: film.id })).toBe("rendered");
+  });
+});
+
+describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
+  const FIXTURE = new URL("../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
+  let clipId: string;
+  let pendingId: string;
+  let ryanOnlyId: string;
+  let others: { trackId: number; box: number[] }[];
+
+  const call = (id: string) => {
+    const handler = routeModules["./api/clips/[id]/follow/route.ts"]!;
+    return handler().then((mod) =>
+      (mod.GET as Handler)(new Request("http://localhost/api/clips/x/follow"), { params: Promise.resolve({ id }) }),
+    );
+  };
+
+  beforeAll(async () => {
+    const header = JSON.parse(readFileSync(new URL("header.json", FIXTURE), "utf8"));
+    header.chunks.items = header.chunks.items.slice(0, 1);
+    const chunk = readFileSync(new URL("0000.json.gz", FIXTURE));
+    const source: TrackingSource = { header: async () => header, chunk: async () => chunk };
+    const prepared = await prepareRun(source);
+    const film = await repo.createFilm({ title: "Follow film", youtubeId: "bbbbbbbbbbb", filmedOn: "2026-10-02" });
+    const run = await repo.saveTrackingRun(film.id, prepared);
+    const frames = readChunk(prepared.chunks[0]!.data);
+    const first = frames[0]!;
+    const [mine, theirs] = [first.dets[0]!, first.dets[1]!];
+    const offset = run.youtubeOffsetSec;
+    await repo.setTrackLabel(run.id, mine.track_id, { startT: 0, endT: 1e6 }, josh.id);
+    await repo.setTrackLabel(run.id, theirs.track_id, { startT: 0, endT: 1e6 }, ryan.id);
+    const from = first.t + offset;
+    clipId = (await repo.createClip(film.id, { startSec: from, endSec: from + 2, tag: "coaching", playerIds: [josh.id, ryan.id], coachNote: "secret note" })).id;
+    pendingId = (await repo.createClip(film.id, { startSec: from, endSec: from + 2, tag: "coaching", playerIds: [josh.id], status: "pending" })).id;
+    // Ryan is named too, but josh is not in this clip.
+    ryanOnlyId = (await repo.createClip(film.id, { startSec: from, endSec: from + 2, tag: "coaching", playerIds: [ryan.id] })).id;
+    others = first.dets.filter((d) => d.track_id !== mine.track_id).map((d) => ({ trackId: d.track_id, box: d.box }));
+  }, 60_000);
+
+  it("refuses a signed-out visitor (401) and an account not on the team (403)", async () => {
+    signIn(null);
+    expect((await call(clipId)).status).toBe(401);
+    for (const who of [stranger, newcomer]) {
+      signIn(who);
+      expect((await call(clipId)).status, who.username).toBe(403);
+    }
+  });
+
+  it("sends the player only their own boxes, with nothing else", async () => {
+    signIn(joshAccount);
+    const res = await call(clipId);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(Object.keys(body)).toEqual(["path"]);
+    expect(body.path.length).toBeGreaterThan(5);
+    for (const p of body.path) expect(Object.keys(p)).toEqual(["t", "box"]);
+    const text = JSON.stringify(body);
+    for (const other of others) expect(text).not.toContain(JSON.stringify(other.box.map((v) => Math.round(v * 10000) / 10000)));
+    expect(text).not.toContain("secret note");
+    expect(text).not.toContain(ryan.id);
+    expect(text).not.toContain("trackId");
+    expect(text).not.toContain("track_id");
+  });
+
+  it("answers 404 to another player, for a clip they are not in, a pending clip, tracking off, and the coach", async () => {
+    signIn(joshAccount);
+    expect((await call(ryanOnlyId)).status).toBe(404);
+    expect((await call(pendingId)).status).toBe(404);
+    expect((await call(randomUUID())).status).toBe(404);
+    vi.stubEnv("TRACKING_ENABLED", "");
+    expect((await call(clipId)).status).toBe(404);
+    vi.stubEnv("TRACKING_ENABLED", "true");
+    const ryanAccount = await makeAccount(repo, "ryan", "player", ryan.id);
+    signIn(ryanAccount);
+    expect((await call(ryanOnlyId)).status).toBe(200);
+    signIn(coach);
+    expect((await call(clipId)).status).toBe(404);
+  });
+
+  it("offers Follow me only for accepted clips with the player named, and only while tracking is on", async () => {
+    const asJosh = { role: "player" as const, accountId: null, username: "josh", player: (await repo.getPlayer(josh.id))! };
+    expect((await loadPlayerPage(asJosh, "josh", repo, { tracking: true }))!.followClipIds).toEqual([clipId]);
+    expect((await loadPlayerPage(asJosh, "josh", repo))!.followClipIds).toEqual([]);
   });
 });

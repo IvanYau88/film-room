@@ -1,23 +1,89 @@
-import type { Box } from "./labels";
+import { labelAt, type Box, type TrackLabel } from "./labels";
+import { contentRect } from "./overlay";
+import type { TrackingFrame } from "./schema";
 import type { OverlayFrame } from "./types";
 
 /**
- * Follow-crop: a smoothed, zoomed window on one labelled player, for playing a clip from the coach's
- * own copy of the original file. Pure, so the camera's behaviour is tested without a video.
+ * Follow-crop: a smoothed, zoomed window on one labelled player. It drives both the coach's own copy of
+ * the original file and the YouTube embed (scaled and moved inside a clipped frame). Pure, so the
+ * camera's behaviour is tested without a video.
  *
- * All positions are normalized video coordinates (0 to 1); the crop keeps the video's aspect ratio.
+ * All positions are normalized coordinates (0 to 1) of whatever is being zoomed: the video for a local
+ * file, the 16:9 player box for YouTube. The crop keeps that picture's aspect ratio.
  */
 
-/** A player's box at YouTube time t, interpolated between frames up to `maxGapSec` apart. */
-export function playerBoxAt(frames: OverlayFrame[], playerId: string, t: number, maxGapSec = 0.6): Box | null {
-  let before: { t: number; box: Box } | null = null;
-  let after: { t: number; box: Box } | null = null;
+/**
+ * How many times larger than its frame the YouTube embed is laid out in a follow view. YouTube picks the
+ * stream from the element's size, so a small frame would get a small picture to zoom into.
+ */
+export const EMBED_SCALE = 3;
+
+/** Where one player is at one moment (YouTube time). */
+export interface PathPoint {
+  t: number;
+  box: Box;
+}
+
+/** One player's boxes through these frames, in time order. */
+export function pathOf(frames: OverlayFrame[], playerId: string): PathPoint[] {
+  const out: PathPoint[] = [];
   for (const f of frames) {
     const b = f.boxes.find((x) => x.playerId === playerId);
-    if (!b) continue;
-    if (f.t <= t && (!before || f.t > before.t)) before = { t: f.t, box: b.box };
-    if (f.t >= t && (!after || f.t < after.t)) after = { t: f.t, box: b.box };
+    if (b) out.push({ t: f.t, box: b.box });
   }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+const round4 = (v: number) => Math.round(v * 10000) / 10000;
+
+/**
+ * The path a player may be sent for their own clip: only the boxes of tracks labelled as them, between
+ * `fromSec` and `toSec` (YouTube time), moved into the 16:9 player box YouTube letterboxes the video in.
+ * Nothing else leaves: no track ids, no other players, no run details.
+ */
+export function playerPath(
+  frames: TrackingFrame[],
+  labels: TrackLabel[],
+  playerId: string,
+  run: { youtubeOffsetSec: number; width: number; height: number },
+  range: { fromSec: number; toSec: number },
+): PathPoint[] {
+  const mine = labels.filter((l) => l.playerId === playerId);
+  const rect = contentRect(run.width, run.height);
+  const out: PathPoint[] = [];
+  for (const f of frames) {
+    const t = f.t + run.youtubeOffsetSec;
+    if (t < range.fromSec || t > range.toSec) continue;
+    const det = f.dets.find((d) => labelAt(mine, d.track_id, f.t));
+    if (!det) continue;
+    const box = intoPlayerBox(det.box, rect).map(round4) as Box;
+    out.push({ t: round4(t), box });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+/** A box given as fractions of the video, moved into the 16:9 player box (`rect` from `contentRect`). */
+export function intoPlayerBox(box: Box, rect: { x: number; y: number; w: number; h: number }): Box {
+  return [rect.x + box[0] * rect.w, rect.y + box[1] * rect.h, box[2] * rect.w, box[3] * rect.h];
+}
+
+/** Whether a player has a labelled track at some moment in a file-time range (no frames read). */
+export function labelledIn(labels: TrackLabel[], playerId: string, fromT: number, toT: number): boolean {
+  return labels.some((l) => l.playerId === playerId && l.startT <= toT && l.endT >= fromT);
+}
+
+/** A box on a path at YouTube time t, interpolated between points up to `maxGapSec` apart. */
+export function boxOnPath(path: PathPoint[], t: number, maxGapSec = 0.6): Box | null {
+  // The last point at or before t, by binary search (called every animation frame).
+  let lo = 0;
+  let hi = path.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (path[mid]!.t <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  const before = lo > 0 ? path[lo - 1]! : null;
+  const after = before && before.t === t ? before : (path[lo] ?? null);
   if (before && after && after.t - before.t <= maxGapSec) {
     if (after.t === before.t) return before.box;
     const k = (t - before.t) / (after.t - before.t);
@@ -103,8 +169,12 @@ export class FollowCamera {
   }
 }
 
-/** CSS transform (with transform-origin 0 0) that shows `crop` of an element filling its container. */
-export function cropTransform(crop: Crop): string {
-  const s = 1 / crop.size;
+/**
+ * CSS transform (with transform-origin 0 0) that shows `crop` of an element filling its container.
+ * `fit` scales an element laid out at another size down to the container first: the YouTube embed is
+ * laid out large, so YouTube serves a stream sharp enough to zoom into.
+ */
+export function cropTransform(crop: Crop, fit = 1): string {
+  const s = fit / crop.size;
   return `scale(${s}) translate(${-crop.x * 100}%, ${-crop.y * 100}%)`;
 }

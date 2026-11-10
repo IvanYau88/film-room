@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { PlaybackClock } from "@/lib/playback-clock";
-import { drawScene } from "@/pen/render";
+import { drawScene, WHOLE_PICTURE, type PenView } from "@/pen/render";
 import {
   dueFreeze,
   farEnough,
@@ -31,6 +31,8 @@ interface Props {
   pen?: Pen | null;
   /** Changes each time the clip is played again, so its paused-frame drawings pause playback again. */
   pass?: number | string;
+  /** The part of the picture on screen, read every frame (a follow view zooms in); the whole picture without it. */
+  view?: RefObject<PenView>;
 }
 
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -40,7 +42,7 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
  * it). It reads the player every animation frame through a `PlaybackClock`, so strokes drawn while
  * playing replay smoothly even though the embed reports its time only about four times a second.
  */
-export function StrokeLayer({ player, strokes, pen = null, pass }: Props) {
+export function StrokeLayer({ player, strokes, pen = null, pass, view }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const clock = useRef(new PlaybackClock());
@@ -121,18 +123,19 @@ export function StrokeLayer({ player, strokes, pen = null, pass }: Props) {
       }
 
       const current = live.current?.stroke ?? null;
-      const key = `${now}|${all.length}|${all[all.length - 1]?.id}|${current?.points.length ?? -1}|${current?.id}`;
+      const zoom = view?.current ?? WHOLE_PICTURE;
+      const key = `${zoom.x}|${zoom.y}|${zoom.size}|${now}|${all.length}|${all[all.length - 1]?.id}|${current?.points.length ?? -1}|${current?.id}`;
       if (key === drawn) return;
       drawn = key;
       ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
-      drawScene(ctx, all, now, current, size.w, size.h);
+      drawScene(ctx, all, now, current, size.w, size.h, zoom);
     };
     frame = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [player]);
+  }, [player, view]);
 
   const position = (e: { clientX: number; clientY: number }) => {
     const rect = hostRef.current!.getBoundingClientRect();
