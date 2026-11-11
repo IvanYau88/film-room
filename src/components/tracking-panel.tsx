@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { isRequestActive, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
-import { requestSummary, TrackingRequest } from "./tracking-request";
+import { TrackingRequest } from "./tracking-request";
+import { trackingSummary } from "./tracking-summary";
 import { TrackingUpload } from "./tracking-upload";
 import { btn, btnDanger, field } from "./ui";
 
@@ -30,6 +31,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deliveredRunId, setDeliveredRunId] = useState<string | null>(null);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -78,11 +80,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
       <summary className="cursor-pointer font-semibold text-ink">
         Player tracking
         <span className="ml-2 font-normal text-soft">
-          {helperState.request && (requestActive || helperState.request.status === "failed")
-            ? requestSummary(helperState.request)
-            : state.run
-              ? `${state.run.trackCount} tracks`
-              : "not imported"}
+          {trackingSummary(state.run, helperState.request, deliveredRunId)}
         </span>
       </summary>
       <div className="mt-3 space-y-3">
@@ -101,13 +99,14 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
             onState={(next) => onChange({ ...state, helper: { ...state.helper, ...next } })}
             onDelivered={(delivered, next) => {
               setOffset(String(delivered.youtubeOffsetSec));
+              setDeliveredRunId(delivered.id);
               onChange({ ...state, run: delivered, helper: { ...state.helper, ...next } });
               onShow(true);
             }}
           />
         )}
 
-        {!state.run && (
+        {!state.run && !requestActive && (
           <div className="space-y-3">
             <TrackingUpload
               filmId={filmId}

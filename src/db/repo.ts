@@ -599,7 +599,7 @@ export function createRepo(db: Db) {
       });
     },
 
-    /** The helper asked for work: remember when, so the review screen can say whether it is running. */
+    /** The helper called the site: remember when, so the review screen can say whether it is running. */
     async noteHelperSeen(): Promise<void> {
       const seenAt = new Date();
       await db.insert(trackingHelper).values({ seenAt }).onConflictDoUpdate({ target: trackingHelper.slot, set: { seenAt } });

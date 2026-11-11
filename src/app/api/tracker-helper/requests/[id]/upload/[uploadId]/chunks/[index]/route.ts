@@ -6,7 +6,7 @@ import { isUuid, route, type Ctx } from "../../../../../../../_lib";
 
 /** One chunk of a delivery, as the worker wrote it (`chunks/NNNN.json.gz`); it is checked when the delivery finishes. */
 export const PUT = route(async (req: Request, { params }: Ctx<"id" | "uploadId" | "index">) => {
-  requireHelper(req);
+  await requireHelper(req);
   const claim = helperClaim(req);
   const { id, uploadId, index } = await params;
   if (!isUuid(id)) throw lostRequest();

@@ -9,7 +9,7 @@ const failSchema = z.object({ reason: z.string().trim().min(1).max(MAX_REQUEST_T
 
 /** The helper gives up, with the reason the coach will read. The film's tracking is left as it was. */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  requireHelper(req);
+  await requireHelper(req);
   const claim = helperClaim(req);
   const { id } = await params;
   if (!isUuid(id)) throw lostRequest();

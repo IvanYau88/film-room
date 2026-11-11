@@ -321,7 +321,7 @@ With `TRACKER_HELPER_TOKEN` set, the Player tracking panel on the review screen 
   The film's current tracking is replaced only when that finish succeeds, so a failed or cancelled request, or **Track again** while it runs, changes nothing.
   A new run replaces the old one's player names, so **Track again** asks first.
 - A film has at most one active request.
-  Requests are kept in `tracking_requests`, and when the helper last asked for work in `tracking_helper`.
+  Requests are kept in `tracking_requests`, and when the helper last called the site (asking for work or reporting on it) in `tracking_helper`.
 - The helper's routes (`/api/tracker-helper/...`) take `Authorization: Bearer <TRACKER_HELPER_TOKEN>` (compared in constant time) and no session; the token opens nothing else, and they answer 404 while tracking or the token is off.
   Every call about a request also carries a claim token, so a helper whose request was cancelled or taken over is told to stop (409).
 

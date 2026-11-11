@@ -8,7 +8,7 @@ import { HttpError, isUuid, route, type Ctx } from "../../../../../_lib";
 export const maxDuration = 300;
 
 async function holder(req: Request, ctx: Ctx<"id" | "uploadId">) {
-  requireHelper(req);
+  await requireHelper(req);
   const claim = helperClaim(req);
   const { id, uploadId } = await ctx.params;
   if (!isUuid(id)) throw lostRequest();

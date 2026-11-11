@@ -9,8 +9,7 @@ import { route } from "../../_lib";
  * `{ request: null }`. The `claim` goes back as `X-Helper-Claim` on every call about the request.
  */
 export const POST = route(async (req: Request) => {
-  requireHelper(req);
+  await requireHelper(req);
   const repo = await getRepo();
-  await repo.noteHelperSeen();
   return NextResponse.json({ request: await repo.claimTrackingRequest() });
 });

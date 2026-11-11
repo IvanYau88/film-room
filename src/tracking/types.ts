@@ -71,10 +71,10 @@ export interface TrackingRequestInfo {
   finishedAt: string | null;
 }
 
-/** A film's latest request, and whether the helper has asked for work lately. */
+/** A film's latest request, and whether the helper has called the site lately. */
 export interface TrackingRequestState {
   request: TrackingRequestInfo | null;
-  /** The tracking helper asked the site for work within the last minute or so. */
+  /** The tracking helper called the site within the last minute or so. */
   helperOnline: boolean;
 }
 

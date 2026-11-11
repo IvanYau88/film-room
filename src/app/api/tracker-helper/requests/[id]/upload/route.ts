@@ -10,7 +10,7 @@ import { isUuid, route, type Ctx } from "../../../../_lib";
  * moves to "uploading". Nothing changes the film's tracking until the finish passes the same checks.
  */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  requireHelper(req);
+  await requireHelper(req);
   const claim = helperClaim(req);
   const { id } = await params;
   if (!isUuid(id)) throw lostRequest();

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { isRequestActive, type TrackingRequestInfo, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
+import { percent } from "./tracking-summary";
 import { btn, btnPrimary } from "./ui";
 
 /** How often the review screen asks for a request's progress while it is active. */
@@ -17,24 +18,6 @@ interface Props {
   onState: (state: TrackingRequestState) => void;
   /** A request finished: this is the film's new run, with the request's final state. */
   onDelivered: (run: TrackingRunInfo, state: TrackingRequestState) => void;
-}
-
-const percent = (progress: number | null) => (progress === null ? "" : ` ${Math.round(progress * 100)}%`);
-
-/** The few words beside the panel's title while a request is active. */
-export function requestSummary(request: TrackingRequestInfo): string {
-  if (request.stalled) return "helper stopped responding";
-  const pct = percent(request.progress);
-  switch (request.status) {
-    case "downloading":
-      return `downloading${pct}`;
-    case "tracking":
-      return `tracking${pct}`;
-    case "uploading":
-      return `uploading${pct}`;
-    default:
-      return request.status === "failed" ? "last request failed" : request.status;
-  }
 }
 
 /** The one line saying where a request is. */

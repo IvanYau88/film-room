@@ -14,7 +14,7 @@ const reportSchema = z.object({
 
 /** The helper's progress and heartbeat. 409 tells it to stop: the coach cancelled, or it lost the request. */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  requireHelper(req);
+  await requireHelper(req);
   const claim = helperClaim(req);
   const { id } = await params;
   if (!isUuid(id)) throw lostRequest();

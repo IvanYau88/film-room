@@ -3,7 +3,7 @@
  * routes agree on. The helper polls about every 20 seconds and reports at least every 10 while it works.
  */
 
-/** The helper counts as online when it asked for work this recently. */
+/** The helper counts as online when it called the site (asked for work or reported on it) this recently. */
 export const HELPER_ONLINE_SEC = 90;
 
 /** A claimed request the helper has not touched for this long is stalled, and the next helper to ask takes it over. */

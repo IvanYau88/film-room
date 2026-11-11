@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { SESSION_COOKIE } from "@/auth/session";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
-import { trackingRequests } from "@/db/schema";
+import { trackingHelper, trackingRequests } from "@/db/schema";
 import { MAX_UPLOAD_PART_BYTES } from "@/tracking/upload";
 import { makeAccount, sessionToken } from "@/test/accounts";
 
@@ -27,6 +27,7 @@ vi.mock("next/headers", () => ({
 vi.mock("@/db", () => ({ getRepo: () => state.repo }));
 
 const requestRoute = await import("../films/[id]/tracking/request/route");
+const browserUploadRoute = await import("../films/[id]/tracking/uploads/route");
 const claimRoute = await import("./claim/route");
 const progressRoute = await import("./requests/[id]/progress/route");
 const failRoute = await import("./requests/[id]/fail/route");
@@ -223,6 +224,29 @@ describe("Track this film", () => {
     expect((await report(old, "tracking", 0.9)).status).toBe(409);
     expect((await report(next, "downloading", 0)).status).toBe(200);
     expect((await (await coachCall("GET")).json()).request.stalled).toBe(false);
+  });
+
+  it("counts the helper online while it works on a request, not only when it asks for work", async () => {
+    await coachCall("POST");
+    const c = (await claimNext())!;
+    await handle.db.update(trackingHelper).set({ seenAt: new Date(Date.now() - 2 * 60_000) });
+    expect((await (await coachCall("GET")).json()).helperOnline).toBe(false);
+    expect((await report(c, "tracking", 0.45)).status).toBe(200);
+    expect((await (await coachCall("GET")).json()).helperOnline).toBe(true);
+  });
+
+  it("refuses the coach's browser upload while the helper is working on the film, so neither wipes the other's parts", async () => {
+    const browserStart = () =>
+      browserUploadRoute.POST(new Request("http://localhost/api/x", { method: "POST", body: JSON.stringify(header) }), {
+        params: Promise.resolve({ id: filmId }),
+      });
+    await coachCall("POST");
+    const c = (await claimNext())!;
+    const { uploadId } = await (await start(c)).json();
+    expect((await browserStart()).status).toBe(409);
+    expect((await putChunk(c, uploadId, 0, chunk)).status).toBe(204);
+    expect((await finish(c, uploadId)).status).toBe(201);
+    expect((await browserStart()).status).toBe(201);
   });
 
   it("validates a progress report", async () => {
