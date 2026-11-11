@@ -325,7 +325,7 @@ With `TRACKER_HELPER_TOKEN` set, the Player tracking panel on the review screen 
 - The helper's routes (`/api/tracker-helper/...`) take `Authorization: Bearer <TRACKER_HELPER_TOKEN>` (compared in constant time) and no session; the token opens nothing else, and they answer 404 while tracking or the token is off.
   Every call about a request also carries a claim token, so a helper whose request was cancelled or taken over is told to stop (409).
 
-The folder upload below still works, with the helper or without it.
+The folder upload below still works, with the helper or without it, except while a request for that film is active: the helper is delivering then, so the site refuses a browser upload until the request finishes or is cancelled.
 A run from either source is used the same way:
 
 1. Run the tracker on the game file, then on the film's review screen choose **Upload result folder** and pick the finished job's `result` folder: `jobs\<job id>\result` in the tracker's data folder (`%LOCALAPPDATA%\film-room-tracker\data` by default).
