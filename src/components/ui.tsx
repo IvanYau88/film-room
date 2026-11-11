@@ -1,13 +1,10 @@
 import { TAG_LABELS, type ClipTag } from "@/lib/types";
 
-export const btn =
-  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3.5 text-sm font-medium text-ink transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50";
-export const btnPrimary =
-  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-turf px-3.5 text-sm font-semibold text-turf-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
-export const btnDanger =
-  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3.5 text-sm font-medium text-negative transition-colors hover:bg-negative-bg disabled:cursor-not-allowed disabled:opacity-50";
-export const field =
-  "min-h-10 w-full rounded-lg border border-line bg-surface px-3 text-base text-ink placeholder:text-soft sm:text-sm";
+/** Buttons and inputs are CSS component classes (`globals.css`), so both themes share one definition. */
+export const btn = "btn";
+export const btnPrimary = "btn-primary";
+export const btnDanger = "btn-danger";
+export const field = "field text-base sm:text-sm";
 
 export const TAG_STYLES: Record<ClipTag, { text: string; bg: string; bar: string; fill: string }> = {
   positive: { text: "text-positive", bg: "bg-positive-bg", bar: "border-l-positive", fill: "bg-positive" },

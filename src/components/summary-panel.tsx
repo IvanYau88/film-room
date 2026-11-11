@@ -33,7 +33,7 @@ function Section({ title, points, clips, onCite }: { title: string; points: Summ
                     key={id}
                     type="button"
                     onClick={() => onCite(clip)}
-                    className="tnum inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 font-mono text-xs hover:border-turf"
+                    className="tnum inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 font-mono text-xs hover:border-accent"
                     title={`${clip.film.title} at ${formatTime(clip.startSec)}`}
                   >
                     <PlayIcon className="size-2.5" />
@@ -78,7 +78,7 @@ export function SummaryPanel({ player, clips, initial, canWrite, onCite }: Props
   const empty = summary && !summary.content.strengths.length && !summary.content.recurringIssues.length && !summary.content.coachingPoints.length;
 
   return (
-    <section aria-labelledby="summary-heading" className="rounded-2xl border border-line bg-surface p-4">
+    <section aria-labelledby="summary-heading" className="glass rounded-2xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 id="summary-heading" className="text-lg font-semibold tracking-tight">

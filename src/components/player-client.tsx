@@ -87,7 +87,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   const first = clips[0];
   if (!first) {
     return (
-      <div className="rounded-2xl border border-dashed border-line p-6 text-soft">
+      <div className="empty rounded-2xl p-6 text-soft">
         {coach
           ? `No clips for ${player.name} yet. Clips appear here once they are tagged with their name in a film review.`
           : "No clips for you yet. They appear here once your coach tags you in a film review."}
@@ -126,7 +126,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
         ))}
       </div>
 
-      <div className="sticky top-0 z-20 -mx-4 bg-chalk px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:order-2 lg:top-4 lg:mx-0 lg:p-0">
+      <div className="sticky top-0 z-20 -mx-4 sticky-bar px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:order-2 lg:top-20 lg:mx-0 lg:p-0">
         {following && (
           <FollowFrame
             key={following.pass}

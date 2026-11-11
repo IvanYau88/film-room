@@ -104,7 +104,7 @@ export function TrackingUpload({ filmId, disabled, onBusy, onUploaded }: Props) 
             className="h-2 w-full max-w-md overflow-hidden rounded-full bg-surface-2"
           >
             <div
-              className={`h-full rounded-full bg-turf transition-[width] duration-200 ${progress.stage === "saving" ? "animate-pulse" : ""}`}
+              className={`h-full rounded-full bg-accent transition-[width] duration-200 ${progress.stage === "saving" ? "animate-pulse" : ""}`}
               style={{ width: `${Math.round(fraction(progress) * 100)}%` }}
             />
           </div>

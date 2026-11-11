@@ -30,7 +30,7 @@ export default async function WaitingPage() {
             Your account <span className="font-medium text-ink">{username}</span> is ready, but it is not on a team yet. Open the invite link from your coach, or
             type the invite code here.
           </p>
-          <div className="mt-5 rounded-2xl border border-line bg-surface p-4">
+          <div className="mt-5 glass rounded-2xl p-4">
             <JoinTeamForm next="/waiting" />
           </div>
         </>

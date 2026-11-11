@@ -68,7 +68,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
     });
 
   return (
-    <details className="rounded-xl border border-line bg-surface p-3 text-sm" open={!state.run}>
+    <details className="glass rounded-xl p-3 text-sm" open={!state.run}>
       <summary className="cursor-pointer font-semibold text-ink">
         Player tracking
         <span className="ml-2 font-normal text-soft">

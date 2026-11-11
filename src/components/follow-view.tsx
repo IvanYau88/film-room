@@ -245,7 +245,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
 
   const aspect = embed ? "16 / 9" : `${run.width} / ${run.height}`;
   return (
-    <section aria-label="Follow player" className="rounded-xl border-2 border-turf bg-surface p-3">
+    <section aria-label="Follow player" className="glass glass-accent rounded-xl p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
           Follow player <span className="font-normal text-soft">{formatRange({ start: clip.startSec, end: clip.endSec })}</span>
@@ -306,7 +306,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
         <label className="inline-flex items-center gap-1.5">
           <span className="sr-only">Player to follow</span>
           <select
-            className="min-h-10 rounded-lg border border-line bg-surface px-2 text-base sm:text-sm"
+            className="min-h-10 field w-auto px-2 text-base sm:text-sm"
             value={playerId ?? ""}
             onChange={(e) => setPlayerId(e.target.value || null)}
             disabled={options.length === 0}
@@ -335,7 +335,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
         ) : (
           <>Playing from YouTube. For a sharper picture, choose your copy of {run.sourceName}; it stays on this device. </>
         )}
-        <label className="cursor-pointer font-medium text-turf underline">
+        <label className="cursor-pointer font-medium text-accent underline">
           {url ? "Choose another file" : "Choose the video file"}
           <input
             type="file"

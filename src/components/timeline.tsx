@@ -28,7 +28,7 @@ export function Timeline({ durationSec, nowSec, clips, activeId, markStart, onSe
   const pct = (s: number) => `${Math.min(100, Math.max(0, (s / durationSec) * 100))}%`;
 
   if (!durationSec) {
-    return <div className="h-10 animate-pulse rounded-lg bg-surface-2 motion-reduce:animate-none" aria-hidden />;
+    return <div className="skeleton h-10 rounded-lg" aria-hidden />;
   }
 
   return (

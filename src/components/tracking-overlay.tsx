@@ -104,7 +104,7 @@ export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedT
           const other = guess && b.suggestion?.alternative ? names.get(b.suggestion.alternative.playerId) : undefined;
           const selected = b.trackId === selectedTrack;
           const tone = name
-            ? "border-turf bg-turf/10"
+            ? "border-accent bg-accent/10"
             : guess
               ? "border-dashed border-coaching"
               : "border-white/80";
@@ -135,7 +135,7 @@ export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedT
               {label && (
                 <span
                   className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${
-                    name ? "bg-turf text-turf-ink" : "bg-coaching text-black"
+                    name ? "bg-accent text-accent-ink" : "bg-coaching text-black"
                   }`}
                 >
                   {label}

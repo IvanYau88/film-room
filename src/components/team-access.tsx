@@ -71,7 +71,7 @@ function InvitePanel({ invite }: { invite: string | null }) {
   }
 
   return (
-    <div className="rounded-2xl border border-line bg-surface p-4">
+    <div className="glass rounded-2xl p-4">
       <h3 className="font-medium">Invite link</h3>
       {invite ? (
         <>
@@ -126,7 +126,7 @@ function AccountList({ accounts, roster, selfId }: { accounts: TeamAccount[]; ro
   const players = accounts.filter((a) => a.role === "player").length;
 
   return (
-    <div className="rounded-2xl border border-line bg-surface p-4">
+    <div className="glass rounded-2xl p-4">
       <h3 className="font-medium">Accounts</h3>
       <p className="mt-1 text-sm text-soft">
         {players === 0
@@ -204,7 +204,7 @@ function AccountRow({ account, roster, linkedTo, self }: { account: TeamAccount;
         </div>
         {account.role === "player" && (
           <select
-            className="min-h-10 w-full rounded-lg border border-line bg-surface px-3 text-base text-ink sm:w-48 sm:text-sm"
+            className="field sm:w-48 text-base sm:text-sm"
             value={account.player?.id ?? ""}
             disabled={busy}
             aria-label={`Roster name for ${account.username}`}
