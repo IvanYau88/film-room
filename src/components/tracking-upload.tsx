@@ -10,6 +10,8 @@ interface Props {
   disabled: boolean;
   onBusy: (busy: boolean) => void;
   onUploaded: (run: TrackingRunInfo) => void;
+  /** Not the main action: "Track this film" is offered beside it. */
+  quiet?: boolean;
 }
 
 function progressText(p: UploadProgress): string {
@@ -25,7 +27,7 @@ function fraction(p: UploadProgress): number {
 }
 
 /** Upload a finished tracker job's result folder from the coach's computer, part by part. */
-export function TrackingUpload({ filmId, disabled, onBusy, onUploaded }: Props) {
+export function TrackingUpload({ filmId, disabled, onBusy, onUploaded, quiet = false }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
@@ -111,7 +113,7 @@ export function TrackingUpload({ filmId, disabled, onBusy, onUploaded }: Props) 
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={btnPrimary} disabled={disabled} onClick={() => input.current?.click()}>
+          <button type="button" className={quiet ? btn : btnPrimary} disabled={disabled} onClick={() => input.current?.click()}>
             Upload result folder
           </button>
           <span className="text-soft">

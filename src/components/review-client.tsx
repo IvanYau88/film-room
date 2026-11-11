@@ -505,6 +505,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             onShow={setShowTracking}
             onChange={(next) => {
               setTracking(next);
+              // A "Track this film" request moving along changes neither the run nor its names.
+              if (next.run === tracking?.run) return;
               setPicked(null);
               setLabelVersion((v) => v + 1);
             }}

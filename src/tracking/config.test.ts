@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveTrackingConfig } from "./config";
+import { MIN_HELPER_TOKEN_LENGTH, resolveTrackingConfig } from "./config";
 
 describe("tracking config", () => {
   it("is off unless TRACKING_ENABLED is true", () => {
@@ -13,5 +13,14 @@ describe("tracking config", () => {
       trackerUrl: "http://127.0.0.1:8765",
       trackerToken: "t",
     });
+  });
+
+  it("turns the helper on only with a long enough TRACKER_HELPER_TOKEN", () => {
+    expect(resolveTrackingConfig({})).toMatchObject({ helperToken: null, helperProblem: null });
+    const long = "h".repeat(MIN_HELPER_TOKEN_LENGTH);
+    expect(resolveTrackingConfig({ TRACKER_HELPER_TOKEN: ` ${long} ` })).toMatchObject({ helperToken: long, helperProblem: null });
+    const short = resolveTrackingConfig({ TRACKER_HELPER_TOKEN: "h".repeat(MIN_HELPER_TOKEN_LENGTH - 1) });
+    expect(short.helperToken).toBeNull();
+    expect(short.helperProblem).toMatch(/at least 32 characters/);
   });
 });

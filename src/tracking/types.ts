@@ -44,3 +44,45 @@ export interface TrackSpan {
 }
 
 export type { Box, Suggestion, TrackEnds, TrackLabel };
+
+export const TRACKING_REQUEST_STATUSES = ["queued", "downloading", "tracking", "uploading", "ready", "failed", "cancelled"] as const;
+export type TrackingRequestStatus = (typeof TRACKING_REQUEST_STATUSES)[number];
+
+/** The statuses a request is worked in: the helper reports these three, and a request is queued before it. */
+export const HELPER_STAGES = ["downloading", "tracking", "uploading"] as const;
+export type HelperStage = (typeof HELPER_STAGES)[number];
+
+export const isRequestActive = (status: TrackingRequestStatus) =>
+  status === "queued" || (HELPER_STAGES as readonly string[]).includes(status);
+
+/** A "Track this film" request as the review screen shows it (coach-only). */
+export interface TrackingRequestInfo {
+  id: string;
+  status: TrackingRequestStatus;
+  /** 0 to 1 within the current stage, or null. */
+  progress: number | null;
+  /** A short note from the helper ("waiting for the graphics card"). */
+  message: string | null;
+  /** Why it failed. */
+  error: string | null;
+  /** Active, claimed by a helper that has gone quiet for a while: probably off. Another helper start takes it over. */
+  stalled: boolean;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+/** A film's latest request, and whether the helper has asked for work lately. */
+export interface TrackingRequestState {
+  request: TrackingRequestInfo | null;
+  /** The tracking helper asked the site for work within the last minute or so. */
+  helperOnline: boolean;
+}
+
+/** What the helper gets when it claims a request. */
+export interface HelperClaim {
+  id: string;
+  /** Sent back as `X-Helper-Claim` on every call about this request. */
+  claim: string;
+  filmId: string;
+  youtubeId: string;
+}

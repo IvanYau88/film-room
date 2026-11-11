@@ -157,6 +157,7 @@ No `vercel.json` is needed: Vercel detects Next.js, uses the `vercel-build` scri
    | `DATABASE_CA_CERT` | Optional. Supabase CA certificate, to verify the database connection. |
    | `WHISPER_MODEL` | Optional. Hugging Face model id for in-browser Whisper. |
    | `TRACKING_ENABLED` | Optional. Coach-only [player tracking](#player-tracking-in-progress): the signed-in coach uploads each finished job's result folder on the review screen. Leave `TRACKER_URL` unset, since Vercel cannot reach the tracker on the coach's machine. |
+   | `TRACKER_HELPER_TOKEN` | Optional, with `TRACKING_ENABLED`: 32 or more random characters (`openssl rand -base64 32`). Turns on **Track this film**, which the [tracking helper](#the-tracking-helper) on the coach's PC works. Give the same token to the helper. It opens only the helper's routes. |
 
 5. Click **Deploy**.
    The `vercel-build` script runs `npm run db:migrate` and then `next build`, so each deploy applies new migrations before the new code goes live and seeds the roster into an empty database.
@@ -301,9 +302,31 @@ The signed-in coach (see [Team login](#team-login)) is the only one who can use 
 | Variable | Used for |
 | --- | --- |
 | `TRACKING_ENABLED` | `true` turns tracking on for the coach. |
+| `TRACKER_HELPER_TOKEN` | Optional: 32 or more characters. Turns on **Track this film** (below) and lets the tracking helper on the coach's PC work its requests. Not the coach's session: the helper has its own token, which opens only the helper routes. |
 | `TRACKER_URL`, `TRACKER_API_TOKEN` | Optional: also import a job by its id straight from the tracker service (`http://127.0.0.1:8765` and its token). Only for a server that can reach the coach's machine, so not the hosted site; uploading the result folder needs neither. |
 
-How the coach uses it:
+#### The tracking helper
+
+Vercel cannot run the models (no GPU, short function limits), so the tracking runs on the coach's PC and its graphics card, and a small **tracking helper** there connects it to the app (`tracker agent`; setup in [`tracker/README.md`](tracker/README.md#the-tracking-helper-track-this-film)).
+With `TRACKER_HELPER_TOKEN` set, the Player tracking panel on the review screen has **Track this film** (and **Track again** on a film that has tracking):
+
+- The click queues a request.
+  The helper, which asks the site for work every 20 seconds, downloads that film from YouTube itself (best quality up to 1080p), tracks it on the GPU and uploads the result.
+  The panel shows where it is: "Queued", "Downloading the film from YouTube... 37%", "Tracking... 45%", "Uploading the result... 80%", then "Ready", or "Tracking failed: ..." with the reason (the YouTube download, no usable graphics card, a result the site refuses).
+  It says so when the helper is not running ("has not checked in lately") or has stopped responding for ten minutes, and **Cancel** stops the request at any stage.
+- The tracked file is the YouTube copy, so the sync offset starts at 0 and the boxes line up with the embed.
+- The helper reaches out to the site; nothing on the PC is opened to the internet.
+  The catch is that the PC has to be on, with the helper running, while a request waits or works.
+- The result goes through the same checked path as the folder upload below (`src/tracking/staging.ts`): header, then one chunk per request, then a finish that checks the whole run.
+  The film's current tracking is replaced only when that finish succeeds, so a failed or cancelled request, or **Track again** while it runs, changes nothing.
+  A new run replaces the old one's player names, so **Track again** asks first.
+- A film has at most one active request.
+  Requests are kept in `tracking_requests`, and when the helper last asked for work in `tracking_helper`.
+- The helper's routes (`/api/tracker-helper/...`) take `Authorization: Bearer <TRACKER_HELPER_TOKEN>` (compared in constant time) and no session; the token opens nothing else, and they answer 404 while tracking or the token is off.
+  Every call about a request also carries a claim token, so a helper whose request was cancelled or taken over is told to stop (409).
+
+The folder upload below still works, with the helper or without it.
+A run from either source is used the same way:
 
 1. Run the tracker on the game file, then on the film's review screen choose **Upload result folder** and pick the finished job's `result` folder: `jobs\<job id>\result` in the tracker's data folder (`%LOCALAPPDATA%\film-room-tracker\data` by default).
    The browser sends `header.json`, then each `chunks/NNNN.json.gz` in its own request (every request stays under Vercel's 4.5 MB limit), then asks the server to finish, which checks the whole run exactly as any import is checked and only then replaces the film's tracking.
@@ -343,6 +366,7 @@ Only the coach can add or change films, clips, drawings and the roster, or trigg
 Player URLs use a name-based slug, which is fine now: a player who guesses another player's URL gets a 404.
 
 Tracking routes (`/api/films/<id>/tracking...`) answer 404 while tracking is off, 401 when signed out and 404 to a player, and no player page reads tracking data except the one follow route below.
+The tracking helper's routes (`/api/tracker-helper/...`) are the one exception to "signed-in coach or player": they are opened only by `TRACKER_HELPER_TOKEN` in a Bearer header, which opens no other route, and no session opens them (`src/app/access.test.ts` checks both).
 
 **Follow me.** On a player's own page, an accepted clip they are in shows "Follow me" when tracking is on and the film's tracking has a track named as that player inside the clip (decided from the labels alone).
 It calls `GET /api/clips/<id>/follow` (`loadClipFollow` in `src/auth/viewer.ts`), which answers only a player, only for an accepted clip they are in, only while tracking is on, and gives everyone else (the coach, other players, pending clips) a 404.

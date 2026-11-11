@@ -7,6 +7,8 @@ Local tools that need no server:
     tracker serve    tracker doctor    tracker bench    tracker track FILE -o DIR
     tracker cut SRC -o DEST --start S --duration D    tracker render RESULT --video SRC -o out.mp4
     tracker quality RESULT
+The tracking helper, which works the site's "Track this film" requests (outbound only, GPU only):
+    tracker agent --site URL      (TRACKER_HELPER_TOKEN)
 
 Every command ends with a forced exit: PyTorch's ROCm build on Windows can keep a finished
 process alive.
@@ -179,6 +181,30 @@ def cmd_serve(args: argparse.Namespace) -> int:
     app = create_app(service, run_doctor=not args.no_doctor)
     log.info("tracker %s serving on http://%s:%d (data in %s)", __version__, host, port, settings.data_dir)
     uvicorn.run(app, host=host, port=port, log_config=None, access_log=False)
+    return 0
+
+
+def cmd_agent(args: argparse.Namespace) -> int:
+    from film_room_tracker.agent import Agent, SiteClient, validate_site_url
+
+    token = (os.environ.get("TRACKER_HELPER_TOKEN") or "").strip()
+    if not token:
+        raise CliError("TRACKER_HELPER_TOKEN is not set (the same token as on the site)")
+    site = args.site or os.environ.get("TRACKER_SITE_URL")
+    if not site:
+        raise CliError("give the site's address with --site (or TRACKER_SITE_URL)")
+    cookies = Path(args.cookies).expanduser() if args.cookies else None
+    if cookies and not cookies.is_file():
+        raise CliError(f"no such cookies file: {cookies}")
+    settings = Settings.from_env()
+    agent = Agent(
+        settings,
+        SiteClient(validate_site_url(site), token),
+        poll_sec=args.poll_sec,
+        cookies_file=cookies,
+    )
+    log.info("tracker %s helper (data in %s)", __version__, settings.data_dir)
+    agent.run(once=args.once)
     return 0
 
 
@@ -467,6 +493,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int)
     p.add_argument("--no-doctor", action="store_true", help="skip the device check at startup")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser(
+        "agent",
+        help="work the site's Track this film requests: download from YouTube, track on the GPU, upload",
+    )
+    p.add_argument("--site", help="the site's address, https://... (default TRACKER_SITE_URL)")
+    p.add_argument("--poll-sec", type=float, default=20.0, help="seconds between asks for work (default 20)")
+    p.add_argument("--cookies", help="a cookies.txt, for YouTube downloads that ask you to sign in")
+    p.add_argument("--once", action="store_true", help="work one request, then exit")
+    p.set_defaults(func=cmd_agent)
 
     p = client_cmd("submit", "submit a video for tracking")
     p.add_argument("file")

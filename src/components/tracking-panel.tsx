@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { api } from "@/lib/api";
-import type { TrackingRunInfo } from "@/tracking/types";
+import { isRequestActive, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
+import { requestSummary, TrackingRequest } from "./tracking-request";
 import { TrackingUpload } from "./tracking-upload";
 import { btn, btnDanger, field } from "./ui";
 
@@ -10,6 +11,8 @@ export interface TrackingState {
   /** Whether the server can import from the tracker service (TRACKER_URL and TRACKER_API_TOKEN set). */
   canImport: boolean;
   run: TrackingRunInfo | null;
+  /** The tracking helper (`TRACKER_HELPER_TOKEN`): the film's latest "Track this film" request, and whether the helper is running. */
+  helper: { enabled: boolean; problem: string | null } & TrackingRequestState;
 }
 
 interface Props {
@@ -41,6 +44,9 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
     }
   }
 
+  const helperState: TrackingRequestState = { request: state.helper.request, helperOnline: state.helper.helperOnline };
+  const requestActive = helperState.request !== null && isRequestActive(helperState.request.status);
+
   const importJob = () =>
     run(async () => {
       setImporting(true);
@@ -68,11 +74,15 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
     });
 
   return (
-    <details className="rounded-xl border border-line bg-surface p-3 text-sm" open={!state.run}>
+    <details className="rounded-xl border border-line bg-surface p-3 text-sm" open={!state.run || requestActive || helperState.request?.status === "failed"}>
       <summary className="cursor-pointer font-semibold text-ink">
         Player tracking
         <span className="ml-2 font-normal text-soft">
-          {state.run ? `${state.run.trackCount} tracks` : "not imported"}
+          {helperState.request && (requestActive || helperState.request.status === "failed")
+            ? requestSummary(helperState.request)
+            : state.run
+              ? `${state.run.trackCount} tracks`
+              : "not imported"}
         </span>
       </summary>
       <div className="mt-3 space-y-3">
@@ -82,10 +92,26 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
           </p>
         )}
 
+        {(state.helper.enabled || state.helper.problem) && (
+          <TrackingRequest
+            filmId={filmId}
+            hasRun={state.run !== null}
+            state={helperState}
+            problem={state.helper.problem}
+            onState={(next) => onChange({ ...state, helper: { ...state.helper, ...next } })}
+            onDelivered={(delivered, next) => {
+              setOffset(String(delivered.youtubeOffsetSec));
+              onChange({ ...state, run: delivered, helper: { ...state.helper, ...next } });
+              onShow(true);
+            }}
+          />
+        )}
+
         {!state.run && (
           <div className="space-y-3">
             <TrackingUpload
               filmId={filmId}
+              quiet={state.helper.enabled}
               disabled={busy}
               onBusy={setBusy}
               onUploaded={(uploaded) => {

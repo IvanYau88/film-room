@@ -27,6 +27,7 @@ vi.mock("next/headers", () => ({
 vi.mock("@/db", () => ({ getRepo: () => state.repo }));
 
 const SECRET = "test-secret-test-secret-test-secret-0123";
+const HELPER_TOKEN = "helper-token-helper-token-helper-token-0123";
 
 /** Routes anyone may call: making an account, signing in and out. */
 const PUBLIC_ROUTES = new Set(["auth/sign-up", "auth/sign-in", "auth/dev", "auth/sign-out"]);
@@ -37,6 +38,8 @@ const PUBLIC_PAGES = new Set(["sign-in", "join/[code]"]);
 const ACCOUNT_PAGES = new Set(["waiting", "account"]);
 /** Reads a player may make for their own clips; for anything else (here a random id) they get 404. */
 const PLAYER_READS = new Set(["GET clips/[id]/strokes", "GET clips/[id]/follow"]);
+/** The tracking helper's routes: not session routes at all, opened by `TRACKER_HELPER_TOKEN` and nothing else. */
+const HELPER_PREFIX = "tracker-helper/";
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -71,12 +74,12 @@ function signIn(who: Account | SessionSubject | null) {
   state.jar.set(SESSION_COOKIE, "sessionVersion" in who ? sessionToken(who, SECRET) : createSessionToken(who, SECRET));
 }
 
-async function callRoute(file: string, method: string, params: string[]): Promise<Response> {
+async function callRoute(file: string, method: string, params: string[], headers: Record<string, string> = {}): Promise<Response> {
   const mod = await routeModules[file]!();
   const handler = mod[method] as Handler;
   const req = new Request("http://localhost/api/x", {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: method === "GET" ? undefined : "{}",
   });
   return handler(req, { params: Promise.resolve(Object.fromEntries(params.map((p) => [p, randomUUID()]))) });
@@ -116,10 +119,13 @@ afterAll(async () => {
 beforeEach(() => {
   vi.stubEnv("AUTH_SECRET", SECRET);
   vi.stubEnv("TRACKING_ENABLED", "true");
+  vi.stubEnv("TRACKER_HELPER_TOKEN", HELPER_TOKEN);
   return () => vi.unstubAllEnvs();
 });
 
-const guarded = () => routes.filter((r) => !PUBLIC_ROUTES.has(r.path));
+const isHelper = (path: string) => path.startsWith(HELPER_PREFIX);
+const helperRoutes = () => routes.filter((r) => isHelper(r.path));
+const guarded = () => routes.filter((r) => !PUBLIC_ROUTES.has(r.path) && !isHelper(r.path));
 const teamOnly = () => guarded().filter((r) => !ACCOUNT_ROUTES.has(r.path));
 const isTracking = (path: string) => path.includes("/tracking");
 
@@ -220,6 +226,76 @@ describe("API routes", () => {
     vi.stubEnv("AUTH_SECRET", SECRET);
     signIn({ kind: "dev-coach" });
     expect((await callRoute("./api/players/route.ts", "GET", [])).status).toBe(401);
+  });
+});
+
+describe("the tracking helper's routes", () => {
+  const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+  const everyCall = async (call: (r: (typeof routes)[number], method: string) => Promise<void>) => {
+    for (const r of helperRoutes()) {
+      const mod = await routeModules[r.file]!();
+      for (const method of METHODS.filter((m) => m in mod)) await call(r, method);
+    }
+  };
+
+  it("finds them", () => {
+    expect(helperRoutes().map((r) => r.path).sort()).toEqual([
+      "tracker-helper/claim",
+      "tracker-helper/requests/[id]/fail",
+      "tracker-helper/requests/[id]/progress",
+      "tracker-helper/requests/[id]/upload",
+      "tracker-helper/requests/[id]/upload/[uploadId]",
+      "tracker-helper/requests/[id]/upload/[uploadId]/chunks/[index]",
+    ]);
+  });
+
+  it("refuse a call without the token, or with a wrong one (401)", async () => {
+    signIn(null);
+    const wrong = [{}, bearer("wrong"), bearer(HELPER_TOKEN.slice(1)), bearer(`${HELPER_TOKEN}x`), bearer(""), { Authorization: HELPER_TOKEN }, { Authorization: `Basic ${HELPER_TOKEN}` }];
+    await everyCall(async (r, method) => {
+      for (const headers of wrong) {
+        expect((await callRoute(r.file, method, r.params, headers)).status, `${method} /api/${r.path} ${JSON.stringify(headers)}`).toBe(401);
+      }
+    });
+  });
+
+  it("are not opened by a session, not even the coach's", async () => {
+    for (const who of [coach, joshAccount, stranger]) {
+      signIn(who);
+      await everyCall(async (r, method) => {
+        expect((await callRoute(r.file, method, r.params)).status, `${who.username}: ${method} /api/${r.path}`).toBe(401);
+      });
+    }
+  });
+
+  it("answer 404 while the helper or tracking is off, even with the right token", async () => {
+    signIn(null);
+    for (const env of [{ TRACKER_HELPER_TOKEN: "" }, { TRACKER_HELPER_TOKEN: "too-short" }, { TRACKING_ENABLED: "" }]) {
+      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+      await everyCall(async (r, method) => {
+        expect((await callRoute(r.file, method, r.params, bearer(HELPER_TOKEN))).status, `${JSON.stringify(env)}: ${method} /api/${r.path}`).toBe(404);
+      });
+      vi.stubEnv("TRACKER_HELPER_TOKEN", HELPER_TOKEN);
+      vi.stubEnv("TRACKING_ENABLED", "true");
+    }
+  });
+
+  it("let the right token through the access check", async () => {
+    signIn(null);
+    await everyCall(async (r, method) => {
+      const status = (await callRoute(r.file, method, r.params, bearer(HELPER_TOKEN))).status;
+      expect([401, 403, 404], `${method} /api/${r.path}`).not.toContain(status);
+    });
+  });
+
+  it("the token opens no other route", async () => {
+    signIn(null);
+    for (const r of guarded()) {
+      const mod = await routeModules[r.file]!();
+      for (const method of METHODS.filter((m) => m in mod)) {
+        expect((await callRoute(r.file, method, r.params, bearer(HELPER_TOKEN))).status, `${method} /api/${r.path}`).toBe(401);
+      }
+    }
   });
 });
 
