@@ -63,12 +63,10 @@ export function MicButton({
       aria-pressed={on}
       disabled={status === "connecting" || (disabled && status === "idle")}
       title={busy ? "Cancel loading" : "Toggle voice tagging (M)"}
-      className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition-colors disabled:opacity-60 ${
-        on ? "bg-negative text-white" : busy ? "border border-line bg-surface text-ink hover:bg-surface-2" : "bg-turf text-turf-ink hover:opacity-90"
-      }`}
+      className={on ? "btn-primary border-transparent bg-negative text-negative-ink shadow-none hover:bg-negative" : busy ? "btn font-semibold" : "btn-primary"}
     >
       <span className="relative grid place-items-center">
-        {on && <span aria-hidden className="absolute size-7 animate-ping rounded-full bg-white/30 motion-reduce:animate-none" />}
+        {on && <span aria-hidden className="absolute size-7 animate-ping rounded-full bg-negative-ink/30 motion-reduce:animate-none" />}
         <MicIcon className="relative size-4" />
       </span>
       <span className="tnum">{label}</span>
@@ -100,7 +98,7 @@ export function VoicePanel({
   const idle = status === "idle";
 
   return (
-    <section aria-label="Voice tagging" className="rounded-xl border border-line bg-surface p-3 sm:p-4">
+    <section aria-label="Voice tagging" className="glass rounded-xl p-3 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold">Voice tagging</h2>
@@ -117,7 +115,7 @@ export function VoicePanel({
         <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
           <span className="text-soft">Speech recognition</span>
           <select
-            className="min-h-10 rounded-lg border border-line bg-surface px-2.5 text-sm text-ink disabled:opacity-50"
+            className="min-h-10 field w-auto px-2.5 text-sm text-ink disabled:opacity-50"
             value={provider}
             disabled={!idle}
             onChange={(e) => onSelectProvider(e.target.value as SpeechProviderId)}
@@ -153,7 +151,7 @@ export function VoicePanel({
             className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-2"
           >
             <div
-              className={`h-full rounded-full bg-turf transition-[width] ${loadPercent === null ? "w-1/3 animate-pulse motion-reduce:animate-none" : ""}`}
+              className={`h-full rounded-full bg-accent transition-[width] ${loadPercent === null ? "w-1/3 animate-pulse motion-reduce:animate-none" : ""}`}
               style={loadPercent === null ? undefined : { width: `${loadPercent}%` }}
             />
           </div>
@@ -178,7 +176,7 @@ export function VoicePanel({
           ))}
           {interim && <p className="italic">{interim}</p>}
           {listening && !interim && heard.length === 0 && <p className="text-soft">Say something about the play you just watched...</p>}
-          {processing > 0 && <p className="mt-1 font-medium text-turf">Working on it...</p>}
+          {processing > 0 && <p className="mt-1 font-medium text-accent">Working on it...</p>}
         </div>
       )}
 

@@ -1,41 +1,105 @@
 @import "tailwindcss";
 
+/*
+ * Glass design system. Every colour, blur, shadow and timing is a token here; components only use
+ * the semantic names (`bg-surface`, `text-soft`, `.glass`, ...), so both themes come from this file.
+ * The theme is `data-theme` on <html>, set before first paint by the script in `layout.tsx`
+ * (`src/lib/theme.ts`) and changed by the header toggle.
+ */
 :root {
-  --chalk: #f3f6f1;
-  --surface: #ffffff;
-  --surface-2: #eaf0e8;
-  --ink: #14231a;
-  --ink-soft: #4a5b50;
-  --line: #d5dfd2;
-  --turf: #1b6b45;
-  --turf-ink: #ffffff;
-  --positive: #1b8a4b;
-  --negative: #c93a2e;
-  --coaching: #b87a10;
-  --positive-bg: #e1f3e8;
-  --negative-bg: #fbe6e3;
-  --coaching-bg: #fbf0d8;
+  /* Shape, depth and motion: the same in both themes. */
+  --radius-control: 0.625rem;
+  --radius-panel: 1rem;
+  --blur-panel: 18px;
+  --blur-float: 26px;
+  --dur-fast: 140ms;
+  --dur: 220ms;
+  --dur-theme: 280ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* Light: pearl and cool off-white, frosted white panels, slate text, indigo-blue accent. */
+  --chalk: #f3f5fa;
+  --ambient-1: rgb(190 212 255 / 0.75);
+  --ambient-2: rgb(222 211 255 / 0.65);
+  --ambient-3: rgb(196 238 246 / 0.6);
+  --ink: #0f172a;
+  --ink-soft: #49566b;
+  --line: rgb(30 41 82 / 0.14);
+  --field-border: #77839a;
+
+  --glass: rgb(255 255 255 / 0.62);
+  --glass-float: rgb(255 255 255 / 0.74);
+  --glass-solid: #fbfcfe; /* where backdrop-filter is missing */
+  --glass-border: rgb(255 255 255 / 0.85);
+  --glass-edge: rgb(30 41 82 / 0.09); /* hairline outside the white border, so panels hold their edge */
+  --glass-highlight: rgb(255 255 255 / 0.95);
+  --shadow-panel: 0 1px 2px rgb(30 41 82 / 0.05), 0 14px 34px -14px rgb(30 41 82 / 0.22);
+  --shadow-float: 0 2px 4px rgb(30 41 82 / 0.06), 0 24px 48px -16px rgb(30 41 82 / 0.28);
+  --shadow-control: 0 1px 2px rgb(30 41 82 / 0.08);
+
+  --surface: rgb(255 255 255 / 0.82);
+  --surface-2: rgb(30 41 82 / 0.07);
+  --surface-hover: rgb(255 255 255 / 0.98);
+  --field: rgb(255 255 255 / 0.9);
+
+  --accent: #3552d4;
+  --accent-hover: #2b45bd;
+  --accent-ink: #ffffff;
+  --accent-soft: rgb(53 82 212 / 0.1);
+  --accent-glow: 0 1px 2px rgb(30 41 82 / 0.18), 0 8px 18px -8px rgb(53 82 212 / 0.55);
+  --nav-active: rgb(53 82 212 / 0.1);
+
+  --positive: #13703a;
+  --negative: #b93227;
+  --negative-ink: #ffffff;
+  --coaching: #855606;
+  --positive-bg: rgb(22 163 74 / 0.13);
+  --negative-bg: rgb(220 38 38 / 0.1);
+  --coaching-bg: rgb(217 139 8 / 0.15);
   --focus: #2457d6;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --chalk: #0f1a14;
-    --surface: #17261d;
-    --surface-2: #1f3226;
-    --ink: #e8f0ea;
-    --ink-soft: #9db1a3;
-    --line: #2c4234;
-    --turf: #4fc38a;
-    --turf-ink: #0b1a11;
-    --positive: #4fc38a;
-    --negative: #ff7b6e;
-    --coaching: #f0b44a;
-    --positive-bg: #17352a;
-    --negative-bg: #3a1f1d;
-    --coaching-bg: #3a2f14;
-    --focus: #8fb0ff;
-  }
+/* Dark: midnight navy, smoked-glass panels, cool grey text, luminous blue accent. */
+:root[data-theme="dark"] {
+  --chalk: #080c18;
+  --ambient-1: rgb(52 92 235 / 0.26);
+  --ambient-2: rgb(118 88 240 / 0.18);
+  --ambient-3: rgb(34 190 220 / 0.11);
+  --ink: #edf1fa;
+  --ink-soft: #a5b0c6;
+  --line: rgb(160 178 230 / 0.16);
+  --field-border: #66748f;
+
+  --glass: rgb(24 32 56 / 0.58);
+  --glass-float: rgb(18 24 44 / 0.72);
+  --glass-solid: #141b30;
+  --glass-border: rgb(170 190 255 / 0.13);
+  --glass-edge: rgb(0 0 0 / 0.35);
+  --glass-highlight: rgb(255 255 255 / 0.08);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.3), 0 18px 40px -16px rgb(0 0 0 / 0.65);
+  --shadow-float: 0 2px 6px rgb(0 0 0 / 0.35), 0 28px 60px -18px rgb(0 0 0 / 0.8);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 0.35);
+
+  --surface: rgb(255 255 255 / 0.065);
+  --surface-2: rgb(255 255 255 / 0.1);
+  --surface-hover: rgb(255 255 255 / 0.13);
+  --field: rgb(6 10 22 / 0.5);
+
+  --accent: #86a2ff;
+  --accent-hover: #9db4ff;
+  --accent-ink: #0a1126;
+  --accent-soft: rgb(134 162 255 / 0.14);
+  --accent-glow: 0 0 0 1px rgb(134 162 255 / 0.3), 0 8px 24px -8px rgb(110 140 255 / 0.6);
+  --nav-active: rgb(134 162 255 / 0.16);
+
+  --positive: #62d394;
+  --negative: #ff8a7d;
+  --negative-ink: #2a0906;
+  --coaching: #f1bb5b;
+  --positive-bg: rgb(74 222 128 / 0.13);
+  --negative-bg: rgb(248 113 113 / 0.14);
+  --coaching-bg: rgb(245 180 70 / 0.14);
+  --focus: #9db8ff;
 }
 
 @theme inline {
@@ -45,10 +109,12 @@
   --color-ink: var(--ink);
   --color-soft: var(--ink-soft);
   --color-line: var(--line);
-  --color-turf: var(--turf);
-  --color-turf-ink: var(--turf-ink);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
   --color-positive: var(--positive);
   --color-negative: var(--negative);
+  --color-negative-ink: var(--negative-ink);
   --color-coaching: var(--coaching);
   --color-positive-bg: var(--positive-bg);
   --color-negative-bg: var(--negative-bg);
@@ -58,15 +124,46 @@
 }
 
 html {
-  color-scheme: light dark;
+  color-scheme: light;
   -webkit-text-size-adjust: 100%;
+  background: var(--chalk);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 body {
-  background: var(--chalk);
   color: var(--ink);
   font-family: var(--font-sans);
+  font-feature-settings: "ss01", "cv11";
+  line-height: 1.5;
   min-height: 100dvh;
+}
+
+/* The atmosphere the glass sits on: one fixed, static layer, so scrolling never repaints it. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60rem 38rem at 8% -8%, var(--ambient-1), transparent 62%),
+    radial-gradient(52rem 34rem at 96% 2%, var(--ambient-2), transparent 60%),
+    radial-gradient(56rem 40rem at 50% 112%, var(--ambient-3), transparent 62%),
+    var(--chalk);
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.017em;
+  text-wrap: balance;
+}
+
+::selection {
+  background: var(--accent-soft);
 }
 
 :focus-visible {
@@ -78,9 +175,273 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+@layer components {
+  /* Elevated container: cards, panels, forms. One blur per panel; nothing inside a panel blurs again. */
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      0 0 0 1px var(--glass-edge),
+      var(--shadow-panel);
+    -webkit-backdrop-filter: blur(var(--blur-panel)) saturate(1.5);
+    backdrop-filter: blur(var(--blur-panel)) saturate(1.5);
+  }
+
+  /* Floating layer: the navigation bar and bars that stick over scrolling content. */
+  .glass-float {
+    background: var(--glass-float);
+    box-shadow:
+      inset 0 -1px 0 var(--line),
+      var(--shadow-float);
+    -webkit-backdrop-filter: blur(var(--blur-float)) saturate(1.6);
+    backdrop-filter: blur(var(--blur-float)) saturate(1.6);
+  }
+
+  /* A panel that is the current focus of the screen (new clip, follow view, who-is-this). */
+  .glass-accent {
+    border-color: var(--accent);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      0 0 0 3px var(--accent-soft),
+      var(--shadow-panel);
+  }
+
+  /* Cards that are links: a small lift, never a jump. */
+  .glass-hover {
+    transition:
+      transform var(--dur) var(--ease),
+      box-shadow var(--dur) var(--ease),
+      border-color var(--dur) var(--ease);
+  }
+  .glass-hover:hover {
+    transform: translateY(-2px);
+    border-color: var(--accent);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      0 0 0 1px var(--glass-edge),
+      var(--shadow-float);
+  }
+  .glass-hover:active {
+    transform: translateY(0);
+  }
+
+  /* Placeholder for "nothing here yet". */
+  .empty {
+    border: 1px dashed var(--field-border);
+    background: var(--surface-2);
+    color: var(--ink-soft);
+  }
+
+  /* The video and its controls stick to the top on phones; on desktop they sit in the page. */
+  .sticky-bar {
+    background: var(--glass-float);
+    -webkit-backdrop-filter: blur(var(--blur-float)) saturate(1.6);
+    backdrop-filter: blur(var(--blur-float)) saturate(1.6);
+    box-shadow: 0 1px 0 var(--line);
+  }
+  @media (min-width: 64rem) {
+    .sticky-bar {
+      background: none;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      box-shadow: none;
+    }
+  }
+
+  .btn,
+  .btn-primary,
+  .btn-danger {
+    display: inline-flex;
+    min-height: 2.5rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: var(--radius-control);
+    padding-inline: 0.875rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease),
+      transform var(--dur-fast) var(--ease);
+  }
+  .btn:active:not(:disabled),
+  .btn-primary:active:not(:disabled),
+  .btn-danger:active:not(:disabled) {
+    transform: scale(0.975);
+  }
+  .btn:disabled,
+  .btn-primary:disabled,
+  .btn-danger:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+  .btn,
+  .btn-danger {
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      var(--shadow-control);
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--surface-hover);
+    border-color: var(--field-border);
+  }
+  .btn-danger {
+    color: var(--negative);
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: var(--negative-bg);
+    border-color: var(--negative);
+  }
+  .btn-primary {
+    border: 1px solid transparent;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.25),
+      var(--accent-glow);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+
+  /* Inputs stay close to opaque with a real border: readable first, glass second. */
+  .field {
+    min-height: 2.5rem;
+    width: 100%;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--field-border);
+    background: var(--field);
+    padding-inline: 0.75rem;
+    color: var(--ink);
+    transition:
+      border-color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease);
+  }
+  .field::placeholder {
+    color: var(--ink-soft);
+    opacity: 1;
+  }
+  .field:hover:not(:disabled) {
+    border-color: var(--ink-soft);
+  }
+  .field:focus-visible {
+    outline: none;
+    border-color: var(--focus);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 30%, transparent);
+  }
+  .field:disabled {
+    opacity: 0.5;
+  }
+
+  .nav-link {
+    border-radius: var(--radius-control);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--ink-soft);
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .nav-link:hover {
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+  .nav-link[aria-current="page"] {
+    background: var(--nav-active);
+    color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent-soft);
+  }
+
+  /* The toggle shows the theme you are in: sun in light, moon in dark. */
+  .theme-toggle-moon,
+  :root[data-theme="dark"] .theme-toggle-sun {
+    display: none;
+  }
+  :root[data-theme="dark"] .theme-toggle-moon {
+    display: block;
+  }
+  .theme-toggle svg {
+    transition: transform var(--dur) var(--ease);
+  }
+  .theme-toggle:hover svg {
+    transform: rotate(18deg);
+  }
+
+  /* Loading placeholder: a slow sheen instead of a hard pulse. */
+  .skeleton {
+    background: linear-gradient(100deg, var(--surface-2) 30%, var(--surface-hover) 50%, var(--surface-2) 70%);
+    background-size: 220% 100%;
+    animation: sheen 1.6s linear infinite;
+  }
+
+  /* Panels and messages that appear after an action ease in. */
+  .rise {
+    animation: rise var(--dur) var(--ease) both;
+  }
+}
+
+@keyframes sheen {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* No backdrop-filter: the same surfaces, opaque, so nothing shows through unblurred. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass,
+  .glass-float {
+    background: var(--glass-solid);
+  }
+  @media (max-width: 63.99rem) {
+    .sticky-bar {
+      background: var(--glass-solid);
+    }
+  }
+}
+
+/* Only while the theme is changing (the toggle adds this for one transition): colours cross-fade. Not under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-switching,
+  html.theme-switching *,
+  html.theme-switching *::before,
+  html.theme-switching *::after {
+    transition:
+      background-color var(--dur-theme) var(--ease),
+      border-color var(--dur-theme) var(--ease),
+      color var(--dur-theme) var(--ease),
+      fill var(--dur-theme) var(--ease),
+      box-shadow var(--dur-theme) var(--ease) !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .glass-hover:hover {
+    transform: none;
   }
 }

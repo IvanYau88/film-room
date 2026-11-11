@@ -31,7 +31,7 @@ export function AddFilmForm() {
   }
 
   return (
-    <form onSubmit={submit} className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
+    <form onSubmit={submit} className="glass rounded-2xl p-4 sm:p-5">
       <label htmlFor="film-url" className="block text-lg font-semibold tracking-tight">
         Paste a YouTube link to review a film
       </label>

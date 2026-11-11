@@ -359,7 +359,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       <div className="min-w-0 space-y-4">
         <FilmHeader film={film} onChange={setFilm} />
 
-        <div className="sticky top-0 z-20 -mx-4 space-y-2 bg-chalk px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0">
+        <div className="sticky top-0 z-20 -mx-4 space-y-2 sticky-bar px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0">
           <YouTubePlayer
             ref={playerRef}
             videoId={film.youtubeId}
@@ -412,7 +412,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             </button>
             <button type="button" className={btnPrimary} onClick={markOut} title="Mark end and add a clip (E)">
               Mark end
-              <kbd className="hidden rounded border border-turf-ink/40 px-1 font-mono text-xs sm:inline">E</kbd>
+              <kbd className="hidden rounded border border-accent-ink/40 px-1 font-mono text-xs sm:inline">E</kbd>
             </button>
             <button
               type="button"
@@ -423,7 +423,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             >
               <PenIcon className="size-4" />
               Draw
-              <kbd className={`hidden rounded border px-1 font-mono text-xs sm:inline ${drawing ? "border-turf-ink/40" : "border-line text-soft"}`}>D</kbd>
+              <kbd className={`hidden rounded border px-1 font-mono text-xs sm:inline ${drawing ? "border-accent-ink/40" : "border-line text-soft"}`}>D</kbd>
             </button>
             {markStart !== null && <span className="tnum font-mono text-sm text-soft">In at {formatTime(markStart)}</span>}
           </div>
@@ -457,7 +457,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             {notice.box && notice.atSec !== undefined && (
               <button
                 type="button"
-                className="font-medium text-turf underline"
+                className="font-medium text-accent underline"
                 onClick={() => {
                   setPicked({ box: notice.box!, atSec: notice.atSec! });
                   setNotice(null);
@@ -559,7 +559,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
         )}
 
         {composer && (
-          <section aria-label="New clip" className="rounded-xl border-2 border-turf bg-surface p-3">
+          <section aria-label="New clip" className="glass glass-accent rounded-xl p-3">
             <h2 className="mb-2 text-base font-semibold">New clip {rangeLabel(composer)}</h2>
             <ClipEditor
               initial={{ startSec: composer.start, endSec: composer.end, tag: "coaching", note: "", coachNote: "", playerIds: [] }}
@@ -605,7 +605,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             Clips <span className="font-normal text-soft">({accepted.length})</span>
           </h2>
           {accepted.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-line p-4 text-sm text-soft">
+            <p className="empty rounded-xl p-4 text-sm text-soft">
               No clips yet. Press S at the start of a play and E at the end, or turn on voice tagging and talk about what you see.
             </p>
           ) : (

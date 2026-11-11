@@ -35,7 +35,7 @@ export default async function PlayersPage() {
             <li key={p.id}>
               <Link
                 href={`/players/${p.slug}`}
-                className="flex min-h-16 flex-col justify-center rounded-xl border border-line bg-surface px-3.5 py-2.5 transition-colors hover:border-turf hover:bg-surface-2"
+                className="flex min-h-16 flex-col justify-center glass glass-hover rounded-xl px-3.5 py-2.5"
               >
                 <span className="text-lg font-semibold tracking-tight">{p.name}</span>
                 <span className={`text-sm ${n ? "text-soft" : "text-soft/70"}`}>
