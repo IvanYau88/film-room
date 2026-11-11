@@ -94,6 +94,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
           <TrackingRequest
             filmId={filmId}
             hasRun={state.run !== null}
+            disabled={busy}
             state={helperState}
             problem={state.helper.problem}
             onState={(next) => onChange({ ...state, helper: { ...state.helper, ...next } })}

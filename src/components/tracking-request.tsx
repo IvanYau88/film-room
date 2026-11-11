@@ -12,6 +12,8 @@ const POLL_MS = 3000;
 interface Props {
   filmId: string;
   hasRun: boolean;
+  /** The panel is busy with another way in (a browser upload or import), so a request cannot start now. */
+  disabled: boolean;
   state: TrackingRequestState;
   /** The server's complaint about the helper settings, shown instead of the button. */
   problem: string | null;
@@ -47,7 +49,7 @@ export function requestLine(request: TrackingRequestInfo, helperOnline: boolean)
 }
 
 /** "Track this film": queue a request for the helper on the coach's PC, watch it, cancel it. */
-export function TrackingRequest({ filmId, hasRun, state, problem, onState, onDelivered }: Props) {
+export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onState, onDelivered }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { request, helperOnline } = state;
@@ -168,7 +170,7 @@ export function TrackingRequest({ filmId, hasRun, state, problem, onState, onDel
         </button>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={hasRun ? btn : btnPrimary} disabled={busy} onClick={() => void queue()}>
+          <button type="button" className={hasRun ? btn : btnPrimary} disabled={busy || disabled} onClick={() => void queue()}>
             {hasRun ? "Track again" : "Track this film"}
           </button>
           <span className="text-soft">
