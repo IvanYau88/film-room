@@ -77,13 +77,16 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   if (body.reject.some((t) => !byId.has(t))) throw new HttpError(404, "A rejected track is not in this film's tracking");
   if (accept.some((t) => body.reject.includes(t.trackId)))
     throw new HttpError(400, "A track cannot be both accepted and rejected");
+  // A name the coach gave by hand is not overwritten by a list that may be out of date.
+  const named = accept.find((t) => labels.some((l) => l.trackId === t.trackId && l.playerId !== body.playerId));
+  if (named) throw new HttpError(409, `Track ${named.trackId} is already named as someone else`);
   // A player is in one place at a time: accepted tracks may not overlap each other or the player's other names.
   const elsewhere = labels.filter((l) => l.playerId === body.playerId);
   for (const [i, t] of accept.entries()) {
     const clash =
-      accept.slice(0, i).find((o) => overlap(o, t)) ??
-      elsewhere.map((l) => byId.get(l.trackId)!).find((o) => o && o.trackId !== t.trackId && overlap(o, t));
-    if (clash) throw new HttpError(409, `Tracks ${clash.trackId} and ${t.trackId} are on screen at the same time`);
+      accept.slice(0, i).find((o) => overlap(o, t))?.trackId ??
+      elsewhere.find((l) => l.trackId !== t.trackId && l.startT <= t.lastT && t.firstT <= l.endT)?.trackId;
+    if (clash !== undefined) throw new HttpError(409, `Tracks ${clash} and ${t.trackId} are on screen at the same time`);
   }
   await repo.applyFindAll(
     run.id,

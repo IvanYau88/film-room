@@ -582,10 +582,11 @@ function guardedPosterior(cluster: Query[], params: LinkParams): number[][] {
  */
 export function jointPosteriors(
   queries: Query[],
+  params: LinkParams,
   fallback: (cluster: Query[]) => number[][] = (cluster) => cluster.map(queryPosterior),
 ): Map<Query, number[]> {
   const out = new Map<Query, number[]>();
-  for (const cluster of clusters(queries)) {
+  for (const cluster of clusters(queries, params)) {
     const posterior = clusterPosterior(cluster) ?? fallback(cluster);
     cluster.forEach((q, i) => out.set(q, posterior[i] ?? []));
   }
@@ -620,15 +621,19 @@ export function suggestLabels(
   }
 
   const out = new Map<number, Suggestion>();
-  for (const [q, posterior] of jointPosteriors(queries, (cluster) => guardedPosterior(cluster, params))) {
+  for (const [q, posterior] of jointPosteriors(queries, params, (cluster) => guardedPosterior(cluster, params))) {
     const suggestion = suggestionFrom(q, posterior, params);
     if (suggestion) out.set(q.track.trackId, suggestion);
   }
   return out;
 }
 
-/** Queries that could take the same player at the same time, grouped. */
-function clusters(queries: Query[]): Query[][] {
+/**
+ * Queries that could take the same player at the same time, grouped. Only near options, and far ones at
+ * least minRunnerUp likely on their own, join queries: faint look-only options would chain tracks across
+ * the whole film into one cluster too big to weigh jointly.
+ */
+function clusters(queries: Query[], params: LinkParams): Query[][] {
   const parent = queries.map((_, i) => i);
   const find = (i: number): number => {
     const p = parent[i]!;
@@ -637,12 +642,14 @@ function clusters(queries: Query[]): Query[][] {
   };
   const byPlayer = new Map<string, number[]>();
   queries.forEach((q, i) => {
-    for (const o of q.options) {
+    const own = queryPosterior(q);
+    q.options.forEach((o, k) => {
+      if (o.far && own[k]! < params.minRunnerUp) return;
       const others = byPlayer.get(o.playerId) ?? [];
       for (const j of others) if (overlap(q.track, queries[j]!.track)) parent[find(i)] = find(j);
       others.push(i);
       byPlayer.set(o.playerId, others);
-    }
+    });
   });
   const groups = new Map<number, Query[]>();
   queries.forEach((q, i) => {

@@ -74,7 +74,7 @@ export function findPlayer(
     if (q && k >= 0 && queryPosterior(q)[k]! >= find.maybeScore * SHORTLIST) queries.push(q);
   }
   const scored: Array<Omit<FindCandidate, "conflictsWith" | "likely">> = [];
-  for (const [q, posterior] of jointPosteriors(queries)) {
+  for (const [q, posterior] of jointPosteriors(queries, ctx.params)) {
     const k = q.options.findIndex((o) => o.playerId === playerId);
     const score = posterior[k] ?? 0;
     if (score < find.maybeScore) continue;

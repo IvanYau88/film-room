@@ -396,6 +396,23 @@ describe("looks", () => {
     expect(suggest([swapped, withLook(started(2, 10.5, 0.7, 0.2), nearJosh)], labels).get(2)?.playerId).toBe("josh");
   });
 
+  it("still names a two-player stack jointly when many unrelated tracks look faintly like players", () => {
+    // Josh and Ryan wear the same jersey and vanish together in a stack; their looks cannot tell the new
+    // tracks apart, only motion can. Later, a crowd of unnamed tracks on screen with them each looks faintly
+    // like several named players: too many to weigh all together, but nothing to do with the stack.
+    const JERSEY = [0, 0, 0, 0];
+    const josh = withLook(ended(1, 10, 0.4, 0.5, [0.2, 0]), JERSEY);
+    const ryan = withLook(ended(3, 10, 0.46, 0.5), JERSEY);
+    const joshBack = withLook(started(2, 11, 0.49, 0.5), JERSEY);
+    const ryanBack = withLook(started(4, 11, 0.46, 0.5), JERSEY);
+    const others = [0, 1, 2].map((k) => withLook(ended(10 + k, 10, 0.1, 0.2 + 0.2 * k), [8, 0, 0, 0]));
+    const crowd = Array.from({ length: 16 }, (_, k) => withLook(started(30 + k, 25, 0.05 + 0.05 * k, 0.9), [3.8, 0, 0, 0]));
+    const labels = [label(1, "josh", 0, 10), label(3, "ryan", 0, 10), ...others.map((t, k) => label(t.trackId, `p${k}`, 0, 10))];
+    const s = suggest([josh, ryan, joshBack, ryanBack, ...others, ...crowd], labels);
+    expect(s.get(2)).toMatchObject({ playerId: "josh" });
+    expect(s.get(4)).toMatchObject({ playerId: "ryan" });
+  });
+
   it("stays quick on a long film with many named players and looks", () => {
     // 600 tracks in 20 shots of 15 people, 14 of them named in the first shot.
     const tracks: TrackEnds[] = [];

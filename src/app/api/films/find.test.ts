@@ -124,6 +124,21 @@ describe("find route", () => {
     expect((await repo.listTrackLabels(runId)).filter((l) => l.playerId === josh)).toHaveLength(1);
   });
 
+  it("refuses a track the coach has since named as someone else, and keeps that name", async () => {
+    const andy = (await repo.getPlayerBySlug("andy"))!.id;
+    await repo.setTrackLabel(runId, 21, { startT: 6.807, endT: 8.475 }, andy);
+    expect((await answer([21], [])).status).toBe(409);
+    const labels = await repo.listTrackLabels(runId);
+    expect(labels.filter((l) => l.trackId === 21).map((l) => l.playerId)).toEqual([andy]);
+  });
+
+  it("only clashes with the time the player's other names cover, not their tracks' whole span", async () => {
+    // Track 1 runs the whole 21 s, but is Josh only from between the shots until just after 21 starts.
+    await repo.setTrackLabel(runId, 1, { startT: 5.6, endT: 7 }, josh);
+    expect((await answer([21], [])).status).toBe(409);
+    expect((await answer([23], [])).status).toBe(200);
+  });
+
   it("serves a track's thumbnail for the current run only", async () => {
     const res = await thumb("21");
     expect(res.status).toBe(200);
