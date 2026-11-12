@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { TrackingRequestInfo, TrackingRunInfo } from "@/tracking/types";
-import { trackingSummary } from "./tracking-summary";
+import { requestLine } from "./tracking-request";
+import { throwsMissing, trackingSummary } from "./tracking-summary";
 
-const run = { id: "run-1", trackCount: 6 } as TrackingRunInfo;
+const run = { id: "run-1", trackCount: 6, discTracked: false } as TrackingRunInfo;
+const discRun = { ...run, discTracked: true };
 const request = (status: TrackingRequestInfo["status"], progress: number | null = null, includeThrows = false): TrackingRequestInfo =>
   ({ id: "req-1", status, includeThrows, progress, message: null, error: null, stalled: false, createdAt: "", finishedAt: null });
 
@@ -16,6 +18,21 @@ describe("trackingSummary", () => {
 
   it("says when a request includes throws", () => {
     expect(trackingSummary(null, request("tracking", 0.45, true), null)).toBe("tracking 45%, with throws");
+  });
+
+  it("does not read as a clean Ready when a throws request delivered no disc section", () => {
+    const asked = request("ready", 1, true);
+    expect(throwsMissing(asked, run)).toBe(true);
+    expect(trackingSummary(run, asked, "run-1")).toBe("Ready, 6 tracks, throws not included");
+    expect(requestLine(asked, true, run)).toBe(
+      "Ready - throws were not included. Restart the tracking helper with the latest version and click Track again.",
+    );
+
+    expect(throwsMissing(asked, discRun)).toBe(false);
+    expect(trackingSummary(discRun, asked, "run-1")).toBe("Ready, 6 tracks");
+    expect(requestLine(asked, true, discRun)).toBe("Ready");
+    expect(throwsMissing(request("ready", 1), run)).toBe(false);
+    expect(requestLine(request("ready", 1), true, run)).toBe("Ready");
   });
 
   it("shows a request delivered earlier, or a run from elsewhere, as just its tracks", () => {

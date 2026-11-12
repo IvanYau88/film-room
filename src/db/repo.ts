@@ -88,6 +88,7 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   sceneCuts: r.sceneCuts,
   trackCount: r.tracks.length,
   throwCount: discFlights(r.header).length,
+  discTracked: r.header.disc !== undefined,
   importedAt: r.importedAt.toISOString(),
 });
 

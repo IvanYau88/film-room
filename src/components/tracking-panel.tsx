@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { isRequestActive, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
 import { TrackingRequest } from "./tracking-request";
-import { trackingSummary } from "./tracking-summary";
+import { throwsMissing, trackingSummary } from "./tracking-summary";
 import { TrackingUpload } from "./tracking-upload";
 import { btn, btnDanger, field } from "./ui";
 
@@ -76,7 +76,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
     });
 
   return (
-    <details className="glass rounded-xl p-3 text-sm" open={!state.run || requestActive || helperState.request?.status === "failed"}>
+    <details className="glass rounded-xl p-3 text-sm" open={!state.run || requestActive || helperState.request?.status === "failed" || throwsMissing(helperState.request, state.run)}>
       <summary className="cursor-pointer font-semibold text-ink">
         Player tracking
         <span className="ml-2 font-normal text-soft">
@@ -93,7 +93,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
         {(state.helper.enabled || state.helper.problem) && (
           <TrackingRequest
             filmId={filmId}
-            hasRun={state.run !== null}
+            run={state.run}
             disabled={busy}
             state={helperState}
             problem={state.helper.problem}

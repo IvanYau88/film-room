@@ -2,6 +2,10 @@ import { isRequestActive, type TrackingRequestInfo, type TrackingRunInfo } from 
 
 export const percent = (progress: number | null) => (progress === null ? "" : ` ${Math.round(progress * 100)}%`);
 
+/** A request asked for throws but the run it delivered never looked for the disc: the helper is out of date. */
+export const throwsMissing = (request: TrackingRequestInfo | null, run: TrackingRunInfo | null) =>
+  request?.status === "ready" && request.includeThrows && run !== null && !run.discTracked;
+
 /** The few words beside the panel's title while a request is active. */
 export function requestSummary(request: TrackingRequestInfo): string {
   if (request.stalled) return "helper stopped responding";
@@ -31,6 +35,8 @@ export function trackingSummary(
 ): string {
   if (request && (isRequestActive(request.status) || request.status === "failed")) return requestSummary(request);
   if (!run) return "not imported";
-  if (request?.status === "ready" && run.id === deliveredRunId) return `Ready, ${run.trackCount} tracks`;
+  if (request?.status === "ready" && run.id === deliveredRunId) {
+    return `Ready, ${run.trackCount} tracks${throwsMissing(request, run) ? ", throws not included" : ""}`;
+  }
   return `${run.trackCount} tracks`;
 }

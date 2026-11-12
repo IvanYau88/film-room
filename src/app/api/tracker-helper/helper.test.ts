@@ -8,6 +8,7 @@ import { createRepo, type Repo } from "@/db/repo";
 import { trackingHelper, trackingRequests } from "@/db/schema";
 import { MAX_UPLOAD_PART_BYTES } from "@/tracking/upload";
 import { makeAccount, sessionToken } from "@/test/accounts";
+import { throwsMissing, trackingSummary } from "@/components/tracking-summary";
 
 /**
  * "Track this film" from the coach's click to the helper's delivery, through the routes as each of them
@@ -175,6 +176,19 @@ describe("Track this film", () => {
     expect((await coachCall("POST")).status).toBe(201);
     expect((await repo.getTrackingRun(filmId))!.id).toBe(run.id);
     expect(await claimNext()).toMatchObject({ filmId, hasRun: true });
+  });
+
+  it("flags a throws request delivered by a helper that never looked for the disc", async () => {
+    expect(header.disc).toBeUndefined();
+    await coachCall("POST", filmId, { includeThrows: true });
+    const c = (await claimNext())!;
+    expect((await deliver(c)).status).toBe(201);
+    const state = await (await coachCall("GET")).json();
+    expect(state.request).toMatchObject({ status: "ready", includeThrows: true });
+    const run = (await repo.getTrackingRun(filmId))!;
+    expect(run.discTracked).toBe(false);
+    expect(throwsMissing(state.request, run)).toBe(true);
+    expect(trackingSummary(run, state.request, run.id)).toBe(`Ready, ${run.trackCount} tracks, throws not included`);
   });
 
   it("replaces the run only on success: a cancelled, failed or broken delivery leaves it", async () => {

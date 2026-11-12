@@ -15,6 +15,8 @@ export interface TrackingRunInfo {
   trackCount: number;
   /** Disc flights the tracker found (0 when the job did not look for the disc). */
   throwCount: number;
+  /** The job looked for the disc (its result has a disc section), whether or not it found any flights. */
+  discTracked: boolean;
   importedAt: string;
 }
 
