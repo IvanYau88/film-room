@@ -42,7 +42,7 @@ export interface Throw {
   /** YouTube time the disc left the hand, when the tracker followed it back before the first point. */
   releaseSec: number | null;
   points: DiscPoint[];
-  /** Who threw it: the coach's pick if there is one, else the tracker's first candidate. */
+  /** Who threw it: the coach's pick if there is one, else the tracker's, unless that track is hidden as not a player. */
   thrower: ThrowEnd;
   /**
    * Every track the tracker thinks may have thrown it, best first (empty for runs from before the tracker
@@ -80,9 +80,8 @@ export function resolveThrows(
       }));
       const pick = picks[String(f.flight_id)];
       const picked = pick !== undefined && candidates.some((c) => c.trackId === pick);
-      // A thrower the coach hid as "not a player" gives way to the next candidate, never to a guess.
       const trackerPick = f.thrower_track_id !== null && notPlayers.has(f.thrower_track_id) ? null : f.thrower_track_id;
-      const throwerTrack = picked ? pick! : (trackerPick ?? candidates[0]?.trackId ?? null);
+      const throwerTrack = picked ? pick! : trackerPick;
       const receiverTrack = f.receiver_track_id !== null && notPlayers.has(f.receiver_track_id) ? null : f.receiver_track_id;
       return {
         flightId: f.flight_id,
@@ -107,7 +106,6 @@ export function resolveThrows(
 
 /** The other tracks the coach can pick as the thrower, whatever the tracker's (uncalibrated) confidence. */
 export function throwerAlternatives(t: Throw): ThrowCandidate[] {
-  if (t.throwerCandidates.length < 2) return [];
   return t.throwerCandidates.filter((c) => c.trackId !== t.thrower.trackId);
 }
 
