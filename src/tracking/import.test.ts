@@ -237,6 +237,7 @@ describe("tracking storage", () => {
     const film = await repo.createFilm({ title: "throws", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
     const run = await repo.saveTrackingRun(film.id, await prepareRun(source((h) => (h.disc = disc))));
     expect(run.throwCount).toBe(1);
+    expect(run.discTracked).toBe(true);
     await repo.setTrackingOffset(film.id, 899.13);
     const josh = (await repo.getPlayerBySlug("josh"))!;
     const ryan = (await repo.getPlayerBySlug("ryan"))!;

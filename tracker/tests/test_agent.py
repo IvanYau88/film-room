@@ -24,6 +24,7 @@ from film_room_tracker.agent import (
     RequestLost,
     SiteClient,
     SiteError,
+    _job_overrides,
     check_gpu,
     validate_site_url,
 )
@@ -546,6 +547,48 @@ def test_a_claim_says_whether_the_film_already_has_a_run(fake_site: tuple[FakeSi
     client = SiteClient(url, TOKEN)
     assert client.claim_next() == Claim(CLAIM["id"], CLAIM["claim"], FILM_ID, "abc123DEF45", False)
     assert client.claim_next() == Claim(CLAIM["id"], CLAIM["claim"], FILM_ID, "abc123DEF45", True)
+
+
+def test_a_claim_says_whether_throws_are_included(fake_site: tuple[FakeSite, str]) -> None:
+    site, url = fake_site
+    site.queue = [CLAIM, {**CLAIM, "includeThrows": True}]
+    client = SiteClient(url, TOKEN)
+    assert client.claim_next().include_throws is False  # type: ignore[union-attr]
+    assert client.claim_next().include_throws is True  # type: ignore[union-attr]
+
+
+def test_include_throws_turns_disc_tracking_on_for_that_job_only() -> None:
+    base = {"detector.conf": 0.3}
+    plain = Claim("r", "c", FILM_ID, "abc123DEF45")
+    with_throws = Claim("r", "c", FILM_ID, "abc123DEF45", include_throws=True)
+    assert _job_overrides(base, plain) == base
+    assert _job_overrides(base, with_throws) == {**base, "disc.enabled": True}
+    assert base == {"detector.conf": 0.3}
+
+
+def test_a_request_with_throws_submits_the_job_with_disc_tracking_on(
+    tmp_path: Path, synthetic_video: Path, fake_site: tuple[FakeSite, str]
+) -> None:
+    site, url = fake_site
+    site.queue.append({**CLAIM, "includeThrows": True})
+    agent, _ = make_agent(tmp_path, url, video=synthetic_video)
+    submitted: list[dict[str, Any]] = []
+    real_submit = agent.service.submit
+
+    def spy(source: Path, options: SubmitOptions, job_id: str | None = None) -> Any:
+        submitted.append(dict(options.overrides))
+        return real_submit(source, options, job_id)
+
+    agent.service.submit = spy  # type: ignore[method-assign]
+    agent.service.start()
+    try:
+        claim = agent.site.claim_next()
+        assert claim is not None
+        agent.handle(claim)
+    finally:
+        agent.service.stop()
+    assert submitted and submitted[0]["disc.enabled"] is True
+    assert site.json_bodies("/fail") == []
 
 
 def test_the_site_client_explains_its_refusals(fake_site: tuple[FakeSite, str]) -> None:

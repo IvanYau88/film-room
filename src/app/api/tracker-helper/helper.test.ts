@@ -8,6 +8,7 @@ import { createRepo, type Repo } from "@/db/repo";
 import { trackingHelper, trackingRequests } from "@/db/schema";
 import { MAX_UPLOAD_PART_BYTES } from "@/tracking/upload";
 import { makeAccount, sessionToken } from "@/test/accounts";
+import { throwsMissing, trackingSummary } from "@/components/tracking-summary";
 
 /**
  * "Track this film" from the coach's click to the helper's delivery, through the routes as each of them
@@ -48,8 +49,11 @@ header.chunks.items = header.chunks.items.slice(0, 1);
 header.sync.youtube_offset_sec = 12.5;
 const chunk = readFileSync(new URL("0000.json.gz", FIXTURE));
 
-const coachCall = (method: "GET" | "POST" | "DELETE", film = filmId) =>
-  requestRoute[method](new Request("http://localhost/api/x", { method }), { params: Promise.resolve({ id: film }) });
+const coachCall = (method: "GET" | "POST" | "DELETE", film = filmId, body?: unknown) =>
+  requestRoute[method](
+    new Request("http://localhost/api/x", { method, ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }) }),
+    { params: Promise.resolve({ id: film }) },
+  );
 
 const helper = (body?: BodyInit | object, claim?: string): RequestInit => ({
   method: "POST",
@@ -57,7 +61,7 @@ const helper = (body?: BodyInit | object, claim?: string): RequestInit => ({
   body: body === undefined || typeof body === "string" || body instanceof Uint8Array ? (body as BodyInit | undefined) : JSON.stringify(body),
 });
 const reqOf = (init: RequestInit) => new Request("http://localhost/api/x", init);
-const claimNext = async () => (await (await claimRoute.POST(reqOf(helper()))).json()).request as { id: string; claim: string; filmId: string; youtubeId: string; hasRun: boolean } | null;
+const claimNext = async () => (await (await claimRoute.POST(reqOf(helper()))).json()).request as { id: string; claim: string; filmId: string; youtubeId: string; hasRun: boolean; includeThrows: boolean } | null;
 const report = (c: { id: string; claim: string }, stage: string, progress: number | null, message: string | null = null) =>
   progressRoute.POST(reqOf(helper({ stage, progress, message }, c.claim)), { params: Promise.resolve({ id: c.id }) });
 const start = (c: { id: string; claim: string }, body: unknown = header) =>
@@ -117,6 +121,26 @@ describe("Track this film", () => {
     expect(await (await coachCall("GET")).json()).toMatchObject({ helperOnline: true, request: { id: queued.id, status: "downloading" } });
   });
 
+  it("queues players only by default, and with throws when the coach ticks Include throws", async () => {
+    const plain = (await (await coachCall("POST")).json()).request;
+    expect(plain.includeThrows).toBe(false);
+    expect(await claimNext()).toMatchObject({ includeThrows: false });
+    await coachCall("DELETE");
+
+    const withThrows = await coachCall("POST", filmId, { includeThrows: true });
+    expect(withThrows.status).toBe(201);
+    expect((await withThrows.json()).request.includeThrows).toBe(true);
+    expect(await (await coachCall("GET")).json()).toMatchObject({ request: { includeThrows: true } });
+    expect(await claimNext()).toMatchObject({ includeThrows: true });
+    await coachCall("DELETE");
+  });
+
+  it("refuses an Include throws that is not a yes or no, or a body that is not JSON", async () => {
+    expect((await coachCall("POST", filmId, { includeThrows: "yes" })).status).toBe(400);
+    expect((await coachCall("POST", filmId, { includeThrows: true, extra: 1 })).status).toBe(400);
+    expect((await coachCall("POST", filmId, "not json")).status).toBe(400);
+  });
+
   it("refuses to queue when the helper is not set up, and for a film that is not there", async () => {
     vi.stubEnv("TRACKER_HELPER_TOKEN", "");
     expect((await coachCall("POST")).status).toBe(503);
@@ -152,6 +176,23 @@ describe("Track this film", () => {
     expect((await coachCall("POST")).status).toBe(201);
     expect((await repo.getTrackingRun(filmId))!.id).toBe(run.id);
     expect(await claimNext()).toMatchObject({ filmId, hasRun: true });
+  });
+
+  it("flags a throws request delivered by a helper that never looked for the disc", async () => {
+    expect(header.disc).toBeUndefined();
+    await coachCall("POST", filmId, { includeThrows: true });
+    const c = (await claimNext())!;
+    expect((await deliver(c)).status).toBe(201);
+    const state = await (await coachCall("GET")).json();
+    expect(state.request).toMatchObject({ status: "ready", includeThrows: true });
+    const run = (await repo.getTrackingRun(filmId))!;
+    expect(run.discTracked).toBe(false);
+    expect(throwsMissing(state.request, run)).toBe(true);
+    expect(trackingSummary(run, state.request, run.id)).toBe(`Ready, ${run.trackCount} tracks, throws not included`);
+
+    // Once the coach removes that run, its Ready goes with it, so a run from elsewhere is not blamed on the helper.
+    expect((await runRoute.DELETE(new Request("http://localhost/api/x", { method: "DELETE" }), { params: Promise.resolve({ id: filmId }) })).status).toBe(204);
+    expect((await (await coachCall("GET")).json()).request).toBeNull();
   });
 
   it("replaces the run only on success: a cancelled, failed or broken delivery leaves it", async () => {

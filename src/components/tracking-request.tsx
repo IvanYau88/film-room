@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { isRequestActive, type TrackingRequestInfo, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
-import { percent } from "./tracking-summary";
+import { percent, throwsMissing } from "./tracking-summary";
 import { btn, btnPrimary } from "./ui";
 
 /** How often the review screen asks for a request's progress while it is active. */
@@ -11,7 +11,8 @@ const POLL_MS = 3000;
 
 interface Props {
   filmId: string;
-  hasRun: boolean;
+  /** The film's current run, if any: a request that delivered is checked against it. */
+  run: TrackingRunInfo | null;
   /** The panel is busy with another way in (a browser upload or import), so a request cannot start now. */
   disabled: boolean;
   state: TrackingRequestState;
@@ -23,7 +24,7 @@ interface Props {
 }
 
 /** The one line saying where a request is. */
-export function requestLine(request: TrackingRequestInfo, helperOnline: boolean): string {
+export function requestLine(request: TrackingRequestInfo, helperOnline: boolean, run: TrackingRunInfo | null): string {
   const note = request.message ? ` - ${request.message}` : "";
   if (request.stalled) {
     return "The helper stopped responding. It may be off or asleep; starting it again picks this request back up.";
@@ -40,7 +41,9 @@ export function requestLine(request: TrackingRequestInfo, helperOnline: boolean)
     case "uploading":
       return `Uploading the result...${percent(request.progress)}${note}`;
     case "ready":
-      return "Ready";
+      return throwsMissing(request, run)
+        ? "Ready - throws were not included. Restart the tracking helper with the latest version and click Track again."
+        : "Ready";
     case "failed":
       return `Tracking failed: ${request.error ?? "the helper gave no reason"}`;
     case "cancelled":
@@ -49,11 +52,13 @@ export function requestLine(request: TrackingRequestInfo, helperOnline: boolean)
 }
 
 /** "Track this film": queue a request for the helper on the coach's PC, watch it, cancel it. */
-export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onState, onDelivered }: Props) {
+export function TrackingRequest({ filmId, run, disabled, state, problem, onState, onDelivered }: Props) {
   const [busy, setBusy] = useState(false);
+  const [includeThrows, setIncludeThrows] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { request, helperOnline } = state;
   const active = request !== null && isRequestActive(request.status);
+  const hasRun = run !== null;
 
   // The poll outlives renders, so it reads the latest callbacks from refs.
   const latest = useRef({ onState, onDelivered });
@@ -107,7 +112,7 @@ export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onSt
       ) {
         return;
       }
-      onState(await api<TrackingRequestState>(`/api/films/${filmId}/tracking/request`, { method: "POST" }));
+      onState(await api<TrackingRequestState>(`/api/films/${filmId}/tracking/request`, { method: "POST", body: { includeThrows } }));
     });
 
   const cancel = () =>
@@ -136,7 +141,7 @@ export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onSt
           <p
             role={request.status === "failed" ? "alert" : "status"}
             className={
-              request.status === "failed"
+              request.status === "failed" || throwsMissing(request, run)
                 ? "rounded-lg bg-negative-bg p-2 text-negative"
                 : request.status === "ready"
                   ? "font-medium text-positive"
@@ -145,8 +150,9 @@ export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onSt
                     : "text-soft"
             }
           >
-            {requestLine(request, helperOnline)}
+            {requestLine(request, helperOnline, run)}
           </p>
+          {active && request.includeThrows && <p className="text-soft">Throws included: the helper also tracks the disc, which adds tracking time.</p>}
           {working && (
             <div
               role="progressbar"
@@ -173,8 +179,12 @@ export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onSt
           <button type="button" className={hasRun ? btn : btnPrimary} disabled={busy || disabled} onClick={() => void queue()}>
             {hasRun ? "Track again" : "Track this film"}
           </button>
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={includeThrows} disabled={busy || disabled} onChange={(e) => setIncludeThrows(e.target.checked)} />
+            Include throws
+          </label>
           <span className="text-soft">
-            The helper on your PC downloads the film from YouTube, tracks it on its graphics card and uploads the result.
+            {includeThrows ? "Also tracks the disc, which adds tracking time. " : ""}The helper on your PC downloads the film from YouTube, tracks it on its graphics card and uploads the result.
           </span>
         </div>
       )}

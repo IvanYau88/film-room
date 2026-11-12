@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
 import type { Account, AccountRole } from "@/auth/viewer";
 import { uniqueSlug } from "@/lib/slug";
 import type {
@@ -89,12 +89,14 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   hiddenTracks: r.hiddenTracks,
   trackCount: r.tracks.length,
   throwCount: discFlights(r.header).length,
+  discTracked: r.header.disc !== undefined,
   importedAt: r.importedAt.toISOString(),
 });
 
 const toRequestInfo = (r: RequestRow): TrackingRequestInfo => ({
   id: r.id,
   status: r.status,
+  includeThrows: r.includeThrows,
   progress: r.progress,
   message: r.message,
   error: r.error,
@@ -104,6 +106,11 @@ const toRequestInfo = (r: RequestRow): TrackingRequestInfo => ({
 });
 
 const requestIsActive = inArray(trackingRequests.status, [...TRACKING_REQUEST_ACTIVE]);
+
+/** A finished request speaks for the run it delivered, so it goes when that run is replaced or removed another way. */
+async function dropFinishedRequest(tx: Tx, filmId: string): Promise<void> {
+  await tx.delete(trackingRequests).where(and(eq(trackingRequests.filmId, filmId), not(requestIsActive)));
+}
 
 /** Replace a film's run (and its labels) with a checked result, inside the caller's transaction. */
 async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<TrackingRunInfo> {
@@ -404,9 +411,15 @@ export function createRepo(db: Db) {
     },
 
     // ---- tracking (coach-only; nothing a player sees reads these) ----
-    /** Store a checked result for a film, replacing any earlier run and its labels. */
+    /**
+     * Store a checked result for a film, replacing any earlier run and its labels. The film's finished
+     * "Track this film" request goes too: its result is no longer the film's run.
+     */
     async saveTrackingRun(filmId: string, run: PreparedRun): Promise<TrackingRunInfo> {
-      return db.transaction((tx) => insertRun(tx, filmId, run));
+      return db.transaction(async (tx) => {
+        await dropFinishedRequest(tx, filmId);
+        return insertRun(tx, filmId, run);
+      });
     },
 
     async getTrackingRun(filmId: string): Promise<TrackingRunInfo | null> {
@@ -513,9 +526,13 @@ export function createRepo(db: Db) {
       return row ? toRunInfo(row) : null;
     },
 
+    /** Remove a film's run, and its finished "Track this film" request with it. */
     async deleteTrackingRun(filmId: string): Promise<boolean> {
-      const rows = await db.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId)).returning({ id: trackingRuns.id });
-      return rows.length > 0;
+      return db.transaction(async (tx) => {
+        await dropFinishedRequest(tx, filmId);
+        const rows = await tx.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId)).returning({ id: trackingRuns.id });
+        return rows.length > 0;
+      });
     },
 
     /**
@@ -580,7 +597,7 @@ export function createRepo(db: Db) {
      * Queue a request for a film, dropping its finished one. A film has at most one active request: asking
      * again while one is active returns it unchanged.
      */
-    async queueTrackingRequest(filmId: string): Promise<{ request: TrackingRequestInfo; created: boolean }> {
+    async queueTrackingRequest(filmId: string, includeThrows = false): Promise<{ request: TrackingRequestInfo; created: boolean }> {
       return db.transaction(async (tx) => {
         const [active] = await tx
           .select()
@@ -588,7 +605,7 @@ export function createRepo(db: Db) {
           .where(and(eq(trackingRequests.filmId, filmId), requestIsActive));
         if (active) return { request: toRequestInfo(active), created: false };
         await tx.delete(trackingRequests).where(eq(trackingRequests.filmId, filmId));
-        const [row] = await tx.insert(trackingRequests).values({ filmId }).returning();
+        const [row] = await tx.insert(trackingRequests).values({ filmId, includeThrows }).returning();
         return { request: toRequestInfo(row!), created: true };
       });
     },
@@ -657,7 +674,7 @@ export function createRepo(db: Db) {
           .returning();
         const [film] = await tx.select({ youtubeId: films.youtubeId }).from(films).where(eq(films.id, row!.filmId));
         const [run] = await tx.select({ id: trackingRuns.id }).from(trackingRuns).where(eq(trackingRuns.filmId, row!.filmId)).limit(1);
-        return { id: row!.id, claim, filmId: row!.filmId, youtubeId: film!.youtubeId, hasRun: run !== undefined };
+        return { id: row!.id, claim, filmId: row!.filmId, youtubeId: film!.youtubeId, hasRun: run !== undefined, includeThrows: row!.includeThrows };
       });
     },
 

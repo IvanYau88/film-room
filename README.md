@@ -314,6 +314,10 @@ With `TRACKER_HELPER_TOKEN` set, the Player tracking panel on the review screen 
   The helper, which asks the site for work every 20 seconds, downloads that film from YouTube itself (best quality up to 1080p), tracks it on the GPU and uploads the result.
   The panel shows where it is: "Queued", "Downloading the film from YouTube... 37%", "Tracking... 45%", "Uploading the result... 80%", then "Ready", or "Tracking failed: ..." with the reason (the YouTube download, no usable graphics card, a result the site refuses).
   It says so when the helper is not running ("has not checked in lately") or has stopped responding for ten minutes, and **Cancel** stops the request at any stage.
+- **Include throws** (unchecked by default) next to the button also tracks the disc for that request, the same as `--set disc.enabled=true` with release search on, so the Throws panel and thrower picks fill in when the result arrives.
+  It adds tracking time (see [`tracker/README.md`](tracker/README.md#disc-tracking-experimental) for the measured cost), and the panel's status says "Throws included" while the request is active.
+  The choice is stored on the request (`tracking_requests.include_throws`) and the helper reads it when it claims the request.
+  A helper older than this option ignores it and tracks players only; the panel then says "Ready - throws were not included", so update and restart the helper and click **Track again**.
 - The tracked file is the YouTube copy, so the sync offset starts at 0 and the boxes line up with the embed.
 - The helper reaches out to the site; nothing on the PC is opened to the internet.
   The catch is that the PC has to be on, with the helper running, while a request waits or works.

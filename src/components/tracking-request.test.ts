@@ -7,7 +7,7 @@ function trackButtonDisabled(disabled: boolean): boolean {
   const html = renderToStaticMarkup(
     createElement(TrackingRequest, {
       filmId: "film-1",
-      hasRun: false,
+      run: null,
       disabled,
       state: { request: null, helperOnline: true },
       problem: null,
