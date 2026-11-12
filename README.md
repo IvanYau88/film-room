@@ -361,6 +361,7 @@ Not yet built: the vision hint provider.
 **Not a player.** The tracker's field filter cannot judge everyone (people on lit grass near the lines, subs, passers-by), so the coach can hide a track.
 Clicking a box and pressing "Not a player" marks that whole track as not a player for this film's run (`tracking_runs.hidden_tracks`).
 A hidden track is no longer drawn and is left out everywhere tracks are used: name suggestions, thrower and receiver candidates in Throws, the coach's Follow player list and the player's "Follow me".
+When the tracker's thrower or receiver for a throw is hidden, that end is left unassigned rather than filled with the next candidate; the coach picks the thrower from the remaining candidates in Throws, and the throw is not drafted until both ends are named.
 Names already given to the track are kept but unused.
 "Show hidden" in the Player tracking panel lists the hidden tracks with a Restore button.
 Only the coach can hide or restore (`/api/films/<id>/tracking/hidden`), and importing or tracking the film again starts with nothing hidden.
