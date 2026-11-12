@@ -1,6 +1,7 @@
 import type { Clip, ClipWithFilm, Player, PlayerSummary } from "@/lib/types";
 import type { Stroke } from "@/pen/strokes";
 import { labelledIn, playerPath, type PathPoint } from "@/tracking/follow";
+import { visibleLabels } from "@/tracking/hidden";
 import type { TrackLabel } from "@/tracking/labels";
 import type { TrackingFrame } from "@/tracking/schema";
 import type { TrackingRunInfo } from "@/tracking/types";
@@ -156,7 +157,7 @@ async function followableClips(clips: ClipWithFilm[], playerId: string, store: P
     const t = await tracking(clip.film.id);
     if (!t) continue;
     const offset = t.run.youtubeOffsetSec;
-    if (labelledIn(t.labels, playerId, clip.startSec - offset, clip.endSec - offset)) ids.push(clip.id);
+    if (labelledIn(visibleLabels(t.labels, t.run.hiddenTracks), playerId, clip.startSec - offset, clip.endSec - offset)) ids.push(clip.id);
   }
   return ids;
 }
@@ -218,7 +219,7 @@ export async function loadClipFollow(
   const run = await store.getTrackingRun(clip.filmId);
   if (!run) return null;
   const offset = run.youtubeOffsetSec;
-  const labels = (await store.listTrackLabels(run.id)).filter((l) => l.playerId === viewer.player.id);
+  const labels = visibleLabels(await store.listTrackLabels(run.id), run.hiddenTracks).filter((l) => l.playerId === viewer.player.id);
   if (!labelledIn(labels, viewer.player.id, clip.startSec - offset, clip.endSec - offset)) return null;
   const frames = await store.trackingFrames(run.id, clip.startSec - offset, clip.endSec - offset);
   const path = playerPath(frames, labels, viewer.player.id, run, { fromSec: clip.startSec, toSec: clip.endSec });

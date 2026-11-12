@@ -71,6 +71,13 @@
       "when": 1794427528809,
       "tag": "0009_tracking_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794506216712,
+      "tag": "0010_slow_nico_minoru",
+      "breakpoints": true
     }
   ]
 }

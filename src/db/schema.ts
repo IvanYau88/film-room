@@ -153,6 +153,8 @@ export const trackingRuns = pgTable("tracking_runs", {
   draftedFlights: jsonb("drafted_flights").$type<number[]>().notNull().default([]),
   /** Throwers the coach chose from a flight's candidates, flight id -> track id. Never set by the worker. */
   throwerPicks: jsonb("thrower_picks").$type<Record<string, number>>().notNull().default({}),
+  /** Tracks the coach marked "Not a player" (bench, passers-by), by track id. Dropped with the run on re-import. */
+  hiddenTracks: jsonb("hidden_tracks").$type<number[]>().notNull().default([]),
   importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 

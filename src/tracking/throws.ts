@@ -1,3 +1,4 @@
+import { hiddenSet } from "./hidden";
 import { labelAt, type TrackLabel } from "./labels";
 import type { TrackingDiscFlight } from "./schema";
 
@@ -62,20 +63,27 @@ export function resolveThrows(
   offsetSec: number,
   labels: TrackLabel[],
   picks: Readonly<Record<string, number>> = {},
+  hidden: readonly number[] = [],
 ): Throw[] {
+  const notPlayers = hiddenSet(hidden);
   const player = (trackId: number, fileT: number) => labelAt(labels, trackId, fileT)?.playerId ?? null;
   return flights
     .map((f) => {
       // Who held the disc is judged at the release when the tracker found it, else where the flight starts.
       const throwT = f.release?.t ?? f.first_t;
-      const candidates = (f.thrower_candidates ?? []).map((c) => ({
+      const candidates = (f.thrower_candidates ?? [])
+        .filter((c) => !notPlayers.has(c.track_id))
+        .map((c) => ({
         trackId: c.track_id,
         p: c.p,
         playerId: player(c.track_id, throwT),
       }));
       const pick = picks[String(f.flight_id)];
       const picked = pick !== undefined && candidates.some((c) => c.trackId === pick);
-      const throwerTrack = picked ? pick! : f.thrower_track_id;
+      // A thrower the coach hid as "not a player" gives way to the next candidate, never to a guess.
+      const trackerPick = f.thrower_track_id !== null && notPlayers.has(f.thrower_track_id) ? null : f.thrower_track_id;
+      const throwerTrack = picked ? pick! : (trackerPick ?? candidates[0]?.trackId ?? null);
+      const receiverTrack = f.receiver_track_id !== null && notPlayers.has(f.receiver_track_id) ? null : f.receiver_track_id;
       return {
         flightId: f.flight_id,
         startSec: f.first_t + offsetSec,
@@ -89,8 +97,8 @@ export function resolveThrows(
         throwerCandidates: candidates,
         throwerPicked: picked,
         receiver: {
-          trackId: f.receiver_track_id,
-          playerId: f.receiver_track_id === null ? null : player(f.receiver_track_id, f.last_t),
+          trackId: receiverTrack,
+          playerId: receiverTrack === null ? null : player(receiverTrack, f.last_t),
         },
       };
     })

@@ -335,7 +335,7 @@ A run from either source is used the same way:
    If the answer to finishing is lost, the run may already have replaced the film's tracking, so the panel asks the coach to reload the page to see the result.
    Where the server can reach the tracker service (`TRACKER_URL`), the job can be imported by id instead; `npm run tracking:import` does the same from the command line.
 2. Set the **sync offset** if the file and the YouTube video do not start together: YouTube time = file time + offset. "Boxes earlier" and "Boxes later" nudge it by one processed frame.
-3. Pause the video: the tracked boxes appear over it. Click a box and pick the player from the roster.
+3. Pause the video: the tracked boxes appear over it. Click a box and pick the player from the roster, or press "Not a player" for someone off the field (bench, sideline, a passer-by on lit grass).
    The name applies to the whole track, or "From m:ss on" when the tracker swapped two players.
    While a clip is being reviewed, the player is added to the clip too; clicking an already named box adds that player to the clip in one click.
 4. When a named player's track breaks, the new track that appears near where it ended shows a dashed "Name?" box; "Yes, it's Name" confirms it.
@@ -357,6 +357,13 @@ A run from either source is used the same way:
 Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player; disc flights stay in the run's stored header). Importing again replaces the run and its names.
 An upload in progress is staged in `tracking_uploads` and `tracking_upload_chunks` and deleted once finished; one left unfinished is discarded when the film's next upload starts, or after a day when any upload starts.
 Not yet built: the vision hint provider.
+
+**Not a player.** The tracker's field filter cannot judge everyone (people on lit grass near the lines, subs, passers-by), so the coach can hide a track.
+Clicking a box and pressing "Not a player" marks that whole track as not a player for this film's run (`tracking_runs.hidden_tracks`).
+A hidden track is no longer drawn and is left out everywhere tracks are used: name suggestions, thrower and receiver candidates in Throws, the coach's Follow player list and the player's "Follow me".
+Names already given to the track are kept but unused.
+"Show hidden" in the Player tracking panel lists the hidden tracks with a Restore button.
+Only the coach can hide or restore (`/api/films/<id>/tracking/hidden`), and importing or tracking the film again starts with nothing hidden.
 
 ## Privacy and access
 
