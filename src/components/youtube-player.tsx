@@ -8,6 +8,8 @@ export interface PlayerHandle {
   isPlaying(): boolean;
   getPlaybackRate(): number;
   seekTo(seconds: number): void;
+  /** Show the frame at `seconds`, paused, even if the video has not been started yet. */
+  pauseAt(seconds: number): void;
   toggle(): void;
   /** Seek to `start`, play, and pause when `end` is reached. */
   playClip(range: { start: number; end: number }): void;
@@ -67,6 +69,9 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
   const clipRef = useRef<{ start: number; end: number } | null>(null);
   const currentIdRef = useRef(videoId);
   const holdRef = useRef<Hold | null>(null);
+  // Set by `pauseAt` on a video neither playing nor paused: a seek on a video never started plays it (and shows no
+  // frame until it does), so once it plays, pause and go back to this time.
+  const pauseOnStartRef = useRef<number | null>(null);
   const callbacks = useRef({ onReady, onTick });
   useEffect(() => {
     callbacks.current = { onReady, onTick };
@@ -74,6 +79,7 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
 
   const apply = (id: string, range?: { start: number; end: number }) => {
     endHold(holdRef);
+    pauseOnStartRef.current = null;
     const player = playerRef.current;
     if (!player || !readyRef.current) {
       pendingRef.current = { videoId: id, range };
@@ -97,13 +103,25 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
     getPlaybackRate: () => playerRef.current?.getPlaybackRate?.() ?? 1,
     seekTo: (s) => {
       endHold(holdRef);
+      pauseOnStartRef.current = null;
       clipRef.current = null;
       playerRef.current?.seekTo(s, true);
+    },
+    pauseAt: (s) => {
+      const player = playerRef.current;
+      if (!player || !readyRef.current) return;
+      endHold(holdRef);
+      clipRef.current = null;
+      const state = player.getPlayerState();
+      pauseOnStartRef.current = state === YT.PlayerState.PLAYING || state === YT.PlayerState.PAUSED ? null : s;
+      if (state === YT.PlayerState.PLAYING) player.pauseVideo();
+      player.seekTo(s, true);
     },
     toggle: () => {
       const player = playerRef.current;
       if (!player) return;
       endHold(holdRef);
+      pauseOnStartRef.current = null;
       if (player.getPlayerState() === 1) player.pauseVideo();
       else player.playVideo();
     },
@@ -113,6 +131,7 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
       const player = playerRef.current;
       if (!player || !readyRef.current) return;
       endHold(holdRef);
+      pauseOnStartRef.current = null;
       const timer = setTimeout(() => {
         const held = holdRef.current;
         holdRef.current = null;
@@ -161,6 +180,15 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
             // Pausing ends the clip, unless it is a hold on a drawing (the clip plays on after it).
             if (e.data === YT.PlayerState.PAUSED && !holdRef.current) clipRef.current = null;
             if (e.data === YT.PlayerState.PLAYING && holdRef.current) endHold(holdRef);
+            // Once only: the next start is the viewer pressing play.
+            const pauseAt = pauseOnStartRef.current;
+            if (pauseAt !== null && (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.PAUSED)) {
+              pauseOnStartRef.current = null;
+              if (e.data === YT.PlayerState.PLAYING) {
+                playerRef.current?.pauseVideo();
+                playerRef.current?.seekTo(pauseAt, true);
+              }
+            }
           },
         },
       });

@@ -257,8 +257,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   const showTrack = (trackId: number, atSec: number) => {
     const player = playerRef.current;
     if (!player) return;
-    player.seekTo(atSec);
-    if (player.isPlaying()) player.toggle();
+    player.pauseAt(atSec);
     setShowTracking(true);
     setShownTrack(trackId);
   };
@@ -319,8 +318,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     if (!player) return;
     // A moment before the release (or, if the tracker did not find it, the first disc point), when the
     // thrower still holds the disc.
-    player.seekTo(Math.max(0, (t.releaseSec ?? t.startSec) - 0.3));
-    if (player.isPlaying()) player.toggle();
+    player.pauseAt(Math.max(0, (t.releaseSec ?? t.startSec) - 0.3));
     setShowTracking(true);
     setNotice({ text: "Paused on the release: click the thrower's and the receiver's boxes to name them." });
   };
