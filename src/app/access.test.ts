@@ -367,6 +367,8 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
   let pendingId: string;
   let ryanOnlyId: string;
   let others: { trackId: number; box: number[] }[];
+  let runId: string;
+  let myTrackId: number;
 
   const call = (id: string) => {
     const handler = routeModules["./api/clips/[id]/follow/route.ts"]!;
@@ -386,6 +388,8 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
     const frames = readChunk(prepared.chunks[0]!.data);
     const first = frames[0]!;
     const [mine, theirs] = [first.dets[0]!, first.dets[1]!];
+    runId = run.id;
+    myTrackId = mine.track_id;
     const offset = run.youtubeOffsetSec;
     await repo.setTrackLabel(run.id, mine.track_id, { startT: 0, endT: 1e6 }, josh.id);
     await repo.setTrackLabel(run.id, theirs.track_id, { startT: 0, endT: 1e6 }, ryan.id);
@@ -420,6 +424,16 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
     expect(text).not.toContain(ryan.id);
     expect(text).not.toContain("trackId");
     expect(text).not.toContain("track_id");
+  });
+
+  it("stops sending a track the coach marked as not a player, and sends it again once restored", async () => {
+    await repo.setTrackHidden(runId, myTrackId, true);
+    signIn(joshAccount);
+    expect((await call(clipId)).status).toBe(404);
+    const asJosh = { role: "player" as const, accountId: null, username: "josh", player: (await repo.getPlayer(josh.id))! };
+    expect((await loadPlayerPage(asJosh, "josh", repo, { tracking: true }))!.followClipIds).toEqual([]);
+    await repo.setTrackHidden(runId, myTrackId, false);
+    expect((await call(clipId)).status).toBe(200);
   });
 
   it("answers 404 to another player, for a clip they are not in, a pending clip, tracking off, and the coach", async () => {

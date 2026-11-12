@@ -1,3 +1,4 @@
+import { hiddenSet } from "./hidden";
 import { labelAt, type Suggestion, type TrackEnds, type TrackLabel } from "./labels";
 import type { TrackingFrame } from "./schema";
 import type { OverlayFrame } from "./types";
@@ -9,11 +10,13 @@ export function buildOverlayFrames(
   labels: TrackLabel[],
   suggestions: Map<number, Suggestion>,
   tracks: TrackEnds[],
+  hidden: readonly number[] = [],
 ): OverlayFrame[] {
   const team = new Map(tracks.map((t) => [t.trackId, t.team]));
+  const notPlayers = hiddenSet(hidden);
   return frames.map((f) => ({
     t: f.t + offsetSec,
-    boxes: f.dets.map((d) => {
+    boxes: f.dets.filter((d) => !notPlayers.has(d.track_id)).map((d) => {
       const playerId = labelAt(labels, d.track_id, f.t)?.playerId ?? null;
       return {
         trackId: d.track_id,

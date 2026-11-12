@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { formatTime } from "@/lib/clip-range";
 import { api } from "@/lib/api";
-import { isRequestActive, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
+import { isRequestActive, type HiddenTrack, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
 import { TrackingRequest } from "./tracking-request";
 import { trackingSummary } from "./tracking-summary";
 import { TrackingUpload } from "./tracking-upload";
@@ -32,6 +33,31 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deliveredRunId, setDeliveredRunId] = useState<string | null>(null);
+
+  const [showHidden, setShowHidden] = useState(false);
+  const [hidden, setHidden] = useState<HiddenTrack[]>([]);
+  const runId = state.run?.id;
+  const hiddenCount = state.run?.hiddenTracks.length ?? 0;
+  useEffect(() => {
+    if (!showHidden || !runId) return;
+    let cancelled = false;
+    api<{ hidden: HiddenTrack[] }>(`/api/films/${filmId}/tracking/hidden`)
+      .then((res) => !cancelled && setHidden(res.hidden))
+      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load hidden tracks"));
+    return () => {
+      cancelled = true;
+    };
+  }, [showHidden, runId, hiddenCount, filmId]);
+
+  const restore = (trackId: number) =>
+    run(async () => {
+      const res = await api<{ hiddenTracks: number[]; hidden: HiddenTrack[] }>(`/api/films/${filmId}/tracking/hidden`, {
+        method: "PUT",
+        body: { trackId, hidden: false },
+      });
+      setHidden(res.hidden);
+      onChange({ ...state, run: { ...state.run!, hiddenTracks: res.hiddenTracks } });
+    });
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -157,6 +183,31 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
               <input type="checkbox" checked={show} onChange={(e) => onShow(e.target.checked)} />
               Show tracked players when paused
             </label>
+            {hiddenCount > 0 && (
+              <div className="space-y-2">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
+                  Show hidden ({hiddenCount} marked &ldquo;Not a player&rdquo;)
+                </label>
+                {showHidden && (
+                  <ul className="space-y-1" aria-label="Hidden tracks">
+                    {hidden.map((h) => (
+                      <li key={h.trackId} className="flex items-center justify-between gap-2 rounded-lg bg-surface-2 px-2 py-1">
+                        <span>
+                          Track {h.trackId}
+                          <span className="ml-2 text-soft">
+                            {formatTime(h.startSec)} - {formatTime(h.endSec)}
+                          </span>
+                        </span>
+                        <button type="button" className={btn} disabled={busy} onClick={() => void restore(h.trackId)}>
+                          Restore
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             <form
               className="flex flex-wrap items-center gap-2"
               onSubmit={(e) => {

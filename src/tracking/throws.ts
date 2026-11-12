@@ -1,3 +1,4 @@
+import { hiddenSet } from "./hidden";
 import { labelAt, type TrackLabel } from "./labels";
 import type { TrackingDiscFlight } from "./schema";
 
@@ -41,7 +42,7 @@ export interface Throw {
   /** YouTube time the disc left the hand, when the tracker followed it back before the first point. */
   releaseSec: number | null;
   points: DiscPoint[];
-  /** Who threw it: the coach's pick if there is one, else the tracker's first candidate. */
+  /** Who threw it: the coach's pick if there is one, else the tracker's, unless that track is hidden as not a player. */
   thrower: ThrowEnd;
   /**
    * Every track the tracker thinks may have thrown it, best first (empty for runs from before the tracker
@@ -62,20 +63,26 @@ export function resolveThrows(
   offsetSec: number,
   labels: TrackLabel[],
   picks: Readonly<Record<string, number>> = {},
+  hidden: readonly number[] = [],
 ): Throw[] {
+  const notPlayers = hiddenSet(hidden);
   const player = (trackId: number, fileT: number) => labelAt(labels, trackId, fileT)?.playerId ?? null;
   return flights
     .map((f) => {
       // Who held the disc is judged at the release when the tracker found it, else where the flight starts.
       const throwT = f.release?.t ?? f.first_t;
-      const candidates = (f.thrower_candidates ?? []).map((c) => ({
+      const candidates = (f.thrower_candidates ?? [])
+        .filter((c) => !notPlayers.has(c.track_id))
+        .map((c) => ({
         trackId: c.track_id,
         p: c.p,
         playerId: player(c.track_id, throwT),
       }));
       const pick = picks[String(f.flight_id)];
       const picked = pick !== undefined && candidates.some((c) => c.trackId === pick);
-      const throwerTrack = picked ? pick! : f.thrower_track_id;
+      const trackerPick = f.thrower_track_id !== null && notPlayers.has(f.thrower_track_id) ? null : f.thrower_track_id;
+      const throwerTrack = picked ? pick! : trackerPick;
+      const receiverTrack = f.receiver_track_id !== null && notPlayers.has(f.receiver_track_id) ? null : f.receiver_track_id;
       return {
         flightId: f.flight_id,
         startSec: f.first_t + offsetSec,
@@ -89,8 +96,8 @@ export function resolveThrows(
         throwerCandidates: candidates,
         throwerPicked: picked,
         receiver: {
-          trackId: f.receiver_track_id,
-          playerId: f.receiver_track_id === null ? null : player(f.receiver_track_id, f.last_t),
+          trackId: receiverTrack,
+          playerId: receiverTrack === null ? null : player(receiverTrack, f.last_t),
         },
       };
     })
@@ -99,7 +106,6 @@ export function resolveThrows(
 
 /** The other tracks the coach can pick as the thrower, whatever the tracker's (uncalibrated) confidence. */
 export function throwerAlternatives(t: Throw): ThrowCandidate[] {
-  if (t.throwerCandidates.length < 2) return [];
   return t.throwerCandidates.filter((c) => c.trackId !== t.thrower.trackId);
 }
 

@@ -45,6 +45,30 @@ describe("resolveThrows", () => {
     expect(b!.receiver).toEqual({ trackId: null, playerId: null });
   });
 
+  it("leaves hidden tracks out of the candidates, the thrower and the receiver", () => {
+    const f = {
+      ...flight(1, 5.9, 7.3, 12, 9),
+      thrower_candidates: [
+        { track_id: 12, p: 0.6 },
+        { track_id: 30, p: 0.3 },
+      ],
+    } as TrackingDiscFlight;
+    const [shown] = resolveThrows([f], 0, labels);
+    expect(shown!.throwerCandidates.map((c) => c.trackId)).toEqual([12, 30]);
+    const [t] = resolveThrows([f], 0, labels, {}, [12, 9]);
+    expect(t!.throwerCandidates.map((c) => c.trackId)).toEqual([30]);
+    expect(t!.thrower).toEqual({ trackId: null, playerId: null });
+    expect(t!.receiver).toEqual({ trackId: null, playerId: null });
+    expect(throwerAlternatives(t!).map((c) => c.trackId)).toEqual([30]);
+    const named = resolveThrows([f], 0, [label(30, "josh", 0, 20), label(31, "ryan", 0, 20)], {}, [12]);
+    expect(throwDraft({ ...named[0]!, receiver: { trackId: 31, playerId: "ryan" } }, names)).toBeNull();
+    const [chosen] = resolveThrows([f], 0, labels, { "1": 30 }, [12, 9]);
+    expect(chosen!.thrower).toEqual({ trackId: 30, playerId: null });
+    expect(chosen!.throwerPicked).toBe(true);
+    // A pick of a track that has since been hidden is no longer one of the candidates.
+    expect(resolveThrows([f], 0, labels, { "1": 12 }, [12])[0]!.throwerPicked).toBe(false);
+  });
+
   it("drafts only throws between named players, with context around them", () => {
     const [named, half] = resolveThrows([flight(1, 5.9, 7.3, 12, 9), flight(2, 10, 11, 12, 30)], 899.13, labels);
     expect(throwDraft(named!, names)).toEqual({
