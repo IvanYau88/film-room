@@ -26,6 +26,7 @@ import {
   HELPER_STAGES,
   type HelperClaim,
   type HelperStage,
+  TRACKING_REQUEST_ACTIVE,
   type TrackingRequestInfo,
   type TrackingRunInfo,
 } from "@/tracking/types";
@@ -47,7 +48,6 @@ import {
   trackingUploadChunks,
   trackingUploads,
   trackLabels,
-  TRACKING_REQUEST_ACTIVE,
 } from "./schema";
 
 type ClipRow = typeof clips.$inferSelect;
@@ -637,7 +637,8 @@ export function createRepo(db: Db) {
           .where(eq(trackingRequests.id, next.id))
           .returning();
         const [film] = await tx.select({ youtubeId: films.youtubeId }).from(films).where(eq(films.id, row!.filmId));
-        return { id: row!.id, claim, filmId: row!.filmId, youtubeId: film!.youtubeId };
+        const [run] = await tx.select({ id: trackingRuns.id }).from(trackingRuns).where(eq(trackingRuns.filmId, row!.filmId)).limit(1);
+        return { id: row!.id, claim, filmId: row!.filmId, youtubeId: film!.youtubeId, hasRun: run !== undefined };
       });
     },
 

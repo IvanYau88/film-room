@@ -56,7 +56,7 @@ const helper = (body?: BodyInit | object, claim?: string): RequestInit => ({
   body: body === undefined || typeof body === "string" || body instanceof Uint8Array ? (body as BodyInit | undefined) : JSON.stringify(body),
 });
 const reqOf = (init: RequestInit) => new Request("http://localhost/api/x", init);
-const claimNext = async () => (await (await claimRoute.POST(reqOf(helper()))).json()).request as { id: string; claim: string; filmId: string; youtubeId: string } | null;
+const claimNext = async () => (await (await claimRoute.POST(reqOf(helper()))).json()).request as { id: string; claim: string; filmId: string; youtubeId: string; hasRun: boolean } | null;
 const report = (c: { id: string; claim: string }, stage: string, progress: number | null, message: string | null = null) =>
   progressRoute.POST(reqOf(helper({ stage, progress, message }, c.claim)), { params: Promise.resolve({ id: c.id }) });
 const start = (c: { id: string; claim: string }, body: unknown = header) =>
@@ -111,7 +111,7 @@ describe("Track this film", () => {
     expect((await again.json()).request.id).toBe(queued.id);
 
     const claimed = await claimNext();
-    expect(claimed).toMatchObject({ id: queued.id, filmId, youtubeId: "aaaaaaaaaaa" });
+    expect(claimed).toMatchObject({ id: queued.id, filmId, youtubeId: "aaaaaaaaaaa", hasRun: false });
     expect(await claimNext()).toBeNull();
     expect(await (await coachCall("GET")).json()).toMatchObject({ helperOnline: true, request: { id: queued.id, status: "downloading" } });
   });
@@ -150,6 +150,7 @@ describe("Track this film", () => {
     // A new request for the same film is a "Track again": the old one is dropped, the run stays until delivery.
     expect((await coachCall("POST")).status).toBe(201);
     expect((await repo.getTrackingRun(filmId))!.id).toBe(run.id);
+    expect(await claimNext()).toMatchObject({ filmId, hasRun: true });
   });
 
   it("replaces the run only on success: a cancelled, failed or broken delivery leaves it", async () => {

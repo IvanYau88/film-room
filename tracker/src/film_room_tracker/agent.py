@@ -75,6 +75,16 @@ def clip_reason(reason: str) -> str:
     return reason if len(reason) <= MAX_REASON else reason[: MAX_REASON - 3] + "..."
 
 
+def _saved_result(result_dir: Path, has_run: bool) -> str:
+    """Where an undelivered result is, and what the coach can do with it."""
+    if has_run:
+        return (
+            f"The film's existing tracking and player names are unchanged. The new tracking finished and is "
+            f"saved in {result_dir} on the helper's PC, so nothing is lost."
+        )
+    return f"The tracking finished and is saved in {result_dir}: upload that folder on the review screen."
+
+
 # -- the site -----------------------------------------------------------------------------------------
 
 
@@ -86,6 +96,7 @@ class Claim:
     claim: str
     film_id: str
     youtube_id: str
+    has_run: bool = False
 
 
 class SiteClient:
@@ -149,7 +160,9 @@ class SiteClient:
         request = (self._call("POST", "/api/tracker-helper/claim", body={}) or {}).get("request")
         if not request:
             return None
-        return Claim(request["id"], request["claim"], request["filmId"], request["youtubeId"])
+        return Claim(
+            request["id"], request["claim"], request["filmId"], request["youtubeId"], bool(request["hasRun"])
+        )
 
     def report(self, claim: Claim, stage: str, progress: float | None, message: str | None = None) -> None:
         self._call(
@@ -499,9 +512,7 @@ class Agent:
                     f"{name} is {path.stat().st_size / 1e6:.1f} MB, over the {MAX_PART_BYTES / 1e6:.1f} MB "
                     f"one upload request can carry (the result is in {result_dir})"
                 )
-        saved = (
-            f"The tracking finished and is saved in {result_dir}: upload that folder on the review screen."
-        )
+        saved = _saved_result(result_dir, claim.has_run)
         upload_id: str | None = None
         delivered = uncertain = False
         try:

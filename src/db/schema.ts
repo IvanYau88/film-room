@@ -19,6 +19,7 @@ import {
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
 import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
 import type { TrackEnds } from "@/tracking/labels";
+import { TRACKING_REQUEST_STATUSES } from "@/tracking/types";
 
 export const clipTagEnum = pgEnum("clip_tag", ["positive", "negative", "coaching"]);
 export const clipStatusEnum = pgEnum("clip_status", ["pending", "accepted"]);
@@ -201,14 +202,8 @@ export const trackingUploadChunks = pgTable(
   (t) => [primaryKey({ columns: [t.uploadId, t.index] })],
 ).enableRLS();
 
-/** Where a "Track this film" request is; the first four are active (a film has at most one active request). */
-export const TRACKING_REQUEST_ACTIVE = ["queued", "downloading", "tracking", "uploading"] as const;
-export const trackingRequestStatusEnum = pgEnum("tracking_request_status", [
-  ...TRACKING_REQUEST_ACTIVE,
-  "ready",
-  "failed",
-  "cancelled",
-]);
+/** Where a "Track this film" request is (`@/tracking/types`). */
+export const trackingRequestStatusEnum = pgEnum("tracking_request_status", TRACKING_REQUEST_STATUSES);
 
 /**
  * The coach's "Track this film" requests, worked by the tracking helper on the coach's PC (README "Player

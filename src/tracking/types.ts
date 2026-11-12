@@ -45,15 +45,16 @@ export interface TrackSpan {
 
 export type { Box, Suggestion, TrackEnds, TrackLabel };
 
-export const TRACKING_REQUEST_STATUSES = ["queued", "downloading", "tracking", "uploading", "ready", "failed", "cancelled"] as const;
-export type TrackingRequestStatus = (typeof TRACKING_REQUEST_STATUSES)[number];
-
 /** The statuses a request is worked in: the helper reports these three, and a request is queued before it. */
 export const HELPER_STAGES = ["downloading", "tracking", "uploading"] as const;
 export type HelperStage = (typeof HELPER_STAGES)[number];
 
-export const isRequestActive = (status: TrackingRequestStatus) =>
-  status === "queued" || (HELPER_STAGES as readonly string[]).includes(status);
+/** A film has at most one request in these statuses. */
+export const TRACKING_REQUEST_ACTIVE = ["queued", ...HELPER_STAGES] as const;
+export const TRACKING_REQUEST_STATUSES = [...TRACKING_REQUEST_ACTIVE, "ready", "failed", "cancelled"] as const;
+export type TrackingRequestStatus = (typeof TRACKING_REQUEST_STATUSES)[number];
+
+export const isRequestActive = (status: TrackingRequestStatus) => (TRACKING_REQUEST_ACTIVE as readonly string[]).includes(status);
 
 /** A "Track this film" request as the review screen shows it (coach-only). */
 export interface TrackingRequestInfo {
@@ -85,4 +86,6 @@ export interface HelperClaim {
   claim: string;
   filmId: string;
   youtubeId: string;
+  /** The film already has a run (a "Track again"), which stays as it is unless this request delivers. */
+  hasRun: boolean;
 }

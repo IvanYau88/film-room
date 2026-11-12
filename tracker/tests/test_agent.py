@@ -41,6 +41,7 @@ CLAIM = {
     "claim": "11111111-1111-4111-8111-111111111111",
     "filmId": FILM_ID,
     "youtubeId": "abc123DEF45",
+    "hasRun": False,
 }
 
 
@@ -446,8 +447,8 @@ def write_result(directory: Path, chunks: int = 2, chunk_bytes: int = 10) -> Pat
     return directory
 
 
-def upload(agent: Agent, result: Path) -> None:
-    claim = Claim(CLAIM["id"], CLAIM["claim"], FILM_ID, "abc123DEF45")
+def upload(agent: Agent, result: Path, has_run: bool = False) -> None:
+    claim = Claim(CLAIM["id"], CLAIM["claim"], FILM_ID, "abc123DEF45", has_run)
     from film_room_tracker.agent import Reporter
 
     agent._upload(claim, result, Reporter(agent.site, claim, 0.0))
@@ -486,6 +487,24 @@ def test_a_lost_connection_while_uploading_points_at_the_saved_result(
     assert str(result) in str(e.value) and "upload that folder" in str(e.value)
 
 
+@pytest.mark.parametrize("finish", [None, 502])
+def test_an_undelivered_track_again_keeps_the_existing_run_and_points_at_the_saved_result(
+    tmp_path: Path, fake_site: tuple[FakeSite, str], finish: int | None
+) -> None:
+    site, url = fake_site
+    if finish is None:
+        site.answers["PUT /api/tracker-helper/requests/req-1/upload/up-1/chunks/0"] = [503]
+    else:
+        site.answers["POST /api/tracker-helper/requests/req-1/upload/up-1"] = [finish]
+    agent, _ = make_agent(tmp_path, url)
+    result = write_result(tmp_path / "result")
+    with pytest.raises(AgentFailure) as e:
+        upload(agent, result, has_run=True)
+    reason = str(e.value)
+    assert str(result) in reason and "existing tracking and player names are unchanged" in reason
+    assert "upload that folder" not in reason
+
+
 def test_an_uncertain_finish_does_not_claim_success_or_failure(
     tmp_path: Path, fake_site: tuple[FakeSite, str]
 ) -> None:
@@ -519,6 +538,14 @@ def test_a_result_missing_a_listed_chunk_is_refused(tmp_path: Path, fake_site: t
 
 
 # -- talking to the site --------------------------------------------------------------------------------
+
+
+def test_a_claim_says_whether_the_film_already_has_a_run(fake_site: tuple[FakeSite, str]) -> None:
+    site, url = fake_site
+    site.queue = [CLAIM, {**CLAIM, "hasRun": True}]
+    client = SiteClient(url, TOKEN)
+    assert client.claim_next() == Claim(CLAIM["id"], CLAIM["claim"], FILM_ID, "abc123DEF45", False)
+    assert client.claim_next() == Claim(CLAIM["id"], CLAIM["claim"], FILM_ID, "abc123DEF45", True)
 
 
 def test_the_site_client_explains_its_refusals(fake_site: tuple[FakeSite, str]) -> None:
