@@ -319,6 +319,7 @@ With `TRACKER_HELPER_TOKEN` set, the Player tracking panel on the review screen 
   The catch is that the PC has to be on, with the helper running, while a request waits or works.
 - The result goes through the same checked path as the folder upload below (`src/tracking/staging.ts`): header, then one chunk per request, then a finish that checks the whole run.
   The film's current tracking is replaced only when that finish succeeds, so a failed or cancelled request, or **Track again** while it runs, changes nothing.
+  **Remove tracking** waits too: while a request is queued or running the site refuses it (409), so cancel the request first.
   A new run replaces the old one's player names, so **Track again** asks first.
 - A film has at most one active request.
   Requests are kept in `tracking_requests`, and when the helper last called the site (asking for work or reporting on it) in `tracking_helper`.

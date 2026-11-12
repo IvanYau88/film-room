@@ -76,7 +76,8 @@ For each request the helper:
    It shares the job queue and the process lock with `tracker serve`, so run one or the other against a data folder.
 4. Deletes the downloaded video, then uploads `header.json` and each `chunks/NNNN.json.gz` in its own request (every request stays under Vercel's 4.5 MB limit), and asks the site to finish.
    The site checks the whole run exactly as it checks a browser upload and replaces the film's tracking only then.
-   If the upload fails (the network, the site), the request fails with the reason and the finished result stays in `jobs\<job id>\result` for a manual upload of that folder on the review screen.
+   If the upload fails (the network, the site), the request fails with the reason and the finished result stays in `jobs\<job id>\result`.
+   On a film without tracking the reason says to upload that folder on the review screen; on a **Track again** it says the film's existing tracking and player names are unchanged and where the folder is.
 
 The progress the review screen shows (queued, downloading, tracking 45%, uploading, ready, failed with the reason) comes from the helper's reports every few seconds.
 When the coach cancels, the helper learns at its next report, stops the download or the job, and deletes the video.
