@@ -13,7 +13,7 @@ async function load(filmId: string) {
     repo.getDiscFlights(run.id),
     repo.listTrackLabels(run.id),
   ]);
-  return { repo, run, drafted, throws: resolveThrows(flights, run.youtubeOffsetSec, labels, picks) };
+  return { repo, run, drafted, throws: resolveThrows(flights, run.youtubeOffsetSec, labels, picks, run.hiddenTracks) };
 }
 
 /** Disc flights on the YouTube clock, with the players named at each end, and which are drafted. */

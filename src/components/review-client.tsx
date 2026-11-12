@@ -261,6 +261,21 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     });
   };
 
+  const hideTrack = () => {
+    if (!picked || !tracking?.run) return;
+    const { trackId } = picked.box;
+    void run(async () => {
+      const res = await api<{ hiddenTracks: number[] }>(`/api/films/${film.id}/tracking/hidden`, {
+        method: "PUT",
+        body: { trackId, hidden: true },
+      });
+      setPicked(null);
+      setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: res.hiddenTracks } } : t));
+      setLabelVersion((v) => v + 1);
+      setNotice({ text: `Track ${trackId} is not a player. Restore it from "Show hidden" in Player tracking.` });
+    });
+  };
+
   // Throws depend on the run, its offset and the names given so far; a change of any refetches them.
   const coachRun = tracking?.run ?? null;
   const throwsKey = coachRun && coachRun.throwCount > 0 ? `${coachRun.id}:${coachRun.youtubeOffsetSec}:${labelVersion}` : null;
@@ -493,6 +508,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             clip={activeClip}
             busy={busy}
             onAssign={assignTrack}
+            onHide={hideTrack}
             onCancel={() => setPicked(null)}
           />
         )}

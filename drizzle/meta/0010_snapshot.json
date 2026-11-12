@@ -1,5 +1,5 @@
 {
-  "id": "6acdc9aa-30d8-40bf-8c7b-2c7a5b7a2960",
+  "id": "d13f8210-d4cd-48b8-b9fb-5f3e305d224c",
   "prevId": "d2427d4f-d87b-4e04-8e05-21ba7bf32755",
   "version": "7",
   "dialect": "postgresql",
@@ -884,13 +884,6 @@
           "notNull": true,
           "default": "'queued'"
         },
-        "include_throws": {
-          "name": "include_throws",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "progress": {
           "name": "progress",
           "type": "double precision",
@@ -1067,6 +1060,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::jsonb"
+        },
+        "hidden_tracks": {
+          "name": "hidden_tracks",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "imported_at": {
           "name": "imported_at",

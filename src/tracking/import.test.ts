@@ -142,6 +142,20 @@ describe("tracking storage", () => {
     expect(await repo.getTrackingRun(film.id)).toBeNull();
   });
 
+  it("hides tracks as not a player, restores them, and drops them with the run on re-import", async () => {
+    const film = await repo.createFilm({ title: "Hidden", youtubeId: "hidden00000", filmedOn: "2026-10-26" });
+    const run = await repo.saveTrackingRun(film.id, await prepareRun(source()));
+    expect(run.hiddenTracks).toEqual([]);
+    expect(await repo.setTrackHidden(run.id, 5, true)).toEqual([5]);
+    expect(await repo.setTrackHidden(run.id, 2, true)).toEqual([2, 5]);
+    expect(await repo.setTrackHidden(run.id, 2, true)).toEqual([2, 5]);
+    expect((await repo.getTrackingRun(film.id))!.hiddenTracks).toEqual([2, 5]);
+    expect(await repo.setTrackHidden(run.id, 5, false)).toEqual([2]);
+    const again = await repo.saveTrackingRun(film.id, await prepareRun(source()));
+    expect(again.hiddenTracks).toEqual([]);
+    await repo.deleteFilm(film.id);
+  });
+
   it("stages a browser upload apart from the film's run until it is finished", async () => {
     const film = await repo.createFilm({ title: "upload", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
     const other = await repo.createFilm({ title: "other", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });

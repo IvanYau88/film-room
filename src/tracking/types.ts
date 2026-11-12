@@ -13,11 +13,20 @@ export interface TrackingRunInfo {
   durationSec: number;
   sceneCuts: number[];
   trackCount: number;
+  /** Track ids the coach marked "Not a player": never drawn, never used by suggestions, throws or Follow. */
+  hiddenTracks: number[];
   /** Disc flights the tracker found (0 when the job did not look for the disc). */
   throwCount: number;
   /** The job looked for the disc (its result has a disc section), whether or not it found any flights. */
   discTracked: boolean;
   importedAt: string;
+}
+
+/** A track the coach marked "Not a player", for the Show hidden list. Times are YouTube time. */
+export interface HiddenTrack {
+  trackId: number;
+  startSec: number;
+  endSec: number;
 }
 
 /** One tracked box at one moment, as the overlay draws it. Times are YouTube time. */

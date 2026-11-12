@@ -5,7 +5,7 @@ import { formatTime } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
 import type { SuggestionOption } from "@/tracking/labels";
 import type { OverlayBox } from "@/tracking/types";
-import { btn, btnPrimary } from "./ui";
+import { btn, btnDanger, btnPrimary } from "./ui";
 
 export type LabelScope = "track" | "from";
 
@@ -17,11 +17,13 @@ interface Props {
   clip: Clip | null;
   busy: boolean;
   onAssign: (playerId: string | null, scope: LabelScope, addToClip: boolean) => void;
+  /** "Not a player": hide the whole track. */
+  onHide: () => void;
   onCancel: () => void;
 }
 
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onCancel }: Props) {
+export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onHide, onCancel }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -104,6 +106,15 @@ export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onCanc
             Clear name
           </button>
         )}
+        <button
+          type="button"
+          className={btnDanger}
+          disabled={busy}
+          title="Bench, sideline or a passer-by: hide this whole track"
+          onClick={onHide}
+        >
+          Not a player
+        </button>
       </div>
     </section>
   );

@@ -23,6 +23,21 @@ describe("buildOverlayFrames", () => {
     expect(f!.boxes[0]).toMatchObject({ trackId: 1, playerId: "josh", suggestion: null, team: "A", interp: false });
     expect(f!.boxes[1]).toMatchObject({ trackId: 2, playerId: null, suggestion: { playerId: "ryan" }, team: null, interp: true });
   });
+
+  it("leaves out tracks the coach marked as not a player", () => {
+    const frames = [
+      {
+        i: 30,
+        t: 1,
+        dets: [
+          { track_id: 1, box: [0.1, 0.1, 0.01, 0.03] as [number, number, number, number], conf: 0.9 },
+          { track_id: 2, box: [0.5, 0.5, 0.01, 0.03] as [number, number, number, number], conf: 0.9 },
+        ],
+      },
+    ];
+    const [f] = buildOverlayFrames(frames, 0, [], new Map(), [], [2]);
+    expect(f!.boxes.map((b) => b.trackId)).toEqual([1]);
+  });
 });
 
 describe("frameAt", () => {

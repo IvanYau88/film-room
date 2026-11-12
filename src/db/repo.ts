@@ -86,6 +86,7 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   processFps: r.processFps,
   durationSec: r.durationSec,
   sceneCuts: r.sceneCuts,
+  hiddenTracks: r.hiddenTracks,
   trackCount: r.tracks.length,
   throwCount: discFlights(r.header).length,
   discTracked: r.header.disc !== undefined,
@@ -456,6 +457,24 @@ export function createRepo(db: Db) {
         if (trackId === null) delete picks[String(flightId)];
         else picks[String(flightId)] = trackId;
         await tx.update(trackingRuns).set({ throwerPicks: picks }).where(eq(trackingRuns.id, runId));
+      });
+    },
+
+    /** Mark a track "Not a player" (or restore it); returns the run's hidden track ids. */
+    async setTrackHidden(runId: string, trackId: number, hidden: boolean): Promise<number[]> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ hidden: trackingRuns.hiddenTracks })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId))
+          .for("update");
+        if (!row) return [];
+        const next = new Set(row.hidden);
+        if (hidden) next.add(trackId);
+        else next.delete(trackId);
+        const sorted = [...next].sort((a, b) => a - b);
+        await tx.update(trackingRuns).set({ hiddenTracks: sorted }).where(eq(trackingRuns.id, runId));
+        return sorted;
       });
     },
 
