@@ -19,6 +19,7 @@ import {
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
 import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
 import type { TrackEnds } from "@/tracking/labels";
+import { TRACKING_REQUEST_STATUSES } from "@/tracking/types";
 
 export const clipTagEnum = pgEnum("clip_tag", ["positive", "negative", "coaching"]);
 export const clipStatusEnum = pgEnum("clip_status", ["pending", "accepted"]);
@@ -199,6 +200,54 @@ export const trackingUploadChunks = pgTable(
     data: bytea("data").notNull(),
   },
   (t) => [primaryKey({ columns: [t.uploadId, t.index] })],
+).enableRLS();
+
+/** Where a "Track this film" request is (`@/tracking/types`). */
+export const trackingRequestStatusEnum = pgEnum("tracking_request_status", TRACKING_REQUEST_STATUSES);
+
+/**
+ * The coach's "Track this film" requests, worked by the tracking helper on the coach's PC (README "Player
+ * tracking"): the helper claims the oldest queued request, downloads the film from YouTube, tracks it on its
+ * GPU and uploads the result through the same staged, checked path as a browser upload. The film's run is
+ * replaced only when the result is delivered, so a failed or cancelled request changes nothing.
+ * Coach-only: nothing a player sees reads this table.
+ */
+export const trackingRequests = pgTable(
+  "tracking_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    filmId: uuid("film_id")
+      .notNull()
+      .references(() => films.id, { onDelete: "cascade" }),
+    status: trackingRequestStatusEnum("status").notNull().default("queued"),
+    /** 0 to 1 within the current stage; null when the helper has no number. */
+    progress: doublePrecision("progress"),
+    /** A short note from the helper, such as "waiting for the graphics card". */
+    message: text("message"),
+    /** Why a request failed, as the helper reported it. */
+    error: text("error"),
+    /** Set when a helper claims the request and sent with each of its calls, so a helper that lost the claim (cancelled, or taken over after it went quiet) cannot report on it. */
+    claim: uuid("claim"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The helper's heartbeat: every claim, progress report and uploaded part touches it. */
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("tracking_requests_one_active_per_film")
+      .on(t.filmId)
+      .where(sql`${t.status} in ('queued', 'downloading', 'tracking', 'uploading')`),
+  ],
+).enableRLS();
+
+/** When the tracking helper last asked for work (at most one row), so the review screen can say whether it is running. */
+export const trackingHelper = pgTable(
+  "tracking_helper",
+  {
+    slot: integer("slot").primaryKey().default(1),
+    seenAt: timestamp("seen_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [check("tracking_helper_one_slot", sql`${t.slot} = 1`)],
 ).enableRLS();
 
 /** Who a tracked box is: (film's run, track id, file-time range) to a roster player. */

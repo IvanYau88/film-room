@@ -16,6 +16,7 @@ dependencies = [
   "supervision>=0.31.3",
   "trackers==2.6.1",
   "uvicorn>=0.32",
+  "yt-dlp[default]>=2026.10.26",
 ]
 
 [project.optional-dependencies]

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Account, AccountRole } from "@/auth/viewer";
 import { uniqueSlug } from "@/lib/slug";
@@ -20,7 +21,15 @@ import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
 import type { TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
-import type { TrackingRunInfo } from "@/tracking/types";
+import { HELPER_ONLINE_SEC, MAX_REQUEST_TEXT, REQUEST_STALE_SEC } from "@/tracking/requests";
+import {
+  HELPER_STAGES,
+  type HelperClaim,
+  type HelperStage,
+  TRACKING_REQUEST_ACTIVE,
+  type TrackingRequestInfo,
+  type TrackingRunInfo,
+} from "@/tracking/types";
 import type { Db } from "./connect";
 import {
   accounts,
@@ -33,6 +42,8 @@ import {
   players,
   teamInvite,
   trackingChunks,
+  trackingHelper,
+  trackingRequests,
   trackingRuns,
   trackingUploadChunks,
   trackingUploads,
@@ -45,6 +56,8 @@ type FilmRow = typeof films.$inferSelect;
 type RunRow = typeof trackingRuns.$inferSelect;
 type PlayerRow = typeof players.$inferSelect;
 type AccountRow = typeof accounts.$inferSelect;
+type RequestRow = typeof trackingRequests.$inferSelect;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 const toPlayer = (r: PlayerRow): Player => ({ id: r.id, slug: r.slug, name: r.name });
 
@@ -77,6 +90,38 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   throwCount: discFlights(r.header).length,
   importedAt: r.importedAt.toISOString(),
 });
+
+const toRequestInfo = (r: RequestRow): TrackingRequestInfo => ({
+  id: r.id,
+  status: r.status,
+  progress: r.progress,
+  message: r.message,
+  error: r.error,
+  stalled: (HELPER_STAGES as readonly string[]).includes(r.status) && Date.now() - r.updatedAt.getTime() > REQUEST_STALE_SEC * 1000,
+  createdAt: r.createdAt.toISOString(),
+  finishedAt: r.finishedAt?.toISOString() ?? null,
+});
+
+const requestIsActive = inArray(trackingRequests.status, [...TRACKING_REQUEST_ACTIVE]);
+
+/** Replace a film's run (and its labels) with a checked result, inside the caller's transaction. */
+async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<TrackingRunInfo> {
+  await tx.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId));
+  const { chunks, ...fields } = run;
+  const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields }).returning();
+  for (let i = 0; i < chunks.length; i += CHUNK_INSERT_BATCH) {
+    await tx.insert(trackingChunks).values(
+      chunks.slice(i, i + CHUNK_INSERT_BATCH).map((c) => ({
+        runId: row!.id,
+        index: c.index,
+        startT: c.startT,
+        endT: c.endT,
+        data: c.data,
+      })),
+    );
+  }
+  return toRunInfo(row!);
+}
 
 /** The run's disc flights, when the job found the disc (they live in the stored header). */
 function discFlights(header: Record<string, unknown>): TrackingDiscFlight[] {
@@ -360,23 +405,7 @@ export function createRepo(db: Db) {
     // ---- tracking (coach-only; nothing a player sees reads these) ----
     /** Store a checked result for a film, replacing any earlier run and its labels. */
     async saveTrackingRun(filmId: string, run: PreparedRun): Promise<TrackingRunInfo> {
-      return db.transaction(async (tx) => {
-        await tx.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId));
-        const { chunks, ...fields } = run;
-        const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields }).returning();
-        for (let i = 0; i < chunks.length; i += CHUNK_INSERT_BATCH) {
-          await tx.insert(trackingChunks).values(
-            chunks.slice(i, i + CHUNK_INSERT_BATCH).map((c) => ({
-              runId: row!.id,
-              index: c.index,
-              startT: c.startT,
-              endT: c.endT,
-              data: c.data,
-            })),
-          );
-        }
-        return toRunInfo(row!);
-      });
+      return db.transaction((tx) => insertRun(tx, filmId, run));
     },
 
     async getTrackingRun(filmId: string): Promise<TrackingRunInfo | null> {
@@ -525,6 +554,155 @@ export function createRepo(db: Db) {
         .where(and(eq(trackingUploads.id, uploadId), eq(trackingUploads.filmId, filmId)))
         .returning({ id: trackingUploads.id });
       return rows.length > 0;
+    },
+
+    // ---- "Track this film" requests, worked by the tracking helper (coach-only) ----
+    /**
+     * Queue a request for a film, dropping its finished one. A film has at most one active request: asking
+     * again while one is active returns it unchanged.
+     */
+    async queueTrackingRequest(filmId: string): Promise<{ request: TrackingRequestInfo; created: boolean }> {
+      return db.transaction(async (tx) => {
+        const [active] = await tx
+          .select()
+          .from(trackingRequests)
+          .where(and(eq(trackingRequests.filmId, filmId), requestIsActive));
+        if (active) return { request: toRequestInfo(active), created: false };
+        await tx.delete(trackingRequests).where(eq(trackingRequests.filmId, filmId));
+        const [row] = await tx.insert(trackingRequests).values({ filmId }).returning();
+        return { request: toRequestInfo(row!), created: true };
+      });
+    },
+
+    /** The film's latest request (the active one, or the last to finish), if any. */
+    async getTrackingRequest(filmId: string): Promise<TrackingRequestInfo | null> {
+      const [row] = await db
+        .select()
+        .from(trackingRequests)
+        .where(eq(trackingRequests.filmId, filmId))
+        .orderBy(desc(trackingRequests.createdAt))
+        .limit(1);
+      return row ? toRequestInfo(row) : null;
+    },
+
+    /** The coach cancels the film's active request; the helper learns on its next call. Null when none is active. */
+    async cancelTrackingRequest(filmId: string): Promise<TrackingRequestInfo | null> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(trackingRequests)
+          .set({ status: "cancelled", message: null, finishedAt: new Date() })
+          .where(and(eq(trackingRequests.filmId, filmId), requestIsActive))
+          .returning();
+        if (!row) return null;
+        await tx.delete(trackingUploads).where(eq(trackingUploads.filmId, filmId));
+        return toRequestInfo(row);
+      });
+    },
+
+    /** The helper called the site: remember when, so the review screen can say whether it is running. */
+    async noteHelperSeen(): Promise<void> {
+      const seenAt = new Date();
+      await db.insert(trackingHelper).values({ seenAt }).onConflictDoUpdate({ target: trackingHelper.slot, set: { seenAt } });
+    },
+
+    async helperOnline(): Promise<boolean> {
+      const [row] = await db.select({ seenAt: trackingHelper.seenAt }).from(trackingHelper);
+      return !!row && Date.now() - row.seenAt.getTime() <= HELPER_ONLINE_SEC * 1000;
+    },
+
+    /**
+     * Hand the oldest waiting request to the helper: a queued one, or one claimed by a helper that has
+     * gone quiet. The new claim token replaces the old one, so the earlier helper's calls are refused.
+     */
+    async claimTrackingRequest(): Promise<HelperClaim | null> {
+      return db.transaction(async (tx) => {
+        const quiet = new Date(Date.now() - REQUEST_STALE_SEC * 1000);
+        const [next] = await tx
+          .select({ id: trackingRequests.id })
+          .from(trackingRequests)
+          .where(
+            or(
+              eq(trackingRequests.status, "queued"),
+              and(inArray(trackingRequests.status, [...HELPER_STAGES]), lt(trackingRequests.updatedAt, quiet)),
+            ),
+          )
+          .orderBy(asc(trackingRequests.createdAt))
+          .limit(1)
+          .for("update", { skipLocked: true });
+        if (!next) return null;
+        const claim = randomUUID();
+        const [row] = await tx
+          .update(trackingRequests)
+          .set({ status: "downloading", claim, progress: null, message: null, error: null, updatedAt: new Date() })
+          .where(eq(trackingRequests.id, next.id))
+          .returning();
+        const [film] = await tx.select({ youtubeId: films.youtubeId }).from(films).where(eq(films.id, row!.filmId));
+        const [run] = await tx.select({ id: trackingRuns.id }).from(trackingRuns).where(eq(trackingRuns.filmId, row!.filmId)).limit(1);
+        return { id: row!.id, claim, filmId: row!.filmId, youtubeId: film!.youtubeId, hasRun: run !== undefined };
+      });
+    },
+
+    /**
+     * The helper's heartbeat and progress: the request's film id, or null when the helper no longer holds
+     * the request (the coach cancelled it, or another helper took it over), which tells it to stop.
+     */
+    async reportTrackingRequest(
+      id: string,
+      claim: string,
+      report: { stage: HelperStage; progress: number | null; message: string | null },
+    ): Promise<string | null> {
+      const [row] = await db
+        .update(trackingRequests)
+        .set({
+          status: report.stage,
+          progress: report.progress,
+          message: report.message?.slice(0, MAX_REQUEST_TEXT) ?? null,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(trackingRequests.id, id), eq(trackingRequests.claim, claim), requestIsActive))
+        .returning({ filmId: trackingRequests.filmId });
+      return row?.filmId ?? null;
+    },
+
+    /** Touch a request the helper holds, for each part it uploads: its film id, or null when the helper lost it. */
+    async touchTrackingRequest(id: string, claim: string): Promise<string | null> {
+      const [row] = await db
+        .update(trackingRequests)
+        .set({ updatedAt: new Date() })
+        .where(and(eq(trackingRequests.id, id), eq(trackingRequests.claim, claim), eq(trackingRequests.status, "uploading")))
+        .returning({ filmId: trackingRequests.filmId });
+      return row?.filmId ?? null;
+    },
+
+    /** The helper gives up with a reason. False when it no longer holds the request. */
+    async failTrackingRequest(id: string, claim: string, reason: string): Promise<boolean> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(trackingRequests)
+          .set({ status: "failed", error: reason.slice(0, MAX_REQUEST_TEXT), message: null, finishedAt: new Date() })
+          .where(and(eq(trackingRequests.id, id), eq(trackingRequests.claim, claim), requestIsActive))
+          .returning({ filmId: trackingRequests.filmId });
+        if (!row) return false;
+        await tx.delete(trackingUploads).where(eq(trackingUploads.filmId, row.filmId));
+        return true;
+      });
+    },
+
+    /**
+     * The helper's checked result replaces the film's run and the request becomes ready, in one transaction:
+     * a request cancelled or taken over first saves nothing (null), and a saved run is never reported as
+     * cancelled.
+     */
+    async finishTrackingRequest(id: string, claim: string, run: PreparedRun): Promise<TrackingRunInfo | null> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(trackingRequests)
+          .set({ status: "ready", progress: 1, message: null, finishedAt: new Date(), updatedAt: new Date() })
+          .where(and(eq(trackingRequests.id, id), eq(trackingRequests.claim, claim), eq(trackingRequests.status, "uploading")))
+          .returning({ filmId: trackingRequests.filmId });
+        if (!row) return null;
+        return insertRun(tx, row.filmId, run);
+      });
     },
 
     /** Frames with fromT <= t <= toT (file time), read from only the chunks that overlap. */

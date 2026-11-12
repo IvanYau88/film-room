@@ -17,6 +17,7 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 doctor
   powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 serve
+  $env:TRACKER_HELPER_TOKEN = '...'; powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 agent --site https://film-room.example.com
 #>
 # No declared parameters on purpose: every argument (including ones like -o) goes to `tracker`.
 # Settings: FILM_ROOM_TRACKER_HOME (the folder above), FILM_ROOM_TRACKER_NO_SYNC=1 (skip `uv sync`).

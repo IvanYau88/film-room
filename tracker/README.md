@@ -36,6 +36,55 @@ From a Windows terminal: `powershell -ExecutionPolicy Bypass -File tracker\scrip
 
 With WSL's mirrored networking, the app and the CLI in WSL reach the service at `http://127.0.0.1:8765`, and nothing is exposed to the network.
 
+### The tracking helper (Track this film)
+
+`tracker agent` is what makes the app's **Track this film** button work: it runs on the same PC and does the whole job without anyone handing files around.
+It asks the site for work, downloads the film from YouTube, tracks it on the graphics card and uploads the result to the film.
+The helper only reaches out to the site; it opens no port, so nothing on the PC is exposed to the internet.
+The tracked file is the film's own YouTube copy, so the result's sync offset is 0 and the boxes line up with the embed.
+It needs the PC to be on and the helper to be running while a request waits or works.
+
+Set it up once:
+
+1. On the site, set `TRACKER_HELPER_TOKEN` (32 or more characters, for example `openssl rand -base64 32`; Vercel table in the app README) and redeploy.
+   The same token goes to the helper.
+   It opens only the helper's own routes (claim a request, report progress, deliver a result) and nothing a signed-in coach can do.
+2. Install a JavaScript runtime for yt-dlp, which YouTube now needs to find the 1080p streams, for example `winget install DenoLand.Deno` (`node`, `bun` and `quickjs` work too).
+   The helper warns at startup when it finds none.
+3. Start the helper and leave the window open:
+
+```bash
+export TRACKER_HELPER_TOKEN='the same token as on the site'
+tracker/scripts/windows.sh agent --site https://your-site.vercel.app
+```
+
+From a Windows terminal: `$env:TRACKER_HELPER_TOKEN = '...'` and then `powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 agent --site https://your-site.vercel.app`.
+`windows.sh` passes `TRACKER_HELPER_TOKEN` and `TRACKER_SITE_URL` to Windows itself when they are set.
+Press Ctrl+C to stop it; a request it was working on is marked failed, and the coach clicks **Track this film** again.
+If the PC sleeps or the window is closed mid-request, the site shows that the helper stopped responding after ten minutes, and the next helper start takes the request over from the beginning.
+To start it with Windows, make a shortcut to the `powershell -ExecutionPolicy Bypass -File ... agent --site ...` command above (with the token set in the environment of the user account) in the Startup folder (`shell:startup`).
+Starting from WSL needs WSL to be running too, so a Windows-side shortcut is more reliable.
+
+For each request the helper:
+
+1. Checks the graphics card first, in its own process like `tracker doctor`.
+   A device check that fails, or finds only a CPU, fails the request with the reason on the review screen; it never falls back to the CPU.
+   `TRACKER_DEVICE=cpu` is refused the same way.
+   The job then names the card the check found, which makes that device mandatory in the pipeline.
+2. Downloads the film with yt-dlp into `TRACKER_DATA_DIR\downloads\<request id>`: the best video-only stream up to 1080p (H.264 preferred, no audio, no ffmpeg needed).
+3. Tracks it with the normal pipeline, one job at a time, using the default footage profile and `--offset 0`.
+   It shares the job queue and the process lock with `tracker serve`, so run one or the other against a data folder.
+4. Deletes the downloaded video, then uploads `header.json` and each `chunks/NNNN.json.gz` in its own request (every request stays under Vercel's 4.5 MB limit), and asks the site to finish.
+   The site checks the whole run exactly as it checks a browser upload and replaces the film's tracking only then.
+   If the upload fails (the network, the site), the request fails with the reason and the finished result stays in `jobs\<job id>\result`.
+   On a film without tracking the reason says to upload that folder on the review screen; on a **Track again** it says the film's existing tracking and player names are unchanged and where the folder is.
+
+The progress the review screen shows (queued, downloading, tracking 45%, uploading, ready, failed with the reason) comes from the helper's reports every few seconds.
+When the coach cancels, the helper learns at its next report, stops the download or the job, and deletes the video.
+`tracker agent --poll-sec N` sets how often it asks for work (20 s by default), `--once` works one request and exits, and `--cookies cookies.txt` gives yt-dlp a cookies file for a film YouTube asks you to sign in for.
+`--site` may also come from `TRACKER_SITE_URL`.
+The site address must be `https://` unless it is this machine (`http://localhost:3000` for a local app), so the token never crosses a network in the clear.
+
 ### On Linux (tests, CPU runs)
 
 `scripts/uv.sh` is the same idea for Linux: a pinned `uv` in `tracker/.tools`, Python and caches inside `tracker/`.
@@ -98,6 +147,7 @@ FP16 is the default here too; it was checked against FP32 on ROCm, so compare on
 | `tracker submit FILE [--upload] [--wait]` | Submit by path (inside `TRACKER_MEDIA_ROOTS`) or stream the file. `--film`, `--offset`, `--profile`, `--set key=value`, `--variant`, `--device`, `--precision`, `--start`, `--end`, `--roi` are per job. |
 | `tracker status JOB`, `tracker list`, `tracker cancel JOB`, `tracker logs JOB`, `tracker health` | Poll, list, cancel, read the job process log, service health. |
 | `tracker result JOB -o out.json.gz [--header]` | Download the result. |
+| `tracker agent --site URL` | The tracking helper: works the site's Track this film requests (see [The tracking helper](#the-tracking-helper-track-this-film)). Needs `TRACKER_HELPER_TOKEN`. |
 | `tracker doctor [--device D]` | Pick the device, load the detector, run a forward pass, and log the choice in one line. |
 | `tracker bench --video V` | Detector throughput per device, precision and batch size on real frames, and how closely each setting reproduces the FP32 boxes. |
 | `tracker track FILE -o DIR` | Run the pipeline in the current process, without the service. |
@@ -467,3 +517,6 @@ The tracker reads the video from local disk (or from an upload on the same machi
 When the coach uploads a job's result folder on the app's review screen, the browser sends only `header.json` and `chunks/` (boxes, times, and the source file's name and hash; no footage) to the app.
 Ollama receives status requests and, when enabled, unload requests at `OLLAMA_BASE_URL` (localhost by default), with no footage attached. Setup downloads dependencies and model weights.
 Keep the API bound to localhost for local-only uploads and result access.
+
+The tracking helper (`tracker agent`) sends nothing but boxes and times to the site, the same files as the folder upload, over HTTPS with its own token.
+It downloads the film from YouTube to this machine, deletes that download once tracking is done, and listens on no port.

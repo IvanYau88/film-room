@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { prepareRun, TrackingImportError, uploadSource } from "@/tracking/import";
-import { TrackingSchemaError } from "@/tracking/schema";
 import { requireCoach } from "@/tracking/server";
+import { checkStagedRun } from "@/tracking/staging";
 import { HttpError, isUuid, route, type Ctx } from "../../../../../_lib";
 
 // Finishing checks every chunk of a long game, as importing from the tracker does.
@@ -21,16 +20,7 @@ async function params(ctx: Ctx<"id" | "uploadId">) {
  */
 export const POST = route(async (_req: Request, ctx: Ctx<"id" | "uploadId">) => {
   const { id, uploadId, repo } = await params(ctx);
-  const header = await repo.getTrackingUploadHeader(id, uploadId);
-  if (!header)
-    throw new HttpError(404, "This upload is gone (a newer upload replaced it, or it expired). Upload the folder again.");
-  let run;
-  try {
-    run = await prepareRun(uploadSource(header, (index) => repo.getTrackingUploadChunk(uploadId, index)));
-  } catch (error) {
-    if (error instanceof TrackingImportError || error instanceof TrackingSchemaError) throw new HttpError(422, error.message);
-    throw error;
-  }
+  const run = await checkStagedRun(repo, id, uploadId);
   const saved = await repo.saveTrackingRun(id, run);
   await repo.deleteTrackingUpload(id, uploadId);
   return NextResponse.json({ run: saved, labels: [] }, { status: 201 });

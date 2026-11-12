@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { api } from "@/lib/api";
-import type { TrackingRunInfo } from "@/tracking/types";
+import { isRequestActive, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
+import { TrackingRequest } from "./tracking-request";
+import { trackingSummary } from "./tracking-summary";
 import { TrackingUpload } from "./tracking-upload";
 import { btn, btnDanger, field } from "./ui";
 
@@ -10,6 +12,8 @@ export interface TrackingState {
   /** Whether the server can import from the tracker service (TRACKER_URL and TRACKER_API_TOKEN set). */
   canImport: boolean;
   run: TrackingRunInfo | null;
+  /** The tracking helper (`TRACKER_HELPER_TOKEN`): the film's latest "Track this film" request, and whether the helper is running. */
+  helper: { enabled: boolean; problem: string | null } & TrackingRequestState;
 }
 
 interface Props {
@@ -27,6 +31,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deliveredRunId, setDeliveredRunId] = useState<string | null>(null);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -40,6 +45,9 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
       setImporting(false);
     }
   }
+
+  const helperState: TrackingRequestState = { request: state.helper.request, helperOnline: state.helper.helperOnline };
+  const requestActive = helperState.request !== null && isRequestActive(helperState.request.status);
 
   const importJob = () =>
     run(async () => {
@@ -68,11 +76,11 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
     });
 
   return (
-    <details className="glass rounded-xl p-3 text-sm" open={!state.run}>
+    <details className="glass rounded-xl p-3 text-sm" open={!state.run || requestActive || helperState.request?.status === "failed"}>
       <summary className="cursor-pointer font-semibold text-ink">
         Player tracking
         <span className="ml-2 font-normal text-soft">
-          {state.run ? `${state.run.trackCount} tracks` : "not imported"}
+          {trackingSummary(state.run, helperState.request, deliveredRunId)}
         </span>
       </summary>
       <div className="mt-3 space-y-3">
@@ -82,10 +90,28 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
           </p>
         )}
 
-        {!state.run && (
+        {(state.helper.enabled || state.helper.problem) && (
+          <TrackingRequest
+            filmId={filmId}
+            hasRun={state.run !== null}
+            disabled={busy}
+            state={helperState}
+            problem={state.helper.problem}
+            onState={(next) => onChange({ ...state, helper: { ...state.helper, ...next } })}
+            onDelivered={(delivered, next) => {
+              setOffset(String(delivered.youtubeOffsetSec));
+              setDeliveredRunId(delivered.id);
+              onChange({ ...state, run: delivered, helper: { ...state.helper, ...next } });
+              onShow(true);
+            }}
+          />
+        )}
+
+        {!state.run && !requestActive && (
           <div className="space-y-3">
             <TrackingUpload
               filmId={filmId}
+              quiet={state.helper.enabled}
               disabled={busy}
               onBusy={setBusy}
               onUploaded={(uploaded) => {
@@ -165,7 +191,13 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
               <button type="button" className={btn} disabled={busy} onClick={() => void saveOffset(Number(offset) + 1 / state.run!.processFps)}>
                 Boxes later
               </button>
-              <button type="button" className={btnDanger} disabled={busy} onClick={remove}>
+              <button
+                type="button"
+                className={btnDanger}
+                disabled={busy || requestActive}
+                title={requestActive ? "Cancel the tracking request first" : undefined}
+                onClick={remove}
+              >
                 Remove tracking
               </button>
             </div>

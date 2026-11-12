@@ -4,6 +4,7 @@ import { getRepo } from "@/db";
 import { prepareRun, TrackingImportError, trackerJobSource } from "@/tracking/import";
 import { TrackingSchemaError } from "@/tracking/schema";
 import { requireCoach } from "@/tracking/server";
+import { isRequestActive } from "@/tracking/types";
 import { HttpError, parseBody, route, type Ctx } from "../../../_lib";
 
 // Importing a long game reads a few hundred chunks from the tracker.
@@ -56,9 +57,15 @@ export const PATCH = route(async (req: Request, { params }: Ctx) => {
   return NextResponse.json({ run });
 });
 
+/** Remove the film's run. Refused (409) while a "Track this film" request is queued or running: cancel it first. */
 export const DELETE = route(async (_req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
-  await (await filmOr404(id)).deleteTrackingRun(id);
+  const repo = await filmOr404(id);
+  const request = await repo.getTrackingRequest(id);
+  if (request && isRequestActive(request.status)) {
+    throw new HttpError(409, "The tracking helper is working on this film; cancel its request before removing the tracking");
+  }
+  await repo.deleteTrackingRun(id);
   return new NextResponse(null, { status: 204 });
 });

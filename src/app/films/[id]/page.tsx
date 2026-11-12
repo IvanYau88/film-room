@@ -21,7 +21,16 @@ export default async function FilmPage({ params }: { params: Promise<{ id: strin
   // Tracking is off by default; with it off the page is exactly as before.
   const config = trackingConfig();
   const tracking = config.enabled
-    ? { canImport: Boolean(config.trackerUrl && config.trackerToken), run: await repo.getTrackingRun(id) }
+    ? {
+        canImport: Boolean(config.trackerUrl && config.trackerToken),
+        run: await repo.getTrackingRun(id),
+        helper: {
+          enabled: Boolean(config.helperToken),
+          problem: config.helperProblem,
+          request: await repo.getTrackingRequest(id),
+          helperOnline: await repo.helperOnline(),
+        },
+      }
     : undefined;
   return (
     <ReviewClient
