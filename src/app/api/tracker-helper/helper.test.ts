@@ -48,8 +48,11 @@ header.chunks.items = header.chunks.items.slice(0, 1);
 header.sync.youtube_offset_sec = 12.5;
 const chunk = readFileSync(new URL("0000.json.gz", FIXTURE));
 
-const coachCall = (method: "GET" | "POST" | "DELETE", film = filmId) =>
-  requestRoute[method](new Request("http://localhost/api/x", { method }), { params: Promise.resolve({ id: film }) });
+const coachCall = (method: "GET" | "POST" | "DELETE", film = filmId, body?: unknown) =>
+  requestRoute[method](
+    new Request("http://localhost/api/x", { method, ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }) }),
+    { params: Promise.resolve({ id: film }) },
+  );
 
 const helper = (body?: BodyInit | object, claim?: string): RequestInit => ({
   method: "POST",
@@ -57,7 +60,7 @@ const helper = (body?: BodyInit | object, claim?: string): RequestInit => ({
   body: body === undefined || typeof body === "string" || body instanceof Uint8Array ? (body as BodyInit | undefined) : JSON.stringify(body),
 });
 const reqOf = (init: RequestInit) => new Request("http://localhost/api/x", init);
-const claimNext = async () => (await (await claimRoute.POST(reqOf(helper()))).json()).request as { id: string; claim: string; filmId: string; youtubeId: string; hasRun: boolean } | null;
+const claimNext = async () => (await (await claimRoute.POST(reqOf(helper()))).json()).request as { id: string; claim: string; filmId: string; youtubeId: string; hasRun: boolean; includeThrows: boolean } | null;
 const report = (c: { id: string; claim: string }, stage: string, progress: number | null, message: string | null = null) =>
   progressRoute.POST(reqOf(helper({ stage, progress, message }, c.claim)), { params: Promise.resolve({ id: c.id }) });
 const start = (c: { id: string; claim: string }, body: unknown = header) =>
@@ -115,6 +118,26 @@ describe("Track this film", () => {
     expect(claimed).toMatchObject({ id: queued.id, filmId, youtubeId: "aaaaaaaaaaa", hasRun: false });
     expect(await claimNext()).toBeNull();
     expect(await (await coachCall("GET")).json()).toMatchObject({ helperOnline: true, request: { id: queued.id, status: "downloading" } });
+  });
+
+  it("queues players only by default, and with throws when the coach ticks Include throws", async () => {
+    const plain = (await (await coachCall("POST")).json()).request;
+    expect(plain.includeThrows).toBe(false);
+    expect(await claimNext()).toMatchObject({ includeThrows: false });
+    await coachCall("DELETE");
+
+    const withThrows = await coachCall("POST", filmId, { includeThrows: true });
+    expect(withThrows.status).toBe(201);
+    expect((await withThrows.json()).request.includeThrows).toBe(true);
+    expect(await (await coachCall("GET")).json()).toMatchObject({ request: { includeThrows: true } });
+    expect(await claimNext()).toMatchObject({ includeThrows: true });
+    await coachCall("DELETE");
+  });
+
+  it("refuses an Include throws that is not a yes or no, or a body that is not JSON", async () => {
+    expect((await coachCall("POST", filmId, { includeThrows: "yes" })).status).toBe(400);
+    expect((await coachCall("POST", filmId, { includeThrows: true, extra: 1 })).status).toBe(400);
+    expect((await coachCall("POST", filmId, "not json")).status).toBe(400);
   });
 
   it("refuses to queue when the helper is not set up, and for a film that is not there", async () => {

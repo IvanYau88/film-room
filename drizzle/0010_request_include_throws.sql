@@ -1,0 +1,1 @@
+ALTER TABLE "tracking_requests" ADD COLUMN "include_throws" boolean DEFAULT false NOT NULL;

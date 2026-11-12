@@ -220,6 +220,8 @@ export const trackingRequests = pgTable(
       .notNull()
       .references(() => films.id, { onDelete: "cascade" }),
     status: trackingRequestStatusEnum("status").notNull().default("queued"),
+    /** The coach ticked "Include throws": the helper tracks the disc too (`disc.enabled`), which adds tracking time. */
+    includeThrows: boolean("include_throws").notNull().default(false),
     /** 0 to 1 within the current stage; null when the helper has no number. */
     progress: doublePrecision("progress"),
     /** A short note from the helper, such as "waiting for the graphics card". */

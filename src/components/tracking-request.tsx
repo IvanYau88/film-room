@@ -51,6 +51,7 @@ export function requestLine(request: TrackingRequestInfo, helperOnline: boolean)
 /** "Track this film": queue a request for the helper on the coach's PC, watch it, cancel it. */
 export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onState, onDelivered }: Props) {
   const [busy, setBusy] = useState(false);
+  const [includeThrows, setIncludeThrows] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { request, helperOnline } = state;
   const active = request !== null && isRequestActive(request.status);
@@ -107,7 +108,7 @@ export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onSt
       ) {
         return;
       }
-      onState(await api<TrackingRequestState>(`/api/films/${filmId}/tracking/request`, { method: "POST" }));
+      onState(await api<TrackingRequestState>(`/api/films/${filmId}/tracking/request`, { method: "POST", body: { includeThrows } }));
     });
 
   const cancel = () =>
@@ -147,6 +148,7 @@ export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onSt
           >
             {requestLine(request, helperOnline)}
           </p>
+          {active && request.includeThrows && <p className="text-soft">Throws included: the helper also tracks the disc, which adds tracking time.</p>}
           {working && (
             <div
               role="progressbar"
@@ -173,8 +175,12 @@ export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onSt
           <button type="button" className={hasRun ? btn : btnPrimary} disabled={busy || disabled} onClick={() => void queue()}>
             {hasRun ? "Track again" : "Track this film"}
           </button>
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={includeThrows} disabled={busy || disabled} onChange={(e) => setIncludeThrows(e.target.checked)} />
+            Include throws
+          </label>
           <span className="text-soft">
-            The helper on your PC downloads the film from YouTube, tracks it on its graphics card and uploads the result.
+            {includeThrows ? "Also tracks the disc, which adds tracking time. " : ""}The helper on your PC downloads the film from YouTube, tracks it on its graphics card and uploads the result.
           </span>
         </div>
       )}

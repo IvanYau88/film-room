@@ -6,13 +6,14 @@ export const percent = (progress: number | null) => (progress === null ? "" : ` 
 export function requestSummary(request: TrackingRequestInfo): string {
   if (request.stalled) return "helper stopped responding";
   const pct = percent(request.progress);
+  const throws = request.includeThrows ? ", with throws" : "";
   switch (request.status) {
     case "downloading":
-      return `downloading${pct}`;
+      return `downloading${pct}${throws}`;
     case "tracking":
-      return `tracking${pct}`;
+      return `tracking${pct}${throws}`;
     case "uploading":
-      return `uploading${pct}`;
+      return `uploading${pct}${throws}`;
     default:
       return request.status === "failed" ? "last request failed" : request.status;
   }

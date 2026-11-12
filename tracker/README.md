@@ -43,6 +43,7 @@ It asks the site for work, downloads the film from YouTube, tracks it on the gra
 The helper only reaches out to the site; it opens no port, so nothing on the PC is exposed to the internet.
 The tracked file is the film's own YouTube copy, so the result's sync offset is 0 and the boxes line up with the embed.
 It needs the PC to be on and the helper to be running while a request waits or works.
+A request the coach made with **Include throws** is tracked with disc tracking on (`disc.enabled=true`, see [Disc tracking](#disc-tracking-experimental)), which adds tracking time; without it only players are tracked.
 
 Set it up once:
 
@@ -400,6 +401,8 @@ A hand-labelled test clip (for HOTA, IDF1 and ID-switch counts with `trackers ev
 Off by default, because the original brief left the disc out as not reliably visible.
 Turn it on per job with `--set disc.enabled=true` (on `submit`, `track` or the job API's `overrides`). The app shows the flights and drafts clips from them (app README, "Player tracking").
 It adds about 35 ms per 1080p frame on the CPU, next to about 300 ms of detection on the GPU.
+In the app it is the **Include throws** checkbox on Track this film (the helper turns this on for that request).
+Measured cost of a whole film with it on: not yet measured (to be recorded after the 11-11 practice run).
 
 How it works (`src/film_room_tracker/disc.py`):
 

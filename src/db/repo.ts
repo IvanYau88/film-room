@@ -94,6 +94,7 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
 const toRequestInfo = (r: RequestRow): TrackingRequestInfo => ({
   id: r.id,
   status: r.status,
+  includeThrows: r.includeThrows,
   progress: r.progress,
   message: r.message,
   error: r.error,
@@ -561,7 +562,7 @@ export function createRepo(db: Db) {
      * Queue a request for a film, dropping its finished one. A film has at most one active request: asking
      * again while one is active returns it unchanged.
      */
-    async queueTrackingRequest(filmId: string): Promise<{ request: TrackingRequestInfo; created: boolean }> {
+    async queueTrackingRequest(filmId: string, includeThrows = false): Promise<{ request: TrackingRequestInfo; created: boolean }> {
       return db.transaction(async (tx) => {
         const [active] = await tx
           .select()
@@ -569,7 +570,7 @@ export function createRepo(db: Db) {
           .where(and(eq(trackingRequests.filmId, filmId), requestIsActive));
         if (active) return { request: toRequestInfo(active), created: false };
         await tx.delete(trackingRequests).where(eq(trackingRequests.filmId, filmId));
-        const [row] = await tx.insert(trackingRequests).values({ filmId }).returning();
+        const [row] = await tx.insert(trackingRequests).values({ filmId, includeThrows }).returning();
         return { request: toRequestInfo(row!), created: true };
       });
     },
@@ -638,7 +639,7 @@ export function createRepo(db: Db) {
           .returning();
         const [film] = await tx.select({ youtubeId: films.youtubeId }).from(films).where(eq(films.id, row!.filmId));
         const [run] = await tx.select({ id: trackingRuns.id }).from(trackingRuns).where(eq(trackingRuns.filmId, row!.filmId)).limit(1);
-        return { id: row!.id, claim, filmId: row!.filmId, youtubeId: film!.youtubeId, hasRun: run !== undefined };
+        return { id: row!.id, claim, filmId: row!.filmId, youtubeId: film!.youtubeId, hasRun: run !== undefined, includeThrows: row!.includeThrows };
       });
     },
 

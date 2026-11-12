@@ -97,6 +97,7 @@ class Claim:
     film_id: str
     youtube_id: str
     has_run: bool = False
+    include_throws: bool = False
 
 
 class SiteClient:
@@ -161,7 +162,12 @@ class SiteClient:
         if not request:
             return None
         return Claim(
-            request["id"], request["claim"], request["filmId"], request["youtubeId"], bool(request["hasRun"])
+            request["id"],
+            request["claim"],
+            request["filmId"],
+            request["youtubeId"],
+            bool(request["hasRun"]),
+            bool(request.get("includeThrows", False)),
         )
 
     def report(self, claim: Claim, stage: str, progress: float | None, message: str | None = None) -> None:
@@ -465,7 +471,7 @@ class Agent:
                 youtube_id=claim.youtube_id,
                 youtube_offset_sec=0.0,
                 device=device,
-                overrides=self.profile_overrides,
+                overrides=_job_overrides(self.profile_overrides, claim),
             ),
         )
         try:
@@ -589,6 +595,11 @@ class Agent:
             self._check_gpu(self.settings)
         except AgentFailure as e:
             log.warning("%s. Requests will fail with this reason until it is fixed.", e)
+
+
+def _job_overrides(base: dict[str, Any], claim: Claim) -> dict[str, Any]:
+    """A request's profile overrides: "Include throws" turns disc tracking on (release search stays on)."""
+    return {**base, "disc.enabled": True} if claim.include_throws else dict(base)
 
 
 def _fraction(job: Job) -> float | None:

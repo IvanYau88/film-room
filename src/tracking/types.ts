@@ -60,6 +60,8 @@ export const isRequestActive = (status: TrackingRequestStatus) => (TRACKING_REQU
 export interface TrackingRequestInfo {
   id: string;
   status: TrackingRequestStatus;
+  /** The request tracks the disc too, so the film's throws fill in. */
+  includeThrows: boolean;
   /** 0 to 1 within the current stage, or null. */
   progress: number | null;
   /** A short note from the helper ("waiting for the graphics card"). */
@@ -88,4 +90,6 @@ export interface HelperClaim {
   youtubeId: string;
   /** The film already has a run (a "Track again"), which stays as it is unless this request delivers. */
   hasRun: boolean;
+  /** Track the disc too: the helper runs the job with `disc.enabled=true`. */
+  includeThrows: boolean;
 }
