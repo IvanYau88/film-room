@@ -28,6 +28,7 @@ vi.mock("@/db", () => ({ getRepo: () => state.repo }));
 
 const requestRoute = await import("../films/[id]/tracking/request/route");
 const browserUploadRoute = await import("../films/[id]/tracking/uploads/route");
+const runRoute = await import("../films/[id]/tracking/route");
 const claimRoute = await import("./claim/route");
 const progressRoute = await import("./requests/[id]/progress/route");
 const failRoute = await import("./requests/[id]/fail/route");
@@ -248,6 +249,24 @@ describe("Track this film", () => {
     expect((await putChunk(c, uploadId, 0, chunk)).status).toBe(204);
     expect((await finish(c, uploadId)).status).toBe(201);
     expect((await browserStart()).status).toBe(201);
+  });
+
+  it("refuses to remove the film's tracking while a request is queued or running, so a Track again keeps it", async () => {
+    const removeRun = () => runRoute.DELETE(new Request("http://localhost/api/x", { method: "DELETE" }), { params: Promise.resolve({ id: filmId }) });
+    await coachCall("POST");
+    await deliver((await claimNext())!);
+    const run = (await repo.getTrackingRun(filmId))!;
+    await coachCall("POST");
+    const queued = await removeRun();
+    expect(queued.status).toBe(409);
+    expect((await queued.json()).error).toMatch(/cancel its request/);
+    const c = (await claimNext())!;
+    expect((await report(c, "tracking", 0.45)).status).toBe(200);
+    expect((await removeRun()).status).toBe(409);
+    expect((await repo.getTrackingRun(filmId))!.id).toBe(run.id);
+    expect((await coachCall("DELETE")).status).toBe(200);
+    expect((await removeRun()).status).toBe(204);
+    expect(await repo.getTrackingRun(filmId)).toBeNull();
   });
 
   it("validates a progress report", async () => {

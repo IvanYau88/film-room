@@ -191,7 +191,13 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
               <button type="button" className={btn} disabled={busy} onClick={() => void saveOffset(Number(offset) + 1 / state.run!.processFps)}>
                 Boxes later
               </button>
-              <button type="button" className={btnDanger} disabled={busy} onClick={remove}>
+              <button
+                type="button"
+                className={btnDanger}
+                disabled={busy || requestActive}
+                title={requestActive ? "Cancel the tracking request first" : undefined}
+                onClick={remove}
+              >
                 Remove tracking
               </button>
             </div>
