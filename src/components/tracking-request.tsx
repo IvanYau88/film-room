@@ -157,7 +157,7 @@ export function TrackingRequest({ filmId, hasRun, disabled, state, problem, onSt
               className="h-2 w-full max-w-md overflow-hidden rounded-full bg-surface-2"
             >
               <div
-                className={`h-full rounded-full bg-turf transition-[width] duration-500 ${request.progress === null ? "animate-pulse" : ""}`}
+                className={`h-full rounded-full bg-accent transition-[width] duration-500 ${request.progress === null ? "animate-pulse" : ""}`}
                 style={{ width: `${Math.round((request.progress ?? 1) * 100)}%` }}
               />
             </div>
