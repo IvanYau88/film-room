@@ -321,7 +321,7 @@ What the defaults rest on (all on the 10-26 practice, 1080p, checked against the
 - The 45 s test clip (two flights): every player in the stack and the pull line-up had a median ground brightness of 0.77 or more of the reference and was below 0.6 in at most a quarter of their frames (the two players at the dim left edge of the lights in the first flight).
   Every bench, light-pole and far-road track that could be judged was below 0.6 in at least 99.5% of its frames.
   Before the stray rule the defaults left out 14 of its 47 tracks and kept all 29 player tracks, and four small far-field tracks (21, 22, 42 and 45: three on lit ground, one too short to judge); the strays below are what that rule is for.
-- The 15 s overlay clip: tracks 15, 16, 17 (the bench by the light pole and the bags), 18, 19, 22 and 23 (the car park and the road) are left out, and tracks 1 to 14 stay.
+- The 15 s overlay clip: tracks 15, 16, 17 (the bench by the light pole and the bags), 18, 19, 22 and 23 (the car park and the road) are off the field by the ground rule, and tracks 1 to 14 stay.
   In its first 10 s (the real-run test fixture), tracks 21 (a red box at 7 to 8 s, far from anyone playing) and 22 are strays: a second or two long, about 0.2 of the other people's height (medians 0.22 and 0.19), and 3 player heights from the nearest one (3.0 and 3.1).
   Every player track had a median height of at least 0.74 of the others' and stayed within 0.8 player heights of the nearest other player (medians), so the thresholds (0.5 and 2.0) sit well clear of both groups.
   Tracks 8 and 9 start on the sideline by the bags and walk onto the field, where they play: each is below 0.6 in about a third of its frames, so both keep their track, including the seconds they stood on the sideline.
@@ -346,8 +346,8 @@ Limits:
 
 - The ground rule is a lighting rule. A bench on lit ground is kept by it (on the same practice, the bags at 60 s sit at 0.66), and so are people far off on a lit part of the field; the stray and crowd rules, which read sizes and distances, catch most of them.
 - The stray and crowd thresholds rest on one practice (and the players of one 10 s window). A standing spectator at the players' depth, close to the play and as tall as them, passes every rule, and a player who stays apart from the crowd can be tagged. A stray that is only small because the drone is high is not one: the comparison is with the others in the same frames.
-- A player who spends nearly a whole flight on the dark side of the lights would be left out. Turn the filter off (`--set field.enabled=false`) for a field that is only partly lit.
-- It judges by tracks, not boxes: someone off the field only for the first seconds of their track, like tracks 8 and 9 above, is still shown for those seconds, and a substitute who waits on the sideline for most of a flight and then plays under the same ID is left out for the whole flight.
+- A player who spends nearly a whole flight on the dark side of the lights would be tagged and hidden until the coach restores them. Turn the filter off (`--set field.enabled=false`) for a field that is only partly lit.
+- It judges by tracks, not boxes: someone off the field only for the first seconds of their track, like tracks 8 and 9 above, is still shown for those seconds, and a substitute who waits on the sideline for most of a flight and then plays under the same ID is tagged for the whole flight.
 - It was measured on one practice at one venue. On a new venue look at the Show hidden list and the counts in `pipeline.field_filter.tagged` before relying on it.
 
 ## Appearance

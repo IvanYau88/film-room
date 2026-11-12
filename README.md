@@ -385,7 +385,7 @@ Only the coach can hide or restore (`/api/films/<id>/tracking/hidden`), and impo
 **Fixing a film that is already tracked, without tracking it again.**
 Run `tracker retag` on the film's result folder (tracker README, "Off-field people": CPU only, no video or GPU, about 10 s) and upload the tagged folder the usual way: Player tracking, the upload from the browser, or `npm run tracking:import`.
 When what arrives is the same tracking as the film's run (the same job and every track in the same place), the run is replaced but the coach's work moves over to it: names, "Find all" answers, thrower picks, drafted throws, the sync offset and the hidden marks.
-Tracks the new result tags that the old one did not are hidden; one the coach restored stays restored.
+Tracks the new result tags that the old one did not are hidden, and a tracker suggestion the new result no longer tags is shown again; one the coach restored stays restored, and the coach's own "Not a player" marks stay.
 Anything else (another job, a different set of tracks) replaces the run and starts clean, as before.
 The 11-11 practice's result is under the tracker helper's data folder (`jobs/<job id>/result`), so: `tracker retag <that folder> -o <new folder>`, then upload `<new folder>` on the film's page.
 
