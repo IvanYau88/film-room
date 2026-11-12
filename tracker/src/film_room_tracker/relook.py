@@ -7,7 +7,6 @@ minutes on a desktop CPU, against well over an hour to track it again.
 
 from __future__ import annotations
 
-import gzip
 import json
 import logging
 import time
@@ -20,17 +19,6 @@ import numpy as np
 from film_room_tracker import appearance, output, video
 
 log = logging.getLogger(__name__)
-
-
-def _read_chunks(result_dir: Path, header: dict[str, Any]) -> list[dict[str, Any]]:
-    frames: list[dict[str, Any]] = []
-    for item in header["chunks"]["items"]:
-        path = result_dir / "chunks" / f"{item['index']:04d}.json.gz"
-        with gzip.open(path, "rt", encoding="utf-8") as f:
-            chunk = json.load(f)
-        output.validate("chunk", chunk)
-        frames += chunk["frames"]
-    return frames
 
 
 def add_looks(
@@ -48,7 +36,7 @@ def add_looks(
     sha = video.sha256_file(video_path)
     if sha != header["video"]["sha256"]:
         raise ValueError(f"{video_path.name} is not the file this result was tracked from (SHA-256 differs)")
-    frames = _read_chunks(result_dir, header)
+    frames, _ = output.read_chunks(result_dir, header)
     width, height = header["video"]["width"], header["video"]["height"]
     by_index = {f["i"]: f for f in frames}
     window = header["pipeline"]["window"]

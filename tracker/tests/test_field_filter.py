@@ -10,11 +10,12 @@ import pytest
 
 from film_room_tracker import output
 from film_room_tracker.field_filter import (
-    ExcludedTrack,
+    CrowdParams,
     FieldParams,
     GroundSampler,
     StrayParams,
-    exclude_off_field,
+    params_of,
+    tag_off_field,
     to_document,
 )
 from film_room_tracker.postprocess import Obs, RawTrack
@@ -49,8 +50,9 @@ def players(n: int = 6, frames: int = 60) -> list[RawTrack]:
 
 
 def kept_ids(tracks: list[RawTrack], params: FieldParams = PARAMS) -> tuple[set[int], set[int]]:
-    kept, excluded = exclude_off_field(tracks, params)
-    return {t.track_id for t in kept}, {e.track_id for e in excluded}
+    """Track ids not tagged and tagged. Tagged tracks are not removed: every track stays in the list."""
+    tag_off_field(tracks, params)
+    return {t.track_id for t in tracks if t.off_field is None}, {t.track_id for t in tracks if t.off_field}
 
 
 def test_a_track_on_much_darker_ground_all_its_life_is_left_out() -> None:
@@ -123,22 +125,45 @@ def test_tracks_that_do_not_overlap_in_time_are_judged_against_their_own_frames(
     assert {11, 12, 13, 14, 15, 16} <= kept
 
 
-def test_what_was_left_out_is_reported_and_matches_the_schema() -> None:
+def test_a_tagged_track_keeps_its_boxes_and_says_why() -> None:
     bench = track(50, [DARK] * 60, first_frame=15)
-    _, excluded = exclude_off_field([*players(), bench], PARAMS)
-    assert excluded == [ExcludedTrack(50, 1.0, 74 / 15, 60, 1.0)]
-    doc = to_document(PARAMS, excluded)
-    assert doc["excluded"] == [
-        {"first_t": 1.0, "last_t": 4.933, "obs": 60, "outside_share": 1.0, "reason": "ground"}
-    ]
+    tracks = [*players(), bench]
+    tag_off_field(tracks, PARAMS)
+    assert len(bench.obs) == 60
+    assert bench.off_field is not None
+    assert (bench.off_field.reason, bench.off_field.outside_share) == ("ground", 1.0)
+    assert all(t.off_field is None for t in tracks[:-1])
+
+
+def test_tagging_again_starts_from_nothing() -> None:
+    bench = track(50, [DARK] * 60)
+    tracks = [*players(), bench]
+    tag_off_field(tracks, PARAMS)
+    bench.obs = [replace(o, ground=LIT + 1.0) for o in bench.obs]
+    tag_off_field(tracks, PARAMS)
+    assert bench.off_field is None
+
+
+def test_the_document_counts_the_tags_and_matches_the_schema() -> None:
+    bench = track(50, [DARK] * 60, first_frame=15)
+    tracks = [*players(), bench]
+    tag_off_field(tracks, PARAMS)
+    doc = to_document(PARAMS, (t.off_field for t in tracks))
+    assert doc["tagged"] == {"ground": 1, "stray": 0, "crowd": 0}
+    assert doc["excluded"] == []  # a reader from before tags still finds the key
+    assert doc["ground"] is True and "stray" not in doc and "crowd" not in doc
 
     result = json.loads((SCHEMA_FIXTURES / "valid" / "with-field-filter.json").read_text())
     result["pipeline"]["field_filter"] = doc
+    result["tracks"][0]["off_field"] = {"reason": "ground", "outside_share": 1.0}
     output.validate("document", result)
 
 
-STRAY = StrayParams(max_sec=3.0, max_height_ratio=0.5, min_gap_heights=2.0)
+STRAY = StrayParams(max_sec=0.0, max_height_ratio=0.5, min_gap_heights=2.0)
 WITH_STRAYS = replace(PARAMS, stray=STRAY)
+SHORT_STRAYS = replace(PARAMS, stray=replace(STRAY, max_sec=3.0))
+CROWD = CrowdParams(max_height_ratio=0.6, far_heights=6.0, far_max_height_ratio=1.2)
+WITH_CROWD = replace(PARAMS, crowd=CROWD)
 
 
 def at(
@@ -164,8 +189,9 @@ def test_a_short_tiny_track_far_from_the_players_is_a_stray() -> None:
     kept, left_out = kept_ids([*pack(), speck], WITH_STRAYS)
     assert left_out == {50}
     assert kept == {1, 2, 3, 4, 5, 6}
-    _, excluded = exclude_off_field([*pack(), speck], WITH_STRAYS)
-    assert excluded[0].reason == "stray"
+    tracks = [*pack(), speck]
+    tag_off_field(tracks, WITH_STRAYS)
+    assert speck.off_field is not None and speck.off_field.reason == "stray"
 
 
 def test_the_stray_rule_is_off_without_stray_params() -> None:
@@ -182,9 +208,14 @@ def test_a_tiny_track_close_to_the_players_stays() -> None:
     assert kept_ids([*pack(), kid_beside_the_pack], WITH_STRAYS)[1] == set()
 
 
-def test_a_tiny_track_that_lives_longer_than_a_few_seconds_stays() -> None:
+def test_a_tiny_track_far_from_the_players_is_a_stray_however_long_it_lasts() -> None:
     assert kept_ids([*pack(), at(50, 1500, 80, 14, 40)], WITH_STRAYS)[1] == {50}  # 2.6 s
-    assert kept_ids([*pack(), at(50, 1500, 80, 14, 60)], WITH_STRAYS)[1] == set()  # 3.9 s
+    assert kept_ids([*pack(), at(50, 1500, 80, 14, 60)], WITH_STRAYS)[1] == {50}  # 3.9 s
+
+
+def test_the_stray_rule_can_be_limited_to_short_tracks() -> None:
+    assert kept_ids([*pack(), at(50, 1500, 80, 14, 40)], SHORT_STRAYS)[1] == {50}  # 2.6 s
+    assert kept_ids([*pack(), at(50, 1500, 80, 14, 60)], SHORT_STRAYS)[1] == set()  # 3.9 s
 
 
 def test_a_small_track_that_walks_onto_the_pack_stays() -> None:
@@ -204,10 +235,92 @@ def test_a_bench_person_next_to_a_tiny_track_does_not_count_as_company() -> None
 
 
 def test_the_stray_settings_are_written_in_the_document() -> None:
-    _, excluded = exclude_off_field([*pack(), at(50, 1500, 80, 14, 20)], WITH_STRAYS)
-    doc = to_document(WITH_STRAYS, excluded)
-    assert doc["stray"] == {"max_sec": 3.0, "max_height_ratio": 0.5, "min_gap_heights": 2.0}
-    assert doc["excluded"][0]["reason"] == "stray"  # type: ignore[index]
+    tracks = [*pack(), at(50, 1500, 80, 14, 20)]
+    tag_off_field(tracks, WITH_STRAYS)
+    doc = to_document(WITH_STRAYS, (t.off_field for t in tracks))
+    assert doc["stray"] == {"max_sec": 0.0, "max_height_ratio": 0.5, "min_gap_heights": 2.0}
+    assert doc["tagged"] == {"ground": 0, "stray": 1, "crowd": 0}
+    result = json.loads((SCHEMA_FIXTURES / "valid" / "with-field-filter.json").read_text())
+    result["pipeline"]["field_filter"] = doc
+    output.validate("document", result)
+
+
+def test_a_small_person_in_among_the_players_is_tagged_by_the_crowd_rule() -> None:
+    # Half the players' height and right beside them: too near for a stray, but a child on the sideline or
+    # someone seated is not a player.
+    seated = at(50, 300, 500, 28, 40)
+    assert kept_ids([*pack(), seated], WITH_STRAYS)[1] == set()
+    tracks = [*pack(), seated]
+    assert kept_ids(tracks, WITH_CROWD)[1] == {50}
+    assert seated.off_field is not None and seated.off_field.reason == "crowd"
+
+
+def test_a_person_far_from_the_crowd_who_is_not_tall_is_tagged() -> None:
+    # Eight player heights from the pack and 0.8 as tall: a walker on a path or on the next field.
+    walker = at(50, 200 + 70 * 3 + 8 * 60, 500, 48, 40)
+    assert kept_ids([*pack(), walker], WITH_CROWD)[1] == {50}
+
+
+def test_a_person_far_from_the_crowd_but_much_taller_than_the_others_stays() -> None:
+    # Close to the drone's camera rather than far from the play.
+    near_the_camera = at(50, 200 + 70 * 3 + 8 * 60, 500, 80, 40)
+    assert kept_ids([*pack(), near_the_camera], WITH_CROWD)[1] == set()
+
+
+def test_a_player_standing_at_the_players_depth_is_not_judged_by_the_crowd_rule() -> None:
+    assert kept_ids([*pack(), at(50, 800, 500, 58, 40)], WITH_CROWD)[1] == set()
+
+
+def test_the_crowd_is_the_people_in_the_same_frames() -> None:
+    # The drone drops lower later on: everyone is twice as tall. The ratio is taken in each frame.
+    early = [at(tid, 200 + 35 * tid, 500, 30, 40) for tid in range(1, 7)]
+    late = [at(tid + 10, 200 + 70 * tid, 500, 60, 40, first_frame=100) for tid in range(1, 7)]
+    assert kept_ids([*early, *late], WITH_CROWD)[1] == set()
+
+
+def test_the_crowd_rule_needs_enough_people_and_enough_frames() -> None:
+    assert kept_ids([*pack()[:3], at(50, 300, 500, 28, 40)], WITH_CROWD)[1] == set()
+    assert kept_ids([*pack(), at(50, 300, 500, 28, 7)], WITH_CROWD)[1] == set()  # below min_judged_obs
+    assert kept_ids([*pack(), at(50, 300, 500, 28, 8)], WITH_CROWD)[1] == {50}
+
+
+def test_the_crowd_rule_does_not_count_filled_in_boxes() -> None:
+    gappy = at(50, 300, 500, 28, 40)
+    gappy.obs = [replace(o, interp=k % 2 == 0) for k, o in enumerate(gappy.obs)]
+    assert kept_ids([*pack(), gappy], WITH_CROWD)[1] == {50}  # 20 detected boxes are judged
+    gappy.obs = [replace(o, interp=k % 6 != 0) for k, o in enumerate(gappy.obs)]
+    assert kept_ids([*pack(), gappy], WITH_CROWD)[1] == set()  # 7 detected boxes: below min_judged_obs
+
+
+def test_the_geometric_rules_never_judge_a_ground_tagged_track_or_count_it_as_company() -> None:
+    bench = [track(60 + k, [DARK] * 60) for k in range(3)]
+    seated = at(50, 300, 500, 28, 40)
+    tracks = [*pack(), *bench, seated]
+    kept_ids(tracks, replace(WITH_CROWD, stray=STRAY))
+    reasons = {t.track_id: t.off_field.reason for t in tracks if t.off_field}
+    assert reasons[50] == "crowd"
+    assert all(reasons[60 + k] == "ground" for k in range(3))
+
+
+def test_without_the_ground_rule_a_dark_track_is_only_judged_by_its_boxes() -> None:
+    # Daylight: all grass is lit, and a shadow must not tag players, so the profile turns the ground rule off.
+    bench = track(50, [DARK] * 60)
+    daylight = replace(PARAMS, ground=False)
+    assert kept_ids([*players(), bench], daylight)[1] == set()
+    assert kept_ids([*players(), bench], PARAMS)[1] == {50}
+    shadowed = at(51, 300, 500, 28, 40)
+    shadowed.obs = [replace(o, ground=DARK) for o in shadowed.obs]
+    assert kept_ids([*pack(), shadowed], replace(daylight, crowd=CROWD))[1] == {
+        51
+    }  # by its size, not its ground
+
+
+def test_the_crowd_settings_are_written_in_the_document() -> None:
+    tracks = [*pack(), at(50, 300, 500, 28, 40)]
+    tag_off_field(tracks, WITH_CROWD)
+    doc = to_document(WITH_CROWD, (t.off_field for t in tracks))
+    assert doc["crowd"] == {"max_height_ratio": 0.6, "far_heights": 6.0, "far_max_height_ratio": 1.2}
+    assert doc["tagged"] == {"ground": 0, "stray": 0, "crowd": 1}
     result = json.loads((SCHEMA_FIXTURES / "valid" / "with-field-filter.json").read_text())
     result["pipeline"]["field_filter"] = doc
     output.validate("document", result)
@@ -253,17 +366,14 @@ REAL_RUN_FAR_OFF = {18, 23}  # on the dark road or car park
 # Specks of people at the far end of the lit field, a second or so each, a quarter of a player's height and
 # nearly four player heights from the nearest player: too short for the ground rule, left out as strays.
 REAL_RUN_STRAYS = {21, 22}
+# A player at the far left edge of the spread, more than six player heights from the crowd's core for most
+# of the 10 s: the crowd rule's known kind of mistake (4 of 419 players on the whole practice). It is a
+# suggestion the coach restores, so the tests pin it instead of hiding it.
+REAL_RUN_APART_PLAYER = {14}
 
 
 def drone_night_params() -> FieldParams:
-    f = load_profile("drone-night").field
-    return FieldParams(
-        f.min_ground_ratio,
-        f.max_outside_share,
-        f.min_reference_tracks,
-        f.min_judged_obs,
-        StrayParams(f.stray_max_sec, f.stray_max_height_ratio, f.stray_min_gap_heights),
-    )
+    return params_of(load_profile("drone-night").field)
 
 
 def real_run_tracks() -> list[RawTrack]:
@@ -295,20 +405,34 @@ def real_run_tracks() -> list[RawTrack]:
     return list(tracks.values())
 
 
-def test_on_the_real_run_the_bench_and_far_off_people_are_left_out_and_every_player_stays() -> None:
+def tagged_on_the_real_run(params: FieldParams) -> dict[int, str]:
+    tracks = real_run_tracks()
+    tag_off_field(tracks, params)
+    return {t.track_id: t.off_field.reason for t in tracks if t.off_field}
+
+
+def test_on_the_real_run_the_bench_and_far_off_people_are_tagged_and_all_but_one_player_are_not() -> None:
     tracks = real_run_tracks()
     assert {
         t.track_id for t in tracks
     } == REAL_RUN_PLAYERS | REAL_RUN_BENCH | REAL_RUN_FAR_OFF | REAL_RUN_STRAYS
 
-    kept, excluded = exclude_off_field(tracks, drone_night_params())
-    left_out = {e.track_id for e in excluded}
-    assert REAL_RUN_PLAYERS.isdisjoint(left_out), "a player was left out"
-    assert left_out == REAL_RUN_BENCH | REAL_RUN_FAR_OFF | REAL_RUN_STRAYS
-    assert {t.track_id for t in kept} == REAL_RUN_PLAYERS
-    assert {e.track_id for e in excluded if e.reason == "stray"} == REAL_RUN_STRAYS
+    tagged = tagged_on_the_real_run(drone_night_params())
+    assert set(tagged) & REAL_RUN_PLAYERS == REAL_RUN_APART_PLAYER, "a different player was tagged"
+    assert tagged[14] == "crowd"
+    assert set(tagged) == REAL_RUN_BENCH | REAL_RUN_FAR_OFF | REAL_RUN_STRAYS | REAL_RUN_APART_PLAYER
+    assert {tid for tid, reason in tagged.items() if reason == "stray"} == REAL_RUN_STRAYS
+    assert {tid for tid, reason in tagged.items() if reason == "ground"} == REAL_RUN_BENCH | REAL_RUN_FAR_OFF
 
 
-def test_on_the_real_run_the_ground_rule_alone_keeps_the_strays() -> None:
-    kept, _ = exclude_off_field(real_run_tracks(), replace(drone_night_params(), stray=None))
-    assert {t.track_id for t in kept} == REAL_RUN_PLAYERS | REAL_RUN_STRAYS
+def test_on_the_real_run_the_ground_rule_alone_leaves_the_strays() -> None:
+    tagged = tagged_on_the_real_run(replace(drone_night_params(), stray=None, crowd=None))
+    assert set(tagged) == REAL_RUN_BENCH | REAL_RUN_FAR_OFF
+
+
+def test_on_the_real_run_the_geometric_rules_alone_tag_no_player() -> None:
+    # Daylight settings: no ground rule. The bench here sits among the players, so the geometry cannot be
+    # expected to find all of them, but it tags the strays and no player but the one apart from the crowd.
+    tagged = tagged_on_the_real_run(replace(drone_night_params(), ground=False))
+    assert set(tagged) & REAL_RUN_PLAYERS <= REAL_RUN_APART_PLAYER
+    assert set(tagged) >= REAL_RUN_STRAYS

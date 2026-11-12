@@ -17,6 +17,7 @@ import type {
 } from "@/lib/types";
 import { MAX_CLIP_STROKES, type Stroke } from "@/pen/strokes";
 import { clipsFingerprint } from "@/summary/fingerprint";
+import { carriedHidden, sameTracking } from "@/tracking/carry";
 import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
 import type { TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
@@ -92,6 +93,7 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   sceneCuts: r.sceneCuts,
   hiddenTracks: r.hiddenTracks,
   trackCount: r.tracks.length,
+  offFieldTracks: r.tracks.filter((t) => t.offField).length,
   throwCount: discFlights(r.header).length,
   discTracked: r.header.disc !== undefined,
   importedAt: r.importedAt.toISOString(),
@@ -116,11 +118,38 @@ async function dropFinishedRequest(tx: Tx, filmId: string): Promise<void> {
   await tx.delete(trackingRequests).where(and(eq(trackingRequests.filmId, filmId), not(requestIsActive)));
 }
 
-/** Replace a film's run (and its labels) with a checked result, inside the caller's transaction. */
+/**
+ * Replace a film's run (and its labels) with a checked result, inside the caller's transaction. When the result is
+ * the very tracking the film already has (same job, same tracks: a re-tagged copy of it), the coach's work moves
+ * to the new run instead of going with the old one: names, "Find all" answers, hidden marks (plus the tracker's new
+ * off-field tags), thrower picks, drafted throws and the sync offset.
+ */
 async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<TrackingRunInfo> {
+  const [old] = await tx.select().from(trackingRuns).where(eq(trackingRuns.filmId, filmId)).for("update");
+  const carry = old && sameTracking(old, run) ? old : null;
+  const labels = carry ? await tx.select().from(trackLabels).where(eq(trackLabels.runId, carry.id)) : [];
+  const rejections = carry ? await tx.select().from(trackRejections).where(eq(trackRejections.runId, carry.id)) : [];
   await tx.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId));
   const { chunks, thumbs, ...fields } = run;
-  const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields }).returning();
+  const kept = carry
+    ? {
+        youtubeOffsetSec: carry.youtubeOffsetSec,
+        draftedFlights: carry.draftedFlights,
+        throwerPicks: carry.throwerPicks,
+        hiddenTracks: carriedHidden(carry.hiddenTracks, carry.tracks, run.hiddenTracks),
+      }
+    : {};
+  const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields, ...kept }).returning();
+  if (labels.length) {
+    await tx
+      .insert(trackLabels)
+      .values(labels.map((l) => ({ runId: row!.id, trackId: l.trackId, playerId: l.playerId, startT: l.startT, endT: l.endT, createdAt: l.createdAt })));
+  }
+  if (rejections.length) {
+    await tx
+      .insert(trackRejections)
+      .values(rejections.map((r) => ({ runId: row!.id, trackId: r.trackId, playerId: r.playerId, createdAt: r.createdAt })));
+  }
   for (let i = 0; i < thumbs.length; i += THUMB_INSERT_BATCH) {
     await tx
       .insert(trackingThumbs)
@@ -441,8 +470,9 @@ export function createRepo(db: Db) {
 
     // ---- tracking (coach-only; nothing a player sees reads these) ----
     /**
-     * Store a checked result for a film, replacing any earlier run and its labels. The film's finished
-     * "Track this film" request goes too: its result is no longer the film's run.
+     * Store a checked result for a film, replacing any earlier run and its labels, unless it is the same tracking
+     * again (see `insertRun`), which keeps the coach's work. The film's finished "Track this film" request goes
+     * too: its result is no longer the film's run.
      */
     async saveTrackingRun(filmId: string, run: PreparedRun): Promise<TrackingRunInfo> {
       return db.transaction(async (tx) => {
@@ -545,6 +575,22 @@ export function createRepo(db: Db) {
         const sorted = [...next].sort((a, b) => a - b);
         await tx.update(trackingRuns).set({ hiddenTracks: sorted }).where(eq(trackingRuns.id, runId));
         return sorted;
+      });
+    },
+
+    /** Restore every track the tracker tagged as off the field (the coach's own "Not a player" marks stay). */
+    async restoreOffFieldTracks(runId: string): Promise<number[]> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ hidden: trackingRuns.hiddenTracks, tracks: trackingRuns.tracks })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId))
+          .for("update");
+        if (!row) return [];
+        const tagged = new Set(row.tracks.filter((t) => t.offField).map((t) => t.trackId));
+        const next = row.hidden.filter((id) => !tagged.has(id));
+        await tx.update(trackingRuns).set({ hiddenTracks: next }).where(eq(trackingRuns.id, runId));
+        return next;
       });
     },
 

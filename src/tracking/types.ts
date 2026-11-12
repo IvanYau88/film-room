@@ -1,5 +1,6 @@
 import type { FindCandidate } from "./find";
 import type { Box, Suggestion, TrackEnds, TrackLabel } from "./labels";
+import type { OffFieldReason } from "./schema";
 
 /** What the review screen knows about a film's tracking run (coach-only). */
 export interface TrackingRunInfo {
@@ -14,7 +15,12 @@ export interface TrackingRunInfo {
   durationSec: number;
   sceneCuts: number[];
   trackCount: number;
-  /** Track ids the coach marked "Not a player": never drawn, never used by suggestions, throws or Follow. */
+  /** Tracks the tracker tagged as off the field (they started hidden; the coach may have restored some). */
+  offFieldTracks: number;
+  /**
+   * Track ids that are hidden: the coach marked them "Not a player", or the tracker tagged them as off the field
+   * and the coach has not restored them. Never drawn, never used by suggestions, throws or Follow.
+   */
   hiddenTracks: number[];
   /** Disc flights the tracker found (0 when the job did not look for the disc). */
   throwCount: number;
@@ -23,9 +29,11 @@ export interface TrackingRunInfo {
   importedAt: string;
 }
 
-/** A track the coach marked "Not a player", for the Show hidden list. Times are YouTube time. */
+/** A track that is hidden, for the Show hidden list. Times are YouTube time. */
 export interface HiddenTrack {
   trackId: number;
+  /** "coach": marked "Not a player" by hand; otherwise why the tracker tagged it as off the field. */
+  reason: OffFieldReason | "coach";
   startSec: number;
   endSec: number;
 }

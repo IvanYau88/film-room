@@ -63,12 +63,27 @@ enabled = true
 min_samples = 5
 
 [field]
-# Leave out people who are not on the field (the bench, the bags, a road far off): tracks whose feet stand on
-# much darker ground than the other people's in at least max_outside_share of their frames (tracker README,
-# "Off-field people"). Turn off per job with --set field.enabled=false.
+# Tag people who are not on the field (the bench, the bags, a road far off, a second lit field behind): the track
+# stays in the result with an off_field reason and the app hides it like a "Not a player" mark the coach can
+# undo (tracker README, "Off-field people"). Turn off per job with --set field.enabled=false.
 enabled = true
+# Ground rule: feet on much darker ground than the other people's in at least max_outside_share of their frames.
+# Night only: set ground = false for daylight footage, where a shadow would tag real players.
+ground = true
 min_ground_ratio = 0.6
 max_outside_share = 0.8
+# Stray rule: tiny (median box height at most 0.5 of the others') and far from everyone (2 player heights),
+# however long it lasts (stray_max_sec = 0 puts no limit on that).
+stray_enabled = true
+stray_max_sec = 0
+
+[field.crowd]
+# Crowd rule, fitted on the 10-26 practice only: small or sitting (median height at most 0.6 of the people in
+# the same frames), or at least 6 player heights from the crowd's core and not taller than 1.2 of them.
+enabled = true
+max_height_ratio = 0.6
+far_heights = 6.0
+far_max_height_ratio = 1.2
 
 [disc]
 # Experimental, off by default: the disc in flight, found from motion (tracker README, "Disc tracking").

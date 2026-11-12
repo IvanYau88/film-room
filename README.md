@@ -368,17 +368,26 @@ A run from either source is used the same way:
    "Name" pauses on the release so the coach can name the thrower and receiver. "Draft clips" creates a pending clip ("Josh to Ryan", a coaching point, from 2 s before the release to 1.5 s after the catch) for each throw whose two players are both named; throws with an unnamed end are left for the coach, never guessed.
    Each flight is drafted at most once per run, so dismissing a draft does not bring it back.
 
-Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player, `tracking_thumbs` with each track's picture strip, `track_rejections` with the coach's "Not them" answers; disc flights stay in the run's stored header). Importing again replaces the run and its names.
+Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player, `tracking_thumbs` with each track's picture strip, `track_rejections` with the coach's "Not them" answers; disc flights stay in the run's stored header). Importing again replaces the run and its names, unless it is the same tracking again (below).
 An upload in progress is staged in `tracking_uploads` and `tracking_upload_chunks` and deleted once finished; one left unfinished is discarded when the film's next upload starts, or after a day when any upload starts.
 Not yet built: the vision hint provider.
 
-**Not a player.** The tracker's field filter cannot judge everyone (people on lit grass near the lines, subs, passers-by), so the coach can hide a track.
-Clicking a box and pressing "Not a player" marks that whole track as not a player for this film's run (`tracking_runs.hidden_tracks`).
+**Not a player.** The bench, the bags, a second field behind the practice and passers-by are tracked like players, so tracks can be hidden.
+The tracker suspects most of them itself (tracker README, "Off-field people"): each suspect track carries an `off_field` reason in the result, and importing it hides those tracks from the start, exactly as if the coach had pressed "Not a player" on each (`tracking_runs.hidden_tracks`, seeded from `TrackEnds.offField`).
+Its rules are tuned on one venue, so they are suggestions the coach undoes.
+The coach also hides a track by hand: clicking a box and pressing "Not a player" marks that whole track as not a player for this film's run.
 A hidden track is no longer drawn and is left out everywhere tracks are used: name suggestions, thrower and receiver candidates in Throws, the coach's Follow player list and the player's "Follow me".
 When the tracker's thrower or receiver for a throw is hidden, that end is left unassigned rather than filled with the next candidate; the coach picks the thrower from the remaining candidates in Throws, and the throw is not drafted until both ends are named.
 Names already given to the track are kept but unused.
-"Show hidden" in the Player tracking panel lists the hidden tracks with a Restore button.
-Only the coach can hide or restore (`/api/films/<id>/tracking/hidden`), and importing or tracking the film again starts with nothing hidden.
+"Show hidden" in the Player tracking panel lists the hidden tracks, each with why (marked by the coach, or the tracker's reason: on much darker ground, tiny and far from the players, small or seated or far from the others) and a Restore button, plus "Restore all" for every track the tracker tagged (the coach's own marks stay).
+Only the coach can hide or restore (`/api/films/<id>/tracking/hidden`), and importing or tracking a different film result starts with only the tracker's tags hidden.
+
+**Fixing a film that is already tracked, without tracking it again.**
+Run `tracker retag` on the film's result folder (tracker README, "Off-field people": CPU only, no video or GPU, about 10 s) and upload the tagged folder the usual way: Player tracking, the upload from the browser, or `npm run tracking:import`.
+When what arrives is the same tracking as the film's run (the same job and every track in the same place), the run is replaced but the coach's work moves over to it: names, "Find all" answers, thrower picks, drafted throws, the sync offset and the hidden marks.
+Tracks the new result tags that the old one did not are hidden; one the coach restored stays restored.
+Anything else (another job, a different set of tracks) replaces the run and starts clean, as before.
+The 11-11 practice's result is under the tracker helper's data folder (`jobs/<job id>/result`), so: `tracker retag <that folder> -o <new folder>`, then upload `<new folder>` on the film's page.
 
 ## Privacy and access
 

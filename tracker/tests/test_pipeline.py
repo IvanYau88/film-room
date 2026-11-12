@@ -248,7 +248,7 @@ def _off_field_video(tmp_path: Path) -> Path:
     return write_synthetic_video(tmp_path / "bench.mp4", [*_LIT_PLAYERS, _BENCH], dark_from_x=230)
 
 
-def test_a_person_standing_on_dark_ground_is_left_out_of_the_result(
+def test_a_person_standing_on_dark_ground_is_tagged_not_removed(
     fake_profile: FootageProfile, tmp_path: Path
 ) -> None:
     profile = fake_profile.with_overrides({"field.min_reference_tracks": 4})
@@ -256,14 +256,29 @@ def test_a_person_standing_on_dark_ground_is_left_out_of_the_result(
     doc = read_document(result.written.result_path)
     validate("document", doc)
 
-    assert len(doc["tracks"]) == len(_LIT_PLAYERS)
-    assert all(d["box"][0] * 320 < 230 for f in doc["frames"] for d in f["dets"])
+    # Five tracks, the bench person among them with every box and an off_field reason.
+    assert sorted(t["track_id"] for t in doc["tracks"]) == [1, 2, 3, 4, 5]
+    tagged = [t for t in doc["tracks"] if "off_field" in t]
+    assert len(tagged) == 1
+    assert tagged[0]["off_field"] == {"reason": "ground", "outside_share": 1.0}
+    bench_boxes = [d for f in doc["frames"] for d in f["dets"] if d["track_id"] == tagged[0]["track_id"]]
+    assert bench_boxes and all(d["box"][0] * 320 >= 230 for d in bench_boxes)
+    assert tagged[0]["last_t"] > 2.5
     record = doc["pipeline"]["field_filter"]
     assert record["method"] == "ground-luma" and record["min_ground_ratio"] == 0.6
-    assert len(record["excluded"]) == 1
-    assert record["excluded"][0]["outside_share"] == 1.0 and record["excluded"][0]["last_t"] > 2.5
-    # Track IDs stay compact: the person who was left out leaves no gap.
-    assert sorted(t["track_id"] for t in doc["tracks"]) == [1, 2, 3, 4]
+    assert record["tagged"] == {"ground": 1, "stray": 0, "crowd": 0}
+    assert record["excluded"] == []
+
+
+def test_the_ground_rule_can_be_turned_off_for_daylight(fake_profile: FootageProfile, tmp_path: Path) -> None:
+    profile = fake_profile.with_overrides(
+        {"field.min_reference_tracks": 4, "field.ground": False, "field.crowd.enabled": False}
+    )
+    result = run_pipeline(_spec(_off_field_video(tmp_path), profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    validate("document", doc)
+    assert not any("off_field" in t for t in doc["tracks"])
+    assert doc["pipeline"]["field_filter"]["ground"] is False
 
 
 def test_the_off_field_filter_can_be_turned_off(fake_profile: FootageProfile, tmp_path: Path) -> None:

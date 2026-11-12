@@ -48,3 +48,12 @@ def test_detection_agreement_reports_strong_box_recall() -> None:
     assert agree["strong_recall_vs_reference"] == 1.0  # only the weak 0.25 box was missed
     assert agree["missed_max_conf"] == 0.25
     assert agree["precision_vs_reference"] == 1.0
+
+
+def test_tracks_tagged_off_the_field_are_not_counted() -> None:
+    frames = [(t / 10, [(1, MID), (2, MID)]) for t in range(0, 20)]
+    doc = _doc(frames)
+    assert track_quality(doc)["tracks"] == 2
+    doc["tracks"] = [{"track_id": 1}, {"track_id": 2, "off_field": {"reason": "crowd"}}]
+    q = track_quality(doc)
+    assert q["tracks"] == 1 and q["mean_tracked_per_frame"] == 1.0

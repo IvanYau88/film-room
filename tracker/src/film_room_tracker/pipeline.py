@@ -230,24 +230,12 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             if profile.disc.enabled
             else None
         )
-        field_params = (
-            field_filter.FieldParams(
-                profile.field.min_ground_ratio,
-                profile.field.max_outside_share,
-                profile.field.min_reference_tracks,
-                profile.field.min_judged_obs,
-                field_filter.StrayParams(
-                    profile.field.stray_max_sec,
-                    profile.field.stray_max_height_ratio,
-                    profile.field.stray_min_gap_heights,
-                )
-                if profile.field.stray_max_sec > 0
-                else None,
-            )
-            if profile.field.enabled
+        field_params = field_filter.params_of(profile.field) if profile.field.enabled else None
+        ground = (
+            field_filter.GroundSampler(info.width, info.height)
+            if field_params is not None and field_params.ground
             else None
         )
-        ground = field_filter.GroundSampler(info.width, info.height) if field_params is not None else None
         tparams = TrackerParams(
             algo=profile.tracker.algo,
             process_fps=process_fps,
@@ -402,12 +390,20 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
     tracks, dropped = postprocess.drop_short(tracks, pp.min_track_sec)
     field_doc: dict[str, Any] | None = None
     if field_params is not None:
-        tracks, off_field = field_filter.exclude_off_field(tracks, field_params)
-        field_doc = field_filter.to_document(field_params, off_field)
-        log.info("field: left out %d tracks that are mostly off the field", len(off_field))
+        field_filter.tag_off_field(tracks, field_params)
+        field_doc = field_filter.to_document(field_params, (tr.off_field for tr in tracks))
+        log.info("field: tagged %s as off the field", field_doc["tagged"])
     interpolated = postprocess.interpolate(tracks, processed, pp.interpolate_max_gap_sec)
     tracks = postprocess.renumber(tracks)
-    team_estimates = teams.estimate_teams(tracks, profile.teams.min_samples) if profile.teams.enabled else {}
+    # Tagged tracks stay in the result, but the rest of the pipeline reads the people on the field only: the
+    # two shirt colours are found among them (tagged tracks get the nearer one), and the disc is handed
+    # to them.
+    on_field = [tr for tr in tracks if tr.off_field is None]
+    team_estimates = (
+        teams.estimate_teams(tracks, profile.teams.min_samples, centers_from=on_field)
+        if profile.teams.enabled
+        else {}
+    )
 
     disc_doc: dict[str, Any] | None = None
     if disc_finder is not None:
@@ -418,7 +414,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         )
         hooks.on_phase("finalizing", "following the disc back to the release")
         release.find_releases(flights, path, disc_finder, [t for _, t in processed], process_fps, scene_cuts)
-        disc.assign_owners(flights, tracks, profile.disc)
+        disc.assign_owners(flights, on_field, profile.disc)
         disc_doc = disc.to_document(
             flights,
             len(disc_finder.candidates),

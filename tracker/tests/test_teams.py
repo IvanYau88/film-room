@@ -53,3 +53,23 @@ def test_needs_two_tracks() -> None:
 def test_torso_needs_a_few_pixels() -> None:
     img = np.zeros((100, 100, 3), dtype=np.uint8)
     assert torso_lab(img, np.array([10, 10, 13, 14])) is None
+
+
+def test_groups_can_be_found_among_some_tracks_and_given_to_all() -> None:
+    # Bench clothes are not on the field: they must not pull the two groups, but still get the nearer one.
+    field = [
+        _track(1, (235, 225, 200)),
+        _track(2, (40, 50, 110)),
+        _track(3, (230, 220, 195)),
+        _track(4, (35, 45, 100)),
+    ]
+    bench = [_track(tid, (250, 250, 250)) for tid in range(10, 16)]
+    everyone = [*field, *bench]
+    pulled = estimate_teams(everyone, min_samples=5)
+    separate = estimate_teams(everyone, min_samples=5, centers_from=field)
+    assert estimate_teams(field, min_samples=5).keys() == {1, 2, 3, 4}
+    assert {tid: separate[tid].label for tid in (1, 2, 3, 4)} == {1: "A", 2: "B", 3: "A", 4: "B"}
+    assert {separate[tid].label for tid in range(10, 16)} == {"A"}  # white is nearest the light group
+    assert separate[1].color_rgb == estimate_teams(field, min_samples=5)[1].color_rgb
+    assert pulled[2].color_rgb == separate[2].color_rgb  # a track's own colour never depends on the others
+    assert estimate_teams(everyone, min_samples=5, centers_from=field[:1]) == {}
