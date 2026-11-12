@@ -189,6 +189,10 @@ describe("Track this film", () => {
     expect(run.discTracked).toBe(false);
     expect(throwsMissing(state.request, run)).toBe(true);
     expect(trackingSummary(run, state.request, run.id)).toBe(`Ready, ${run.trackCount} tracks, throws not included`);
+
+    // Once the coach removes that run, its Ready goes with it, so a run from elsewhere is not blamed on the helper.
+    expect((await runRoute.DELETE(new Request("http://localhost/api/x", { method: "DELETE" }), { params: Promise.resolve({ id: filmId }) })).status).toBe(204);
+    expect((await (await coachCall("GET")).json()).request).toBeNull();
   });
 
   it("replaces the run only on success: a cancelled, failed or broken delivery leaves it", async () => {

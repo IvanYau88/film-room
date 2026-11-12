@@ -49,12 +49,16 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
   const helperState: TrackingRequestState = { request: state.helper.request, helperOnline: state.helper.helperOnline };
   const requestActive = helperState.request !== null && isRequestActive(helperState.request.status);
 
+  /** A run from anywhere but a request replaces the film's run, and the finished request no longer speaks for it. */
+  const setRun = (next: TrackingRunInfo | null) =>
+    onChange({ ...state, run: next, helper: { ...state.helper, request: requestActive ? state.helper.request : null } });
+
   const importJob = () =>
     run(async () => {
       setImporting(true);
       const { run: imported } = await api<{ run: TrackingRunInfo }>(`/api/films/${filmId}/tracking`, { body: { jobId } });
       setOffset(String(imported.youtubeOffsetSec));
-      onChange({ ...state, run: imported });
+      setRun(imported);
       onShow(true);
     });
 
@@ -72,7 +76,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
     run(async () => {
       if (!window.confirm("Remove this film's tracking and every player name given to it?")) return;
       await api(`/api/films/${filmId}/tracking`, { method: "DELETE" });
-      onChange({ ...state, run: null });
+      setRun(null);
     });
 
   return (
@@ -116,7 +120,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
               onBusy={setBusy}
               onUploaded={(uploaded) => {
                 setOffset(String(uploaded.youtubeOffsetSec));
-                onChange({ ...state, run: uploaded });
+                setRun(uploaded);
                 onShow(true);
               }}
             />
