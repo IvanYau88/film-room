@@ -37,6 +37,12 @@ describe("carriedHidden", () => {
     expect(carriedHidden([1, 4], oldTracks, [1, 2, 3])).toEqual([1, 2, 4]);
   });
 
+  it("shows a hidden suggestion the new result no longer tags, and keeps the coach's marks", () => {
+    const oldTracks = [track(1, { offField: "crowd" }), track(2, { offField: "stray" }), track(3)];
+    // 1 was tagged and never restored, but the re-tagged copy calls it a player; 3 is hidden by the coach.
+    expect(carriedHidden([1, 2, 3], oldTracks, [2])).toEqual([2, 3]);
+  });
+
   it("is the old marks when nothing is tagged", () => {
     expect(carriedHidden([5, 2], [track(2), track(5)], [])).toEqual([2, 5]);
   });

@@ -34,10 +34,13 @@ Crowd. Everyone on the field is small and near the other people: someone off it 
 sitting (a short box), or stands well away from the crowd. Per frame, the "crowd" is the people tracked
 in it: its height is their median box height, and its core is the median foot position refined to the median
 of the 60% of people nearest it. A track is tagged when its median box height over the crowd's is at most
-`crowd.max_height_ratio` (small, or sitting down), or when its median distance from the core is at least
-`crowd.far_heights` player heights and its height ratio is at most `crowd.far_max_height_ratio` (a person
-far from the play and not tall). Fitted on the 10-26 practice only (tracker README "Off-field people"), so
-it is a suggestion: a standing spectator at the players' depth passes, and a few players can be tagged.
+`crowd.max_height_ratio` (0.6: small, or sitting down, wherever it is), or when its median distance from the
+core is at least `crowd.far_heights` (6) player heights and its height ratio is at most
+`crowd.far_max_height_ratio` (1.2: a person far from the play and not tall). The first part has no distance
+condition, so a player who looks small (on the far side of an oblique drone shot) or bends down for much of
+the track is tagged even in the middle of the play. Fitted on the 10-26 practice only (tracker README
+"Off-field people"), so it is a suggestion the coach undoes with one Restore click: a standing spectator at
+the players' depth passes, and a few players can be tagged.
 
 Others are always the tracks that passed the ground rule, so a bench person does not count as company.
 Frames with too few people to compare, and tracks with no such frame, are never judged. Every error these

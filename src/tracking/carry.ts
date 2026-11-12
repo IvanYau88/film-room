@@ -28,13 +28,15 @@ export function sameTracking(old: RunTracks, next: RunTracks): boolean {
 }
 
 /**
- * Hidden tracks after the same tracking is delivered again: everything hidden stays hidden, and a track the new
- * result tags as off the field is hidden too unless the old result already tagged it, where the coach has seen
- * the suggestion and a track that is visible now was restored on purpose.
+ * Hidden tracks after the same tracking is delivered again. A coach's own marks stay. A suggestion of the old
+ * result (a track it tagged as off the field) follows the new result: hidden while still tagged, shown once the
+ * tracker no longer tags it. A track the new result tags is hidden too unless the old result already tagged it,
+ * where the coach has seen the suggestion and a track that is visible now was restored on purpose.
  */
 export function carriedHidden(oldHidden: readonly number[], oldTracks: readonly TrackEnds[], newlyHidden: readonly number[]): number[] {
   const wasTagged = new Set(oldTracks.filter((t) => t.offField).map((t) => t.trackId));
-  const ids = new Set(oldHidden);
+  const isTagged = new Set(newlyHidden);
+  const ids = new Set(oldHidden.filter((id) => !wasTagged.has(id) || isTagged.has(id)));
   for (const id of newlyHidden) if (!wasTagged.has(id)) ids.add(id);
   return [...ids].sort((a, b) => a - b);
 }

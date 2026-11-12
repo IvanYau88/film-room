@@ -101,8 +101,11 @@ class CrowdSection(_Strict):
     """The crowd rule of `[field]`: small, sitting or far from the other people (`field_filter.py`).
 
     A track is tagged when its median box height over the crowd's (everyone tracked in the same frames) is
-    at most `max_height_ratio`, or when its median distance from the crowd's core is at least `far_heights`
-    player heights and the height ratio is at most `far_max_height_ratio`. Fitted on the 10-26 practice
+    at most `max_height_ratio` (0.6, wherever the track is), or when its median distance from the crowd's
+    core is at least `far_heights` (6) player heights and the height ratio is at most `far_max_height_ratio`
+    (1.2). A player who looks small (the far side of an oblique drone shot) or bends down for much of the
+    track can be tagged by the first part even in the middle of the play; the coach restores it in one click.
+    Fitted on the 10-26 practice
     (633 tracks, 211 of them off the field by eye): 203 of those 211 and 4 of 419 players, and on a split
     (fit on half the flights, test on the rest) 107 of 111 with 5 of 225 players and 96 of 100 with 2 of 194.
     One venue and one night, so its tags are suggestions the coach can undo.

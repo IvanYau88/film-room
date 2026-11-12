@@ -121,8 +121,8 @@ async function dropFinishedRequest(tx: Tx, filmId: string): Promise<void> {
 /**
  * Replace a film's run (and its labels) with a checked result, inside the caller's transaction. When the result is
  * the very tracking the film already has (same job, same tracks: a re-tagged copy of it), the coach's work moves
- * to the new run instead of going with the old one: names, "Find all" answers, hidden marks (plus the tracker's new
- * off-field tags), thrower picks, drafted throws and the sync offset.
+ * to the new run instead of going with the old one: names, "Find all" answers, hidden marks (with the
+ * tracker's off-field suggestions following the new tags), thrower picks, drafted throws and the sync offset.
  */
 async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<TrackingRunInfo> {
   const [old] = await tx.select().from(trackingRuns).where(eq(trackingRuns.filmId, filmId)).for("update");

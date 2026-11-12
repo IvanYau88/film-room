@@ -272,10 +272,13 @@ On the 10-26 practice that removed the limit's 54 extra tracks and no player.
 Everyone on the field is small and near the others; someone off it is small (far away), or sitting (a short box), or stands well away from the crowd.
 In each frame with at least `min_reference_tracks` people, the crowd's height is the median box height of everyone tracked in it, and its core is the median foot position, refined to the median of the 60% of people nearest it.
 For a track, `hr` is its median box height over the crowd's, and `d` its median distance from the core in crowd heights.
-It is tagged when `hr <= crowd.max_height_ratio` (small, or sitting down), or `d >= crowd.far_heights` and `hr <= crowd.far_max_height_ratio` (far from the play and not tall).
+It is tagged when `hr <= crowd.max_height_ratio` (0.6; small, or sitting down, with no distance condition), or `d >= crowd.far_heights` (6) and `hr <= crowd.far_max_height_ratio` (1.2; far from the play and not tall).
+With the defaults that is: `hr <= 0.6`, or `d >= 6` and `hr <= 1.2`, exactly the rule the investigation fitted and measured.
 It needs `min_judged_obs` judged frames.
 It sees the whole crowd, so someone seated on the bench is caught by their height whether or not the ground is dark.
-Its known mistakes: a standing spectator at the players' depth passes, and a player who stays apart from the crowd (the far edge of a spread, or the one who stays deep) can be tagged.
+Its known mistakes: a standing spectator at the players' depth passes, and a player can be tagged.
+That is a player who stays apart from the crowd (the far edge of a spread, or the one who stays deep), or, since the first part has no distance condition, a player who looks small (on the far side of an oblique drone shot) or bends down for much of the track, even in the middle of the play.
+The coach puts such a player back with one click on Restore under "Show hidden".
 
 For all the rules, others are only the tracks that were not tagged by the ground rule, so a bench person does not count as company; filled-in boxes are not judged; a frame with too few people to compare is not judged.
 A tracker run numbers every track, tagged ones included, and estimates the two shirt colours and hands the disc to the tracks that are not tagged.
