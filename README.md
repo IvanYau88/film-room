@@ -317,6 +317,7 @@ With `TRACKER_HELPER_TOKEN` set, the Player tracking panel on the review screen 
 - **Include throws** (unchecked by default) next to the button also tracks the disc for that request, the same as `--set disc.enabled=true` with release search on, so the Throws panel and thrower picks fill in when the result arrives.
   It adds tracking time (see [`tracker/README.md`](tracker/README.md#disc-tracking-experimental) for the measured cost), and the panel's status says "Throws included" while the request is active.
   The choice is stored on the request (`tracking_requests.include_throws`) and the helper reads it when it claims the request.
+  A helper older than this option ignores it and tracks players only; the panel then says "Ready - throws were not included", so update and restart the helper and click **Track again**.
 - The tracked file is the YouTube copy, so the sync offset starts at 0 and the boxes line up with the embed.
 - The helper reaches out to the site; nothing on the PC is opened to the internet.
   The catch is that the PC has to be on, with the helper running, while a request waits or works.
