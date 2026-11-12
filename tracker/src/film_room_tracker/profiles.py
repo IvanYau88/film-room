@@ -97,39 +97,68 @@ class AppearanceSection(_Strict):
     enabled: bool = True
 
 
-class FieldSection(_Strict):
-    """Leave out tracks of people off the field (`field_filter.py`, tracker README "Off-field people").
+class CrowdSection(_Strict):
+    """The crowd rule of `[field]`: small, sitting or far from the other people (`field_filter.py`).
 
-    A person is on the field in a frame when the ground at their feet is at least `min_ground_ratio` as
-    bright as the median person's in that frame: the practice is lit for the field, so the bench, the
-    bags and the car park stand on much darker ground. Measured on the 10-26 practice (1080p): a
-    player's ground was below 0.6 of the median in a quarter of their frames or fewer, except two who
+    A track is tagged when its median box height over the crowd's (everyone tracked in the same frames) is
+    at most `max_height_ratio` (0.6, wherever the track is), or when its median distance from the crowd's
+    core is at least `far_heights` (6) player heights and the height ratio is at most `far_max_height_ratio`
+    (1.2). A player who looks small (the far side of an oblique drone shot) or bends down for much of the
+    track can be tagged by the first part even in the middle of the play; the coach restores it in one click.
+    Fitted on the 10-26 practice
+    (633 tracks, 211 of them off the field by eye): 203 of those 211 and 4 of 419 players, and on a split
+    (fit on half the flights, test on the rest) 107 of 111 with 5 of 225 players and 96 of 100 with 2 of 194.
+    One venue and one night, so its tags are suggestions the coach can undo.
+    """
+
+    enabled: bool = True
+    max_height_ratio: float = Field(default=0.6, gt=0, le=1)
+    far_heights: float = Field(default=6.0, gt=0)
+    far_max_height_ratio: float = Field(default=1.2, gt=0)
+
+
+class FieldSection(_Strict):
+    """Tag tracks of people off the field (`field_filter.py`, tracker README "Off-field people").
+
+    Nothing is removed: a tagged track stays in the result with its reason, and the app hides it like a
+    "Not a player" mark that the coach can undo.
+
+    Ground rule: a person is on the field in a frame when the ground at their feet is at least
+    `min_ground_ratio` as bright as the median person's in that frame: the practice is lit for the field, so
+    the bench, the bags and the car park stand on much darker ground. Measured on the 10-26 practice (1080p):
+    a player's ground was below 0.6 of the median in a quarter of their frames or fewer, except two who
     started on the sideline (37% at most), and every bench or far-off track that could be judged was
-    below 0.6 in at least 99.5% of its frames.
+    below 0.6 in at least 99.5% of its frames. Turn it off (`ground = false`) for daylight footage, where all
+    grass is lit and a shadow would tag real players; the stray and crowd rules only read boxes and stay.
 
     The ground rule cannot judge a track that lasts about a second, and a false person far down the lit
-    field is on lit ground. The stray rule leaves those out: a track is a stray when it is short-lived,
-    its boxes are much smaller than the players' in the same frames and it stays far from every other
-    player. On the first 10 s of the 10-26 practice (medians) the two strays were 0.19 and 0.22 of the
-    others' height and 3.0 or more player heights from the nearest one; the 14 players were at least 0.74
-    of the others' height and within 0.8 player heights of the nearest one.
+    field, or on a second lit field behind the practice, is on lit ground. The stray rule tags those: a
+    track is a stray when its boxes are much smaller than the players' in the same frames and it stays far
+    from every other player. On the first 10 s of the 10-26 practice (medians) the two strays were 0.19 and
+    0.22 of the others' height and 3.0 or more player heights from the nearest one; the 14 players were at
+    least 0.74 of the others' height and within 0.8 player heights of the nearest one. Without a duration
+    limit it tagged 59 of the 211 off-field tracks of the whole practice and no player.
     """
 
     enabled: bool = False
+    ground: bool = True
     min_ground_ratio: float = Field(default=0.6, gt=0, lt=1)
-    # A track is dropped when it is off the field in at least this share of the frames it was judged in,
+    # A track is tagged when it is off the field in at least this share of the frames it was judged in,
     # so a player who steps out of the light for a moment keeps their track.
     max_outside_share: float = Field(default=0.8, gt=0, le=1)
     # Frames with fewer people than this are not judged (the median would be a guess), and neither are
     # tracks judged in fewer frames than min_judged_obs.
     min_reference_tracks: int = Field(default=5, ge=2)
     min_judged_obs: int = Field(default=8, ge=1)
-    # Strays: tracks lasting at most stray_max_sec (0 turns the rule off), whose median box height is at
-    # most stray_max_height_ratio of the other people's in the same frames, and whose median distance to
-    # the nearest other person is at least stray_min_gap_heights player heights.
-    stray_max_sec: float = Field(default=3.0, ge=0)
+    # Strays: tracks whose median box height is at most stray_max_height_ratio of the other people's in
+    # the same frames, and whose median distance to the nearest other person is at least
+    # stray_min_gap_heights player heights. stray_max_sec limits it to tracks that lasted at most that long
+    # (0: no limit).
+    stray_enabled: bool = True
+    stray_max_sec: float = Field(default=0.0, ge=0)
     stray_max_height_ratio: float = Field(default=0.5, gt=0, le=1)
     stray_min_gap_heights: float = Field(default=2.0, gt=0)
+    crowd: CrowdSection = CrowdSection()
 
 
 class DiscSection(_Strict):

@@ -8,6 +8,7 @@ A finished job directory holds:
 
 from __future__ import annotations
 
+import base64
 import gzip
 import json
 import math
@@ -107,8 +108,27 @@ def track_summaries(
         }
         if looks:
             summary["appearance"] = tr.looks.as_dict()
+        if tr.off_field is not None:
+            summary["off_field"] = {"reason": tr.off_field.reason}
+            if tr.off_field.reason == "ground":
+                summary["off_field"]["outside_share"] = tr.off_field.outside_share
         out.append(summary)
     return out
+
+
+def read_chunks(result_dir: Path, header: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[int, bytes]]:
+    """Every frame of a written result (schema-checked chunk by chunk), and each track's thumbnail JPEG."""
+    frames: list[dict[str, Any]] = []
+    thumbs: dict[int, bytes] = {}
+    for item in header["chunks"]["items"]:
+        path = result_dir / "chunks" / f"{item['index']:04d}.json.gz"
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            chunk = json.load(f)
+        validate("chunk", chunk)
+        frames += chunk["frames"]
+        for thumb in chunk.get("thumbs", []):
+            thumbs[thumb["track_id"]] = base64.b64decode(thumb["jpeg"])
+    return frames, thumbs
 
 
 @dataclass(frozen=True)

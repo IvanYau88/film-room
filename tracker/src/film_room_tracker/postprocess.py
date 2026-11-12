@@ -36,12 +36,21 @@ class Obs:
         return float(self.box[3] - self.box[1])
 
 
+@dataclass(frozen=True)
+class OffField:
+    """Why a track is suspected of being someone off the field (`field_filter.py`)."""
+
+    reason: str  # "ground", "stray" or "crowd"
+    outside_share: float = 0.0  # ground rule only: share of judged frames spent off the lit field
+
+
 @dataclass
 class RawTrack:
     track_id: int
     obs: list[Obs] = field(default_factory=list)
     colors: list[np.ndarray] = field(default_factory=list)  # torso Lab samples
     looks: Looks = field(default_factory=Looks.empty)  # appearance samples and thumbnail crops
+    off_field: OffField | None = None  # set by the field filter: the track stays in the result, tagged
 
     @property
     def first_t(self) -> float:

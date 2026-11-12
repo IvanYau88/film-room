@@ -7,6 +7,7 @@ Local tools that need no server:
     tracker serve    tracker doctor    tracker bench    tracker track FILE -o DIR
     tracker cut SRC -o DEST --start S --duration D    tracker render RESULT --video SRC -o out.mp4
     tracker quality RESULT
+    tracker looks RESULT --video SRC    tracker retag RESULT [-o DIR]     (fix a finished result; CPU only)
 The tracking helper, which works the site's "Track this film" requests (outbound only, GPU only):
     tracker agent --site URL      (TRACKER_HELPER_TOKEN)
 
@@ -489,6 +490,17 @@ def cmd_looks(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_retag(args: argparse.Namespace) -> int:
+    from film_room_tracker.retag import retag
+
+    settings = Settings.from_env()
+    src = Path(args.result)
+    out = Path(args.output) if args.output else src
+    summary = retag(src, out, args.profile, _parse_overrides(args.overrides), settings.profiles_dir)
+    print(json.dumps({"output": str(out), **summary}))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tracker", description="Film Room player tracking worker")
     parser.add_argument("--version", action="version", version=__version__)
@@ -606,6 +618,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video", required=True, help="the video file the result was tracked from")
     p.add_argument("-o", "--output", help="write here instead of over the result directory")
     p.set_defaults(func=cmd_looks)
+
+    p = sub.add_parser(
+        "retag",
+        help="apply the off-field rules (stray, crowd) to a finished result again; no video, no GPU",
+    )
+    p.add_argument("result", help="result directory (header.json and chunks/)")
+    p.add_argument(
+        "--profile", help="footage profile whose [field] settings to apply (default: the result's own)"
+    )
+    p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
+    p.add_argument("-o", "--output", help="write here instead of over the result directory")
+    p.set_defaults(func=cmd_retag)
 
     p = sub.add_parser("quality", help="track quality proxies for a result (no ground truth needed)")
     p.add_argument("result")

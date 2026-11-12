@@ -75,14 +75,22 @@ def _kmeans2(x: np.ndarray, w: np.ndarray, iters: int = 50) -> np.ndarray:
     return centers
 
 
-def estimate_teams(tracks: list[RawTrack], min_samples: int) -> dict[int, TeamEstimate]:
-    """Team estimate for every track with enough torso samples; other tracks get none."""
+def estimate_teams(
+    tracks: list[RawTrack], min_samples: int, centers_from: list[RawTrack] | None = None
+) -> dict[int, TeamEstimate]:
+    """Team estimate for every track with enough torso samples; other tracks get none.
+
+    The two shirt groups are found among `centers_from` (default: all `tracks`), so tracks that are not on
+    the field can be given a group without pulling the groups towards bench clothes.
+    """
     eligible = [tr for tr in tracks if len(tr.colors) >= min_samples]
-    if len(eligible) < K:
+    fit = eligible if centers_from is None else [tr for tr in centers_from if len(tr.colors) >= min_samples]
+    if len(fit) < K:
         return {}
     medians = np.stack([np.median(np.stack(tr.colors), axis=0) for tr in eligible])
-    weights = np.sqrt([len(tr.colors) for tr in eligible])
-    centers = _kmeans2(medians, weights)
+    fit_medians = np.stack([np.median(np.stack(tr.colors), axis=0) for tr in fit])
+    weights = np.sqrt([len(tr.colors) for tr in fit])
+    centers = _kmeans2(fit_medians, weights)
     if np.linalg.norm(centers[0] - centers[1]) < 1e-6:
         return {}
     lighter = int(np.argmax(centers[:, 0]))

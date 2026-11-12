@@ -469,7 +469,7 @@
           ]
         },
         "field_filter": {
-          "description": "Present when people off the field (bench, bags, a road far off) were left out of the result",
+          "description": "Present when the tracker looked for people off the field (bench, bags, a road far off, another field)",
           "type": "object",
           "properties": {
             "method": {
@@ -491,7 +491,7 @@
               "type": "number",
               "minimum": 0,
               "maximum": 1,
-              "description": "A track is left out when it is off the field in at least this share of its judged frames"
+              "description": "A track is tagged when it is off the field in at least this share of its judged frames"
             },
             "min_reference_tracks": {
               "type": "integer",
@@ -503,14 +503,18 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
+            "ground": {
+              "description": "Whether the ground rule ran (a daylight profile turns it off); absent before version 3, when it always did",
+              "type": "boolean"
+            },
             "stray": {
-              "description": "Settings of the second rule, which leaves out short-lived, tiny tracks far from the players; absent when it was off",
+              "description": "Settings of the stray rule, which tags tiny tracks far from the players; absent when it was off",
               "type": "object",
               "properties": {
                 "max_sec": {
                   "type": "number",
                   "minimum": 0,
-                  "description": "Only tracks that lasted at most this long can be strays"
+                  "description": "Only tracks that lasted at most this long can be strays; 0 means no limit"
                 },
                 "max_height_ratio": {
                   "type": "number",
@@ -528,6 +532,61 @@
                 "max_sec",
                 "max_height_ratio",
                 "min_gap_heights"
+              ],
+              "additionalProperties": false
+            },
+            "crowd": {
+              "description": "Settings of the crowd rule, which tags small, sitting or far-off people; absent when it was off",
+              "type": "object",
+              "properties": {
+                "max_height_ratio": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "Tagged when the track's median height over the crowd's is at most this (small, or sitting)"
+                },
+                "far_heights": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Tagged when its median distance from the crowd's core is at least this many player heights..."
+                },
+                "far_max_height_ratio": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "...and its height ratio is at most this"
+                }
+              },
+              "required": [
+                "max_height_ratio",
+                "far_heights",
+                "far_max_height_ratio"
+              ],
+              "additionalProperties": false
+            },
+            "tagged": {
+              "description": "How many tracks of this result carry each off_field reason",
+              "type": "object",
+              "properties": {
+                "ground": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "stray": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "crowd": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "ground",
+                "stray",
+                "crowd"
               ],
               "additionalProperties": false
             },
@@ -571,7 +630,7 @@
                 ],
                 "additionalProperties": false
               },
-              "description": "Tracks left out of this result because they were off the field; they have no track_id in it"
+              "description": "Tracks left out of results made before version 3, which have no track_id in them; always empty since, as suspects stay in `tracks` with `off_field`"
             }
           },
           "required": [
@@ -878,6 +937,31 @@
                 "type": "null"
               }
             ]
+          },
+          "off_field": {
+            "description": "Present when the tracker suspects this is someone off the field (bench, bags, another field). A suggestion: the app hides the track like a coach's Not a player mark, and the coach can restore it",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "ground",
+                  "stray",
+                  "crowd"
+                ],
+                "description": "ground: stands on much darker ground than the other people; stray: tiny and far from every other person; crowd: small or sitting, or far from the crowd and not tall"
+              },
+              "outside_share": {
+                "description": "ground only: share of the frames it was judged in that it spent off the lit field",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

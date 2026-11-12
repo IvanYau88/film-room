@@ -24,6 +24,15 @@ function source(edit?: (header: Json) => void, chunk: () => Buffer = realChunk):
   return { header: async () => header, chunk: async () => chunk() };
 }
 
+/** Another job's result, as a re-track would deliver: the same footage, a different job id. */
+const anotherJob = () =>
+  source(
+    (header) => {
+      header.job.id = "trk_another_job";
+    },
+    () => gzipSync(JSON.stringify({ ...JSON.parse(gunzipSync(realChunk()).toString("utf8")), job_id: "trk_another_job" })),
+  );
+
 describe("prepareRun", () => {
   it("checks the header and chunks and records each track's first and last box", async () => {
     const run = await prepareRun(source());
@@ -156,9 +165,9 @@ describe("tracking storage", () => {
     ]);
     expect(await repo.setTrackLabel(run.id, trackId, { startT: 0, endT: 10 }, null)).toEqual([]);
 
-    // Importing again replaces the run and its labels; deleting the film removes everything.
+    // Importing a different tracking replaces the run and its labels; deleting the film removes everything.
     await repo.setTrackLabel(run.id, trackId, { startT: 0, endT: 10 }, josh.id);
-    const again = await repo.saveTrackingRun(film.id, await prepareRun(source()));
+    const again = await repo.saveTrackingRun(film.id, await prepareRun(anotherJob()));
     expect(again.id).not.toBe(run.id);
     expect(await repo.listTrackLabels(again.id)).toEqual([]);
     expect(await repo.listTrackLabels(run.id)).toEqual([]);
@@ -175,7 +184,7 @@ describe("tracking storage", () => {
     expect(await repo.setTrackHidden(run.id, 2, true)).toEqual([2, 5]);
     expect((await repo.getTrackingRun(film.id))!.hiddenTracks).toEqual([2, 5]);
     expect(await repo.setTrackHidden(run.id, 5, false)).toEqual([2]);
-    const again = await repo.saveTrackingRun(film.id, await prepareRun(source()));
+    const again = await repo.saveTrackingRun(film.id, await prepareRun(anotherJob()));
     expect(again.hiddenTracks).toEqual([]);
     await repo.deleteFilm(film.id);
   });

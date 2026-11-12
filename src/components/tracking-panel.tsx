@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { formatTime } from "@/lib/clip-range";
+import { hiddenReasonText } from "@/tracking/hidden";
 import { api } from "@/lib/api";
 import { isRequestActive, type HiddenTrack, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
 import { TrackingRequest } from "./tracking-request";
@@ -48,6 +49,17 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
       cancelled = true;
     };
   }, [showHidden, runId, hiddenCount, filmId]);
+
+  const suggested = hidden.filter((h) => h.reason !== "coach").length;
+  const restoreAllSuggested = () =>
+    run(async () => {
+      const res = await api<{ hiddenTracks: number[]; hidden: HiddenTrack[] }>(`/api/films/${filmId}/tracking/hidden`, {
+        method: "PUT",
+        body: { restoreOffField: true },
+      });
+      setHidden(res.hidden);
+      onChange({ ...state, run: { ...state.run!, hiddenTracks: res.hiddenTracks } });
+    });
 
   const restore = (trackId: number) =>
     run(async () => {
@@ -182,6 +194,13 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
               {state.run.sourceName}, job <span className="font-mono">{state.run.jobId}</span>
               {state.run.sceneCuts.length > 0 && `, ${state.run.sceneCuts.length + 1} drone flights`}. Pause the video and click a box
               to name the player.
+              {state.run.offFieldTracks > 0 && (
+                <>
+                  {" "}
+                  The tracker tagged {state.run.offFieldTracks} tracks as people off the field (bench, bags, another field) and
+                  hid them; &ldquo;Show hidden&rdquo; lists them with a Restore button.
+                </>
+              )}
             </p>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={show} onChange={(e) => onShow(e.target.checked)} />
@@ -191,24 +210,32 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
               <div className="space-y-2">
                 <label className="flex items-center gap-2">
                   <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
-                  Show hidden ({hiddenCount} marked &ldquo;Not a player&rdquo;)
+                  Show hidden ({hiddenCount})
                 </label>
                 {showHidden && (
-                  <ul className="space-y-1" aria-label="Hidden tracks">
-                    {hidden.map((h) => (
-                      <li key={h.trackId} className="flex items-center justify-between gap-2 rounded-lg bg-surface-2 px-2 py-1">
-                        <span>
-                          Track {h.trackId}
-                          <span className="ml-2 text-soft">
-                            {formatTime(h.startSec)} - {formatTime(h.endSec)}
+                  <>
+                    {suggested > 0 && (
+                      <button type="button" className={btn} disabled={busy} onClick={() => void restoreAllSuggested()}>
+                        Restore all {suggested} the tracker tagged
+                      </button>
+                    )}
+                    <ul className="max-h-72 space-y-1 overflow-y-auto" aria-label="Hidden tracks">
+                      {hidden.map((h) => (
+                        <li key={h.trackId} className="flex items-center justify-between gap-2 rounded-lg bg-surface-2 px-2 py-1">
+                          <span>
+                            Track {h.trackId}
+                            <span className="ml-2 text-soft">
+                              {formatTime(h.startSec)} - {formatTime(h.endSec)}
+                            </span>
+                            <span className="block text-xs text-soft">{hiddenReasonText(h.reason)}</span>
                           </span>
-                        </span>
-                        <button type="button" className={btn} disabled={busy} onClick={() => void restore(h.trackId)}>
-                          Restore
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+                          <button type="button" className={btn} disabled={busy} onClick={() => void restore(h.trackId)}>
+                            Restore
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
                 )}
               </div>
             )}

@@ -40,6 +40,8 @@ export interface PreparedRun {
   durationSec: number;
   sceneCuts: number[];
   tracks: TrackEnds[];
+  /** Tracks the tracker tagged as off the field: they start hidden, like a coach's "Not a player". */
+  hiddenTracks: number[];
   header: Record<string, unknown>;
   chunks: PreparedChunk[];
   /** Each track's thumbnail strip (JPEG), when the worker sent them. */
@@ -62,6 +64,7 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   const method = header.pipeline.appearance;
   const known = method?.method === APPEARANCE_METHOD && method.version === APPEARANCE_VERSION;
   const looks = new Map(known ? header.tracks.map((t) => [t.track_id, t.appearance ?? null]) : []);
+  const offField = new Map(header.tracks.flatMap((t) => (t.off_field ? [[t.track_id, t.off_field.reason] as const] : [])));
   const thumbs: PreparedRun["thumbs"] = [];
   const ends = new Map<number, TrackEnds>();
   const tails = new Map<number, Array<[number, number, number]>>();
@@ -104,6 +107,10 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
     if (look.first) e.firstLook = look.first;
     if (look.last) e.lastLook = look.last;
   }
+  for (const [trackId, reason] of offField) {
+    const e = ends.get(trackId);
+    if (e) e.offField = reason;
+  }
   const rest: Record<string, unknown> = { ...header };
   delete rest.chunks;
   return {
@@ -116,6 +123,7 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
     durationSec: header.video.duration_sec,
     sceneCuts: header.scene_cuts ?? [],
     tracks: [...ends.values()].sort((a, b) => a.trackId - b.trackId),
+    hiddenTracks: [...ends.values()].filter((e) => e.offField).map((e) => e.trackId).sort((a, b) => a - b),
     header: rest,
     chunks,
     thumbs,

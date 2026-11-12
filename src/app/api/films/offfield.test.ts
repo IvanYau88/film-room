@@ -1,0 +1,169 @@
+import { readFileSync } from "node:fs";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_COOKIE } from "@/auth/session";
+import type { Account } from "@/auth/viewer";
+import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
+import { createRepo, type Repo } from "@/db/repo";
+import { makeAccount, sessionToken } from "@/test/accounts";
+import { prepareRun } from "@/tracking/import";
+import type { HiddenTrack, OverlayFrame } from "@/tracking/types";
+
+/** Tracks the tracker tagged as off the field, as the coach's browser meets them (access: `src/app/access.test.ts`). */
+
+const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null }));
+
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) => (state.jar.has(name) ? { name, value: state.jar.get(name)! } : undefined),
+    set: (name: string, value: string) => void state.jar.set(name, value),
+    delete: (name: string) => void state.jar.delete(name),
+  }),
+  headers: async () => new Headers(),
+}));
+vi.mock("@/db", () => ({ getRepo: () => state.repo }));
+
+const hiddenRoute = await import("./[id]/tracking/hidden/route");
+const framesRoute = await import("./[id]/tracking/frames/route");
+
+const SECRET = "test-secret-test-secret-test-secret-0123";
+const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
+let handle: DbHandle;
+let repo: Repo;
+let coach: Account;
+let filmId: string;
+let runId: string;
+
+/** The real run's first 10 s, with the bench (15) tagged by the ground rule and two strays (21, 22). */
+async function newRun() {
+  const header = JSON.parse(readFileSync(new URL("header.json", DIR), "utf8"));
+  header.chunks.items = header.chunks.items.slice(0, 1);
+  const tags: Record<number, object> = {
+    15: { reason: "ground", outside_share: 1 },
+    21: { reason: "stray" },
+    22: { reason: "crowd" },
+  };
+  for (const t of header.tracks) if (tags[t.track_id]) t.off_field = tags[t.track_id];
+  const data = readFileSync(new URL("0000.json.gz", DIR));
+  const film = await repo.createFilm({ title: "off the field", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
+  const run = await repo.saveTrackingRun(film.id, await prepareRun({ header: async () => header, chunk: async () => data }));
+  return { filmId: film.id, runId: run.id };
+}
+
+const params = () => ({ params: Promise.resolve({ id: filmId }) });
+const hidden = async () => ((await (await hiddenRoute.GET(new Request("http://localhost/api/x"), params())).json()) as { hidden: HiddenTrack[] }).hidden;
+const put = (body: unknown) =>
+  hiddenRoute.PUT(new Request("http://localhost/api/x", { method: "PUT", body: JSON.stringify(body) }), params());
+const overlayTracks = async () => {
+  const res = await framesRoute.GET(new Request("http://localhost/api/x?from=1&to=3"), params());
+  const { frames } = (await res.json()) as { frames: OverlayFrame[] };
+  return new Set(frames.flatMap((f) => f.boxes.map((b) => b.trackId)));
+};
+
+beforeAll(async () => {
+  handle = await connectPglite();
+  await migrateAndSeed(handle);
+  repo = createRepo(handle.db);
+  state.repo = Promise.resolve(repo);
+  coach = await makeAccount(repo, "coach", "coach");
+}, 60_000);
+
+afterAll(async () => {
+  await handle.close();
+});
+
+beforeEach(async () => {
+  vi.stubEnv("AUTH_SECRET", SECRET);
+  vi.stubEnv("TRACKING_ENABLED", "true");
+  state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
+  ({ filmId, runId } = await newRun());
+  return async () => {
+    vi.unstubAllEnvs();
+    await repo.deleteFilm(filmId);
+  };
+});
+
+describe("tracks the tracker tagged as off the field", () => {
+  it("start hidden, are left off the overlay and are listed with why", async () => {
+    expect((await repo.getTrackingRun(filmId))).toMatchObject({ hiddenTracks: [15, 21, 22], offFieldTracks: 3 });
+    const shown = await overlayTracks();
+    expect(shown.size).toBeGreaterThan(5);
+    for (const id of [15, 21, 22]) expect(shown.has(id)).toBe(false);
+    expect(shown.has(1)).toBe(true);
+
+    const list = await hidden();
+    expect(list.map((h) => [h.trackId, h.reason])).toEqual([
+      [15, "ground"],
+      [21, "stray"],
+      [22, "crowd"],
+    ]);
+  });
+
+  it("are restored one at a time, and a restored track appears on the overlay", async () => {
+    const res = await put({ trackId: 15, hidden: false });
+    expect(((await res.json()) as { hiddenTracks: number[] }).hiddenTracks).toEqual([21, 22]);
+    expect((await overlayTracks()).has(15)).toBe(true);
+    expect((await hidden()).map((h) => h.trackId)).toEqual([21, 22]);
+  });
+
+  it("are restored all at once, keeping the coach's own marks", async () => {
+    await put({ trackId: 3, hidden: true });
+    const res = await put({ restoreOffField: true });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { hiddenTracks: number[] }).hiddenTracks).toEqual([3]);
+    expect((await hidden()).map((h) => [h.trackId, h.reason])).toEqual([[3, "coach"]]);
+    expect((await repo.getTrackingRun(filmId))!.offFieldTracks).toBe(3);
+  });
+
+  it("refuse a body that is neither one track nor restore all", async () => {
+    expect((await put({ restoreOffField: false })).status).toBe(400);
+    expect((await put({})).status).toBe(400);
+  });
+});
+
+describe("the same tracking delivered again", () => {
+  /** The header of the run with the tags the tracker would now give (a re-tagged copy of the result). */
+  const retagged = (tags: Record<number, object>) => {
+    const header = JSON.parse(readFileSync(new URL("header.json", DIR), "utf8"));
+    header.chunks.items = header.chunks.items.slice(0, 1);
+    for (const t of header.tracks) if (tags[t.track_id]) t.off_field = tags[t.track_id];
+    return header;
+  };
+  const deliver = async (header: unknown, chunk: Buffer = readFileSync(new URL("0000.json.gz", DIR))) =>
+    repo.saveTrackingRun(filmId, await prepareRun({ header: async () => header, chunk: async () => chunk }));
+
+  it("keeps names, the offset and what the coach restored, and hides what is newly tagged", async () => {
+    const josh = (await repo.getPlayerBySlug("josh"))!.id;
+    await repo.setTrackLabel(runId, 1, { startT: 0, endT: 5 }, josh);
+    await repo.applyFindAll(runId, josh, [], [4]);
+    await repo.setTrackingOffset(filmId, 899.5);
+    await repo.setTrackHidden(runId, 3, true); // by the coach
+    await repo.setTrackHidden(runId, 21, false); // restored a suggestion
+
+    const run = await deliver(
+      retagged({ 15: { reason: "ground" }, 21: { reason: "stray" }, 22: { reason: "crowd" }, 7: { reason: "crowd" } }),
+    );
+    expect(run.id).not.toBe(runId);
+    expect(run.youtubeOffsetSec).toBe(899.5);
+    // 3 (the coach's), 15 and 22 (still hidden), and 7 (a new suggestion); 21 stays restored.
+    expect(run.hiddenTracks).toEqual([3, 7, 15, 22]);
+    expect((await repo.listTrackLabels(run.id)).map((l) => [l.trackId, l.playerId, l.startT, l.endT])).toEqual([[1, josh, 0, 5]]);
+    expect((await repo.listTrackRejections(run.id)).get(josh)).toEqual(new Set([4]));
+    expect(await repo.listTrackLabels(runId)).toEqual([]);
+    runId = run.id;
+  });
+
+  it("starts clean when it is not the same tracking", async () => {
+    const josh = (await repo.getPlayerBySlug("josh"))!.id;
+    await repo.setTrackLabel(runId, 1, { startT: 0, endT: 5 }, josh);
+    // The same job, but a track is missing: the ids no longer mean what they did.
+    const chunk = JSON.parse(gunzipSync(readFileSync(new URL("0000.json.gz", DIR))).toString("utf8"));
+    for (const f of chunk.frames) f.dets = f.dets.filter((d: { track_id: number }) => d.track_id !== 14);
+    const header = retagged({});
+    header.tracks = header.tracks.filter((t: { track_id: number }) => t.track_id !== 14);
+    const run = await deliver(header, gzipSync(JSON.stringify(chunk)));
+    expect(run.hiddenTracks).toEqual([]);
+    expect(await repo.listTrackLabels(run.id)).toEqual([]);
+    runId = run.id;
+  });
+});

@@ -6,6 +6,8 @@
  * never needs to either.
  */
 
+import type { OffFieldReason } from "./schema";
+
 /** [x, y, w, h], top-left, normalized 0 to 1 (tracking schema v1). */
 export type Box = [number, number, number, number];
 
@@ -30,6 +32,11 @@ export interface TrackEnds {
   lastLook?: number[] | null;
   /** Torso-colour estimate from the worker; never ground truth. */
   team: "A" | "B" | "unknown" | null;
+  /**
+   * Why the tracker suspects this is someone off the field. Such a track starts hidden, exactly as if the
+   * coach had pressed "Not a player", and the coach can restore it. Missing when the tracker did not tag it.
+   */
+  offField?: OffFieldReason;
 }
 
 export interface TrackLabel {

@@ -10,6 +10,8 @@ import { z } from "zod";
  * - Times are seconds from the first frame of the source file. YouTube time is `t + youtube_offset_sec`.
  * - Boxes are `[x, y, w, h]`, top-left corner, normalized 0 to 1 against the frame size.
  * - Team labels are per track and always an estimate.
+ * - `off_field` (optional) on a track says the tracker suspects it is someone off the field, and why. The track
+ *   keeps all its boxes; the app hides it by default and the coach can restore it.
  * - `appearance` (optional) on each track is a short vector of how the player looks, described by
  *   `pipeline.appearance`; chunks then carry a thumbnail strip of each track that starts in them.
  * - `disc` (optional, experimental) lists flights of the disc as normalized centre points; each flight,
@@ -71,6 +73,19 @@ export const trackAppearanceSchema = z.object({
     .describe("How it looks over its last few seconds: after an identity swap inside the track, someone else"),
 });
 
+/** Why the tracker suspects a track is someone off the field (`pipeline.field_filter`). */
+export const OFF_FIELD_REASONS = ["ground", "stray", "crowd"] as const;
+export type OffFieldReason = (typeof OFF_FIELD_REASONS)[number];
+
+export const offFieldSchema = z.object({
+  reason: z
+    .enum(OFF_FIELD_REASONS)
+    .describe(
+      "ground: stands on much darker ground than the other people; stray: tiny and far from every other person; crowd: small or sitting, or far from the crowd and not tall",
+    ),
+  outside_share: unit.optional().describe("ground only: share of the frames it was judged in that it spent off the lit field"),
+});
+
 export const trackSchema = z.object({
   track_id: positiveInt.describe("Unique within this run only"),
   first_t: seconds,
@@ -82,6 +97,11 @@ export const trackSchema = z.object({
     .nullable()
     .optional()
     .describe("Present when pipeline.appearance is; null when the track had too few boxes to read it from"),
+  off_field: offFieldSchema
+    .optional()
+    .describe(
+      "Present when the tracker suspects this is someone off the field (bench, bags, another field). A suggestion: the app hides the track like a coach's Not a player mark, and the coach can restore it",
+    ),
 });
 
 export const jobSchema = z.object({
@@ -171,17 +191,30 @@ export const pipelineSchema = z.object({
       method: z.literal("ground-luma"),
       version: positiveInt,
       min_ground_ratio: unit.describe("A person is on the field when the ground at their feet is this bright relative to the median person's"),
-      max_outside_share: unit.describe("A track is left out when it is off the field in at least this share of its judged frames"),
+      max_outside_share: unit.describe("A track is tagged when it is off the field in at least this share of its judged frames"),
       min_reference_tracks: positiveInt,
       min_judged_obs: positiveInt,
+      ground: z.boolean().optional().describe("Whether the ground rule ran (a daylight profile turns it off); absent before version 3, when it always did"),
       stray: z
         .object({
-          max_sec: z.number().min(0).describe("Only tracks that lasted at most this long can be strays"),
+          max_sec: z.number().min(0).describe("Only tracks that lasted at most this long can be strays; 0 means no limit"),
           max_height_ratio: unit.describe("A stray's boxes are at most this tall relative to the other people's in the same frames (median)"),
           min_gap_heights: z.number().min(0).describe("A stray stays at least this far from every other person, in player heights (median)"),
         })
         .optional()
-        .describe("Settings of the second rule, which leaves out short-lived, tiny tracks far from the players; absent when it was off"),
+        .describe("Settings of the stray rule, which tags tiny tracks far from the players; absent when it was off"),
+      crowd: z
+        .object({
+          max_height_ratio: unit.describe("Tagged when the track's median height over the crowd's is at most this (small, or sitting)"),
+          far_heights: z.number().min(0).describe("Tagged when its median distance from the crowd's core is at least this many player heights..."),
+          far_max_height_ratio: z.number().min(0).describe("...and its height ratio is at most this"),
+        })
+        .optional()
+        .describe("Settings of the crowd rule, which tags small, sitting or far-off people; absent when it was off"),
+      tagged: z
+        .object({ ground: nonNegativeInt, stray: nonNegativeInt, crowd: nonNegativeInt })
+        .optional()
+        .describe("How many tracks of this result carry each off_field reason"),
       excluded: z
         .array(
           z.object({
@@ -195,10 +228,10 @@ export const pipelineSchema = z.object({
               .describe("ground: off the lit field for most of its life; stray: short-lived, tiny and far from the players (outside_share is 0). Absent in version 1"),
           }),
         )
-        .describe("Tracks left out of this result because they were off the field; they have no track_id in it"),
+        .describe("Tracks left out of results made before version 3, which have no track_id in them; always empty since, as suspects stay in `tracks` with `off_field`"),
     })
     .optional()
-    .describe("Present when people off the field (bench, bags, a road far off) were left out of the result"),
+    .describe("Present when the tracker looked for people off the field (bench, bags, a road far off, another field)"),
   appearance: z
     .object({
       method: z

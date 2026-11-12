@@ -27,8 +27,16 @@ def _box_at_edge(box: list[float], margin: float = EDGE_MARGIN) -> bool:
 
 
 def track_quality(doc: dict[str, Any], window: tuple[float, float] | None = None) -> dict[str, Any]:
-    """Proxy metrics for one tracking result. `window` limits to file times [start, end)."""
-    frames = [f for f in doc["frames"] if window is None or window[0] <= f["t"] < window[1]]
+    """Proxy metrics for one tracking result. `window` limits to file times [start, end).
+
+    Tracks tagged as off the field (`off_field`) are left out: the proxies are about the players.
+    """
+    off_field = {t["track_id"] for t in doc.get("tracks", []) if t.get("off_field")}
+    frames = [
+        {**f, "dets": [d for d in f["dets"] if d["track_id"] not in off_field]} if off_field else f
+        for f in doc["frames"]
+        if window is None or window[0] <= f["t"] < window[1]
+    ]
     if not frames:
         return {"frames": 0}
     t0, t1 = frames[0]["t"], frames[-1]["t"]
