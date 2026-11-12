@@ -1,3 +1,4 @@
+import type { FindCandidate } from "./find";
 import type { Box, Suggestion, TrackEnds, TrackLabel } from "./labels";
 
 /** What the review screen knows about a film's tracking run (coach-only). */
@@ -54,7 +55,18 @@ export interface TrackSpan {
   lastT: number;
 }
 
-export type { Box, Suggestion, TrackEnds, TrackLabel };
+/** A "Find all of <name>" list (coach-only). Times are YouTube time. */
+export interface FindList {
+  runId: string;
+  playerId: string;
+  /** Tracks already named as the player. */
+  namedTracks: number;
+  /** None of the player's named tracks says how they look, so only tracks right after them can be found. */
+  noLook: boolean;
+  candidates: FindCandidate[];
+}
+
+export type { Box, FindCandidate, Suggestion, TrackEnds, TrackLabel };
 
 /** The statuses a request is worked in: the helper reports these three, and a request is queued before it. */
 export const HELPER_STAGES = ["downloading", "tracking", "uploading"] as const;

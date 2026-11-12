@@ -90,6 +90,13 @@ class TeamsSection(_Strict):
     min_samples: int = Field(default=5, ge=1)
 
 
+class AppearanceSection(_Strict):
+    """How each track looks (`appearance.py`, tracker README "Appearance"): a short vector per track and a
+    thumbnail strip, so the app can suggest a named player again after a cut or a long gap."""
+
+    enabled: bool = True
+
+
 class FieldSection(_Strict):
     """Leave out tracks of people off the field (`field_filter.py`, tracker README "Off-field people").
 
@@ -233,6 +240,7 @@ class FootageProfile(_Strict):
     postprocess: PostprocessSection = PostprocessSection()
     scenes: ScenesSection = ScenesSection()
     teams: TeamsSection = TeamsSection()
+    appearance: AppearanceSection = AppearanceSection()
     field: FieldSection = FieldSection()
     disc: DiscSection = DiscSection()
 

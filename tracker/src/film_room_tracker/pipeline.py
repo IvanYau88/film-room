@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from film_room_tracker import (
     __version__,
+    appearance,
     disc,
     field_filter,
     output,
@@ -295,6 +296,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         producer.start()
         last_report = 0.0
         loop_start = time.monotonic()
+        looks_on = profile.appearance.enabled
+        looks_sec = 0.0
         try:
             while True:
                 item = q.get()
@@ -329,6 +332,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                 ids = tracker.update(xyxy, conf, bgr, frame.t)
                 processed.append((frame.index, frame.t))
                 ground_luma = ground.sample(ground.prepare(frame.rgb), xyxy) if ground is not None else None
+                rel_heights = appearance.relative_heights(xyxy) if looks_on else None
                 for k, (box, c, tid) in enumerate(zip(xyxy, conf, ids, strict=True)):
                     if tid < 0:
                         continue
@@ -347,6 +351,12 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                         lab = teams.torso_lab(frame.rgb, box)
                         if lab is not None:
                             tr.colors.append(lab)
+                    if looks_on and tr.looks.due(frame.t):
+                        looks_t0 = time.perf_counter()
+                        tr.looks.add(
+                            frame.t, frame.rgb, box, None if rel_heights is None else float(rel_heights[k])
+                        )
+                        looks_sec += time.perf_counter() - looks_t0
 
                 now = time.monotonic()
                 if now - last_report >= hooks.progress_interval_sec:
@@ -425,6 +435,21 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         )
 
     frames = output.build_frames(tracks, info.width, info.height)
+    thumbs: dict[int, bytes] = {}
+    if profile.appearance.enabled:
+        t_thumbs = time.perf_counter()
+        for tr in tracks:
+            jpeg = tr.looks.thumbnail()
+            if jpeg is not None:
+                thumbs[tr.track_id] = jpeg
+        looks_sec += time.perf_counter() - t_thumbs
+        log.info(
+            "appearance: %d of %d tracks have a look, %d thumbnails, %.1fs",
+            sum(1 for tr in tracks if tr.looks.vector() is not None),
+            len(tracks),
+            len(thumbs),
+            looks_sec,
+        )
     stats = {
         "frames_processed": len(processed),
         "detections": detections_total,
@@ -522,14 +547,16 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         },
         "stats": stats,
         "scene_cuts": [round(t, 3) for t in scene_cuts],
-        "tracks": output.track_summaries(tracks, team_estimates),
+        "tracks": output.track_summaries(tracks, team_estimates, looks=profile.appearance.enabled),
     }
+    if profile.appearance.enabled:
+        header["pipeline"]["appearance"] = {**appearance.header_params(), "wall_sec": round(looks_sec, 2)}
     if field_doc is not None:
         header["pipeline"]["field_filter"] = field_doc
     if disc_doc is not None:
         header["disc"] = disc_doc
     written = output.write_result(
-        out_dir, header, frames, window_start_sec=spec.start_sec, chunk_sec=spec.chunk_sec
+        out_dir, header, frames, window_start_sec=spec.start_sec, chunk_sec=spec.chunk_sec, thumbs=thumbs
     )
     log.info(
         "wrote %d tracks, %d frames, %d boxes in %.1fs (%s)",

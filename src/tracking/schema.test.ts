@@ -136,6 +136,48 @@ describe("header and chunks", () => {
   });
 });
 
+describe("appearance", () => {
+  const PIPELINE = { method: "region-lab-lda", version: 1, dims: 3, min_box_h_px: 14, sample_every_sec: 0.5, min_samples: 3 };
+  const withLooks = () => {
+    const { header, chunk } = split(minimal());
+    (header.pipeline as Record<string, unknown>).appearance = PIPELINE;
+    header.tracks = header.tracks.map((t, i) => ({ ...t, appearance: i === 0 ? { vector: [0.1, -2, 3.5], samples: 12 } : null }));
+    const jpeg = Buffer.from("not really a jpeg").toString("base64");
+    return { header, chunk: { ...chunk, thumbs: [{ track_id: header.tracks[0]!.track_id, jpeg }] } };
+  };
+
+  it("is optional: a vector per track and a thumbnail per track in the chunk where it starts", () => {
+    const { header, chunk } = withLooks();
+    const parsed = parseTrackingHeader(header);
+    expect(parsed.pipeline.appearance?.dims).toBe(3);
+    expect(parsed.tracks[0]!.appearance).toEqual({ vector: [0.1, -2, 3.5], samples: 12 });
+    expect(parsed.tracks[1]!.appearance).toBeNull();
+    expect(parseTrackingChunk(chunk, parsed).thumbs).toHaveLength(1);
+  });
+
+  it("needs vectors as long as pipeline.appearance says, and pipeline.appearance itself", () => {
+    const { header } = withLooks();
+    header.tracks[0]!.appearance = { vector: [1, 2], samples: 3 };
+    expect(() => parseTrackingHeader(header)).toThrow(/appearance needs pipeline.appearance and 3 numbers/);
+    header.tracks[0]!.appearance = { vector: [1, 2, 3], samples: 3, first: [1, 2, 3], last: [1, 2] };
+    expect(() => parseTrackingHeader(header)).toThrow(/appearance needs pipeline.appearance and 3 numbers/);
+    header.tracks[0]!.appearance = { vector: [1, 2, 3], samples: 3, first: [1, 2, 3], last: [3, 2, 1] };
+    expect(parseTrackingHeader(header).tracks[0]!.appearance?.last).toEqual([3, 2, 1]);
+    const bare = withLooks().header;
+    delete (bare.pipeline as Record<string, unknown>).appearance;
+    expect(() => parseTrackingHeader(bare)).toThrow(/appearance needs pipeline.appearance/);
+  });
+
+  it("refuses a thumbnail of an unknown track, two of one track, or one that is not base64", () => {
+    const { header, chunk } = withLooks();
+    const parsed = parseTrackingHeader(header);
+    const thumb = chunk.thumbs[0]!;
+    expect(() => parseTrackingChunk({ ...chunk, thumbs: [{ ...thumb, track_id: 99 }] }, parsed)).toThrow(/unknown track_id 99/);
+    expect(() => parseTrackingChunk({ ...chunk, thumbs: [thumb, thumb] }, parsed)).toThrow(/two thumbnails/);
+    expect(() => parseTrackingChunk({ ...chunk, thumbs: [{ ...thumb, jpeg: "not base64!" }] }, parsed)).toThrow(TrackingSchemaError);
+  });
+});
+
 describe("disc flights", () => {
   function withDisc(): TrackingDocument {
     return loadFixture("valid/with-disc.json") as unknown as TrackingDocument;

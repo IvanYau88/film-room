@@ -478,6 +478,17 @@ def cmd_quality(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_looks(args: argparse.Namespace) -> int:
+    from film_room_tracker.relook import add_looks
+
+    src = Path(args.result)
+    out = Path(args.output) if args.output else src
+    header = add_looks(src, Path(args.video), out)
+    looked = sum(1 for t in header["tracks"] if t.get("appearance"))
+    print(json.dumps({"output": str(out), "tracks": len(header["tracks"]), "with_looks": looked}))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tracker", description="Film Room player tracking worker")
     parser.add_argument("--version", action="version", version=__version__)
@@ -586,6 +597,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--width", type=int, help="output width (video: scale down; still crop: zoom to)")
     p.add_argument("--color-by", choices=["team", "id"], default="team")
     p.set_defaults(func=cmd_render)
+
+    p = sub.add_parser(
+        "looks",
+        help="add how each player looks (appearance, thumbnails) to a result tracked without it; CPU only",
+    )
+    p.add_argument("result", help="result directory (header.json and chunks/)")
+    p.add_argument("--video", required=True, help="the video file the result was tracked from")
+    p.add_argument("-o", "--output", help="write here instead of over the result directory")
+    p.set_defaults(func=cmd_looks)
 
     p = sub.add_parser("quality", help="track quality proxies for a result (no ground truth needed)")
     p.add_argument("result")

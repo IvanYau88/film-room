@@ -20,6 +20,7 @@ from typing import Any
 
 import fastjsonschema
 
+from film_room_tracker.appearance import thumb_entry
 from film_room_tracker.postprocess import RawTrack, mean_conf
 
 SCHEMA = "film-room.tracking"
@@ -89,20 +90,24 @@ def build_frames(tracks: list[RawTrack], width: int, height: int) -> list[dict[s
     return frames
 
 
-def track_summaries(tracks: list[RawTrack], teams: dict[int, Any]) -> list[dict[str, Any]]:
+def track_summaries(
+    tracks: list[RawTrack], teams: dict[int, Any], looks: bool = False
+) -> list[dict[str, Any]]:
+    """Per-track summaries; with `looks`, each carries its appearance vector (null when too few samples)."""
     out = []
     for tr in sorted(tracks, key=lambda tr: tr.track_id):
         team = teams.get(tr.track_id)
-        out.append(
-            {
-                "track_id": tr.track_id,
-                "first_t": _round(tr.first_t, 3),
-                "last_t": _round(tr.last_t, 3),
-                "frames": len(tr.obs),
-                "mean_conf": _round(mean_conf(tr), 3),
-                "team": team.as_dict() if team is not None else None,
-            }
-        )
+        summary: dict[str, Any] = {
+            "track_id": tr.track_id,
+            "first_t": _round(tr.first_t, 3),
+            "last_t": _round(tr.last_t, 3),
+            "frames": len(tr.obs),
+            "mean_conf": _round(mean_conf(tr), 3),
+            "team": team.as_dict() if team is not None else None,
+        }
+        if looks:
+            summary["appearance"] = tr.looks.as_dict()
+        out.append(summary)
     return out
 
 
@@ -131,14 +136,25 @@ def write_result(
     frames: list[dict[str, Any]],
     window_start_sec: float = 0.0,
     chunk_sec: float = DEFAULT_CHUNK_SEC,
+    thumbs: dict[int, bytes] | None = None,
 ) -> WrittenResult:
-    """Validate and write the result files. `header` is the document without `frames`."""
+    """Validate and write the result files. `header` is the document without `frames`.
+
+    `thumbs` (track id to JPEG) go in the chunk that holds the track's first frame, so no one file grows
+    with the length of the film (each chunk is uploaded in its own request).
+    """
     job_id = header["job"]["id"]
     base = math.floor(window_start_sec / chunk_sec) * chunk_sec
     grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for f in frames:
         grouped[int((f["t"] - base) // chunk_sec)].append(f)
     count = (max(grouped) + 1) if grouped else 0
+    thumbs_in: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    first_t = {t["track_id"]: t["first_t"] for t in header["tracks"]}
+    for track_id, jpeg in sorted((thumbs or {}).items()):
+        if track_id in first_t:
+            n = min(max(int((first_t[track_id] - base) // chunk_sec), 0), max(count - 1, 0))
+            thumbs_in[n].append(thumb_entry(track_id, jpeg))
 
     chunks_dir = out_dir / "chunks"
     chunks_dir.mkdir(parents=True, exist_ok=True)
@@ -156,6 +172,8 @@ def write_result(
             "end_t": end_t,
             "frames": chunk_frames,
         }
+        if thumbs_in.get(n):
+            chunk["thumbs"] = thumbs_in[n]
         validate("chunk", chunk)
         path = chunks_dir / f"{n:04d}.json.gz"
         _atomic_write_bytes(path, gzip.compress(_dumps(chunk).encode(), compresslevel=6, mtime=0))
@@ -173,7 +191,8 @@ def write_result(
     header_doc = {**header, "chunks": {"window_sec": chunk_sec, "items": items}}
     validate("header", header_doc)
     header_path = out_dir / "header.json"
-    _atomic_write_bytes(header_path, (json.dumps(header_doc, indent=2, ensure_ascii=False) + "\n").encode())
+    # Compact: with appearance, a 90-minute game's header is about 1.5 MB, and it goes up in one request.
+    _atomic_write_bytes(header_path, (_dumps(header_doc) + "\n").encode())
 
     # The whole document, streamed: header fields first, then frames, without building one giant string.
     result_path = out_dir / "result.json.gz"

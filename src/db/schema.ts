@@ -173,6 +173,38 @@ export const trackingChunks = pgTable(
   (t) => [primaryKey({ columns: [t.runId, t.index] })],
 ).enableRLS();
 
+/** A small picture strip of each track (JPEG, from the worker's chunks), for checking names by eye. */
+export const trackingThumbs = pgTable(
+  "tracking_thumbs",
+  {
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => trackingRuns.id, { onDelete: "cascade" }),
+    trackId: integer("track_id").notNull(),
+    data: bytea("data").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.trackId] })],
+).enableRLS();
+
+/**
+ * A track the coach said is not a player, from "Find all": that player is not suggested for that
+ * track again.
+ */
+export const trackRejections = pgTable(
+  "track_rejections",
+  {
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => trackingRuns.id, { onDelete: "cascade" }),
+    trackId: integer("track_id").notNull(),
+    playerId: uuid("player_id")
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.trackId, t.playerId] })],
+).enableRLS();
+
 /**
  * A tracking result the coach is uploading from the browser, a header and then one chunk per request
  * (a function request body is capped at about 4.5 MB on Vercel). Nothing here touches the film's run

@@ -48,6 +48,8 @@ import {
   trackingUploadChunks,
   trackingUploads,
   trackLabels,
+  trackRejections,
+  trackingThumbs,
 } from "./schema";
 
 type ClipRow = typeof clips.$inferSelect;
@@ -72,6 +74,8 @@ const toAccount = (r: AccountRow): Account => ({
 
 /** Chunks are inserted a few at a time: a 60-minute game is about 360 chunks of 30 to 60 kB. */
 const CHUNK_INSERT_BATCH = 20;
+/** Thumbnails are a few KB each. */
+const THUMB_INSERT_BATCH = 200;
 
 /** A browser upload not finished within this long is discarded when the next one starts. */
 const UPLOAD_TTL_HOURS = 24;
@@ -115,8 +119,13 @@ async function dropFinishedRequest(tx: Tx, filmId: string): Promise<void> {
 /** Replace a film's run (and its labels) with a checked result, inside the caller's transaction. */
 async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<TrackingRunInfo> {
   await tx.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId));
-  const { chunks, ...fields } = run;
+  const { chunks, thumbs, ...fields } = run;
   const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields }).returning();
+  for (let i = 0; i < thumbs.length; i += THUMB_INSERT_BATCH) {
+    await tx
+      .insert(trackingThumbs)
+      .values(thumbs.slice(i, i + THUMB_INSERT_BATCH).map((t) => ({ runId: row!.id, trackId: t.trackId, data: t.data })));
+  }
   for (let i = 0; i < chunks.length; i += CHUNK_INSERT_BATCH) {
     await tx.insert(trackingChunks).values(
       chunks.slice(i, i + CHUNK_INSERT_BATCH).map((c) => ({
@@ -129,6 +138,26 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
     );
   }
   return toRunInfo(row!);
+}
+
+/** Name (or clear) one track over a file-time range, inside the caller's transaction; overlapped labels give way. */
+async function labelTrack(
+  tx: Tx,
+  runId: string,
+  trackId: number,
+  range: { startT: number; endT: number },
+  playerId: string | null,
+): Promise<void> {
+  const existing = await tx
+    .select()
+    .from(trackLabels)
+    .where(and(eq(trackLabels.runId, runId), eq(trackLabels.trackId, trackId)));
+  const change = planLabel(existing, range, playerId);
+  if (change.remove.length) await tx.delete(trackLabels).where(inArray(trackLabels.id, change.remove));
+  for (const u of change.update) {
+    await tx.update(trackLabels).set({ startT: u.startT, endT: u.endT }).where(eq(trackLabels.id, u.id));
+  }
+  if (change.add.length) await tx.insert(trackLabels).values(change.add.map((a) => ({ runId, trackId, ...a })));
 }
 
 /** The run's disc flights, when the job found the disc (they live in the stored header). */
@@ -430,6 +459,47 @@ export function createRepo(db: Db) {
     async getTrackEnds(runId: string): Promise<TrackEnds[]> {
       const [row] = await db.select({ tracks: trackingRuns.tracks }).from(trackingRuns).where(eq(trackingRuns.id, runId));
       return row?.tracks ?? [];
+    },
+
+    /** A track's thumbnail strip (JPEG), if the worker sent one. */
+    async getTrackThumb(runId: string, trackId: number): Promise<Buffer | null> {
+      const [row] = await db
+        .select({ data: trackingThumbs.data })
+        .from(trackingThumbs)
+        .where(and(eq(trackingThumbs.runId, runId), eq(trackingThumbs.trackId, trackId)));
+      return row?.data ?? null;
+    },
+
+    /** Tracks the coach said are not a player ("Find all"), as player id -> track ids. */
+    async listTrackRejections(runId: string): Promise<Map<string, Set<number>>> {
+      const rows = await db
+        .select({ trackId: trackRejections.trackId, playerId: trackRejections.playerId })
+        .from(trackRejections)
+        .where(eq(trackRejections.runId, runId));
+      const out = new Map<string, Set<number>>();
+      for (const r of rows) out.set(r.playerId, (out.get(r.playerId) ?? new Set()).add(r.trackId));
+      return out;
+    },
+
+    /**
+     * The coach's answers in "Find all" for one player: name the accepted tracks (whole tracks) and remember
+     * the rejected ones. Names already on an accepted track give way, as when naming it by hand.
+     */
+    async applyFindAll(
+      runId: string,
+      playerId: string,
+      accept: Array<{ trackId: number; startT: number; endT: number }>,
+      reject: number[],
+    ): Promise<void> {
+      await db.transaction(async (tx) => {
+        for (const a of accept) await labelTrack(tx, runId, a.trackId, { startT: a.startT, endT: a.endT }, playerId);
+        if (reject.length) {
+          await tx
+            .insert(trackRejections)
+            .values(reject.map((trackId) => ({ runId, trackId, playerId })))
+            .onConflictDoNothing();
+        }
+      });
     },
 
     async getDiscFlights(
@@ -767,20 +837,7 @@ export function createRepo(db: Db) {
       range: { startT: number; endT: number },
       playerId: string | null,
     ): Promise<TrackLabel[]> {
-      await db.transaction(async (tx) => {
-        const existing = await tx
-          .select()
-          .from(trackLabels)
-          .where(and(eq(trackLabels.runId, runId), eq(trackLabels.trackId, trackId)));
-        const change = planLabel(existing, range, playerId);
-        if (change.remove.length) await tx.delete(trackLabels).where(inArray(trackLabels.id, change.remove));
-        for (const u of change.update) {
-          await tx.update(trackLabels).set({ startT: u.startT, endT: u.endT }).where(eq(trackLabels.id, u.id));
-        }
-        if (change.add.length) {
-          await tx.insert(trackLabels).values(change.add.map((a) => ({ runId, trackId, ...a })));
-        }
-      });
+      await db.transaction((tx) => labelTrack(tx, runId, trackId, range, playerId));
       return repo.listTrackLabels(runId);
     },
 

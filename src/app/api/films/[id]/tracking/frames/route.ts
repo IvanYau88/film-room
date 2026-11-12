@@ -23,12 +23,20 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
   const offset = run.youtubeOffsetSec;
-  const [frames, labels, tracks] = await Promise.all([
+  const [frames, labels, tracks, rejected] = await Promise.all([
     repo.trackingFrames(run.id, from - offset, to - offset),
     repo.listTrackLabels(run.id),
     repo.getTrackEnds(run.id),
+    repo.listTrackRejections(run.id),
   ]);
   const hidden = run.hiddenTracks;
-  const suggestions = suggestLabels(visibleTracks(tracks, hidden), visibleLabels(labels, hidden), run.sceneCuts, run.width / run.height);
+  const suggestions = suggestLabels(
+    visibleTracks(tracks, hidden),
+    visibleLabels(labels, hidden),
+    run.sceneCuts,
+    run.width / run.height,
+    undefined,
+    rejected,
+  );
   return NextResponse.json({ frames: buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, hidden) });
 });

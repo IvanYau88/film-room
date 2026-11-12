@@ -20,6 +20,14 @@ export interface TrackEnds {
    * Missing on runs imported before it was recorded, and on tracks too short to tell.
    */
   lastVel?: [number, number] | null;
+  /**
+   * How the player looks (the worker's appearance vector, compared by Euclidean distance; `links.ts`).
+   * Missing on runs tracked without it, and on tracks with too few clear boxes.
+   */
+  look?: number[] | null;
+  /** How it looks over its first and last few seconds (`look` when the worker did not say). */
+  firstLook?: number[] | null;
+  lastLook?: number[] | null;
   /** Torso-colour estimate from the worker; never ground truth. */
   team: "A" | "B" | "unknown" | null;
 }

@@ -15,6 +15,7 @@ import { FollowView } from "./follow-view";
 import { PenIcon, PenToolbar } from "./pen-toolbar";
 import { StrokeLayer } from "./stroke-layer";
 import { Timeline } from "./timeline";
+import { FindAll } from "./find-all";
 import { TrackIdentify, type LabelScope } from "./track-identify";
 import { TrackingOverlay } from "./tracking-overlay";
 import { ThrowsPanel } from "./throws-panel";
@@ -49,7 +50,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   const [showTracking, setShowTracking] = useState(true);
   const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
   const [labelVersion, setLabelVersion] = useState(0);
-  const [notice, setNotice] = useState<{ text: string; box?: OverlayBox; atSec?: number } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; box?: OverlayBox; atSec?: number; findPlayerId?: string } | null>(null);
+  // "Find all of <name>": the player being looked for, and the track a row of that list is showing.
+  const [finding, setFinding] = useState<string | null>(null);
+  const [shownTrack, setShownTrack] = useState<number | null>(null);
   const [followClip, setFollowClip] = useState<Clip | null>(null);
   // The coach's copy of the original file, for follow-crop. Chosen per visit; it never leaves the device.
   const [reviewFile, setReviewFile] = useState<File | null>(null);
@@ -240,8 +244,25 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       return;
     }
     setNotice(null);
+    setShownTrack(null);
     setPicked({ box, atSec });
   };
+
+  const findAll = (playerId: string) => {
+    setPicked(null);
+    setNotice(null);
+    setFinding(playerId);
+  };
+
+  const showTrack = (trackId: number, atSec: number) => {
+    const player = playerRef.current;
+    if (!player) return;
+    player.pauseAt(atSec);
+    setShowTracking(true);
+    setShownTrack(trackId);
+  };
+
+  const onNamedInBulk = useCallback(() => setLabelVersion((v) => v + 1), []);
 
   const assignTrack = (playerId: string | null, scope: LabelScope, addToClip: boolean) => {
     if (!picked) return;
@@ -257,6 +278,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       const name = playerId ? names.get(playerId) : null;
       setNotice({
         text: name ? `Track ${box.trackId} is ${name}${addToClip ? ", added to the clip" : ""}.` : `Cleared track ${box.trackId}.`,
+        findPlayerId: playerId ?? undefined,
       });
     });
   };
@@ -296,8 +318,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     if (!player) return;
     // A moment before the release (or, if the tracker did not find it, the first disc point), when the
     // thrower still holds the disc.
-    player.seekTo(Math.max(0, (t.releaseSec ?? t.startSec) - 0.3));
-    if (player.isPlaying()) player.toggle();
+    player.pauseAt(Math.max(0, (t.releaseSec ?? t.startSec) - 0.3));
     setShowTracking(true);
     setNotice({ text: "Paused on the release: click the thrower's and the receiver's boxes to name them." });
   };
@@ -392,6 +413,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                 nowSec={nowSec}
                 paused={!playing}
                 selectedTrack={picked?.box.trackId ?? null}
+                spotlight={finding && shownTrack !== null ? { trackId: shownTrack, name: names.get(finding) ?? "Them" } : null}
                 version={labelVersion}
                 throws={throws?.throws ?? []}
                 onSelect={onPickBox}
@@ -481,6 +503,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                 Wrong player? Rename the track
               </button>
             )}
+            {notice.findPlayerId && tracking?.run && (
+              <button type="button" className="font-medium text-accent underline" onClick={() => findAll(notice.findPlayerId!)}>
+                Find all of {names.get(notice.findPlayerId) ?? "them"}
+              </button>
+            )}
           </p>
         )}
 
@@ -508,8 +535,24 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             clip={activeClip}
             busy={busy}
             onAssign={assignTrack}
+            onFindAll={findAll}
             onHide={hideTrack}
             onCancel={() => setPicked(null)}
+          />
+        )}
+
+        {finding && tracking?.run && (
+          <FindAll
+            key={finding}
+            filmId={film.id}
+            playerId={finding}
+            name={names.get(finding) ?? "this player"}
+            onShow={showTrack}
+            onNamed={onNamedInBulk}
+            onClose={() => {
+              setFinding(null);
+              setShownTrack(null);
+            }}
           />
         )}
 
