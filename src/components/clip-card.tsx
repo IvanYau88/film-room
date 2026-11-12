@@ -50,7 +50,7 @@ function UnresolvedPrompt({
         ))}
         <select
           aria-label={`Pick the player for ${mention.mention}`}
-          className="min-h-9 rounded-lg border border-line bg-surface px-2 text-base sm:text-sm"
+          className="min-h-9 field w-auto px-2 text-base sm:text-sm"
           value=""
           onChange={(e) => e.target.value && onPick(e.target.value)}
         >
@@ -76,7 +76,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
 
   if (editing && onSave) {
     return (
-      <li className="rounded-xl border border-line bg-surface p-3">
+      <li className="glass rounded-xl p-3">
         <ClipEditor
           initial={clip}
           roster={roster}
@@ -94,8 +94,8 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
 
   return (
     <li
-      className={`rounded-xl border border-l-4 bg-surface p-3 ${TAG_STYLES[clip.tag].bar} ${
-        active ? "border-turf ring-2 ring-turf/30" : "border-line"
+      className={`glass rounded-xl border-l-4 p-3 ${TAG_STYLES[clip.tag].bar} ${
+        active ? "border-accent ring-2 ring-accent/30" : "border-line"
       } ${pending ? "border-dashed" : ""}`}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

@@ -35,7 +35,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
   const candidate = (c: ThrowCandidate) => (c.playerId ? (names.get(c.playerId) ?? "Unknown") : `track ${c.trackId}`);
 
   return (
-    <section aria-label="Throws" className="rounded-xl border border-line bg-surface p-3">
+    <section aria-label="Throws" className="glass rounded-xl p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
           Throws <span className="font-normal text-soft">({throws.length})</span>
@@ -55,7 +55,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
           const alternatives = status === "drafted" ? [] : throwerAlternatives(t);
           return (
             <li key={t.flightId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-              <button type="button" className="tnum font-mono text-turf underline" onClick={() => onPlay(t)} title="Play this throw">
+              <button type="button" className="tnum font-mono text-accent underline" onClick={() => onPlay(t)} title="Play this throw">
                 {formatTime(t.startSec)}
               </button>
               <span className="min-w-0 flex-1">
@@ -64,7 +64,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                 <span className="sr-only"> to </span>
                 <span className={t.receiver.playerId ? "font-medium" : "text-soft"}>{end(t.receiver)}</span>
               </span>
-              <span className={`text-xs ${status === "ready" ? "text-turf" : "text-soft"}`}>{STATUS_TEXT[status]}</span>
+              <span className={`text-xs ${status === "ready" ? "text-accent" : "text-soft"}`}>{STATUS_TEXT[status]}</span>
               {status === "needs-names" && (
                 <button type="button" className={`${btn} min-h-9`} onClick={() => onGo(t)}>
                   Name

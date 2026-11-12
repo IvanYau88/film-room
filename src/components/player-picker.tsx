@@ -23,7 +23,7 @@ export function PlayerPicker({ roster, selected, onChange }: Props) {
             aria-pressed={on}
             onClick={() => toggle(p.id)}
             className={`min-h-9 rounded-full border px-3 text-sm font-medium transition-colors ${
-              on ? "border-turf bg-turf text-turf-ink" : "border-line bg-surface text-ink hover:bg-surface-2"
+              on ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface text-ink hover:bg-surface-2"
             }`}
           >
             {p.name}

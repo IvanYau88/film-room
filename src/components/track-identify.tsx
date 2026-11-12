@@ -33,7 +33,7 @@ export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onCanc
   const assign = (id: string | null) => onAssign(id, scope, Boolean(clip) && addToClip && id !== null);
 
   return (
-    <section aria-label="Who is this?" className="rounded-xl border-2 border-turf bg-surface p-3">
+    <section aria-label="Who is this?" className="glass glass-accent rounded-xl p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
           {current ? `Track ${box.trackId}: ${current}` : "Who is this?"}{" "}
@@ -73,7 +73,7 @@ export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onCanc
             aria-pressed={p.id === box.playerId}
             onClick={() => assign(p.id)}
             className={`min-h-9 rounded-full border px-3 text-sm font-medium transition-colors disabled:opacity-50 ${
-              p.id === box.playerId ? "border-turf bg-turf text-turf-ink" : "border-line bg-surface text-ink hover:bg-surface-2"
+              p.id === box.playerId ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface text-ink hover:bg-surface-2"
             }`}
           >
             {p.name}

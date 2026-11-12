@@ -6,7 +6,7 @@ import { btn } from "./ui";
 
 const icon = "size-5";
 const iconBtn =
-  "inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50";
+  "btn size-10 shrink-0 px-0";
 
 export function PenIcon({ className = icon }: { className?: string }) {
   return (
@@ -89,7 +89,7 @@ export function PenToolbar({ tool, color, playing, count, status, canDraw, onToo
       aria-label={label}
       onClick={() => onTool(value)}
       className={`inline-flex size-10 items-center justify-center rounded-md transition-colors ${
-        tool === value ? "bg-turf text-turf-ink" : "text-ink hover:bg-surface-2"
+        tool === value ? "bg-accent text-accent-ink" : "text-ink hover:bg-surface-2"
       }`}
     >
       {glyph}
@@ -97,7 +97,7 @@ export function PenToolbar({ tool, color, playing, count, status, canDraw, onToo
   );
 
   return (
-    <div role="toolbar" aria-label="Drawing tools" className="space-y-1.5 rounded-xl border border-line bg-surface p-2">
+    <div role="toolbar" aria-label="Drawing tools" className="space-y-1.5 glass rounded-xl p-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
         <button type="button" className={iconBtn} onClick={onTogglePlay} aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause (Space)" : "Play (Space)"}>
           <PlayPauseIcon playing={playing} />
