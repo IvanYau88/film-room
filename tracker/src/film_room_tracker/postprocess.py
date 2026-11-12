@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from film_room_tracker.appearance import Looks
+
 
 @dataclass
 class Obs:
@@ -39,6 +41,7 @@ class RawTrack:
     track_id: int
     obs: list[Obs] = field(default_factory=list)
     colors: list[np.ndarray] = field(default_factory=list)  # torso Lab samples
+    looks: Looks = field(default_factory=Looks.empty)  # appearance samples and thumbnail crops
 
     @property
     def first_t(self) -> float:
@@ -147,6 +150,7 @@ def stitch(tracks: list[RawTrack], p: StitchParams) -> tuple[list[RawTrack], int
             for bi, ai in merged_into.items():
                 tracks[ai].obs.extend(tracks[bi].obs)
                 tracks[ai].colors.extend(tracks[bi].colors)
+                tracks[ai].looks.extend(tracks[bi].looks)
             # Merged tracks keep their first_t, so the list stays sorted.
             tracks = [tr for idx, tr in enumerate(tracks) if idx not in merged_into]
             joins += len(merged_into)

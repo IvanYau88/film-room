@@ -17,13 +17,15 @@ interface Props {
   clip: Clip | null;
   busy: boolean;
   onAssign: (playerId: string | null, scope: LabelScope, addToClip: boolean) => void;
+  /** "Find all of <name>" for the player this track is named as. */
+  onFindAll: (playerId: string) => void;
   /** "Not a player": hide the whole track. */
   onHide: () => void;
   onCancel: () => void;
 }
 
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onHide, onCancel }: Props) {
+export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onFindAll, onHide, onCancel }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -102,9 +104,14 @@ export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onHide
           </label>
         )}
         {current && (
-          <button type="button" className={btn} disabled={busy} onClick={() => assign(null)}>
-            Clear name
-          </button>
+          <>
+            <button type="button" className={btn} disabled={busy} onClick={() => onFindAll(box.playerId!)}>
+              Find all of {current}
+            </button>
+            <button type="button" className={btn} disabled={busy} onClick={() => assign(null)}>
+              Clear name
+            </button>
+          </>
         )}
         <button
           type="button"

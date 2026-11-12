@@ -4,6 +4,8 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import type { Box, TrackEnds } from "./labels";
 import { trailingVelocity } from "./links";
 import {
+  APPEARANCE_METHOD,
+  APPEARANCE_VERSION,
   parseTrackingChunk,
   parseTrackingHeader,
   TrackingSchemaError,
@@ -40,6 +42,8 @@ export interface PreparedRun {
   tracks: TrackEnds[];
   header: Record<string, unknown>;
   chunks: PreparedChunk[];
+  /** Each track's thumbnail strip (JPEG), when the worker sent them. */
+  thumbs: Array<{ trackId: number; data: Buffer }>;
 }
 
 export class TrackingImportError extends Error {
@@ -49,11 +53,16 @@ export class TrackingImportError extends Error {
 /**
  * Read and check a whole result, one chunk at a time, keeping each chunk gzipped. Every chunk is
  * validated against the header (schema v1, known track ids, frames inside the chunk's window), and each
- * track's first and last box is recorded for break suggestions.
+ * track's first and last box is recorded for break suggestions, with how it looks when the worker read
+ * that with an appearance method this app knows.
  */
 export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   const header: TrackingHeader = parseTrackingHeader(await source.header());
   const team = new Map(header.tracks.map((t) => [t.track_id, t.team?.label ?? null]));
+  const method = header.pipeline.appearance;
+  const known = method?.method === APPEARANCE_METHOD && method.version === APPEARANCE_VERSION;
+  const looks = new Map(known ? header.tracks.map((t) => [t.track_id, t.appearance ?? null]) : []);
+  const thumbs: PreparedRun["thumbs"] = [];
   const ends = new Map<number, TrackEnds>();
   const tails = new Map<number, Array<[number, number, number]>>();
   const chunks: PreparedChunk[] = [];
@@ -76,6 +85,7 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
     }
     if (chunk.index !== item.index) throw new TrackingImportError(`${file} holds chunk ${chunk.index} instead`);
     for (const frame of chunk.frames) noteEnds(ends, tails, frame, team);
+    for (const thumb of chunk.thumbs ?? []) thumbs.push({ trackId: thumb.track_id, data: Buffer.from(thumb.jpeg, "base64") });
     chunks.push({
       index: item.index,
       startT: item.start_t,
@@ -86,6 +96,13 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   for (const [trackId, tail] of tails) {
     const vel = trailingVelocity(tail);
     if (vel) ends.get(trackId)!.lastVel = vel;
+  }
+  for (const [trackId, look] of looks) {
+    const e = ends.get(trackId);
+    if (!e || !look) continue;
+    e.look = look.vector;
+    if (look.first) e.firstLook = look.first;
+    if (look.last) e.lastLook = look.last;
   }
   const rest: Record<string, unknown> = { ...header };
   delete rest.chunks;
@@ -101,6 +118,7 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
     tracks: [...ends.values()].sort((a, b) => a.trackId - b.trackId),
     header: rest,
     chunks,
+    thumbs,
   };
 }
 

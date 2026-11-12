@@ -344,21 +344,31 @@ A run from either source is used the same way:
    While a clip is being reviewed, the player is added to the clip too; clicking an already named box adds that player to the clip in one click.
 4. When a named player's track breaks, the new track that appears near where it ended shows a dashed "Name?" box; "Yes, it's Name" confirms it.
    The suggestion comes from a likelihood model (`src/tracking/links.ts`): where the player should be after the gap (from how fast they were moving), box size, and re-entry at the frame edge they left by, weighed against "this is someone else" (bench, spectators), with each player given to at most one track at a time.
-   It suggests a name only when it is about 90% sure, offers "Name? Alex or Sam" when it is torn between two players, and says nothing for likely non-players or breaks longer than 8 s.
+   It suggests a name only when it is about 90% sure, offers "Name? Alex or Sam" when it is torn between two players, and says nothing for likely non-players.
    Runs imported before the model recorded each track's end velocity (re-import to get it) get fewer suggestions in crowds. Nothing is applied without a click.
-5. **Follow player** on a saved clip plays it zoomed in on one named player, with a camera that eases after them and pulls back out when they are lost for over a second. "Boxes" and "Follow" toggle the overlay and the zoom.
+   When the tracker also read **how players look** (tracker README "Appearance": clothing colour from head to feet, and height), the look counts too: for or against the player when a track breaks, and on its own after a camera cut or a long time off screen, so a named player is suggested again later in the film.
+   An unnamed player who was in the same stack and broke on the same spot counts against the name, and so does a named track whose last seconds look like someone else (the tracker swapped two players inside it).
+5. **Find all of Name**: after naming a track (the notice says "Find all of Name"), or from a named box's "Who is this?" panel, the site lists every likely track of that player across the film, most likely first, each with a strip of three pictures from the track, its time and how likely it is.
+   Clicking a row's picture or time shows that moment with the track marked "Name?".
+   "Not them" rejects a row (that player is not suggested for that track again, `track_rejections`), "Yes" names one, and **Accept all** names every row in the list (whole tracks).
+   A track on screen at the same time as a likelier row cannot also be the player: it is left out of Accept all, under "Show N more on screen at the same time".
+   Below the list, a few **less likely** rows are worth a look when the player's named tracks are few or untypical (a shirt looks different under other lights); one "Yes" there sharpens the player's look and the list is found again.
+   Each Accept all can find more, so a player is usually done in two to four rounds; nothing is named without the coach's click.
+   It needs a run with looks: track the film again, or add them to an existing result folder with `tracker looks` (tracker README) and upload it again.
+   On the 10-26 practice, four players took 44 clicks for 59 tracks instead of 118; about one row in four was someone else (one in eight for the three players with distinctive clothes), mostly where a player vanished into a stack and someone else came out on the same spot.
+6. **Follow player** on a saved clip plays it zoomed in on one named player, with a camera that eases after them and pulls back out when they are lost for over a second. "Boxes" and "Follow" toggle the overlay and the zoom.
    By default it plays the YouTube embed itself: the embed is laid out three times larger than its frame (so YouTube serves a sharp stream) and scaled and moved inside a clipped 16:9 frame with a CSS transform, driven by the tracked boxes through the same camera as below.
    YouTube's own controls are hidden in this view (they would be zoomed too), so it has its own Play and Restart, and it stops at the clip's end.
    For a sharper picture, "Choose the video file" plays the coach's own copy of the tracked file instead. The file is opened in the browser and never uploaded; the choice lasts until the page is reloaded, and a warning shows if its length or size does not match the tracked file.
    The follow view needs the film's sync offset to be right (the boxes are matched to the embed's clock).
    **Follow me** on a player's own page uses the same embed view; see [Privacy and access](#privacy-and-access) for what is sent.
-6. **Throws**, when the job ran with disc tracking (`--set disc.enabled=true`, tracker README "Disc tracking"): the disc shows as a yellow dot with a short trail, and the Throws panel lists each flight with the players at both ends.
+7. **Throws**, when the job ran with disc tracking (`--set disc.enabled=true`, tracker README "Disc tracking"): the disc shows as a yellow dot with a short trail, and the Throws panel lists each flight with the players at both ends.
    Where the tracker followed the disc back to the release it ranks the likely throwers (tracker README, "Who threw it"); the first is the thrower, the row offers the others ("Or was it track 12?") until the throw is drafted, and one click picks that track as the thrower.
    The pick is kept with the run, never made by the tracker, and a throw without those candidates (an older result) works as before.
    "Name" pauses on the release so the coach can name the thrower and receiver. "Draft clips" creates a pending clip ("Josh to Ryan", a coaching point, from 2 s before the release to 1.5 s after the catch) for each throw whose two players are both named; throws with an unnamed end are left for the coach, never guessed.
    Each flight is drafted at most once per run, so dismissing a draft does not bring it back.
 
-Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player; disc flights stay in the run's stored header). Importing again replaces the run and its names.
+Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player, `tracking_thumbs` with each track's picture strip, `track_rejections` with the coach's "Not them" answers; disc flights stay in the run's stored header). Importing again replaces the run and its names.
 An upload in progress is staged in `tracking_uploads` and `tracking_upload_chunks` and deleted once finished; one left unfinished is discarded when the film's next upload starts, or after a day when any upload starts.
 Not yet built: the vision hint provider.
 

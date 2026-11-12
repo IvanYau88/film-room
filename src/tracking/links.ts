@@ -12,10 +12,20 @@
  * - Size: the log ratio of box heights, Gaussian, with a spread that grows with the gap.
  * - Frame edge: a player who left through an edge and a track that appears on the same edge is a likely
  *   re-entry, however long the gap and wherever the motion model thinks they went.
- * - Someone else: a uniform position over the frame (a bit more weight on the edges, where people walk in).
+ * - Someone else: a uniform position over the frame (a bit more weight on the edges, where people walk in),
+ *   or the continuation of an unnamed track that ended shortly before (motion and look as for a named
+ *   player): when players pile up, the named player's track is not the only one that breaks there.
+ * - Looks: when the worker read how players look (`TrackEnds.look`), the distance from the new track's look
+ *   to the named player's (the median of their named tracks) is evidence for or against them, as a
+ *   likelihood ratio of "same player" against "two different people". With it, a named player is also a
+ *   candidate for a track that starts long after they went missing or in another shot, where motion says
+ *   nothing: their position there is as uniform as anyone's, so only the look and a small prior count.
+ *   The same holds when the named track's last seconds look like someone else (the tracker swapped two
+ *   players inside it): where that track went is where the other player went.
  *
- * Suggestions are for the coach to confirm with a click, never applied on their own. The defaults were
- * fitted on unbroken tracks of the 45 s drone test clip; `LinkParams` holds every number.
+ * Suggestions are for the coach to confirm with a click, never applied on their own. The motion defaults
+ * were fitted on unbroken tracks of the 45 s drone test clip, the look defaults on the 10-26 practice;
+ * `LinkParams` holds every number.
  */
 import { labelAt, type Box, type Suggestion, type SuggestionOption, type TrackEnds, type TrackLabel } from "./labels";
 
@@ -59,6 +69,38 @@ export interface LinkParams {
   minRunnerUp: number;
   /** Options this far (in log) below their track's best are dropped before the joint is enumerated. */
   prune: number;
+  /**
+   * At most this many named players seen long ago (or in another shot) are weighed for one track, the
+   * likeliest-looking, so the joint stays small.
+   */
+  maxFarOptions: number;
+  /** ...and only those at least this likely against "someone else" (a ratio): fainter ones never name anyone. */
+  farMinRatio: number;
+  /**
+   * Log distance between two looks: Normal with this mean and spread for the same player, and for two
+   * different people.
+   */
+  lookSame: { mean: number; sd: number };
+  lookDiff: { mean: number; sd: number };
+  /** A look moves the log weight by at most this much either way. */
+  lookMaxLogRatio: number;
+  /**
+   * Prior weight of a named player for a track that starts after a scene cut or more than maxGapSec after
+   * they went missing (against elsePrior for "someone else").
+   */
+  farPrior: number;
+  /** A named track counts towards a player's look when the name covers at least this share of it. */
+  lookMinCover: number;
+  /**
+   * A named track whose last few seconds look farther than this from the player is taken to end on
+   * someone else (an identity swap inside the track): its motion says nothing about where the player went.
+   */
+  endLookMaxDistance: number;
+  /**
+   * Prior weight (against each named player's 1) that a new track continues an unnamed track that ended
+   * shortly before: in a stack, an unnamed player's track breaks on the same spot as the named one's.
+   */
+  unnamedPrior: number;
 }
 
 export const DEFAULT_LINKS: LinkParams = {
@@ -82,6 +124,18 @@ export const DEFAULT_LINKS: LinkParams = {
   choiceThreshold: 0.9,
   minRunnerUp: 0.1,
   prune: 12,
+  maxFarOptions: 3,
+  farMinRatio: 0.01,
+  // 10-26 practice: a track's first half against its second (same player; 470 pairs) and tracks on
+  // screen together (different people; 7,676 pairs). Tracker README, "Appearance".
+  lookSame: { mean: 0.98, sd: 0.44 },
+  lookDiff: { mean: 1.78, sd: 0.4 },
+  lookMaxLogRatio: 6,
+  farPrior: 0.01,
+  lookMinCover: 0.5,
+  // 10-26 practice, clean drill shot: flags 6% of genuine track ends, catches 87% of ends that are someone else.
+  endLookMaxDistance: 5,
+  unnamedPrior: 0.5,
 };
 
 /** Frame edges a box can touch. */
@@ -199,38 +253,261 @@ function logSumExp(...xs: number[]): number {
   return m + Math.log(xs.reduce((s, x) => s + Math.exp(x - m), 0));
 }
 
+/** Log likelihood ratio of "same player" against "two different people" for two looks this far apart. */
+export function lookLogRatio(distance: number, params: LinkParams = DEFAULT_LINKS): number {
+  const x = Math.log(Math.max(distance, 1e-3));
+  const ratio = logNormal(x - params.lookSame.mean, params.lookSame.sd) - logNormal(x - params.lookDiff.mean, params.lookDiff.sd);
+  return Math.max(-params.lookMaxLogRatio, Math.min(params.lookMaxLogRatio, ratio));
+}
+
+/** Euclidean distance between two looks (null when either is missing or they differ in length). */
+export function lookDistance(a: number[] | null | undefined, b: number[] | null | undefined): number | null {
+  if (!a || !b || a.length !== b.length) return null;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += (a[i]! - b[i]!) ** 2;
+  return Math.sqrt(sum);
+}
+
+/** Per-number median of several looks: one track with someone else in it does not move it much. */
+export function medianLook(looks: number[][]): number[] | null {
+  const first = looks[0];
+  if (!first) return null;
+  return first.map((_, i) => {
+    const xs = looks.map((l) => l[i]!).sort((x, y) => x - y);
+    const mid = xs.length >> 1;
+    return xs.length % 2 ? xs[mid]! : (xs[mid - 1]! + xs[mid]!) / 2;
+  });
+}
+
 /** One way a new track might continue: a named player's track that ended earlier. */
-interface Option {
+export interface LinkOption {
   playerId: string;
-  /** The labelled track that ended just before. */
+  /** Seen long ago or in another shot: only the look links them. */
+  far: boolean;
+  /** The labelled track that ended just before, or the player's closest-looking named track when far. */
   fromTrackId: number;
   logWeight: number;
 }
 
-interface Query {
+export interface Query {
   track: TrackEnds;
   /** Best first. */
-  options: Option[];
+  options: LinkOption[];
   elseLogWeight: number;
 }
 
+/** What the labels say about the named players, gathered once for all the tracks being asked about. */
+export interface LinkContext {
+  tracks: TrackEnds[];
+  labels: TrackLabel[];
+  sceneCuts: number[];
+  aspect: number;
+  params: LinkParams;
+  /** Each named player's tracks, by when they ended. */
+  playersTracks: Map<string, TrackEnds[]>;
+  /** Each named player's look, from their named tracks that have one. */
+  playerLooks: Map<string, number[]>;
+  /** Player id -> tracks the coach said are not them. */
+  rejected: Map<string, Set<number>>;
+  /** Each named player's labels. */
+  playerLabels: Map<string, TrackLabel[]>;
+  byId: Map<number, TrackEnds>;
+  /** Tracks with no name at their end, by when they ended. */
+  unnamedEnds: TrackEnds[];
+}
+
+export function linkContext(
+  tracks: TrackEnds[],
+  labels: TrackLabel[],
+  sceneCuts: number[],
+  aspect: number,
+  params: LinkParams = DEFAULT_LINKS,
+  rejected: Map<string, Set<number>> = new Map(),
+): LinkContext {
+  const byId = new Map(tracks.map((t) => [t.trackId, t]));
+  const playersTracks = new Map<string, TrackEnds[]>();
+  const looks = new Map<string, number[][]>();
+  for (const l of labels) {
+    const t = byId.get(l.trackId);
+    if (!t) continue;
+    if (l.startT <= t.lastT && t.lastT <= l.endT) {
+      const list = playersTracks.get(l.playerId) ?? [];
+      list.push(t);
+      playersTracks.set(l.playerId, list);
+    }
+    const span = t.lastT - t.firstT;
+    const cover = Math.min(l.endT, t.lastT) - Math.max(l.startT, t.firstT);
+    if (t.look && (span <= 0 || cover >= params.lookMinCover * span)) {
+      looks.set(l.playerId, [...(looks.get(l.playerId) ?? []), t.look]);
+    }
+  }
+  for (const list of playersTracks.values()) list.sort((x, y) => x.lastT - y.lastT);
+  const playerLooks = new Map<string, number[]>();
+  for (const [playerId, list] of looks) {
+    const look = medianLook(list);
+    if (look) playerLooks.set(playerId, look);
+  }
+  const unnamedEnds = tracks.filter((t) => !labelAt(labels, t.trackId, t.lastT)).sort((x, y) => x.lastT - y.lastT);
+  const playerLabels = new Map<string, TrackLabel[]>();
+  for (const l of labels) playerLabels.set(l.playerId, [...(playerLabels.get(l.playerId) ?? []), l]);
+  return {
+    tracks,
+    labels,
+    sceneCuts,
+    aspect,
+    params,
+    playersTracks,
+    playerLooks,
+    rejected,
+    playerLabels,
+    byId,
+    unnamedEnds,
+  };
+}
+
+/** Is the player named on some other track while `b` is on screen? */
+const busyDuring = (ctx: LinkContext, playerId: string, b: TrackEnds) =>
+  (ctx.playerLabels.get(playerId) ?? []).some((l) => l.trackId !== b.trackId && l.startT <= b.lastT && b.firstT <= l.endT);
+
 /**
- * Enumerations larger than this many search steps are not attempted: the cluster gets no suggestion, since a
- * track's own posterior would overstate a player that an overlapping track might also be.
+ * The named players an unlabelled track `b` might be, each weighed against "someone else". Players busy
+ * elsewhere, or that the coach rejected for this track, are not candidates. `focus` is kept among the
+ * options however unlikely (for "Find all"), unless it is not a candidate at all.
+ */
+export function queryFor(ctx: LinkContext, b: TrackEnds, focus?: string): Query | null {
+  const { params, aspect } = ctx;
+  const elseLike = elseLogLikelihood(b, aspect, params);
+  const options: LinkOption[] = [];
+  const named = new Set([...ctx.playersTracks.keys(), ...ctx.playerLooks.keys()]);
+  for (const playerId of named) {
+    if (ctx.rejected.get(playerId)?.has(b.trackId)) continue;
+    if (busyDuring(ctx, playerId, b)) continue;
+    const look = ctx.playerLooks.get(playerId);
+    const distance = lookDistance(b.look, look);
+    const lookLog = distance === null ? 0 : lookLogRatio(distance, params);
+    // The player's most recent named track that ended before this one starts.
+    let a: TrackEnds | undefined;
+    for (const t of ctx.playersTracks.get(playerId) ?? []) if (t.trackId !== b.trackId && t.lastT < b.firstT) a = t;
+    const near =
+      a !== undefined &&
+      b.firstT - a.lastT <= params.maxGapSec &&
+      !ctx.sceneCuts.some((c) => a.lastT < c && c <= b.firstT) &&
+      !endsOnSomeoneElse(a, look, params);
+    if (near) {
+      options.push({
+        playerId,
+        far: false,
+        fromTrackId: a!.trackId,
+        logWeight: linkLogLikelihood(a!, b, aspect, params) + lookLog,
+      });
+    } else if (distance !== null) {
+      options.push({
+        playerId,
+        far: true,
+        fromTrackId: closestNamedTrack(ctx, playerId, b) ?? a?.trackId ?? 0,
+        logWeight: Math.log(params.farPrior) + elseLike + lookLog,
+      });
+    }
+  }
+  if (options.length === 0) return null;
+  const nearFrom = options.filter((o) => !o.far).map((o) => ctx.byId.get(o.fromTrackId)!);
+  const elseLogWeight = logSumExp(Math.log(params.elsePrior) + elseLike, ...unnamedContinuations(ctx, b, nearFrom));
+  const best = Math.max(elseLogWeight, ...options.map((o) => o.logWeight));
+  let far = 0;
+  const kept = options
+    .sort((x, y) => y.logWeight - x.logWeight)
+    .filter((o) => {
+      if (o.playerId === focus) return true;
+      if (o.logWeight < best - params.prune) return false;
+      if (o.far && o.logWeight < elseLogWeight + Math.log(params.farMinRatio)) return false;
+      return !o.far || ++far <= params.maxFarOptions;
+    });
+  if (kept.length === 0) return null;
+  return { track: b, options: kept, elseLogWeight };
+}
+
+/** The named track's last seconds do not look like its player: the tracker swapped someone in. */
+function endsOnSomeoneElse(a: TrackEnds, playerLook: number[] | undefined, params: LinkParams): boolean {
+  const d = lookDistance(a.lastLook, playerLook);
+  return d !== null && d > params.endLookMaxDistance;
+}
+
+/**
+ * Log weights of `b` continuing each unnamed track that ended shortly before it, in the same shot, and that
+ * was on screen together with one of the named tracks `b` might continue: so certainly someone else. (An
+ * unnamed track that only started after the named player vanished may be that player.)
+ */
+function unnamedContinuations(ctx: LinkContext, b: TrackEnds, nearFrom: TrackEnds[]): number[] {
+  const { params, aspect, unnamedEnds } = ctx;
+  if (nearFrom.length === 0) return [];
+  const from = b.firstT - params.maxGapSec;
+  // First unnamed track that ended at or after `from` (they are sorted by lastT).
+  let lo = 0;
+  let hi = unnamedEnds.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (unnamedEnds[mid]!.lastT < from) lo = mid + 1;
+    else hi = mid;
+  }
+  const out: number[] = [];
+  for (let i = lo; i < unnamedEnds.length && unnamedEnds[i]!.lastT < b.firstT; i++) {
+    const a = unnamedEnds[i]!;
+    if (a.trackId === b.trackId || !nearFrom.some((n) => overlap(n, a))) continue;
+    if (ctx.sceneCuts.some((c) => a.lastT < c && c <= b.firstT)) continue;
+    const d = lookDistance(a.look, b.look);
+    out.push(
+      Math.log(params.unnamedPrior) + linkLogLikelihood(a, b, aspect, params) + (d === null ? 0 : lookLogRatio(d, params)),
+    );
+  }
+  return out;
+}
+
+/** The player's named track whose look is closest to `b`'s: what the coach can compare it with. */
+function closestNamedTrack(ctx: LinkContext, playerId: string, b: TrackEnds): number | null {
+  let best: { id: number; d: number } | null = null;
+  for (const l of ctx.playerLabels.get(playerId) ?? []) {
+    const d = lookDistance(ctx.byId.get(l.trackId)?.look, b.look);
+    if (d !== null && (!best || d < best.d)) best = { id: l.trackId, d };
+  }
+  return best?.id ?? null;
+}
+
+/** Posterior of each option of one query on its own (index `options.length` is "someone else"). */
+export function queryPosterior(q: Query): number[] {
+  const all = [...q.options.map((o) => o.logWeight), q.elseLogWeight];
+  const total = logSumExp(...all);
+  return all.map((x) => Math.exp(x - total));
+}
+
+/**
+ * Enumerations larger than this many search steps are not attempted: the cluster falls back to each track's
+ * own posterior, and a name another overlapping track might also be is then not suggested.
  */
 const SEARCH_BUDGET = 200_000;
+/**
+ * A cluster whose unconstrained size is more than e^this times the budget is not walked at all: the
+ * exclusions (a player in one place at a time) never cut it down that far.
+ */
+const LOG_SIZE_SLACK = 2;
 
 /** Tracks that are on screen at the same time, so cannot both be the same player. */
-const overlap = (a: TrackEnds, b: TrackEnds) => a.firstT <= b.lastT && b.firstT <= a.lastT;
+export const overlap = (a: TrackEnds, b: TrackEnds) => a.firstT <= b.lastT && b.firstT <= a.lastT;
 
 /**
  * Posterior of each option of each query in one cluster of queries that compete for the same players
  * (index `options.length` is "someone else"), or null when the cluster is too big to enumerate.
  */
 function clusterPosterior(queries: Query[]): number[][] | null {
+  // Every combination is at most the product of the choices; when even a fraction of that is over the
+  // budget, the walk would only run out of it.
+  const logSize = queries.reduce((s, q) => s + Math.log(q.options.length + 1), 0);
+  if (logSize > Math.log(SEARCH_BUDGET) + LOG_SIZE_SLACK) return null;
   // Per query: each named player it might be, then "someone else" (player null).
   const choices = queries.map((q) => [
-    ...q.options.map((o) => ({ player: o.playerId as string | null, logWeight: o.logWeight })),
+    ...q.options.map((o) => ({
+      player: o.playerId as string | null,
+      logWeight: o.logWeight,
+    })),
     { player: null, logWeight: q.elseLogWeight },
   ]);
   const totals = choices.map((c) => c.map(() => -Infinity));
@@ -261,7 +538,11 @@ function clusterPosterior(queries: Query[]): number[][] | null {
     choices[i]!.forEach(({ player, logWeight }, c) => {
       if (player && !free(player, q.track)) return;
       picked[i] = c;
-      if (player) assigned.set(player, [...(assigned.get(player) ?? []), q.track]);
+      if (player) {
+        const list = assigned.get(player);
+        if (list) list.push(q.track);
+        else assigned.set(player, [q.track]);
+      }
       walk(i + 1, logW + logWeight);
       if (player) assigned.get(player)!.pop();
     });
@@ -272,11 +553,53 @@ function clusterPosterior(queries: Query[]): number[][] | null {
 }
 
 /**
+ * Each query's own posterior, with a player taken out of a query (their mass moved to "someone else") when
+ * another overlapping query in the cluster might also be them: without the joint, neither can be sure.
+ */
+function guardedPosterior(cluster: Query[], params: LinkParams): number[][] {
+  const own = cluster.map(queryPosterior);
+  return cluster.map((q, i) => {
+    const row = [...own[i]!];
+    q.options.forEach((o, k) => {
+      const contested = cluster.some(
+        (r, j) =>
+          j !== i &&
+          overlap(q.track, r.track) &&
+          r.options.some((p, m) => p.playerId === o.playerId && own[j]![m]! >= params.minRunnerUp),
+      );
+      if (contested) {
+        row[row.length - 1]! += row[k]!;
+        row[k] = 0;
+      }
+    });
+    return row;
+  });
+}
+
+/**
+ * Posterior of every option of every query, weighing tracks on screen together jointly (a player is in
+ * one place at a time). A cluster too big to enumerate falls back to `fallback`.
+ */
+export function jointPosteriors(
+  queries: Query[],
+  fallback: (cluster: Query[]) => number[][] = (cluster) => cluster.map(queryPosterior),
+): Map<Query, number[]> {
+  const out = new Map<Query, number[]>();
+  for (const cluster of clusters(queries)) {
+    const posterior = clusterPosterior(cluster) ?? fallback(cluster);
+    cluster.forEach((q, i) => out.set(q, posterior[i] ?? []));
+  }
+  return out;
+}
+
+/**
  * When a labelled track breaks, the tracker starts a new, unlabelled track for the same player nearby.
  * For each unlabelled track, work out how likely each named player that went missing shortly before it is
- * to be it (against "someone else"), and suggest the name when that is near certain, or the top two names
- * when it is one of two. Players already placed elsewhere at the time are not candidates. Suggestions are
- * for the coach to confirm, never applied on their own.
+ * to be it (against "someone else"), and, when the worker read how players look, each named player that
+ * looks like it, however long ago they were last seen. Suggest the name when that is near certain, or the
+ * top two names when it is one of two. Players already placed elsewhere at the time, or that the coach
+ * rejected for the track, are not candidates. Suggestions are for the coach to confirm, never applied on
+ * their own.
  *
  * `aspect` is the frame's width over its height: boxes are normalized, so distances need it.
  */
@@ -286,53 +609,20 @@ export function suggestLabels(
   sceneCuts: number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
+  rejected: Map<string, Set<number>> = new Map(),
 ): Map<number, Suggestion> {
-  // Each named player's most recent track, by when that track ended.
-  const byId = new Map(tracks.map((t) => [t.trackId, t]));
-  const playersTracks = new Map<string, TrackEnds[]>();
-  for (const l of labels) {
-    const t = byId.get(l.trackId);
-    if (!t || !(l.startT <= t.lastT && t.lastT <= l.endT)) continue;
-    const list = playersTracks.get(l.playerId) ?? [];
-    list.push(t);
-    playersTracks.set(l.playerId, list);
-  }
-  for (const list of playersTracks.values()) list.sort((x, y) => x.lastT - y.lastT);
-
+  const ctx = linkContext(tracks, labels, sceneCuts, aspect, params, rejected);
   const queries: Query[] = [];
   for (const b of tracks) {
     if (labelAt(labels, b.trackId, b.firstT)) continue;
-    const options: Option[] = [];
-    for (const [playerId, ended] of playersTracks) {
-      let a: TrackEnds | undefined;
-      for (const t of ended) if (t.trackId !== b.trackId && t.lastT < b.firstT) a = t;
-      if (!a) continue;
-      const gap = b.firstT - a.lastT;
-      if (gap > params.maxGapSec) continue;
-      if (sceneCuts.some((c) => a.lastT < c && c <= b.firstT)) continue;
-      // Placed elsewhere while this track is on screen.
-      const busy = labels.some(
-        (l) => l.playerId === playerId && l.trackId !== a.trackId && l.startT <= b.lastT && b.firstT <= l.endT,
-      );
-      if (busy) continue;
-      options.push({ playerId, fromTrackId: a.trackId, logWeight: linkLogLikelihood(a, b, aspect, params) });
-    }
-    if (options.length === 0) continue;
-    const elseLogWeight = Math.log(params.elsePrior) + elseLogLikelihood(b, aspect, params);
-    const best = Math.max(elseLogWeight, ...options.map((o) => o.logWeight));
-    const kept = options.filter((o) => o.logWeight >= best - params.prune).sort((x, y) => y.logWeight - x.logWeight);
-    if (kept.length === 0) continue;
-    queries.push({ track: b, options: kept, elseLogWeight });
+    const q = queryFor(ctx, b);
+    if (q) queries.push(q);
   }
 
   const out = new Map<number, Suggestion>();
-  for (const cluster of clusters(queries)) {
-    const posterior = clusterPosterior(cluster);
-    if (!posterior) continue;
-    cluster.forEach((q, i) => {
-      const suggestion = suggestionFrom(q, posterior[i] ?? [], params);
-      if (suggestion) out.set(q.track.trackId, suggestion);
-    });
+  for (const [q, posterior] of jointPosteriors(queries, (cluster) => guardedPosterior(cluster, params))) {
+    const suggestion = suggestionFrom(q, posterior, params);
+    if (suggestion) out.set(q.track.trackId, suggestion);
   }
   return out;
 }
@@ -366,7 +656,11 @@ function suggestionFrom(q: Query, posterior: number[], params: LinkParams): Sugg
   const ranked = q.options
     .map((o, i) => ({ o, p: posterior[i] ?? 0 }))
     .sort((x, y) => y.p - x.p)
-    .map(({ o, p }): SuggestionOption => ({ playerId: o.playerId, fromTrackId: o.fromTrackId, confidence: p }));
+    .map(({ o, p }): SuggestionOption => ({
+      playerId: o.playerId,
+      fromTrackId: o.fromTrackId,
+      confidence: p,
+    }));
   const [first, second] = ranked;
   if (!first) return null;
   if (first.confidence >= params.nameThreshold) return first;

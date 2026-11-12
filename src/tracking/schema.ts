@@ -10,6 +10,8 @@ import { z } from "zod";
  * - Times are seconds from the first frame of the source file. YouTube time is `t + youtube_offset_sec`.
  * - Boxes are `[x, y, w, h]`, top-left corner, normalized 0 to 1 against the frame size.
  * - Team labels are per track and always an estimate.
+ * - `appearance` (optional) on each track is a short vector of how the player looks, described by
+ *   `pipeline.appearance`; chunks then carry a thumbnail strip of each track that starts in them.
  * - `disc` (optional, experimental) lists flights of the disc as normalized centre points; each flight,
  *   and its thrower and receiver, is an estimate. A flight may also carry `thrower_candidates` (a ranked
  *   shortlist, the first being `thrower_track_id`) and the `release` the thrower was judged from.
@@ -50,6 +52,25 @@ export const teamEstimateSchema = z.object({
   estimate: z.literal(true),
 });
 
+/** The appearance method the app knows how to compare (`pipeline.appearance`); other methods are ignored. */
+export const APPEARANCE_METHOD = "region-lab-lda";
+export const APPEARANCE_VERSION = 1;
+/** Longest appearance vector accepted. */
+const MAX_APPEARANCE_DIMS = 64;
+/** Largest thumbnail strip accepted, in base64 characters (about 48 KB of JPEG). */
+export const MAX_THUMB_BASE64 = 65_536;
+
+const appearanceVector = z.array(z.number()).min(1).max(MAX_APPEARANCE_DIMS);
+
+export const trackAppearanceSchema = z.object({
+  vector: appearanceVector.describe("How the player looks, as pipeline.appearance describes"),
+  samples: positiveInt.describe("Boxes the vector was read from"),
+  first: appearanceVector.optional().describe("How the track looks over its first few seconds, when there were enough boxes"),
+  last: appearanceVector
+    .optional()
+    .describe("How it looks over its last few seconds: after an identity swap inside the track, someone else"),
+});
+
 export const trackSchema = z.object({
   track_id: positiveInt.describe("Unique within this run only"),
   first_t: seconds,
@@ -57,6 +78,10 @@ export const trackSchema = z.object({
   frames: positiveInt.describe("Frames with a box for this track, interpolated ones included"),
   mean_conf: unit.describe("Mean detector confidence over detected (not interpolated) boxes"),
   team: teamEstimateSchema.nullable(),
+  appearance: trackAppearanceSchema
+    .nullable()
+    .optional()
+    .describe("Present when pipeline.appearance is; null when the track had too few boxes to read it from"),
 });
 
 export const jobSchema = z.object({
@@ -174,6 +199,23 @@ export const pipelineSchema = z.object({
     })
     .optional()
     .describe("Present when people off the field (bench, bags, a road far off) were left out of the result"),
+  appearance: z
+    .object({
+      method: z
+        .string()
+        .min(1)
+        .describe(`"${APPEARANCE_METHOD}": clothing colour by band and relative height, projected to a short vector`),
+      version: positiveInt,
+      dims: positiveInt.max(MAX_APPEARANCE_DIMS),
+      min_box_h_px: z.number().min(0),
+      sample_every_sec: z.number().positive(),
+      min_samples: positiveInt,
+      wall_sec: seconds.optional().describe("Time the run spent reading appearance"),
+    })
+    .optional()
+    .describe(
+      "Present when tracks carry an appearance vector and chunks carry thumbnails; vectors compare by Euclidean distance",
+    ),
   process_fps: z.number().positive().describe("Rate actually processed; frame_stride 2 on 29.97 fps is 14.985"),
   frame_stride: positiveInt,
   window: z
@@ -271,6 +313,11 @@ export const trackingHeaderSchema = z.object({
   chunks: z.object({ window_sec: z.number().positive(), items: z.array(chunkRefSchema) }),
 });
 
+export const thumbSchema = z.object({
+  track_id: positiveInt,
+  jpeg: z.base64().max(MAX_THUMB_BASE64).describe("A strip of up to three pictures of the track, JPEG, base64"),
+});
+
 /** A window of frames (`chunks/NNNN.json.gz`): frames with start_t <= t < end_t. */
 export const trackingChunkSchema = z.object({
   schema: z.literal(TRACKING_CHUNK_SCHEMA),
@@ -280,6 +327,7 @@ export const trackingChunkSchema = z.object({
   start_t: seconds,
   end_t: seconds,
   frames: z.array(frameSchema),
+  thumbs: z.array(thumbSchema).optional().describe("Thumbnails of the tracks that start in this chunk (pipeline.appearance)"),
 });
 
 export type TrackingBox = z.infer<typeof boxSchema>;
@@ -291,6 +339,7 @@ export type TrackingHeader = z.infer<typeof trackingHeaderSchema>;
 export type TrackingChunk = z.infer<typeof trackingChunkSchema>;
 export type TrackingDisc = z.infer<typeof discSchema>;
 export type TrackingDiscFlight = z.infer<typeof discFlightSchema>;
+export type TrackingThumb = z.infer<typeof thumbSchema>;
 
 export class TrackingSchemaError extends Error {
   constructor(
@@ -348,13 +397,18 @@ function frameIssues(frames: TrackingFrame[], trackIds: Set<number> | null): str
   return issues;
 }
 
-function trackIssues(tracks: TrackingTrack[]): string[] {
+function trackIssues(tracks: TrackingTrack[], dims: number | null): string[] {
   const issues: string[] = [];
   const ids = new Set<number>();
   for (const [n, track] of tracks.entries()) {
     if (ids.has(track.track_id)) issues.push(`tracks.${n}: duplicate track_id ${track.track_id}`);
     ids.add(track.track_id);
     if (track.last_t < track.first_t) issues.push(`tracks.${n}: last_t is before first_t`);
+    const look = track.appearance;
+    const lengths = look ? [look.vector, look.first, look.last].filter((v) => v !== undefined).map((v) => v.length) : [];
+    if (look && (dims === null || lengths.some((n) => n !== dims))) {
+      issues.push(`tracks.${n}: appearance needs pipeline.appearance and ${dims ?? "its"} numbers`);
+    }
   }
   return issues;
 }
@@ -407,7 +461,11 @@ export function parseTrackingDocument(input: unknown): TrackingDocument {
   checkVersion(input, TRACKING_SCHEMA);
   const doc = parseWith(trackingDocumentSchema, input, "document");
   const trackIds = new Set(doc.tracks.map((t) => t.track_id));
-  const issues = [...trackIssues(doc.tracks), ...frameIssues(doc.frames, trackIds), ...discIssues(doc.disc, trackIds)];
+  const issues = [
+    ...trackIssues(doc.tracks, doc.pipeline.appearance?.dims ?? null),
+    ...frameIssues(doc.frames, trackIds),
+    ...discIssues(doc.disc, trackIds),
+  ];
   if (issues.length) throw new TrackingSchemaError("Invalid tracking document", issues);
   return doc;
 }
@@ -415,7 +473,10 @@ export function parseTrackingDocument(input: unknown): TrackingDocument {
 export function parseTrackingHeader(input: unknown): TrackingHeader {
   checkVersion(input, TRACKING_SCHEMA);
   const header = parseWith(trackingHeaderSchema, input, "header");
-  const issues = [...trackIssues(header.tracks), ...discIssues(header.disc, new Set(header.tracks.map((t) => t.track_id)))];
+  const issues = [
+    ...trackIssues(header.tracks, header.pipeline.appearance?.dims ?? null),
+    ...discIssues(header.disc, new Set(header.tracks.map((t) => t.track_id))),
+  ];
   for (const [n, chunk] of header.chunks.items.entries()) {
     if (chunk.index !== n) issues.push(`chunks.items.${n}: chunk indexes must be 0, 1, 2, ...`);
     if (chunk.end_t <= chunk.start_t) issues.push(`chunks.items.${n}: end_t must be after start_t`);
@@ -430,6 +491,12 @@ export function parseTrackingChunk(input: unknown, header?: TrackingHeader): Tra
   const chunk = parseWith(trackingChunkSchema, input, "chunk");
   const trackIds = header ? new Set(header.tracks.map((t) => t.track_id)) : null;
   const issues = frameIssues(chunk.frames, trackIds);
+  const thumbIds = new Set<number>();
+  for (const [n, thumb] of (chunk.thumbs ?? []).entries()) {
+    if (trackIds && !trackIds.has(thumb.track_id)) issues.push(`thumbs.${n}: unknown track_id ${thumb.track_id}`);
+    if (thumbIds.has(thumb.track_id)) issues.push(`thumbs.${n}: track_id ${thumb.track_id} has two thumbnails`);
+    thumbIds.add(thumb.track_id);
+  }
   for (const [n, frame] of chunk.frames.entries()) {
     if (frame.t < chunk.start_t || frame.t >= chunk.end_t) issues.push(`frames.${n}: t is outside the chunk window`);
   }

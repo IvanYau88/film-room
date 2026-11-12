@@ -1,0 +1,246 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { api } from "@/lib/api";
+import { formatTime } from "@/lib/clip-range";
+import type { FindCandidate, FindList } from "@/tracking/types";
+import { btn, btnPrimary } from "./ui";
+
+interface Props {
+  filmId: string;
+  playerId: string;
+  name: string;
+  /** Show this moment of the film with the track picked out (YouTube seconds). */
+  onShow: (trackId: number, atSec: number) => void;
+  /** Names changed: the overlay and throws reload. */
+  onNamed: () => void;
+  onClose: () => void;
+}
+
+const percent = (p: number) => `${Math.round(p * 100)}%`;
+
+/**
+ * "Find all of <name>": every likely track of a named player across the film, most likely first, with a
+ * picture of each. The coach rejects the wrong ones and accepts the rest; nothing is named without a click.
+ */
+export function FindAll({ filmId, playerId, name, onShow, onNamed, onClose }: Props) {
+  const [list, setList] = useState<FindList | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [showConflicts, setShowConflicts] = useState(false);
+  const [found, setFound] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<FindList>(`/api/films/${filmId}/tracking/find?player=${playerId}`)
+      .then((l) => !cancelled && setList(l))
+      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not look for the player"));
+    return () => {
+      cancelled = true;
+    };
+  }, [filmId, playerId]);
+
+  const answer = useCallback(
+    async (accept: number[], reject: number[]) => {
+      setBusy(true);
+      setError(null);
+      try {
+        const next = await api<FindList>(`/api/films/${filmId}/tracking/find`, { body: { playerId, accept, reject } });
+        setList(next);
+        if (accept.length) {
+          setFound((n) => n + accept.length);
+          onNamed();
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not save");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [filmId, playerId, onNamed],
+  );
+
+  const likely = list?.candidates.filter((c) => c.likely && c.conflictsWith === null) ?? [];
+  const maybe = list?.candidates.filter((c) => !c.likely && c.conflictsWith === null) ?? [];
+  const conflicts = list?.candidates.filter((c) => c.conflictsWith !== null) ?? [];
+
+  return (
+    <section aria-label={`Find all of ${name}`} className="glass glass-accent rounded-xl p-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-semibold">
+          Find all of {name}
+          {list && (
+            <span className="font-normal text-soft">
+              {" "}
+              {list.namedTracks} track{list.namedTracks === 1 ? "" : "s"} named{found ? `, ${found} just now` : ""}
+            </span>
+          )}
+        </h2>
+        <button type="button" className="text-sm font-medium text-soft hover:text-ink" onClick={onClose}>
+          Close
+        </button>
+      </div>
+
+      {error && (
+        <p role="alert" className="mb-2 text-sm text-negative">
+          {error}
+        </p>
+      )}
+      {!list && !error && <p className="text-sm text-soft">Looking through the film…</p>}
+
+      {list && (
+        <>
+          {list.noLook && (
+            <p className="mb-2 text-sm text-soft">
+              This film&apos;s tracking does not say how players look, so only tracks right after {name}&apos;s named ones can be
+              found. Tracking the film again adds it.
+            </p>
+          )}
+          {likely.length === 0 ? (
+            <p className="text-sm text-soft">
+              No more likely tracks of {name}.{" "}
+              {maybe.length > 0 ? "Check the less likely ones below." : "Name another of their tracks to find more."}
+            </p>
+          ) : (
+            <>
+              <p className="mb-2 text-sm text-soft">Most likely first. Reject any that are not {name}, then accept the rest.</p>
+              <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto pr-1">
+                {likely.map((c) => (
+                  <Row key={c.trackId} c={c} filmId={filmId} runId={list.runId} busy={busy} onShow={onShow} onAnswer={answer} />
+                ))}
+              </ul>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className={btnPrimary}
+                  disabled={busy}
+                  onClick={() =>
+                    void answer(
+                      likely.map((c) => c.trackId),
+                      [],
+                    )
+                  }
+                >
+                  Accept all {likely.length}
+                </button>
+                <span className="text-sm text-soft">Names every track in the list as {name}.</span>
+              </div>
+            </>
+          )}
+          {maybe.length > 0 && (
+            <div className="mt-4">
+              <h3 className="mb-1 text-sm font-semibold">Less likely</h3>
+              <p className="mb-2 text-sm text-soft">
+                Not in Accept all. Each Yes shows the site more of how {name} looks, and the list above is found again.
+              </p>
+              <ul className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                {maybe.map((c) => (
+                  <Row key={c.trackId} c={c} filmId={filmId} runId={list.runId} busy={busy} onShow={onShow} onAnswer={answer} />
+                ))}
+              </ul>
+            </div>
+          )}
+          {conflicts.length > 0 && (
+            <div className="mt-3 text-sm">
+              <button
+                type="button"
+                className="font-medium text-accent underline"
+                aria-expanded={showConflicts}
+                onClick={() => setShowConflicts((s) => !s)}
+              >
+                {showConflicts ? "Hide" : "Show"} {conflicts.length} more on screen at the same time as one above
+              </button>
+              {showConflicts && (
+                <ul className="mt-2 max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                  {conflicts.map((c) => (
+                    <Row key={c.trackId} c={c} filmId={filmId} runId={list.runId} busy={busy} onShow={onShow} onAnswer={answer} />
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function Row({
+  c,
+  filmId,
+  runId,
+  busy,
+  onShow,
+  onAnswer,
+}: {
+  c: FindCandidate;
+  filmId: string;
+  runId: string;
+  busy: boolean;
+  onShow: (trackId: number, atSec: number) => void;
+  onAnswer: (accept: number[], reject: number[]) => Promise<void>;
+}) {
+  const [missing, setMissing] = useState(false);
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface/70 p-1.5 sm:flex-nowrap sm:pr-2">
+      <button
+        type="button"
+        className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-md bg-black/80 sm:w-36"
+        title="Show this moment"
+        onClick={() => onShow(c.trackId, Math.min(c.firstT + 0.5, c.lastT))}
+      >
+        {missing ? (
+          <span className="text-xs text-white/70">No picture</span>
+        ) : (
+          // A tiny JPEG served by our own API; next/image would only re-encode it.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={`/api/films/${filmId}/tracking/thumbs/${c.trackId}?run=${runId}`}
+            alt={`Track ${c.trackId}`}
+            width={144}
+            height={64}
+            className="block h-full w-full object-contain"
+            loading="lazy"
+            onError={() => setMissing(true)}
+          />
+        )}
+      </button>
+      <div className="min-w-0 flex-1 text-sm">
+        <button
+          type="button"
+          className="whitespace-nowrap font-medium tabular-nums hover:underline"
+          onClick={() => onShow(c.trackId, Math.min(c.firstT + 0.5, c.lastT))}
+        >
+          {formatTime(c.firstT)} to {formatTime(c.lastT)}
+        </button>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-soft">
+          <span className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-2" aria-hidden>
+            <span className="block h-full rounded-full bg-accent" style={{ width: percent(c.score) }} />
+          </span>
+          <span className="tabular-nums">{percent(c.score)}</span>
+          <span>{c.via === "continues" ? "carries on from a named track" : "looks alike"}</span>
+        </div>
+      </div>
+      <div className="flex w-full gap-1.5 sm:w-auto sm:shrink-0 [&>button]:flex-1 sm:[&>button]:flex-none">
+        <button
+          type="button"
+          className={btn}
+          disabled={busy}
+          aria-label={`Not them: track ${c.trackId}`}
+          onClick={() => void onAnswer([], [c.trackId])}
+        >
+          Not them
+        </button>
+        <button
+          type="button"
+          className={btnPrimary}
+          disabled={busy}
+          aria-label={`Yes: track ${c.trackId}`}
+          onClick={() => void onAnswer([c.trackId], [])}
+        >
+          Yes
+        </button>
+      </div>
+    </li>
+  );
+}

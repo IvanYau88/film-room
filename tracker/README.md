@@ -154,6 +154,7 @@ FP16 is the default here too; it was checked against FP32 on ROCm, so compare on
 | `tracker track FILE -o DIR` | Run the pipeline in the current process, without the service. |
 | `tracker cut SRC -o DEST --start S --duration D` | Copy a segment without re-encoding (for test clips). |
 | `tracker render RESULT --video V -o out.mp4` | Debug video, or `--still T` for a still, with boxes, track IDs and disc flights. |
+| `tracker looks RESULT --video V [-o DIR]` | Add how each player looks (see [Appearance](#appearance)) to a result tracked without it, from the same video file: CPU only, no detector, the tracks and boxes stay as they were. Writes over the folder unless `-o` names another. |
 | `tracker quality RESULT` | Track-quality proxies for a result (see [Choosing defaults](#choosing-defaults)), plus disc flight counts when the job looked for the disc. |
 
 `doctor` prints, for example:
@@ -296,6 +297,36 @@ Limits:
 - It judges by tracks, not boxes: someone off the field only for the first seconds of their track, like tracks 8 and 9 above, is still shown for those seconds, and a substitute who waits on the sideline for most of a flight and then plays under the same ID is left out for the whole flight.
 - It was measured on one practice at one venue. Check `pipeline.field_filter.excluded` on a new venue before relying on it.
 
+## Appearance
+
+So that a player named once can be found again across the whole film (after camera cuts, pile-ups, leaving the frame), every track also records how the player looks (`src/film_room_tracker/appearance.py`).
+Players are 25 to 75 px tall on the drone footage: too small for faces or numbers, so what tells them apart is what they wear, their build and their height.
+
+- While tracking, a track is sampled at most twice a second, from boxes at least 14 px tall.
+  A sample reads the CIELAB colour of six bands from head to feet (median, dark and light ends of the lightness, and how much of the band is not grass, with the grass colour taken from the box's own sides), the box's height relative to the other people in the frame, and its width over height: 38 numbers.
+- Those are projected onto 16 directions that best separate people (`appearance_lda.json`, a linear discriminant fitted on the 10-26 practice, classes being tracks over time), and a track's vector is the median of its samples.
+  Two looks are compared by Euclidean distance; the app turns a distance into a likelihood ratio (`src/tracking/links.ts`, `lookSame`, `lookDiff`).
+- `first` and `last` are the same over a track's first and last 3 s, so the app can tell when the tracker swapped two players inside a track.
+- A strip of three pictures (64 px tall, from the start, middle and end of the track) goes with each track, for the coach to check names by eye.
+- `--set appearance.enabled=false` turns it all off.
+- `tracker looks` adds it to a result tracked before it existed; the 23-minute 10-26 result took 75 s in all on the CPU.
+
+What the numbers rest on, all on the 10-26 practice (night drone, 1080p, 633 tracks, 39,660 samples):
+
+| Measure | Value |
+| --- | --- |
+| Added time | 23.6 to 25.6 s reading looks for the whole film, against 6,063 s of tracking it (+0.4%); thumbnails add 1.3 MB to 4.0 MB of chunks, and the looks grow the header (now written compact) from 139 KB to 364 KB. |
+| Same track, first half against second half | Distance median 2.7, 90% under 4.7 (470 tracks; a few are two players the tracker swapped). |
+| Two tracks on screen together (different people) | Distance median 6.6, 90% over 3.8 (7,676 pairs). |
+| Telling a player from everyone on screen with them (about 19 people) | The right one closest 52 to 60% of the time on shots the projection was not fitted on, against 41% for a general image model (DINOv2 small) and 35 to 45% for plain colour medians. |
+| A track's last 3 s against the player | Over 5 for 6% of genuine track ends and 87% of ends that are someone else. |
+
+Known weaknesses:
+
+- Players dressed alike (several white shirts and dark shorts) are told apart mostly by height and small details, so their lists in the app mix them; the coach rejects the wrong rows by eye.
+- A shirt can look different under other lights or another drone height, so a player named in one shot may match their other shots only weakly at first; the app lists those as "less likely" until the coach confirms one.
+- The projection was fitted on one practice; other footage, kits or lighting may want a refit (the fit script's method is in `appearance_lda.json`'s `about`).
+
 ## Devices and speed
 
 Measured with `tracker bench` on the 45 s test clip (1080p, 28 tiles per frame), RF-DETR medium, on the RX 7800 XT under Windows:
@@ -337,6 +368,7 @@ Shared fixtures in `tests/fixtures/schema/` are checked by both test suites.
 - Each track has an optional team estimate from torso colour (`A` lighter shirts, `B` darker, or `unknown`), always marked `estimate: true`.
 - Short gaps inside a track are filled in and marked `interp: true` with `conf: null`.
 - When off-field people were left out, `pipeline.field_filter` lists them (see [Off-field people](#off-field-people)); without it the key is absent.
+- `pipeline.appearance` (on by default) says how each track's optional `appearance` was read: a 16-number `vector` for the whole track, `first` and `last` for its first and last 3 s, and `samples`; each chunk then has `thumbs`, a JPEG strip of three pictures of every track that starts in it (see [Appearance](#appearance)).
 - When the job looked for the disc, `disc` lists its flights (see [Disc tracking](#disc-tracking-experimental)); without it the key is absent.
 
 ## Choosing defaults

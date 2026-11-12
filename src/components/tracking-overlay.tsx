@@ -18,6 +18,8 @@ interface Props {
   /** Boxes are drawn only while paused: the player reports its time four times a second. */
   paused: boolean;
   selectedTrack: number | null;
+  /** A track "Find all" is asking about: picked out with the player's name as a question. */
+  spotlight?: { trackId: number; name: string } | null;
   /** Bumped after a label changes, so cached frames are fetched again. */
   version: number;
   /** Disc flights, drawn as a dot with a short trail while the disc is in the air. */
@@ -26,7 +28,18 @@ interface Props {
 }
 
 /** Tracked boxes over the paused video; clicking one asks who it is (coach-only). */
-export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedTrack, version, throws = [], onSelect }: Props) {
+export function TrackingOverlay({
+  filmId,
+  run,
+  roster,
+  nowSec,
+  paused,
+  selectedTrack,
+  spotlight = null,
+  version,
+  throws = [],
+  onSelect,
+}: Props) {
   // Cached windows belong to one set of labels and one offset; a change starts a fresh cache.
   const cacheKey = `${run.id}:${run.youtubeOffsetSec}:${version}`;
   const [cache, setCache] = useState<{ key: string; windows: Map<number, OverlayFrame[]> }>({ key: "", windows: new Map() });
@@ -100,9 +113,10 @@ export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedT
         {frame?.boxes.map((b) => {
           const [x, y, w, h] = b.box;
           const name = b.playerId ? names.get(b.playerId) : undefined;
-          const guess = !name && b.suggestion ? names.get(b.suggestion.playerId) : undefined;
-          const other = guess && b.suggestion?.alternative ? names.get(b.suggestion.alternative.playerId) : undefined;
-          const selected = b.trackId === selectedTrack;
+          const asked = !name && spotlight?.trackId === b.trackId ? spotlight.name : undefined;
+          const guess = asked ?? (!name && b.suggestion ? names.get(b.suggestion.playerId) : undefined);
+          const other = !asked && guess && b.suggestion?.alternative ? names.get(b.suggestion.alternative.playerId) : undefined;
+          const selected = b.trackId === selectedTrack || asked !== undefined;
           const tone = name
             ? "border-accent bg-accent/10"
             : guess
@@ -120,7 +134,7 @@ export function TrackingOverlay({ filmId, run, roster, nowSec, paused, selectedT
               aria-label={name ? `${name}, track ${b.trackId}` : `Unnamed player, track ${b.trackId}`}
               aria-pressed={selected}
               className={`pointer-events-auto absolute rounded-[3px] border-2 ${tone} ${
-                selected ? "outline-2 outline-offset-2 outline-white" : ""
+                selected ? (asked ? "outline-2 outline-offset-2 outline-coaching" : "outline-2 outline-offset-2 outline-white") : ""
               } ${b.interp ? "opacity-60" : ""} cursor-pointer transition-[outline] hover:outline-2 hover:outline-offset-1 hover:outline-white/70`}
               // A minimum hit size, centred on the box, so far players stay clickable. Named and selected
               // boxes sit on top so their name tags are not hidden under a neighbour.

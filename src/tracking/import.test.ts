@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
@@ -54,6 +54,30 @@ describe("prepareRun", () => {
       // Walking pace, in frame widths per second, not a jump between two tracks or a unit mix-up.
       expect(Math.hypot(vx, vy)).toBeLessThan(0.5);
     }
+  });
+
+  it("records how each track looks and keeps the thumbnails, for an appearance method it knows", async () => {
+    const appearance = { method: "region-lab-lda", version: 1, dims: 2, min_box_h_px: 14, sample_every_sec: 0.5, min_samples: 3 };
+    const withLooks = (method = appearance) => (h: Json) => {
+      h.pipeline.appearance = method;
+      h.tracks = h.tracks.map((t: Json, i: number) => ({ ...t, appearance: i === 0 ? { vector: [1.5, -2], samples: 9 } : null }));
+    };
+    const firstId = realHeader().tracks[0].track_id;
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const chunkWithThumb = () => {
+      const chunk = JSON.parse(gunzipSync(realChunk()).toString("utf8"));
+      chunk.thumbs = [{ track_id: firstId, jpeg: jpeg.toString("base64") }];
+      return gzipSync(JSON.stringify(chunk));
+    };
+    const run = await prepareRun(source(withLooks(), chunkWithThumb));
+    expect(run.tracks.find((t) => t.trackId === firstId)?.look).toEqual([1.5, -2]);
+    expect(run.tracks.filter((t) => t.look)).toHaveLength(1);
+    expect(run.thumbs).toEqual([{ trackId: firstId, data: jpeg }]);
+    // Stored chunks keep only the frames.
+    expect(JSON.parse(gunzipSync(run.chunks[0]!.data).toString("utf8"))).not.toHaveProperty("thumbs");
+    // A method this app cannot compare is ignored rather than mixed in.
+    const other = await prepareRun(source(withLooks({ ...appearance, method: "osnet" })));
+    expect(other.tracks.some((t) => t.look)).toBe(false);
   });
 
   it("refuses a chunk that is not gzipped JSON, or one that breaks the schema", async () => {

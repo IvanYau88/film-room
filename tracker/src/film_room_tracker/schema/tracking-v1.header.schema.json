@@ -585,6 +585,54 @@
           ],
           "additionalProperties": false
         },
+        "appearance": {
+          "description": "Present when tracks carry an appearance vector and chunks carry thumbnails; vectors compare by Euclidean distance",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "minLength": 1,
+              "description": "\"region-lab-lda\": clothing colour by band and relative height, projected to a short vector"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "dims": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "min_box_h_px": {
+              "type": "number",
+              "minimum": 0
+            },
+            "sample_every_sec": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "min_samples": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "wall_sec": {
+              "description": "Time the run spent reading appearance",
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "method",
+            "version",
+            "dims",
+            "min_box_h_px",
+            "sample_every_sec",
+            "min_samples"
+          ],
+          "additionalProperties": false
+        },
         "process_fps": {
           "type": "number",
           "exclusiveMinimum": 0,
@@ -772,6 +820,57 @@
                   "color_rgb",
                   "confidence",
                   "estimate"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "appearance": {
+            "description": "Present when pipeline.appearance is; null when the track had too few boxes to read it from",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "vector": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "description": "How the player looks, as pipeline.appearance describes"
+                  },
+                  "samples": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991,
+                    "description": "Boxes the vector was read from"
+                  },
+                  "first": {
+                    "description": "How the track looks over its first few seconds, when there were enough boxes",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "last": {
+                    "description": "How it looks over its last few seconds: after an identity swap inside the track, someone else",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  }
+                },
+                "required": [
+                  "vector",
+                  "samples"
                 ],
                 "additionalProperties": false
               },

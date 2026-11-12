@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Box, TrackEnds, TrackLabel } from "./labels";
-import { DEFAULT_LINKS, edgeOf, linkLogLikelihood, suggestLabels, trailingVelocity } from "./links";
+import {
+  DEFAULT_LINKS,
+  edgeOf,
+  linkContext,
+  linkLogLikelihood,
+  lookDistance,
+  lookLogRatio,
+  medianLook,
+  suggestLabels,
+  trailingVelocity,
+} from "./links";
 
 const ASPECT = 16 / 9;
 
@@ -64,7 +74,13 @@ describe("trailingVelocity", () => {
   it("is null when there is too little to tell", () => {
     expect(trailingVelocity([])).toBeNull();
     expect(trailingVelocity(line(2, 0.067, 0.1, 0))).toBeNull();
-    expect(trailingVelocity([[1, 0.2, 0.2], [1, 0.3, 0.3], [1, 0.4, 0.4]])).toBeNull();
+    expect(
+      trailingVelocity([
+        [1, 0.2, 0.2],
+        [1, 0.3, 0.3],
+        [1, 0.4, 0.4],
+      ]),
+    ).toBeNull();
   });
 });
 
@@ -271,5 +287,144 @@ describe("suggestLabels", () => {
       expect(s.get(2)?.alternative).toBeDefined();
       expect(s.get(2)!.confidence).toBeLessThan(0.9);
     });
+  });
+});
+
+describe("looks", () => {
+  /** Looks: Josh and Ryan dress differently; a near copy of Josh's is about 1 apart, Ryan's about 9. */
+  const JOSH = [1, 0, 0, 2];
+  const RYAN = [-5, 6, 1, -2];
+  const nearJosh = [1.6, 0.4, -0.3, 2.5];
+  const like = (look: number[]) => look.map((x, i) => x + (i % 2 ? 0.3 : -0.3));
+  const withLook = (t: TrackEnds, look: number[] | null) => ({ ...t, look });
+
+  it("weighs a look as same player against two different people", () => {
+    expect(lookLogRatio(1.5)).toBeGreaterThan(2);
+    expect(lookLogRatio(2.7)).toBeGreaterThan(0);
+    expect(lookLogRatio(8)).toBeLessThan(-2);
+    expect(lookLogRatio(0.01)).toBe(DEFAULT_LINKS.lookMaxLogRatio);
+    expect(lookLogRatio(1000)).toBe(-DEFAULT_LINKS.lookMaxLogRatio);
+    expect(lookDistance([0, 0], [3, 4])).toBe(5);
+    expect(lookDistance([0, 0], null)).toBeNull();
+    expect(lookDistance([0, 0], [1, 2, 3])).toBeNull();
+    expect(
+      medianLook([
+        [1, 10],
+        [3, 30],
+        [2, 20],
+      ]),
+    ).toEqual([2, 20]);
+  });
+
+  it("names a player again after a scene cut when the new track looks like them", () => {
+    const josh = withLook(ended(1, 10, 0.3, 0.5), JOSH);
+    const ryan = withLook(ended(2, 10, 0.6, 0.5), RYAN);
+    const back = withLook(started(3, 40, 0.8, 0.2), nearJosh);
+    const labels = [label(1, "josh", 0, 10), label(2, "ryan", 0, 10)];
+    // Without looks, nobody is suggested across the cut.
+    expect(suggest([ended(1, 10, 0.3, 0.5), ended(2, 10, 0.6, 0.5), started(3, 40, 0.8, 0.2)], labels, [20]).size).toBe(0);
+    const s = suggest([josh, ryan, back], labels, [20]);
+    expect(s.get(3)).toMatchObject({ playerId: "josh", fromTrackId: 1 });
+    expect(s.get(3)!.confidence).toBeGreaterThanOrEqual(DEFAULT_LINKS.nameThreshold);
+  });
+
+  it("does the same long after the player was last seen, but not for a look in between", () => {
+    const josh = withLook(ended(1, 10, 0.3, 0.5), JOSH);
+    const labels = [label(1, "josh", 0, 10)];
+    expect(suggest([josh, withLook(started(3, 300, 0.7, 0.4), nearJosh)], labels).get(3)?.playerId).toBe("josh");
+    expect(suggest([josh, withLook(started(3, 300, 0.7, 0.4), [3.5, 2, 1, 0])], labels).has(3)).toBe(false);
+  });
+
+  it("does not name the one that looks like someone else near where a player vanished", () => {
+    // Josh vanishes in a stack and, seconds later, a track starts a step away: motion leans to Josh, the
+    // look decides.
+    const josh = withLook(ended(1, 10, 0.3, 0.5), JOSH);
+    const labels = [label(1, "josh", 0, 10)];
+    const at = (look: number[] | null) => suggest([josh, withLook(started(2, 17, 0.4, 0.5), look)], labels).get(2);
+    expect(at(nearJosh)?.playerId).toBe("josh");
+    expect(at(RYAN)).toBeUndefined();
+    // Right on the spot a moment later, motion alone is strong enough to stay sure; the look still counts.
+    const onSpot = (look: number[] | null) =>
+      suggest([josh, withLook(started(2, 10.5, 0.3, 0.5), look)], labels).get(2)!.confidence;
+    expect(onSpot(RYAN)).toBeLessThan(onSpot(null));
+  });
+
+  it("takes a player's look from all their named tracks, so one mistaken name does not move it", () => {
+    const named = [
+      withLook(ended(1, 10, 0.3, 0.5), JOSH),
+      withLook(track({ trackId: 4, firstT: 20, lastT: 30, first: box(0.3, 0.5), last: box(0.3, 0.5) }), [1.2, 0.1, 0, 2]),
+      withLook(track({ trackId: 5, firstT: 40, lastT: 50, first: box(0.3, 0.5), last: box(0.3, 0.5) }), RYAN),
+    ];
+    const labels = [label(1, "josh", 0, 10), label(4, "josh", 20, 30), label(5, "josh", 40, 50)];
+    const ctx = linkContext(named, labels, [], ASPECT);
+    expect(ctx.playerLooks.get("josh")).toEqual([1, 0.1, 0, 2]);
+  });
+
+  it("does not suggest a player the coach rejected for that track", () => {
+    const josh = withLook(ended(1, 10, 0.3, 0.5), JOSH);
+    const back = withLook(started(3, 300, 0.7, 0.4), nearJosh);
+    const labels = [label(1, "josh", 0, 10)];
+    const rejected = new Map([["josh", new Set([3])]]);
+    expect(suggestLabels([josh, back], labels, [], ASPECT, DEFAULT_LINKS, rejected).has(3)).toBe(false);
+  });
+
+  it("is unsure when an unnamed player on screen with the named one broke on the same spot", () => {
+    // Josh and someone nobody named stand together, both tracks break, one new track starts there.
+    const josh = ended(1, 10, 0.3, 0.5);
+    const other = track({ trackId: 2, firstT: 2, lastT: 10, first: box(0.31, 0.5), last: box(0.31, 0.5), vel: [0, 0] });
+    const labels = [label(1, "josh", 0, 10)];
+    const back = started(3, 11, 0.305, 0.5);
+    expect(suggest([josh, other, back], labels).has(3)).toBe(false);
+    // The look settles it either way.
+    const looked = (b: number[]) => suggest([withLook(josh, JOSH), withLook(other, RYAN), withLook(back, b)], labels).get(3);
+    expect(looked(nearJosh)?.playerId).toBe("josh");
+    expect(looked(like(RYAN))).toBeUndefined();
+    // A track that only started after Josh vanished may be Josh himself, so it does not count against him.
+    const later = track({ trackId: 2, firstT: 10.5, lastT: 10.8, first: box(0.31, 0.5), last: box(0.31, 0.5) });
+    expect(suggest([josh, later, back], labels).get(3)?.playerId).toBe("josh");
+  });
+
+  it("does not follow a named track's motion when its end looks like someone else (a swap inside it)", () => {
+    const swapped = { ...withLook(ended(1, 10, 0.3, 0.5), JOSH), lastLook: RYAN };
+    const labels = [label(1, "josh", 0, 10)];
+    // Right where the track ended, a moment later: that is whoever the track swapped to.
+    expect(suggest([swapped, withLook(started(2, 10.5, 0.3, 0.5), like(RYAN))], labels).has(2)).toBe(false);
+    expect(
+      suggest([{ ...swapped, lastLook: JOSH }, withLook(started(2, 10.5, 0.3, 0.5), like(RYAN))], labels).get(2)?.playerId,
+    ).toBe("josh");
+    // A track that looks like Josh is still found by its look.
+    expect(suggest([swapped, withLook(started(2, 10.5, 0.7, 0.2), nearJosh)], labels).get(2)?.playerId).toBe("josh");
+  });
+
+  it("stays quick on a long film with many named players and looks", () => {
+    // 600 tracks in 20 shots of 15 people, 14 of them named in the first shot.
+    const tracks: TrackEnds[] = [];
+    const labels: TrackLabel[] = [];
+    const looks = Array.from({ length: 15 }, (_, p) => [p * 3, (p % 4) * 2, (p % 3) * 2, p % 2]);
+    let id = 1;
+    for (let shot = 0; shot < 20; shot++) {
+      for (let k = 0; k < 30; k++) {
+        const p = k % 15;
+        const t0 = shot * 70 + (k < 15 ? 0 : 30);
+        const look = looks[p]!.map((x, i) => x + ((id * (i + 1)) % 7) * 0.1);
+        tracks.push(
+          withLook(
+            track({ trackId: id, firstT: t0, lastT: t0 + 28, first: box(0.05 + p * 0.06, 0.5), last: box(0.05 + p * 0.06, 0.5) }),
+            look,
+          ),
+        );
+        if (shot === 0 && k < 14) labels.push(label(id, `p${p}`, t0, t0 + 28));
+        id++;
+      }
+    }
+    const t0 = performance.now();
+    const s = suggestLabels(
+      tracks,
+      labels,
+      Array.from({ length: 19 }, (_, i) => (i + 1) * 70 - 1),
+      ASPECT,
+    );
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(s.size).toBeGreaterThan(0);
   });
 });
