@@ -96,21 +96,21 @@ describe("checkAnchor", () => {
   });
 });
 
-/** A drone drifting: each processed frame the picture shifts and turns a little. */
+/** A drone drifting: each processed frame the picture shifts, turns and tilts a little. */
 function movingShot(n: number, fps: number, t0 = 0): { frames: TrackingFrame[]; fieldToImage: Mat3[] } {
   const frames: TrackingFrame[] = [];
   const views: Mat3[] = [];
   let view = FIELD_TO_IMAGE;
   for (let k = 0; k < n; k++) {
     const a = 0.002;
-    const step: Mat3 = [Math.cos(a), -Math.sin(a), 0.003, Math.sin(a), Math.cos(a), -0.002, 0, 0, 1];
+    const step: Mat3 = [Math.cos(a), -Math.sin(a), 0.003, Math.sin(a), Math.cos(a), -0.002, 0.001, -0.0015, 1];
     if (k > 0) view = mul(step, view);
     views.push(view);
     frames.push({
       i: k,
       t: t0 + k / fps,
       dets: [],
-      cam: k === 0 ? null : [step[0], step[1], step[2], step[3], step[4], step[5]],
+      cam: k === 0 ? null : [step[0], step[1], step[2], step[3], step[4], step[5], step[6], step[7]],
     });
   }
   return { frames, fieldToImage: views };

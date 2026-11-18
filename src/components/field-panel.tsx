@@ -26,7 +26,7 @@ interface Props {
   info: FieldInfo;
   roster: Player[];
   nowSec: number;
-  /** The clip being played, measured by default; otherwise the minute before the playhead. */
+  /** The clip being played, measured by default; otherwise the minute up to the playhead (the first minute near the start). */
   range: { start: number; end: number } | null;
   draft: AnchorDraft | null;
   showLines: boolean;
@@ -46,7 +46,7 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
   const [metrics, setMetrics] = useState<{ range: { start: number; end: number }; m: Metrics } | null>(null);
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const field = info.fields.find((f) => f.id === (draft?.field ?? fieldId)) ?? info.fields[0]!;
-  const measure = range ?? { start: Math.max(0, nowSec - 60), end: nowSec };
+  const measure = range ?? { start: Math.max(0, nowSec - 60), end: Math.max(nowSec, 60) };
 
   const start = () => {
     setError(null);
@@ -163,7 +163,14 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
             <button type="button" className={btnPrimary} disabled={busy || draft.points.length < 4} onClick={save}>
               Save anchor ({draft.points.length} marks)
             </button>
-            <button type="button" className={btn} onClick={() => onDraft(null)}>
+            <button
+              type="button"
+              className={btn}
+              onClick={() => {
+                setError(null);
+                onDraft(null);
+              }}
+            >
               Cancel
             </button>
           </div>
@@ -215,7 +222,7 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
       <div className="mt-3 border-t border-line pt-2">
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={btn} disabled={busy || info.anchors.length === 0} onClick={run}>
-            Measure {range ? "this clip" : "the last minute"}
+            Measure {range ? "this clip" : "this minute"}
           </button>
           <span className="tnum font-mono text-xs text-soft">
             {formatTime(measure.start)} - {formatTime(measure.end)}

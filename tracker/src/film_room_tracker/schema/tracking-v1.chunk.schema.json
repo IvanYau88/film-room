@@ -111,7 +111,7 @@
             }
           },
           "cam": {
-            "description": "Camera motion since the previous processed frame, [a, b, c, d, e, f]: x' = ax + by + c, y' = dx + ey + f on normalized coordinates; null at the start of a shot or when it could not be measured. Present on every processed frame when pipeline.camera_motion is",
+            "description": "Camera motion since the previous processed frame: the homography [h11, h12, h13, h21, h22, h23, h31, h32] (h33 = 1) taking a point of that frame to this one, on normalized coordinates; null at the start of a shot or when it could not be measured. Present on every processed frame when pipeline.camera_motion is",
             "anyOf": [
               {
                 "type": "array",
@@ -133,11 +133,17 @@
                   },
                   {
                     "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
                   }
                 ],
                 "additionalItems": false,
-                "minItems": 6,
-                "maxItems": 6
+                "minItems": 8,
+                "maxItems": 8
               },
               {
                 "type": "null"

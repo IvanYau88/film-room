@@ -3,7 +3,7 @@
  *
  * The coach anchors a frame by clicking at least four field landmarks (corners, goal-line cones, brick
  * marks). That gives a homography from the frame to the field. The tracker records how the drone moved
- * between processed frames (`cam` on each frame, an affine on normalized coordinates), so the anchor's
+ * between processed frames (`cam` on each frame, a homography on normalized coordinates), so the anchor's
  * homography is carried to the frames before and after it by chaining those motions. A scene cut, or a
  * frame whose motion could not be measured, ends the chain: the next flight needs its own anchor.
  *
@@ -141,9 +141,9 @@ export function apply(m: Mat3, [x, y]: Vec2): Vec2 | null {
   return [(m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w];
 }
 
-/** A tracker `cam` ([a, b, c, d, e, f]: x' = ax + by + c, y' = dx + ey + f) as a 3x3 matrix. */
-export function affine(cam: readonly number[]): Mat3 {
-  return [cam[0]!, cam[1]!, cam[2]!, cam[3]!, cam[4]!, cam[5]!, 0, 0, 1];
+/** A tracker `cam` ([h11, h12, h13, h21, h22, h23, h31, h32], h33 = 1) as a 3x3 matrix. */
+export function camMatrix(cam: readonly number[]): Mat3 {
+  return [cam[0]!, cam[1]!, cam[2]!, cam[3]!, cam[4]!, cam[5]!, cam[6]!, cam[7]!, 1];
 }
 
 /** Solve A x = b by Gaussian elimination with partial pivoting; null when singular. */
@@ -334,7 +334,7 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
 
   const step = (k: number): Mat3 => {
     const cam = frames[k]!.cam;
-    return cam ? affine(cam) : IDENTITY;
+    return cam ? camMatrix(cam) : IDENTITY;
   };
 
   for (const [s, e] of stretches) {

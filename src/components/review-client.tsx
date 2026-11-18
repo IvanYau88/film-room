@@ -341,7 +341,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       if (!d?.next) return d;
       const points = [...d.points.filter((p) => p.landmark !== d.next), { landmark: d.next, image: at }];
       const order = field?.fields.find((f) => f.id === d.field)?.landmarks.map((l) => l.id) ?? [];
-      const next = order.find((id) => !points.some((p) => p.landmark === id)) ?? null;
+      // The next unplaced mark after this one, in the panel's order, so clicking along a line feels natural.
+      const from = order.indexOf(d.next);
+      const rotated = [...order.slice(from + 1), ...order.slice(0, from + 1)];
+      const next = rotated.find((id) => !points.some((p) => p.landmark === id)) ?? null;
       return { ...d, points, next };
     });
   };

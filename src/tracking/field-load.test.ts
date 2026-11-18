@@ -15,7 +15,7 @@ const anchor = (id: string, t: number, field: "wfdf" | "usau" = "wfdf"): FieldAn
   points: CORNERS.map((landmark) => ({ landmark, image: apply(FIELD_TO_IMAGE, landmarkAt(FIELDS[field], landmark))! })),
 });
 
-const frames: TrackingFrame[] = Array.from({ length: 300 }, (_, k) => ({ i: k, t: k / 15, dets: [], cam: k ? [1, 0, 0, 0, 1, 0] : null }));
+const frames: TrackingFrame[] = Array.from({ length: 300 }, (_, k) => ({ i: k, t: k / 15, dets: [], cam: k ? [1, 0, 0, 0, 1, 0, 0, 0] : null }));
 
 function fakeRepo(anchors: FieldAnchor[]): Repo {
   return {

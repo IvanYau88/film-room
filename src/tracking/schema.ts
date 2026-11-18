@@ -49,11 +49,11 @@ export const frameSchema = z.object({
   t: seconds.describe("Seconds from the first frame of the source file"),
   dets: z.array(detectionSchema),
   cam: z
-    .tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])
+    .tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])
     .nullable()
     .optional()
     .describe(
-      "Camera motion since the previous processed frame, [a, b, c, d, e, f]: x' = ax + by + c, y' = dx + ey + f on normalized coordinates; null at the start of a shot or when it could not be measured. Present on every processed frame when pipeline.camera_motion is",
+      "Camera motion since the previous processed frame: the homography [h11, h12, h13, h21, h22, h23, h31, h32] (h33 = 1) taking a point of that frame to this one, on normalized coordinates; null at the start of a shot or when it could not be measured. Present on every processed frame when pipeline.camera_motion is",
     ),
 });
 
@@ -261,7 +261,7 @@ export const pipelineSchema = z.object({
     ),
   camera_motion: z
     .object({
-      method: z.literal("sparse-flow-partial-affine"),
+      method: z.literal("sparse-flow-homography"),
       version: positiveInt,
       max_side_px: positiveInt.describe("Frames are shrunk to this longest side before the motion is measured"),
     })

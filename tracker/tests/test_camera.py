@@ -26,8 +26,21 @@ def _shift(rgb: np.ndarray, dx: float, dy: float) -> np.ndarray:
 
 
 def test_normalize_turns_a_pixel_shift_into_a_share_of_the_frame() -> None:
-    m = np.array([[1, 0, 64], [0, 1, -36]], dtype=np.float32)
-    assert camera.normalize(m, 640, 360) == pytest.approx([1, 0, 0.1, 0, 1, -0.1])
+    m = np.array([[2, 0, 128], [0, 2, -72], [0, 0, 2]], dtype=np.float64)
+    assert camera.normalize(m, 640, 360) == pytest.approx([1, 0, 0.1, 0, 1, -0.1, 0, 0])
+
+
+def test_recorder_follows_a_tilt_that_an_affine_cannot() -> None:
+    base = _texture()
+    tilt = np.array([[1, 0.02, 4], [0.01, 1, -3], [4e-5, 2e-5, 1]])
+    moved = cv2.warpPerspective(base, tilt, (640, 360), borderMode=cv2.BORDER_REFLECT)
+    rec = camera.MotionRecorder(640, 360)
+    rec.update(base, cut=False)
+    cam = rec.update(moved, cut=False)
+    assert cam is not None
+    want = camera.normalize(tilt, 640, 360)
+    assert want is not None
+    assert cam == pytest.approx(want, abs=2e-3)
 
 
 def test_recorder_measures_a_drone_drift_and_starts_over_at_a_cut() -> None:
@@ -36,8 +49,8 @@ def test_recorder_measures_a_drone_drift_and_starts_over_at_a_cut() -> None:
     assert rec.update(base, cut=False) is None
     cam = rec.update(_shift(base, 12, -6), cut=False)
     assert cam is not None
-    a, b, c, d, e, f = cam
-    assert (a, b, d, e) == pytest.approx((1, 0, 0, 1), abs=0.01)
+    a, b, c, d, e, f, g, h = cam
+    assert (a, b, d, e, g, h) == pytest.approx((1, 0, 0, 1, 0, 0), abs=0.01)
     assert c == pytest.approx(12 / 640, abs=0.003)
     assert f == pytest.approx(-6 / 360, abs=0.003)
     assert rec.update(_shift(base, 30, 0), cut=True) is None
@@ -53,11 +66,9 @@ def test_recorder_gives_up_on_a_blank_frame() -> None:
 def test_frames_list_every_processed_frame_with_its_motion() -> None:
     tr = RawTrack(track_id=1)
     tr.obs.append(Obs(i=2, t=0.2, box=np.array([10, 10, 20, 40], dtype=np.float32), conf=0.9))
-    frames = build_frames([tr], 100, 100, {0: (0.0, None), 2: (0.2, [1, 0, 0.01, 0, 1, 0])})
-    assert [(f["i"], len(f["dets"]), f["cam"]) for f in frames] == [
-        (0, 0, None),
-        (2, 1, [1, 0, 0.01, 0, 1, 0]),
-    ]
+    cam = [1, 0, 0.01, 0, 1, 0, 0, 0]
+    frames = build_frames([tr], 100, 100, {0: (0.0, None), 2: (0.2, cam)})
+    assert [(f["i"], len(f["dets"]), f["cam"]) for f in frames] == [(0, 0, None), (2, 1, cam)]
     assert "cam" not in build_frames([tr], 100, 100)[0]
 
 

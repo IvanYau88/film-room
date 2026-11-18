@@ -698,7 +698,7 @@
           "properties": {
             "method": {
               "type": "string",
-              "const": "sparse-flow-partial-affine"
+              "const": "sparse-flow-homography"
             },
             "version": {
               "type": "integer",

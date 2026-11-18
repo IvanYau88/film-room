@@ -17,7 +17,7 @@ const FIELD_MARGIN_M = 8;
 /** Half-width of the moving average applied to each player's path. */
 const SMOOTH_HALF_SEC = 0.3;
 /** Speeds are read over at least this long, so one noisy step cannot set a top speed. */
-const SPEED_SPAN_SEC = 0.5;
+const SPEED_SPAN_SEC = 1.0;
 /** Gaps longer than this split a path: no distance is counted across them. */
 const MAX_STEP_GAP_SEC = 0.6;
 const CONTROL_CELL_M = 1;
