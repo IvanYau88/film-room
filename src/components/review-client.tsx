@@ -17,6 +17,8 @@ import { StrokeLayer } from "./stroke-layer";
 import { Timeline } from "./timeline";
 import { FindAll } from "./find-all";
 import { TrackIdentify, type LabelScope } from "./track-identify";
+import { FieldOverlay, type AnchorDraft } from "./field-overlay";
+import { FieldPanel, type FieldInfo } from "./field-panel";
 import { TrackingOverlay } from "./tracking-overlay";
 import { ThrowsPanel } from "./throws-panel";
 import { TrackingPanel, type TrackingState } from "./tracking-panel";
@@ -313,6 +315,37 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   }, [throwsKey, film.id]);
   const throws = throwData && throwData.key === throwsKey ? throwData : null;
 
+  // Field mapping: anchors per run and offset (anchor times are on the YouTube clock).
+  const fieldKey = coachRun ? `${coachRun.id}:${coachRun.youtubeOffsetSec}` : null;
+  const [fieldData, setFieldData] = useState<{ key: string; info: FieldInfo } | null>(null);
+  const [anchorDraft, setAnchorDraft] = useState<AnchorDraft | null>(null);
+  const [showFieldLines, setShowFieldLines] = useState(false);
+  const [fieldVersion, setFieldVersion] = useState(0);
+  useEffect(() => {
+    if (!fieldKey) return;
+    let cancelled = false;
+    api<FieldInfo>(`/api/films/${film.id}/tracking/field`)
+      .then((info) => !cancelled && setFieldData({ key: fieldKey, info }))
+      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load the field"));
+    return () => {
+      cancelled = true;
+    };
+  }, [fieldKey, film.id]);
+  const field = fieldData && fieldData.key === fieldKey ? fieldData.info : null;
+  const landmarkLabels = useMemo(
+    () => new Map((field?.fields.find((f) => f.id === anchorDraft?.field)?.landmarks ?? []).map((l) => [l.id, l.label])),
+    [field, anchorDraft?.field],
+  );
+  const placeMark = (at: [number, number]) => {
+    setAnchorDraft((d) => {
+      if (!d?.next) return d;
+      const points = [...d.points.filter((p) => p.landmark !== d.next), { landmark: d.next, image: at }];
+      const order = field?.fields.find((f) => f.id === d.field)?.landmarks.map((l) => l.id) ?? [];
+      const next = order.find((id) => !points.some((p) => p.landmark === id)) ?? null;
+      return { ...d, points, next };
+    });
+  };
+
   const goToThrow = (t: Throw) => {
     const player = playerRef.current;
     if (!player) return;
@@ -405,7 +438,20 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               setPlaying(isPlaying);
             }}
           >
-            {tracking?.run && showTracking && !drawing && (
+            {tracking?.run && field && !drawing && (
+              <FieldOverlay
+                filmId={film.id}
+                run={tracking.run}
+                nowSec={nowSec}
+                paused={!playing}
+                showLines={showFieldLines}
+                version={fieldVersion}
+                draft={anchorDraft}
+                landmarkLabels={landmarkLabels}
+                onClick={placeMark}
+              />
+            )}
+            {tracking?.run && showTracking && !drawing && !anchorDraft && (
               <TrackingOverlay
                 filmId={film.id}
                 run={tracking.run}
@@ -582,6 +628,28 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             onPickThrower={pickThrower}
             onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
             onDraft={draftThrows}
+          />
+        )}
+
+        {tracking?.run && field && (
+          <FieldPanel
+            filmId={film.id}
+            info={field}
+            roster={roster}
+            nowSec={nowSec}
+            range={activeClip ? { start: activeClip.startSec, end: activeClip.endSec } : null}
+            draft={anchorDraft}
+            showLines={showFieldLines}
+            onShowLines={setShowFieldLines}
+            onDraft={(d) => {
+              if (d && !anchorDraft) playerRef.current?.pauseAt(d.t);
+              setAnchorDraft(d);
+            }}
+            onAnchors={(anchors) => {
+              setFieldData((f) => (f && fieldKey ? { key: fieldKey, info: { ...f.info, anchors } } : f));
+              setFieldVersion((v) => v + 1);
+            }}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
           />
         )}
 

@@ -109,6 +109,40 @@
               ],
               "additionalProperties": false
             }
+          },
+          "cam": {
+            "description": "Camera motion since the previous processed frame, [a, b, c, d, e, f]: x' = ax + by + c, y' = dx + ey + f on normalized coordinates; null at the start of a shot or when it could not be measured. Present on every processed frame when pipeline.camera_motion is",
+            "anyOf": [
+              {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "additionalItems": false,
+                "minItems": 6,
+                "maxItems": 6
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

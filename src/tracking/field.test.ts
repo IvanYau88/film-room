@@ -1,0 +1,174 @@
+import { describe, expect, it } from "vitest";
+import {
+  apply,
+  carryAnchors,
+  checkAnchor,
+  FIELDS,
+  invert,
+  landmarkAt,
+  mul,
+  solveHomography,
+  type AnchorPoint,
+  type FieldAnchor,
+  type LandmarkId,
+  type Mat3,
+  type Vec2,
+} from "./field";
+import type { TrackingFrame } from "./schema";
+
+const field = FIELDS.wfdf;
+
+/** A plausible oblique drone view: field metres -> normalized frame coordinates. */
+const FIELD_TO_IMAGE: Mat3 = [0.006, 0.004, 0.2, -0.0005, 0.012, 0.25, 0.0004, 0.006, 1];
+const IMAGE_TO_FIELD = invert(FIELD_TO_IMAGE)!;
+
+const seen = (H: Mat3, at: Vec2): Vec2 => apply(H, at)!;
+
+const click = (ids: LandmarkId[], fieldToImage: Mat3 = FIELD_TO_IMAGE): AnchorPoint[] =>
+  ids.map((landmark) => ({ landmark, image: seen(fieldToImage, landmarkAt(field, landmark)) }));
+
+const CORNERS: LandmarkId[] = ["A-goal-1", "A-goal-2", "B-goal-1", "B-goal-2"];
+
+function close(a: Vec2 | null, b: Vec2, tol = 1e-3) {
+  expect(a).not.toBeNull();
+  expect(a![0]).toBeCloseTo(b[0], -Math.log10(tol));
+  expect(a![1]).toBeCloseTo(b[1], -Math.log10(tol));
+}
+
+describe("solveHomography", () => {
+  it("recovers a perspective mapping from four points", () => {
+    const pts: Vec2[] = [
+      [18, 0],
+      [18, 37],
+      [82, 0],
+      [82, 37],
+    ];
+    const H = solveHomography(
+      pts.map((p) => seen(FIELD_TO_IMAGE, p)),
+      pts,
+    )!;
+    close(apply(H, seen(FIELD_TO_IMAGE, [50, 20])), [50, 20]);
+    close(apply(H, seen(FIELD_TO_IMAGE, [3, 33])), [3, 33]);
+  });
+
+  it("refuses degenerate points", () => {
+    const line: Vec2[] = [
+      [0, 0],
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ];
+    expect(solveHomography(line, line)).toBeNull();
+  });
+});
+
+describe("checkAnchor", () => {
+  it("accepts four goal-line cones and five or more marks that agree", () => {
+    expect(checkAnchor(field, click(CORNERS)).problem).toBeNull();
+    const five = checkAnchor(field, click([...CORNERS, "A-brick"]));
+    expect(five.problem).toBeNull();
+    expect(five.maxErrorM!).toBeLessThan(0.01);
+  });
+
+  it("explains what is wrong with unusable clicks", () => {
+    expect(checkAnchor(field, click(CORNERS.slice(0, 3))).problem).toMatch(/at least 4/);
+    expect(checkAnchor(field, click(["A-back-1", "A-goal-1", "B-goal-1", "B-back-1"])).problem).toMatch(/one line/);
+    const twice = click(CORNERS);
+    twice[3] = { ...twice[3]!, landmark: "A-goal-1" };
+    expect(checkAnchor(field, twice).problem).toMatch(/only once/);
+  });
+
+  it("catches a mislabelled mark when there are spare points", () => {
+    const pts = click([...CORNERS, "A-brick", "B-brick"]);
+    [pts[4], pts[5]] = [{ ...pts[4]!, landmark: "B-brick" }, { ...pts[5]!, landmark: "A-brick" }];
+    const c = checkAnchor(field, pts);
+    expect(c.homography).toBeNull();
+    expect(c.problem).toMatch(/disagree/);
+  });
+
+  it("catches swapped corners that fold the field, and lets a whole-field relabel through", () => {
+    const folded = click(CORNERS);
+    [folded[0], folded[2]] = [{ ...folded[0]!, landmark: "B-goal-1" }, { ...folded[2]!, landmark: "A-goal-1" }];
+    expect(checkAnchor(field, folded).problem).toMatch(/folded/);
+    // Calling end B "A" (a half turn of the field) is a consistent choice, not a mistake.
+    const turned = click(CORNERS).map((p, k) => ({ ...p, landmark: (["B-goal-2", "B-goal-1", "A-goal-2", "A-goal-1"] as const)[k]! }));
+    expect(checkAnchor(field, turned).problem).toBeNull();
+  });
+});
+
+/** A drone drifting: each processed frame the picture shifts and turns a little. */
+function movingShot(n: number, fps: number, t0 = 0): { frames: TrackingFrame[]; fieldToImage: Mat3[] } {
+  const frames: TrackingFrame[] = [];
+  const views: Mat3[] = [];
+  let view = FIELD_TO_IMAGE;
+  for (let k = 0; k < n; k++) {
+    const a = 0.002;
+    const step: Mat3 = [Math.cos(a), -Math.sin(a), 0.003, Math.sin(a), Math.cos(a), -0.002, 0, 0, 1];
+    if (k > 0) view = mul(step, view);
+    views.push(view);
+    frames.push({
+      i: k,
+      t: t0 + k / fps,
+      dets: [],
+      cam: k === 0 ? null : [step[0], step[1], step[2], step[3], step[4], step[5]],
+    });
+  }
+  return { frames, fieldToImage: views };
+}
+
+const anchor = (t: number, fieldToImage: Mat3, id = "a1"): FieldAnchor => ({ id, t, field: "wfdf", points: click(CORNERS, fieldToImage) });
+
+describe("carryAnchors", () => {
+  const { frames, fieldToImage } = movingShot(60, 15);
+  const target: Vec2 = [40, 12];
+
+  it("carries an anchor forward and backward through the drone's motion", () => {
+    const maps = carryAnchors(frames, [anchor(frames[20]!.t, fieldToImage[20]!)], { sceneCuts: [] });
+    for (const k of [0, 10, 20, 35, 59]) {
+      const m = maps[k]!;
+      expect(m.anchorId).toBe("a1");
+      close(apply(m.homography, seen(fieldToImage[k]!, target)), target, 1e-2);
+    }
+    expect(maps[59]!.carrySec).toBeCloseTo(39 / 15);
+  });
+
+  it("uses the nearest anchor when there are several", () => {
+    const maps = carryAnchors(frames, [anchor(frames[5]!.t, fieldToImage[5]!, "early"), anchor(frames[50]!.t, fieldToImage[50]!, "late")], {
+      sceneCuts: [],
+    });
+    expect(maps[10]!.anchorId).toBe("early");
+    expect(maps[40]!.anchorId).toBe("late");
+  });
+
+  it("stops at a scene cut, a frame whose motion is unknown, and the carry limit", () => {
+    const cut = carryAnchors(frames, [anchor(0, fieldToImage[0]!)], { sceneCuts: [frames[30]!.t] });
+    expect(cut[29]).not.toBeNull();
+    expect(cut[30]).toBeNull();
+
+    const broken = frames.map((f, k) => (k === 25 ? { ...f, cam: null } : f));
+    const gap = carryAnchors(broken, [anchor(0, fieldToImage[0]!)], { sceneCuts: [] });
+    expect(gap[24]).not.toBeNull();
+    expect(gap[25]).toBeNull();
+
+    const short = carryAnchors(frames, [anchor(0, fieldToImage[0]!)], { sceneCuts: [], maxCarrySec: 1 });
+    expect(short[15]).not.toBeNull();
+    expect(short[16]).toBeNull();
+  });
+
+  it("treats frames without motion as still when asked (a hovering drone)", () => {
+    const still: TrackingFrame[] = Array.from({ length: 10 }, (_, k) => ({ i: k, t: k, dets: [] }));
+    expect(carryAnchors(still, [anchor(3, FIELD_TO_IMAGE)], { sceneCuts: [] }).filter(Boolean)).toHaveLength(1);
+    const maps = carryAnchors(still, [anchor(3, FIELD_TO_IMAGE)], { sceneCuts: [], assumeStill: true });
+    close(apply(maps[9]!.homography, seen(FIELD_TO_IMAGE, target)), target);
+  });
+
+  it("ignores anchors whose clicks are unusable", () => {
+    const bad = { ...anchor(0, fieldToImage[0]!), points: click(CORNERS.slice(0, 3)) };
+    expect(carryAnchors(frames, [bad], { sceneCuts: [] }).every((m) => m === null)).toBe(true);
+  });
+
+  it("matches the true field position from the image the anchor was clicked on", () => {
+    const maps = carryAnchors(frames, [anchor(0, fieldToImage[0]!)], { sceneCuts: [] });
+    close(apply(maps[0]!.homography, seen(FIELD_TO_IMAGE, [70, 30])), apply(IMAGE_TO_FIELD, seen(FIELD_TO_IMAGE, [70, 30]))!);
+  });
+});

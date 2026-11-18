@@ -18,6 +18,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
 import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
+import type { AnchorPoint, FieldId } from "@/tracking/field";
 import type { TrackEnds } from "@/tracking/labels";
 import { TRACKING_REQUEST_STATUSES } from "@/tracking/types";
 
@@ -307,6 +308,26 @@ export const trackLabels = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("track_labels_run_track_idx").on(t.runId, t.trackId)],
+).enableRLS();
+
+/**
+ * Field anchors: frames where the coach clicked field marks, so tracked players can be placed on the field
+ * (`src/tracking/field.ts`). Coach-only, and dropped with the run.
+ */
+export const fieldAnchors = pgTable(
+  "field_anchors",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => trackingRuns.id, { onDelete: "cascade" }),
+    /** File time of the frame the marks were clicked on. */
+    t: doublePrecision("t").notNull(),
+    field: text("field").$type<FieldId>().notNull(),
+    points: jsonb("points").$type<AnchorPoint[]>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("field_anchors_run_idx").on(t.runId, t.t)],
 ).enableRLS();
 
 export const accountRoleEnum = pgEnum("account_role", ["coach", "player"]);

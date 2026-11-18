@@ -389,6 +389,20 @@ Tracks the new result tags that the old one did not are hidden, and a tracker su
 Anything else (another job, a different set of tracks) replaces the run and starts clean, as before.
 The 11-11 practice's result is under the tracker helper's data folder (`jobs/<job id>/result`), so: `tracker retag <that folder> -o <new folder>`, then upload `<new folder>` on the film's page.
 
+### Field mapping
+
+The Field panel places tracked players on the field, in metres, so a clip or the last minute gets numbers: distance and top speed per player, and per team how much of the field it holds (nearest-player zones), how spread out it is (the area its players cover) and how far its players are from the nearest opponent.
+Teams are the tracker's shirt-colour guess, so all of it is an estimate.
+
+1. Pause where field marks are clear and press **Anchor this frame**. Pick the field size (WFDF 100 x 37 m or USA Ultimate 110 x 40 yd), then click at least 4 marks on the video: back-line corners, goal-line cones, brick marks. A fifth lets a wrong click be caught. End A and sideline 1 can be either side, as long as the clicks agree.
+2. **Show field lines** draws the field where the mapping puts it. When the lines sit on the paint, the mapping is good; when they drift off it, anchor again there.
+3. **Measure** reads the numbers for the clip being played, or the minute before the playhead.
+
+How an anchor reaches other frames (`src/tracking/field.ts`): the tracker records how the drone moved between processed frames (tracker README, "Output"), and the anchor's mapping is chained through those motions, forward and back, up to 90 s and never across a scene cut or a frame whose motion is unknown, so each flight needs its own anchor.
+Runs tracked before camera motion was recorded can still be mapped while the drone hovers still: each anchor then holds for its whole shot.
+Positions are smoothed on the field before speeds are read, and a step faster than 11 m/s is treated as a tracking glitch.
+Anchors are coach-only (`/api/films/<id>/tracking/field`) and are dropped with the run when tracking is imported again.
+
 ## Privacy and access
 
 Every page and API route needs a signed-in coach or player, checked on the server; see [Team login](#team-login) for who sees what.

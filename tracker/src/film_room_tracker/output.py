@@ -70,8 +70,15 @@ def normalize_box(box: Iterable[float], width: int, height: int) -> list[float]:
     ]
 
 
-def build_frames(tracks: list[RawTrack], width: int, height: int) -> list[dict[str, Any]]:
-    """Per-frame entries in frame order; frames with no boxes are omitted."""
+def build_frames(
+    tracks: list[RawTrack],
+    width: int,
+    height: int,
+    cams: dict[int, tuple[float, list[float] | None]] | None = None,
+) -> list[dict[str, Any]]:
+    """Per-frame entries in frame order. Frames with no boxes are omitted, unless `cams` (frame index ->
+    time and camera motion, for every processed frame) is given: then every processed frame is listed
+    with its `cam`, so the motions chain."""
     by_frame: dict[int, tuple[float, list[dict[str, Any]]]] = {}
     for tr in tracks:
         for o in tr.obs:
@@ -83,11 +90,17 @@ def build_frames(tracks: list[RawTrack], width: int, height: int) -> list[dict[s
             if o.interp:
                 det["interp"] = True
             by_frame.setdefault(o.i, (o.t, []))[1].append(det)
+    if cams is not None:
+        for i, (t, _cam) in cams.items():
+            by_frame.setdefault(i, (t, []))
     frames = []
     for i in sorted(by_frame):
         t, dets = by_frame[i]
         dets.sort(key=lambda d: d["track_id"])
-        frames.append({"i": i, "t": _round(t, 3), "dets": dets})
+        frame: dict[str, Any] = {"i": i, "t": _round(t, 3), "dets": dets}
+        if cams is not None:
+            frame["cam"] = cams[i][1] if i in cams else None
+        frames.append(frame)
     return frames
 
 

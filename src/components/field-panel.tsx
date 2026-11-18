@@ -1,0 +1,281 @@
+"use client";
+
+import { useState } from "react";
+import { api } from "@/lib/api";
+import { formatTime } from "@/lib/clip-range";
+import type { Player } from "@/lib/types";
+import type { FieldAnchor, FieldId, FieldSpec, Landmark } from "@/tracking/field";
+import type { PlayerMetrics, TeamMetrics } from "@/tracking/field-metrics";
+import type { AnchorDraft } from "./field-overlay";
+import { btn, btnPrimary } from "./ui";
+
+export interface FieldInfo {
+  anchors: FieldAnchor[];
+  cameraMotion: boolean;
+  fields: (FieldSpec & { landmarks: Landmark[] })[];
+}
+
+interface Metrics {
+  mappedShare: number;
+  players: (PlayerMetrics & { playerId: string | null })[];
+  teams: Record<"A" | "B", TeamMetrics>;
+}
+
+interface Props {
+  filmId: string;
+  info: FieldInfo;
+  roster: Player[];
+  nowSec: number;
+  /** The clip being played, measured by default; otherwise the minute before the playhead. */
+  range: { start: number; end: number } | null;
+  draft: AnchorDraft | null;
+  showLines: boolean;
+  onShowLines: (show: boolean) => void;
+  onDraft: (draft: AnchorDraft | null) => void;
+  onAnchors: (anchors: FieldAnchor[]) => void;
+  onGo: (t: number) => void;
+}
+
+const fmt = (x: number | null | undefined, digits = 0, unit = "") => (x === null || x === undefined ? "-" : `${x.toFixed(digits)}${unit}`);
+
+/** Place players on the field: anchor frames by clicking field marks, check the lines, read the numbers (coach-only). */
+export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLines, onShowLines, onDraft, onAnchors, onGo }: Props) {
+  const [fieldId, setFieldId] = useState<FieldId>(info.anchors.at(-1)?.field ?? "wfdf");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [metrics, setMetrics] = useState<{ range: { start: number; end: number }; m: Metrics } | null>(null);
+  const names = new Map(roster.map((p) => [p.id, p.name]));
+  const field = info.fields.find((f) => f.id === (draft?.field ?? fieldId)) ?? info.fields[0]!;
+  const measure = range ?? { start: Math.max(0, nowSec - 60), end: nowSec };
+
+  const start = () => {
+    setError(null);
+    onDraft({ t: nowSec, field: fieldId, points: [], next: field.landmarks[2]!.id });
+  };
+
+  const save = async () => {
+    if (!draft) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<{ anchors: FieldAnchor[] }>(`/api/films/${filmId}/tracking/field`, {
+        body: { t: draft.t, field: draft.field, points: draft.points },
+      });
+      onAnchors(res.anchors);
+      onDraft(null);
+      onShowLines(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the anchor");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (a: FieldAnchor) => {
+    setBusy(true);
+    try {
+      const res = await api<{ anchors: FieldAnchor[] }>(`/api/films/${filmId}/tracking/field?anchor=${a.id}`, { method: "DELETE" });
+      onAnchors(res.anchors);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not remove the anchor");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const m = await api<Metrics>(`/api/films/${filmId}/tracking/field/metrics?from=${measure.start}&to=${measure.end}`);
+      setMetrics({ range: measure, m });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not measure");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const who = (p: Metrics["players"][number]) => (p.playerId ? (names.get(p.playerId) ?? "Unknown") : `track ${p.trackId}`);
+
+  return (
+    <section aria-label="Field" className="glass rounded-xl p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-semibold">
+          Field <span className="font-normal text-soft">({info.anchors.length} anchor{info.anchors.length === 1 ? "" : "s"})</span>
+        </h2>
+        <label className="flex items-center gap-1 text-sm">
+          <input type="checkbox" checked={showLines} onChange={(e) => onShowLines(e.target.checked)} disabled={!!draft} />
+          Show field lines
+        </label>
+      </div>
+      <p className="mt-1 text-xs text-soft">
+        Pause where the field marks are clear and anchor that frame by clicking at least 4 of them (more lets a wrong click
+        be caught).{" "}
+        {info.cameraMotion
+          ? "The drone's motion carries the anchor through the rest of the flight; anchor again after a cut, or where the lines drift off the paint."
+          : "This tracking has no record of the drone's motion, so an anchor holds only while the drone hovers still: anchor each hover."}
+      </p>
+
+      {draft ? (
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="tnum font-mono">{formatTime(draft.t)}</span>
+            <select
+              className="rounded border border-line bg-transparent px-1 py-0.5"
+              value={draft.field}
+              onChange={(e) => onDraft({ ...draft, field: e.target.value as FieldId })}
+              aria-label="Field size"
+            >
+              {info.fields.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <ul className="flex flex-wrap gap-1 text-xs">
+            {field.landmarks.map((l) => {
+              const placed = draft.points.some((p) => p.landmark === l.id);
+              const on = draft.next === l.id;
+              return (
+                <li key={l.id}>
+                  <button
+                    type="button"
+                    title={l.label}
+                    aria-pressed={on}
+                    className={`rounded border px-1.5 py-0.5 ${on ? "border-accent bg-accent/20" : placed ? "border-sky-400" : "border-line"}`}
+                    onClick={() =>
+                      placed
+                        ? onDraft({ ...draft, points: draft.points.filter((p) => p.landmark !== l.id), next: l.id })
+                        : onDraft({ ...draft, next: l.id })
+                    }
+                  >
+                    {placed ? "✓ " : ""}
+                    {l.label}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="text-xs text-soft">Click a placed mark to take it back. End A and sideline 1 can be either side, as long as the clicks agree.</p>
+          <div className="flex gap-2">
+            <button type="button" className={btnPrimary} disabled={busy || draft.points.length < 4} onClick={save}>
+              Save anchor ({draft.points.length} marks)
+            </button>
+            <button type="button" className={btn} onClick={() => onDraft(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <select
+            className="rounded border border-line bg-transparent px-1 py-0.5 text-sm"
+            value={fieldId}
+            onChange={(e) => setFieldId(e.target.value as FieldId)}
+            aria-label="Field size"
+          >
+            {info.fields.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+          <button type="button" className={btn} onClick={start}>
+            Anchor this frame
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <p className="mt-2 text-sm text-negative" role="alert">
+          {error}
+        </p>
+      )}
+
+      {info.anchors.length > 0 && (
+        <ul className="mt-2 max-h-40 divide-y divide-line overflow-y-auto text-sm">
+          {info.anchors.map((a) => (
+            <li key={a.id} className="flex items-center gap-3 py-1.5">
+              <button type="button" className="tnum font-mono text-accent underline" onClick={() => onGo(a.t)} title="Go to this anchor">
+                {formatTime(a.t)}
+              </button>
+              <span className="text-soft">
+                {a.points.length} marks, {a.field.toUpperCase()}
+              </span>
+              <button type="button" className="ml-auto text-xs text-soft underline" disabled={busy} onClick={() => remove(a)}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-3 border-t border-line pt-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={btn} disabled={busy || info.anchors.length === 0} onClick={run}>
+            Measure {range ? "this clip" : "the last minute"}
+          </button>
+          <span className="tnum font-mono text-xs text-soft">
+            {formatTime(measure.start)} - {formatTime(measure.end)}
+          </span>
+        </div>
+        {metrics && (
+          <div className="mt-2 space-y-2 text-sm">
+            <p className="text-xs text-soft">
+              {Math.round(metrics.m.mappedShare * 100)}% of {formatTime(metrics.range.start)} - {formatTime(metrics.range.end)} was on
+              the field map. Teams are the tracker&apos;s shirt-colour guess (A lighter, B darker). Estimates.
+            </p>
+            <table className="w-full text-left">
+              <thead className="text-xs text-soft">
+                <tr>
+                  <th className="font-normal">Team</th>
+                  <th className="font-normal">Field held</th>
+                  <th className="font-normal">Spread</th>
+                  <th className="font-normal">Nearest opponent</th>
+                </tr>
+              </thead>
+              <tbody className="tnum">
+                {(["A", "B"] as const).map((team) => {
+                  const t = metrics.m.teams[team];
+                  return (
+                    <tr key={team}>
+                      <td>{team}</td>
+                      <td>{fmt(t.controlShare === null ? null : t.controlShare * 100, 0, "%")}</td>
+                      <td>{fmt(t.spacingM2, 0, " m²")}</td>
+                      <td>{fmt(t.openSpaceM, 1, " m")}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <table className="w-full text-left">
+              <thead className="text-xs text-soft">
+                <tr>
+                  <th className="font-normal">Player</th>
+                  <th className="font-normal">Team</th>
+                  <th className="font-normal">Distance</th>
+                  <th className="font-normal">Top speed</th>
+                </tr>
+              </thead>
+              <tbody className="tnum">
+                {metrics.m.players
+                  .filter((p) => p.mappedSec >= 2)
+                  .slice(0, 14)
+                  .map((p) => (
+                    <tr key={p.trackId}>
+                      <td>{who(p)}</td>
+                      <td>{p.team ?? "-"}</td>
+                      <td>{fmt(p.distanceM, 0, " m")}</td>
+                      <td>{fmt(p.topSpeedMs, 1, " m/s")}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

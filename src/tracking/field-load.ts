@@ -1,0 +1,73 @@
+import type { Repo } from "@/db/repo";
+import { apply, carryAnchors, DEFAULT_MAX_CARRY_SEC, FIELDS, fieldLines, invert, type FieldAnchor, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
+import type { TrackingFrame } from "./schema";
+import type { TrackingRunInfo } from "./types";
+
+export interface FieldWindow {
+  frames: TrackingFrame[];
+  mappings: (FrameMapping | null)[];
+  anchors: FieldAnchor[];
+}
+
+/**
+ * Frames with fromT <= t <= toT (file time) and the field mapping of each. Frames up to the carry limit on
+ * either side are read too, so an anchor outside the window still reaches into it.
+ */
+export async function loadFieldWindow(repo: Repo, run: TrackingRunInfo, fromT: number, toT: number): Promise<FieldWindow> {
+  const [anchors, padded] = await Promise.all([
+    repo.listFieldAnchors(run.id),
+    repo.trackingFrames(run.id, Math.max(0, fromT - DEFAULT_MAX_CARRY_SEC), toT + DEFAULT_MAX_CARRY_SEC),
+  ]);
+  // Without recorded motion only the frames with boxes are stored, so a hovering drone is the only reading.
+  const all = carryAnchors(padded, anchors, { sceneCuts: run.sceneCuts, assumeStill: !run.cameraMotion });
+  const frames: TrackingFrame[] = [];
+  const mappings: (FrameMapping | null)[] = [];
+  for (const [k, f] of padded.entries()) {
+    if (f.t < fromT || f.t > toT) continue;
+    frames.push(f);
+    mappings.push(all[k] ?? null);
+  }
+  return { frames, mappings, anchors };
+}
+
+/** The field the mappings in a window were anchored on (the most used one), WFDF when there is none. */
+export function windowField(window: FieldWindow): FieldSpec {
+  const uses = new Map<string, number>();
+  for (const m of window.mappings) if (m) uses.set(m.anchorId, (uses.get(m.anchorId) ?? 0) + 1);
+  const top = [...uses.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const anchor = window.anchors.find((a) => a.id === top);
+  return FIELDS[anchor?.field ?? "wfdf"];
+}
+
+/** Steps along each field line, so a line that leaves the picture or bends at the horizon is cut cleanly. */
+const LINE_STEPS = 24;
+
+/**
+ * The field's lines as they should appear in the frame, normalized, for checking a mapping by eye: if they
+ * no longer sit on the painted lines, the drone's motion has drifted and the coach should anchor again.
+ */
+export function projectFieldLines(mapping: FrameMapping, field: FieldSpec): [Vec2, Vec2][] {
+  const toImage = invert(mapping.homography);
+  if (!toImage) return [];
+  const out: [Vec2, Vec2][] = [];
+  // A homography's overall sign is arbitrary: the side the picture's centre is on is the side in front.
+  const centre = apply(mapping.homography, [0.5, 0.5]);
+  if (!centre) return [];
+  const front = Math.sign(toImage[6] * centre[0] + toImage[7] * centre[1] + toImage[8]);
+  const inView = ([x, y]: Vec2) => x >= -0.5 && x <= 1.5 && y >= -0.5 && y <= 1.5;
+  for (const [a, b] of fieldLines(field)) {
+    let prev: Vec2 | null = null;
+    for (let s = 0; s <= LINE_STEPS; s++) {
+      const f: Vec2 = [a[0] + ((b[0] - a[0]) * s) / LINE_STEPS, a[1] + ((b[1] - a[1]) * s) / LINE_STEPS];
+      // Points behind the camera project with a flipped sign: drop them rather than draw across the picture.
+      const w = toImage[6] * f[0] + toImage[7] * f[1] + toImage[8];
+      const p = w * front > 0 ? apply(toImage, f) : null;
+      const cur = p && inView(p) ? p : null;
+      if (prev && cur) out.push([round(prev), round(cur)]);
+      prev = cur;
+    }
+  }
+  return out;
+}
+
+const round = ([x, y]: Vec2): Vec2 => [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4];

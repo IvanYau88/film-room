@@ -692,6 +692,33 @@
           ],
           "additionalProperties": false
         },
+        "camera_motion": {
+          "description": "Present when every processed frame is listed (boxes or not) and carries `cam`, for carrying a field mapping through a moving shot",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "sparse-flow-partial-affine"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "max_side_px": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Frames are shrunk to this longest side before the motion is measured"
+            }
+          },
+          "required": [
+            "method",
+            "version",
+            "max_side_px"
+          ],
+          "additionalProperties": false
+        },
         "process_fps": {
           "type": "number",
           "exclusiveMinimum": 0,

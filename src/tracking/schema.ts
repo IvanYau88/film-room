@@ -18,6 +18,9 @@ import { z } from "zod";
  *   and its thrower and receiver, is an estimate. A flight may also carry `thrower_candidates` (a ranked
  *   shortlist, the first being `thrower_track_id`) and the `release` the thrower was judged from.
  *
+ * - `cam` (optional) on each frame is how the camera moved since the previous processed frame; with
+ *   `pipeline.camera_motion` every processed frame is listed, so the motions chain (`field.ts`).
+ *
  * Adding an optional field keeps version 1 (the app ignores fields it does not know). Renaming,
  * removing or changing the meaning of a field bumps the version, and the app refuses versions it
  * does not know with a clear error.
@@ -45,6 +48,13 @@ export const frameSchema = z.object({
   i: nonNegativeInt.describe("Source frame index"),
   t: seconds.describe("Seconds from the first frame of the source file"),
   dets: z.array(detectionSchema),
+  cam: z
+    .tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])
+    .nullable()
+    .optional()
+    .describe(
+      "Camera motion since the previous processed frame, [a, b, c, d, e, f]: x' = ax + by + c, y' = dx + ey + f on normalized coordinates; null at the start of a shot or when it could not be measured. Present on every processed frame when pipeline.camera_motion is",
+    ),
 });
 
 export const teamEstimateSchema = z.object({
@@ -249,6 +259,14 @@ export const pipelineSchema = z.object({
     .describe(
       "Present when tracks carry an appearance vector and chunks carry thumbnails; vectors compare by Euclidean distance",
     ),
+  camera_motion: z
+    .object({
+      method: z.literal("sparse-flow-partial-affine"),
+      version: positiveInt,
+      max_side_px: positiveInt.describe("Frames are shrunk to this longest side before the motion is measured"),
+    })
+    .optional()
+    .describe("Present when every processed frame is listed (boxes or not) and carries `cam`, for carrying a field mapping through a moving shot"),
   process_fps: z.number().positive().describe("Rate actually processed; frame_stride 2 on 29.97 fps is 14.985"),
   frame_stride: positiveInt,
   window: z
