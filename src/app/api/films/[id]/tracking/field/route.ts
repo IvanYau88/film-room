@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
 import { checkAnchor, FIELD_IDS, FIELDS, fieldSpec, LANDMARK_IDS, landmarks, measurePitch, PITCH_LIMITS, type PitchFit } from "@/tracking/field";
+import { FEATURE_IDS, features, fitAnchor } from "@/tracking/field-fit";
 import { requireCoach } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
@@ -24,7 +25,11 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   return NextResponse.json({
     anchors: onYoutube(await repo.listFieldAnchors(run.id), run.youtubeOffsetSec),
     cameraMotion: run.cameraMotion,
-    fields: FIELD_IDS.map((f) => ({ ...FIELDS[f], landmarks: landmarks(FIELDS[f]) })),
+    fields: FIELD_IDS.map((f) => ({
+      ...FIELDS[f],
+      landmarks: landmarks(FIELDS[f]),
+      features: features(FIELDS[f]).map(({ id, label, shape }) => ({ id, label, kind: shape.kind })),
+    })),
   });
 });
 
@@ -35,8 +40,12 @@ const anchorSchema = z.object({
   field: z.enum(FIELD_IDS),
   points: z
     .array(z.object({ landmark: z.enum(LANDMARK_IDS), image: z.tuple([unit, unit]) }))
-    .min(4)
     .max(LANDMARK_IDS.length),
+  /** Paint lines and curves traced by a few clicks each; with them the anchor needs fewer marks. */
+  traces: z
+    .array(z.object({ feature: z.enum(FEATURE_IDS), image: z.array(z.tuple([unit, unit])).min(2).max(40) }))
+    .max(FEATURE_IDS.length)
+    .optional(),
   /** Soccer pitch only: the size, when the coach knows it. Without it the size is measured from the clicks. */
   size: z
     .object({
@@ -53,6 +62,24 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const body = await parseBody(req, anchorSchema);
   const { repo, run } = await load(id);
   const soccer = FIELDS[body.field].kind === "soccer";
+  const t = toFileTime(body.t, run.youtubeOffsetSec);
+  const traces = body.traces ?? [];
+
+  if (traces.length > 0) {
+    // Traced paint: fit the mapping (and, on a soccer pitch, the size the clicks reach) and keep the fit.
+    const fit = fitAnchor(body.field, body.points, traces, soccer ? (body.size ?? null) : null);
+    if (fit.problem || !fit.homography) throw new HttpError(400, fit.problem ?? "These clicks do not fit a flat field");
+    const anchors = await repo.addFieldAnchor(run.id, {
+      t,
+      field: body.field,
+      points: body.points,
+      size: fit.pitch?.size ?? null,
+      traces,
+      homography: fit.homography,
+    });
+    return NextResponse.json({ anchors: onYoutube(anchors, run.youtubeOffsetSec), maxErrorM: fit.maxErrorM, pitch: fit.pitch });
+  }
+
   // A soccer pitch's size comes from the coach, else from the clicks; an ultimate field's size is fixed.
   const pitch: PitchFit | null = !soccer
     ? null
@@ -62,12 +89,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const size = pitch?.size ?? null;
   const check = checkAnchor(fieldSpec(body.field, size), body.points);
   if (check.problem) throw new HttpError(400, check.problem);
-  const anchors = await repo.addFieldAnchor(run.id, {
-    t: toFileTime(body.t, run.youtubeOffsetSec),
-    field: body.field,
-    points: body.points,
-    size,
-  });
+  const anchors = await repo.addFieldAnchor(run.id, { t, field: body.field, points: body.points, size });
   return NextResponse.json({
     anchors: onYoutube(anchors, run.youtubeOffsetSec),
     maxErrorM: check.maxErrorM,

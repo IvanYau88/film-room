@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
 import type { FieldAnchor, FieldId, FieldSpec, Landmark, PitchFit } from "@/tracking/field";
+import { MIN_CIRCLE_CLICKS, MIN_LINE_CLICKS, type FeatureId } from "@/tracking/field-fit";
 import type { PlayerMetrics, TeamMetrics } from "@/tracking/field-metrics";
 import type { AnchorDraft } from "./field-overlay";
 import { btn, btnPrimary } from "./ui";
@@ -12,7 +13,7 @@ import { btn, btnPrimary } from "./ui";
 export interface FieldInfo {
   anchors: FieldAnchor[];
   cameraMotion: boolean;
-  fields: (FieldSpec & { landmarks: Landmark[] })[];
+  fields: (FieldSpec & { landmarks: Landmark[]; features: { id: FeatureId; label: string; kind: "line" | "circle" }[] })[];
 }
 
 interface Metrics {
@@ -74,7 +75,7 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
   const start = () => {
     setError(null);
     setNotice(null);
-    onDraft({ t: nowSec, field: fieldId, points: [], next: firstMark(fieldId) });
+    onDraft({ t: nowSec, field: fieldId, points: [], next: firstMark(fieldId), traces: [], tracing: null });
   };
 
   const typedSize = () => {
@@ -90,7 +91,13 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
     try {
       const soccer = field.kind === "soccer";
       const res = await api<{ anchors: FieldAnchor[]; pitch: PitchFit | null }>(`/api/films/${filmId}/tracking/field`, {
-        body: { t: draft.t, field: draft.field, points: draft.points, size: soccer ? typedSize() : null },
+        body: {
+          t: draft.t,
+          field: draft.field,
+          points: draft.points,
+          traces: draft.traces.filter((tr) => tr.image.length > 0),
+          size: soccer ? typedSize() : null,
+        },
       });
       onAnchors(res.anchors);
       setNotice(res.pitch ? pitchNotice(res.pitch) : null);
@@ -160,7 +167,7 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
                 const id = e.target.value as FieldId;
                 setFieldId(id);
                 // Marks differ between an ultimate field and a soccer pitch, so the clicks start over.
-                onDraft({ ...draft, field: id, points: [], next: firstMark(id) });
+                onDraft({ ...draft, field: id, points: [], next: firstMark(id), traces: [], tracing: null });
               }}
               aria-label="Field size"
             >
@@ -207,8 +214,8 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
                     className={`rounded border px-1.5 py-0.5 ${on ? "border-accent bg-accent/20" : placed ? "border-sky-400" : "border-line"}`}
                     onClick={() =>
                       placed
-                        ? onDraft({ ...draft, points: draft.points.filter((p) => p.landmark !== l.id), next: l.id })
-                        : onDraft({ ...draft, next: l.id })
+                        ? onDraft({ ...draft, points: draft.points.filter((p) => p.landmark !== l.id), next: l.id, tracing: null })
+                        : onDraft({ ...draft, next: l.id, tracing: null })
                     }
                   >
                     {placed ? "✓ " : ""}
@@ -218,6 +225,40 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
               );
             })}
           </ul>
+          <details className="text-xs" open={draft.traces.length > 0}>
+            <summary className="cursor-pointer text-soft">
+              Trace lines and curves ({draft.traces.filter((tr) => tr.image.length > 0).length}): when fewer than 4 marks are in view
+            </summary>
+            <p className="mt-1 text-soft">
+              Pick a painted line or curve, then click anywhere along it on the video: {MIN_LINE_CLICKS}+ points on a line,{" "}
+              {MIN_CIRCLE_CLICKS}+ on a curve (spread out). Lines, curves and marks are fitted together.
+            </p>
+            <ul className="mt-1 flex flex-wrap gap-1">
+              {field.features.map((f) => {
+                const tr = draft.traces.find((x) => x.feature === f.id);
+                const n = tr?.image.length ?? 0;
+                const on = draft.tracing === f.id;
+                return (
+                  <li key={f.id}>
+                    <button
+                      type="button"
+                      aria-pressed={on}
+                      className={`rounded border px-1.5 py-0.5 ${on ? "border-accent bg-accent/20" : n > 0 ? "border-amber-400" : "border-line"}`}
+                      onClick={() =>
+                        on && n > 0
+                          ? onDraft({ ...draft, traces: draft.traces.filter((x) => x.feature !== f.id), tracing: null })
+                          : onDraft({ ...draft, tracing: f.id, next: null })
+                      }
+                      title={on && n > 0 ? "Click again to clear this line" : f.label}
+                    >
+                      {n > 0 ? `${n} · ` : ""}
+                      {f.label}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
           <p className="text-xs text-soft">
             Click a placed mark to take it back. End A and {field.kind === "soccer" ? "side" : "sideline"} 1 can be either side, as long
             as the clicks agree.
@@ -225,8 +266,13 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
               " To measure the pitch, click 5 or more marks including a box, the circle or a spot, plus a corner or the halfway line."}
           </p>
           <div className="flex gap-2">
-            <button type="button" className={btnPrimary} disabled={busy || draft.points.length < 4} onClick={save}>
-              Save anchor ({draft.points.length} marks)
+            <button
+              type="button"
+              className={btnPrimary}
+              disabled={busy || (draft.points.length < 4 && !draft.traces.some((tr) => tr.image.length > 0))}
+              onClick={save}
+            >
+              Save anchor ({draft.points.length} marks{draft.traces.length > 0 ? `, ${draft.traces.length} lines` : ""})
             </button>
             <button
               type="button"
@@ -276,7 +322,7 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
                 {formatTime(a.t)}
               </button>
               <span className="text-soft">
-                {a.points.length} marks, {a.field.toUpperCase()}
+                {a.points.length} marks{a.traces?.length ? `, ${a.traces.length} lines` : ""}, {a.field.toUpperCase()}
                 {a.size ? ` ${a.size.length.toFixed(0)} x ${a.size.width.toFixed(0)} m` : ""}
               </span>
               <button type="button" className="ml-auto text-xs text-soft underline" disabled={busy} onClick={() => remove(a)}>

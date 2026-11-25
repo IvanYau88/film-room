@@ -333,11 +333,22 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   }, [fieldKey, film.id]);
   const field = fieldData && fieldData.key === fieldKey ? fieldData.info : null;
   const landmarkLabels = useMemo(
-    () => new Map((field?.fields.find((f) => f.id === anchorDraft?.field)?.landmarks ?? []).map((l) => [l.id, l.label])),
+    () => {
+      const f = field?.fields.find((x) => x.id === anchorDraft?.field);
+      return new Map([...(f?.landmarks ?? []), ...(f?.features ?? [])].map((l) => [l.id as string, l.label]));
+    },
     [field, anchorDraft?.field],
   );
   const placeMark = (at: [number, number]) => {
     setAnchorDraft((d) => {
+      if (d?.tracing) {
+        const feature = d.tracing;
+        const has = d.traces.some((tr) => tr.feature === feature);
+        const traces = has
+          ? d.traces.map((tr) => (tr.feature === feature ? { ...tr, image: [...tr.image, at] } : tr))
+          : [...d.traces, { feature, image: [at] }];
+        return { ...d, traces };
+      }
       if (!d?.next) return d;
       const points = [...d.points.filter((p) => p.landmark !== d.next), { landmark: d.next, image: at }];
       const order = field?.fields.find((f) => f.id === d.field)?.landmarks.map((l) => l.id) ?? [];

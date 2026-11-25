@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { AnchorPoint, FieldId, Landmark, PitchSize, Vec2 } from "@/tracking/field";
+import type { AnchorTrace, FeatureId } from "@/tracking/field-fit";
 import { contentRect } from "@/tracking/overlay";
 import type { TrackingRunInfo } from "@/tracking/types";
 
@@ -15,6 +16,10 @@ export interface AnchorDraft {
   points: AnchorPoint[];
   /** The mark the next click places. */
   next: Landmark["id"] | null;
+  /** Painted lines and curves traced so far (a few clicks along each). */
+  traces: AnchorTrace[];
+  /** The line or curve the next click adds to, instead of a mark. */
+  tracing: FeatureId | null;
 }
 
 interface View {
@@ -76,9 +81,11 @@ export function FieldOverlay({ filmId, run, nowSec, paused, showLines, version, 
       {(error || (shown && !shown.mapped) || draft) && (
         <p className="absolute left-2 top-2 z-10 rounded bg-black/70 px-2 py-1 text-xs text-white" role="status">
           {draft
-            ? draft.next
-              ? `Click: ${landmarkLabels.get(draft.next) ?? draft.next}`
-              : "Pick a field mark in the panel, then click it on the video"
+            ? draft.tracing
+              ? `Click along: ${landmarkLabels.get(draft.tracing) ?? draft.tracing} (any points on it)`
+              : draft.next
+                ? `Click: ${landmarkLabels.get(draft.next) ?? draft.next}`
+                : "Pick a field mark or a line in the panel, then click it on the video"
             : (error ?? "No field mapping here: anchor this frame")}
         </p>
       )}
@@ -107,6 +114,22 @@ export function FieldOverlay({ filmId, run, nowSec, paused, showLines, version, 
               />
             ))}
           </svg>
+        )}
+        {draft?.traces.flatMap((tr) =>
+          tr.image.map((p, k) => (
+            <span
+              key={`${tr.feature}-${k}`}
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+              style={{ left: `${p[0] * 100}%`, top: `${p[1] * 100}%` }}
+            >
+              <span className={`block size-2 rounded-full border border-black ${tr.feature === draft.tracing ? "bg-amber-300" : "bg-amber-500"}`} />
+              {k === 0 && (
+                <span className="absolute left-3 top-[-4px] whitespace-nowrap rounded bg-black/70 px-1 text-[11px] text-white">
+                  {landmarkLabels.get(tr.feature) ?? tr.feature}
+                </span>
+              )}
+            </span>
+          )),
         )}
         {draft?.points.map((p) => (
           <span

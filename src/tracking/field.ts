@@ -16,6 +16,7 @@
  * do not depend on it.
  */
 
+import type { AnchorTrace } from "./field-fit";
 import type { TrackingFrame } from "./schema";
 
 export type Vec2 = [number, number];
@@ -96,6 +97,8 @@ export const SOCCER_LANDMARK_IDS = [
   "S-A-six-1",
   "S-A-spot",
   "S-A-arc",
+  "S-A-arc-box-1",
+  "S-A-arc-box-2",
   "S-A-six-2",
   "S-A-box-2",
   "S-A-box-goal-2",
@@ -111,6 +114,8 @@ export const SOCCER_LANDMARK_IDS = [
   "S-B-six-1",
   "S-B-spot",
   "S-B-arc",
+  "S-B-arc-box-1",
+  "S-B-arc-box-2",
   "S-B-six-2",
   "S-B-box-2",
   "S-B-box-goal-2",
@@ -127,7 +132,7 @@ export interface Landmark {
 }
 
 /** Fixed soccer markings, metres (Laws of the Game, Law 1). */
-const SOCCER = {
+export const SOCCER = {
   /** Penalty area: depth from the goal line, and half its width. */
   boxDepth: 16.5,
   boxHalf: 20.16,
@@ -141,6 +146,8 @@ const SOCCER = {
 function soccerLandmarks(L: number, W: number): Landmark[] {
   const m = W / 2;
   const { boxDepth: bd, boxHalf: bh, sixDepth: sd, sixHalf: sh, spot, circle: r } = SOCCER;
+  // Where the penalty arc (radius r about the spot) crosses the box's front edge.
+  const arcHalf = Math.sqrt(r * r - (bd - spot) ** 2);
   const end = (e: "A" | "B", x: (d: number) => number): Landmark[] => [
     { id: `S-${e}-corner-1`, label: `Corner, end ${e} side 1`, at: [x(0), 0] },
     { id: `S-${e}-box-goal-1`, label: `Penalty box meets goal line, end ${e} side 1`, at: [x(0), m - bh] },
@@ -148,6 +155,8 @@ function soccerLandmarks(L: number, W: number): Landmark[] {
     { id: `S-${e}-six-1`, label: `Goal box corner, end ${e} side 1`, at: [x(sd), m - sh] },
     { id: `S-${e}-spot`, label: `Penalty spot, end ${e}`, at: [x(spot), m] },
     { id: `S-${e}-arc`, label: `Top of the penalty arc, end ${e}`, at: [x(spot + r), m] },
+    { id: `S-${e}-arc-box-1`, label: `Penalty arc meets the box, end ${e} side 1`, at: [x(bd), m - arcHalf] },
+    { id: `S-${e}-arc-box-2`, label: `Penalty arc meets the box, end ${e} side 2`, at: [x(bd), m + arcHalf] },
     { id: `S-${e}-six-2`, label: `Goal box corner, end ${e} side 2`, at: [x(sd), m + sh] },
     { id: `S-${e}-box-2`, label: `Penalty box corner, end ${e} side 2`, at: [x(bd), m + bh] },
     { id: `S-${e}-box-goal-2`, label: `Penalty box meets goal line, end ${e} side 2`, at: [x(0), m + bh] },
@@ -294,7 +303,7 @@ export function camMatrix(cam: readonly number[]): Mat3 {
 }
 
 /** Solve A x = b by Gaussian elimination with partial pivoting; null when singular. */
-function solve(A: number[][], b: number[]): number[] | null {
+export function solveLinear(A: number[][], b: number[]): number[] | null {
   const n = b.length;
   const M = A.map((row, i) => [...row, b[i]!]);
   for (let col = 0; col < n; col++) {
@@ -343,7 +352,7 @@ export function solveHomography(from: Vec2[], to: Vec2[]): Mat3 | null {
   }
   const AtA = Array.from({ length: 8 }, (_, i) => Array.from({ length: 8 }, (_, j) => rows.reduce((s, r) => s + r[i]! * r[j]!, 0)));
   const Atb = Array.from({ length: 8 }, (_, i) => rows.reduce((s, r, k) => s + r[i]! * rhs[k]!, 0));
-  const h = solve(AtA, Atb);
+  const h = solveLinear(AtA, Atb);
   if (!h || h.some((x) => !Number.isFinite(x))) return null;
   const Hn: Mat3 = [h[0]!, h[1]!, h[2]!, h[3]!, h[4]!, h[5]!, h[6]!, h[7]!, 1];
   const TtInv = invert(Tt);
@@ -353,7 +362,7 @@ export function solveHomography(from: Vec2[], to: Vec2[]): Mat3 | null {
   return scaleTo1(H);
 }
 
-function scaleTo1(H: Mat3): Mat3 {
+export function scaleTo1(H: Mat3): Mat3 {
   const s = H[8];
   return Math.abs(s) > 1e-12 ? (H.map((x) => x / s) as Mat3) : H;
 }
@@ -374,6 +383,10 @@ export interface FieldAnchor {
   points: AnchorPoint[];
   /** Soccer pitch size the anchor was saved with (given by the coach or measured from the clicks). */
   size?: PitchSize | null;
+  /** Paint lines and curves the coach traced (`field-fit.ts`); with them the fit is stored in `homography`. */
+  traces?: AnchorTrace[] | null;
+  /** Frame-to-field mapping fitted when the anchor was saved from traced paint. */
+  homography?: Mat3 | null;
 }
 
 /** The field spec an anchor maps onto. */
@@ -547,7 +560,7 @@ export function checkAnchor(field: FieldSpec, points: AnchorPoint[]): AnchorChec
 }
 
 /** True when the homography keeps the clicked region on one side of its horizon (no fold through infinity). */
-function sameOrientation(H: Mat3, pts: Vec2[]): boolean {
+export function sameOrientation(H: Mat3, pts: Vec2[]): boolean {
   const signs = pts.map(([x, y]) => Math.sign(H[6] * x + H[7] * y + H[8]));
   return signs.every((s) => s === signs[0] && s !== 0);
 }
@@ -599,7 +612,7 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
   }
 
   const checked = anchors
-    .map((a) => ({ a, H: checkAnchor(anchorField(a), a.points).homography }))
+    .map((a) => ({ a, H: a.homography ?? checkAnchor(anchorField(a), a.points).homography }))
     .filter((x): x is { a: FieldAnchor; H: Mat3 } => x.H !== null);
 
   const step = (k: number): Mat3 => {
