@@ -2,14 +2,16 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import type { AnchorPoint, Landmark, Vec2 } from "@/tracking/field";
+import type { AnchorPoint, FieldId, Landmark, PitchSize, Vec2 } from "@/tracking/field";
 import { contentRect } from "@/tracking/overlay";
 import type { TrackingRunInfo } from "@/tracking/types";
 
 export interface AnchorDraft {
   /** YouTube time of the paused frame being anchored. */
   t: number;
-  field: "wfdf" | "usau";
+  field: FieldId;
+  /** Soccer pitch size the coach typed; unset means measure it from the clicks. */
+  size?: PitchSize | null;
   points: AnchorPoint[];
   /** The mark the next click places. */
   next: Landmark["id"] | null;

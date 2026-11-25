@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
-import type { FieldAnchor, FieldId, FieldSpec, Landmark } from "@/tracking/field";
+import type { FieldAnchor, FieldId, FieldSpec, Landmark, PitchFit } from "@/tracking/field";
 import type { PlayerMetrics, TeamMetrics } from "@/tracking/field-metrics";
 import type { AnchorDraft } from "./field-overlay";
 import { btn, btnPrimary } from "./ui";
@@ -36,21 +36,51 @@ interface Props {
   onGo: (t: number) => void;
 }
 
+function pitchNotice(p: PitchFit): string {
+  const side = (v: number, fit: PitchFit["measured"]["length"], pm: number | null) =>
+    fit === "measured" ? `${v.toFixed(0)} ± ${Math.max(1, pm ?? 0).toFixed(0)}` : fit === "loose" ? `about ${v.toFixed(0)}` : v.toFixed(0);
+  const size = `${side(p.size.length, p.measured.length, p.plusMinusM.length)} x ${side(p.size.width, p.measured.width, p.plusMinusM.width)} m`;
+  const fits = [p.measured.length, p.measured.width];
+  if (fits.includes("given")) return `Pitch set to ${size}.`;
+  if (fits.every((f) => f === "measured")) return `Pitch measured from the clicks: ${size}.`;
+  const guessed = (["length", "width"] as const).filter((s) => p.measured[s] === "default");
+  const loose = (["length", "width"] as const).filter((s) => p.measured[s] === "loose");
+  const parts = [`Pitch ${size}.`];
+  if (loose.length) parts.push(`The clicks hold the ${loose.join(" and ")} only loosely: add a corner or a mark at the far end, or type the size.`);
+  if (guessed.length) parts.push(`The ${guessed.join(" and ")} is the usual one; type the size if you know it.`);
+  return parts.join(" ");
+}
+
 const fmt = (x: number | null | undefined, digits = 0, unit = "") => (x === null || x === undefined ? "-" : `${x.toFixed(digits)}${unit}`);
 
 /** Place players on the field: anchor frames by clicking field marks, check the lines, read the numbers (coach-only). */
 export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLines, onShowLines, onDraft, onAnchors, onGo }: Props) {
   const [fieldId, setFieldId] = useState<FieldId>(info.anchors.at(-1)?.field ?? "wfdf");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Soccer pitch size as typed, metres; blank sides are measured from the clicks. */
+  const [pitch, setPitch] = useState({ length: "", width: "" });
   const [metrics, setMetrics] = useState<{ range: { start: number; end: number }; m: Metrics } | null>(null);
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const field = info.fields.find((f) => f.id === (draft?.field ?? fieldId)) ?? info.fields[0]!;
   const measure = range ?? { start: Math.max(0, nowSec - 60), end: Math.max(nowSec, 60) };
 
+  const firstMark = (id: FieldId) => {
+    const marks = info.fields.find((f) => f.id === id)?.landmarks ?? [];
+    return (marks[2] ?? marks[0])?.id ?? null;
+  };
+
   const start = () => {
     setError(null);
-    onDraft({ t: nowSec, field: fieldId, points: [], next: field.landmarks[2]!.id });
+    setNotice(null);
+    onDraft({ t: nowSec, field: fieldId, points: [], next: firstMark(fieldId) });
+  };
+
+  const typedSize = () => {
+    const length = Number(pitch.length);
+    const width = Number(pitch.width);
+    return pitch.length && pitch.width && Number.isFinite(length) && Number.isFinite(width) ? { length, width } : null;
   };
 
   const save = async () => {
@@ -58,10 +88,12 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
     setBusy(true);
     setError(null);
     try {
-      const res = await api<{ anchors: FieldAnchor[] }>(`/api/films/${filmId}/tracking/field`, {
-        body: { t: draft.t, field: draft.field, points: draft.points },
+      const soccer = field.kind === "soccer";
+      const res = await api<{ anchors: FieldAnchor[]; pitch: PitchFit | null }>(`/api/films/${filmId}/tracking/field`, {
+        body: { t: draft.t, field: draft.field, points: draft.points, size: soccer ? typedSize() : null },
       });
       onAnchors(res.anchors);
+      setNotice(res.pitch ? pitchNotice(res.pitch) : null);
       onDraft(null);
       onShowLines(true);
     } catch (e) {
@@ -124,7 +156,12 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
             <select
               className="rounded border border-line bg-transparent px-1 py-0.5"
               value={draft.field}
-              onChange={(e) => onDraft({ ...draft, field: e.target.value as FieldId })}
+              onChange={(e) => {
+                const id = e.target.value as FieldId;
+                setFieldId(id);
+                // Marks differ between an ultimate field and a soccer pitch, so the clicks start over.
+                onDraft({ ...draft, field: id, points: [], next: firstMark(id) });
+              }}
               aria-label="Field size"
             >
               {info.fields.map((f) => (
@@ -134,6 +171,29 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
               ))}
             </select>
           </div>
+          {field.kind === "soccer" && (
+            <div className="flex flex-wrap items-center gap-1 text-xs">
+              <span>Pitch</span>
+              <input
+                className="w-14 rounded border border-line bg-transparent px-1 py-0.5"
+                inputMode="decimal"
+                placeholder="length"
+                aria-label="Pitch length in metres"
+                value={pitch.length}
+                onChange={(e) => setPitch({ ...pitch, length: e.target.value })}
+              />
+              <span>x</span>
+              <input
+                className="w-14 rounded border border-line bg-transparent px-1 py-0.5"
+                inputMode="decimal"
+                placeholder="width"
+                aria-label="Pitch width in metres"
+                value={pitch.width}
+                onChange={(e) => setPitch({ ...pitch, width: e.target.value })}
+              />
+              <span className="text-soft">m. Leave blank to measure it from the clicks.</span>
+            </div>
+          )}
           <ul className="flex flex-wrap gap-1 text-xs">
             {field.landmarks.map((l) => {
               const placed = draft.points.some((p) => p.landmark === l.id);
@@ -158,7 +218,12 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
               );
             })}
           </ul>
-          <p className="text-xs text-soft">Click a placed mark to take it back. End A and sideline 1 can be either side, as long as the clicks agree.</p>
+          <p className="text-xs text-soft">
+            Click a placed mark to take it back. End A and {field.kind === "soccer" ? "side" : "sideline"} 1 can be either side, as long
+            as the clicks agree.
+            {field.kind === "soccer" &&
+              " To measure the pitch, click 5 or more marks including a box, the circle or a spot, plus a corner or the halfway line."}
+          </p>
           <div className="flex gap-2">
             <button type="button" className={btnPrimary} disabled={busy || draft.points.length < 4} onClick={save}>
               Save anchor ({draft.points.length} marks)
@@ -195,6 +260,8 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
         </div>
       )}
 
+      {notice && <p className="mt-2 text-xs text-soft">{notice}</p>}
+
       {error && (
         <p className="mt-2 text-sm text-negative" role="alert">
           {error}
@@ -210,6 +277,7 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
               </button>
               <span className="text-soft">
                 {a.points.length} marks, {a.field.toUpperCase()}
+                {a.size ? ` ${a.size.length.toFixed(0)} x ${a.size.width.toFixed(0)} m` : ""}
               </span>
               <button type="button" className="ml-auto text-xs text-soft underline" disabled={busy} onClick={() => remove(a)}>
                 Remove

@@ -1,5 +1,5 @@
 import type { Repo } from "@/db/repo";
-import { apply, carryAnchors, DEFAULT_MAX_CARRY_SEC, FIELDS, fieldLines, invert, type FieldAnchor, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
+import { anchorField, apply, carryAnchors, DEFAULT_MAX_CARRY_SEC, FIELDS, fieldLines, invert, type FieldAnchor, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
 import type { TrackingFrame } from "./schema";
 import type { TrackingRunInfo } from "./types";
 
@@ -36,7 +36,7 @@ export function windowField(window: FieldWindow): FieldSpec {
   for (const m of window.mappings) if (m) uses.set(m.anchorId, (uses.get(m.anchorId) ?? 0) + 1);
   const top = [...uses.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   const anchor = window.anchors.find((a) => a.id === top);
-  return FIELDS[anchor?.field ?? "wfdf"];
+  return anchor ? anchorField(anchor) : FIELDS.wfdf;
 }
 
 /** Steps along each field line, so a line that leaves the picture or bends at the horizon is cut cleanly. */

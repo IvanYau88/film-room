@@ -3,7 +3,13 @@ import {
   apply,
   carryAnchors,
   checkAnchor,
+  DEFAULT_PITCH,
+  fieldLines,
   FIELDS,
+  fieldSpec,
+  hasLandmark,
+  landmarks,
+  measurePitch,
   invert,
   landmarkAt,
   mul,
@@ -170,5 +176,97 @@ describe("carryAnchors", () => {
   it("matches the true field position from the image the anchor was clicked on", () => {
     const maps = carryAnchors(frames, [anchor(0, fieldToImage[0]!)], { sceneCuts: [] });
     close(apply(maps[0]!.homography, seen(FIELD_TO_IMAGE, [70, 30])), apply(IMAGE_TO_FIELD, seen(FIELD_TO_IMAGE, [70, 30]))!);
+  });
+});
+
+describe("soccer pitch paint", () => {
+  const TRUE_SIZE = { length: 100, width: 64 };
+  const pitch = fieldSpec("soccer", TRUE_SIZE);
+  /** An oblique drone view over a 100 x 64 m pitch. */
+  const VIEW: Mat3 = [0.0055, 0.0035, 0.12, -0.0004, 0.0105, 0.2, 0.0003, 0.005, 1];
+  // Small, fixed click errors (about a pixel or two on a 1080p frame).
+  const JITTER: Vec2[] = [
+    [0.0008, -0.0005],
+    [-0.0006, 0.0007],
+    [0.0004, 0.0009],
+    [-0.0009, -0.0003],
+    [0.0007, 0.0002],
+    [-0.0002, -0.0008],
+    [0.0005, -0.0006],
+    [-0.0007, 0.0004],
+  ];
+  const clickPitch = (ids: LandmarkId[], noisy = false): AnchorPoint[] =>
+    ids.map((landmark, k) => {
+      const [x, y] = seen(VIEW, landmarkAt(pitch, landmark));
+      const [dx, dy] = noisy ? JITTER[k % JITTER.length]! : [0, 0];
+      return { landmark, image: [x + dx, y + dy] };
+    });
+
+  it("lists the paint's marks and lines at the pitch size", () => {
+    expect(landmarkAt(pitch, "S-centre")).toEqual([50, 32]);
+    expect(landmarkAt(pitch, "S-B-spot")).toEqual([89, 32]);
+    expect(landmarkAt(pitch, "S-A-box-1")[1]).toBeCloseTo(32 - 20.16);
+    expect(landmarks(pitch).every((l) => hasLandmark(pitch, l.id))).toBe(true);
+    // The centre circle is drawn as chords that stay on its radius.
+    const lines = fieldLines(pitch);
+    expect(lines.length).toBeGreaterThan(40);
+    for (const [a] of lines.filter(([a, b]) => Math.abs(a[0] - 50) < 9.2 && Math.abs(b[0] - 50) < 9.2 && a[1] > 5 && a[1] < 59)) {
+      if (a[0] !== 50) expect(Math.hypot(a[0] - 50, a[1] - 32)).toBeCloseTo(9.15, 6);
+    }
+  });
+
+  it("refuses ultimate marks on a soccer pitch and soccer marks on an ultimate field", () => {
+    expect(checkAnchor(pitch, click(CORNERS)).problem).toMatch(/not on/);
+    const soccerOnUltimate = clickPitch(["S-A-box-1", "S-A-box-2", "S-circle-1", "S-circle-2"]);
+    expect(checkAnchor(FIELDS.wfdf, soccerOnUltimate).problem).toMatch(/not on/);
+  });
+
+  it("measures both sides from a box, the circle and a corner", () => {
+    const ids: LandmarkId[] = ["S-A-corner-1", "S-A-box-1", "S-A-box-2", "S-A-spot", "S-circle-1", "S-centre", "S-circle-2", "S-half-2"];
+    const fit = measurePitch(clickPitch(ids, true));
+    expect(fit.measured).toEqual({ length: "measured", width: "measured" });
+    expect(Math.abs(fit.size.length - 100)).toBeLessThan(1.5);
+    expect(Math.abs(fit.size.width - 64)).toBeLessThan(1.5);
+    expect(fit.plusMinusM.length).toBeGreaterThan(0);
+    expect(fit.plusMinusM.length).toBeLessThanOrEqual(3);
+    const check = checkAnchor(fieldSpec("soccer", fit.size), clickPitch(ids, true));
+    expect(check.problem).toBeNull();
+    // Mapped back, a player at the far spot lands within a metre or so of it.
+    const far = apply(check.homography!, seen(VIEW, [89, 32]))!;
+    expect(Math.hypot(far[0] - 89, far[1] - 32)).toBeLessThan(1.5);
+  });
+
+  it("keeps the usual size for a side the clicks cannot measure", () => {
+    // Only fixed-size markings around one box: the pitch's length and width do not show in them.
+    const fit = measurePitch(clickPitch(["S-A-box-goal-1", "S-A-box-1", "S-A-six-1", "S-A-spot", "S-A-arc", "S-A-box-2"]));
+    expect(fit.measured.length).toBe("default");
+    expect(fit.size.length).toBe(DEFAULT_PITCH.length);
+  });
+
+  it("uses a loosely held side rather than the default, which would stretch distances", () => {
+    // One half of the pitch, no touchline in view, clicks a few pixels off: the length shows only through
+    // the halfway line against the box, so it is held loosely, but still far better than 105 m.
+    const ids: LandmarkId[] = ["S-A-box-goal-1", "S-A-box-1", "S-A-box-2", "S-A-spot", "S-A-arc", "S-circle-1", "S-centre", "S-circle-2"];
+    const big = (p: AnchorPoint, k: number): AnchorPoint => ({
+      ...p,
+      image: [p.image[0] + 3 * JITTER[k]![0], p.image[1] + 3 * JITTER[k]![1]],
+    });
+    const fit = measurePitch(clickPitch(ids).map(big));
+    expect(fit.measured.width).toBe("default");
+    expect(fit.measured.length).not.toBe("default");
+    expect(Math.abs(fit.size.length - 100)).toBeLessThan(Math.abs(DEFAULT_PITCH.length - 100));
+  });
+
+  it("measures nothing from four clicks", () => {
+    const fit = measurePitch(clickPitch(["S-A-corner-1", "S-A-corner-2", "S-half-1", "S-half-2"]));
+    expect(fit).toEqual({ size: DEFAULT_PITCH, measured: { length: "default", width: "default" }, plusMinusM: { length: null, width: null }, rmsM: null });
+  });
+
+  it("carries a soccer anchor at its saved size", () => {
+    const ids: LandmarkId[] = ["S-A-corner-1", "S-A-box-1", "S-A-box-2", "S-circle-1", "S-circle-2"];
+    const anchor: FieldAnchor = { id: "s", t: 1, field: "soccer", points: clickPitch(ids), size: TRUE_SIZE };
+    const frames: TrackingFrame[] = [{ i: 0, t: 1, dets: [], cam: [1, 0, 0, 0, 1, 0, 0, 0] }];
+    const [m] = carryAnchors(frames, [anchor], { sceneCuts: [] });
+    close(apply(m!.homography, seen(VIEW, [70, 10])), [70, 10], 1e-2);
   });
 });

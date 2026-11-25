@@ -2,7 +2,8 @@
  * Field mapping: where on the field a point in the video is, in metres.
  *
  * The coach anchors a frame by clicking at least four field landmarks (corners, goal-line cones, brick
- * marks). That gives a homography from the frame to the field. The tracker records how the drone moved
+ * marks, or a soccer pitch's paint when the ultimate field has no cones). That gives a homography from the
+ * frame to the field. The tracker records how the drone moved
  * between processed frames (`cam` on each frame, a homography on normalized coordinates), so the anchor's
  * homography is carried to the frames before and after it by chaining those motions. A scene cut, or a
  * frame whose motion could not be measured, ends the chain: the next flight needs its own anchor.
@@ -24,26 +25,58 @@ export type Mat3 = [number, number, number, number, number, number, number, numb
 export interface FieldSpec {
   id: FieldId;
   name: string;
-  /** Back line to back line, metres. */
+  /**
+   * `ultimate`: an ultimate field, x from end A's back line. `soccer`: a soccer pitch's paint (many ultimate
+   * fields are laid out on one with no cones), x from end A's goal line; the numbers are then on the pitch.
+   */
+  kind: "ultimate" | "soccer";
+  /** Back line to back line (soccer: goal line to goal line), metres. */
   length: number;
   width: number;
-  /** Depth of each end zone. */
+  /** Depth of each end zone (0 on a soccer pitch). */
   endzone: number;
-  /** Brick mark distance from the goal line into the playing field. */
+  /** Brick mark distance from the goal line into the playing field (0 on a soccer pitch). */
   brick: number;
 }
 
-export const FIELD_IDS = ["wfdf", "usau"] as const;
+export const FIELD_IDS = ["wfdf", "usau", "soccer"] as const;
 export type FieldId = (typeof FIELD_IDS)[number];
 
 const YARD = 0.9144;
 
+/** A soccer pitch's size, metres. Its boxes, circle and spots are the same on every full-size pitch (Laws of the Game). */
+export interface PitchSize {
+  length: number;
+  width: number;
+}
+
+/** Used when the clicks cannot measure the pitch and the coach gave no size: the common full-size pitch. */
+export const DEFAULT_PITCH: PitchSize = { length: 105, width: 68 };
+/** Sizes the Laws of the Game allow for an 11-a-side pitch; a measured or given size must fall in them. */
+export const PITCH_LIMITS = { length: [90, 120], width: [45, 90] } as const;
+
 export const FIELDS: Record<FieldId, FieldSpec> = {
-  wfdf: { id: "wfdf", name: "WFDF (100 x 37 m)", length: 100, width: 37, endzone: 18, brick: 18 },
-  usau: { id: "usau", name: "USA Ultimate (110 x 40 yd)", length: 110 * YARD, width: 40 * YARD, endzone: 20 * YARD, brick: 20 * YARD },
+  wfdf: { id: "wfdf", name: "WFDF (100 x 37 m)", kind: "ultimate", length: 100, width: 37, endzone: 18, brick: 18 },
+  usau: {
+    id: "usau",
+    name: "USA Ultimate (110 x 40 yd)",
+    kind: "ultimate",
+    length: 110 * YARD,
+    width: 40 * YARD,
+    endzone: 20 * YARD,
+    brick: 20 * YARD,
+  },
+  soccer: { id: "soccer", name: "Soccer pitch paint", kind: "soccer", ...DEFAULT_PITCH, endzone: 0, brick: 0 },
 };
 
-export const LANDMARK_IDS = [
+/** The field an anchor was clicked on, at its pitch size when it is a soccer pitch. */
+export function fieldSpec(id: FieldId, size?: PitchSize | null): FieldSpec {
+  const base = FIELDS[id];
+  if (base.kind !== "soccer" || !size) return base;
+  return { ...base, length: size.length, width: size.width };
+}
+
+export const ULTIMATE_LANDMARK_IDS = [
   "A-back-1",
   "A-back-2",
   "A-goal-1",
@@ -55,6 +88,36 @@ export const LANDMARK_IDS = [
   "B-back-2",
   "B-brick",
 ] as const;
+
+export const SOCCER_LANDMARK_IDS = [
+  "S-A-corner-1",
+  "S-A-box-goal-1",
+  "S-A-box-1",
+  "S-A-six-1",
+  "S-A-spot",
+  "S-A-arc",
+  "S-A-six-2",
+  "S-A-box-2",
+  "S-A-box-goal-2",
+  "S-A-corner-2",
+  "S-half-1",
+  "S-circle-1",
+  "S-centre",
+  "S-circle-2",
+  "S-half-2",
+  "S-B-corner-1",
+  "S-B-box-goal-1",
+  "S-B-box-1",
+  "S-B-six-1",
+  "S-B-spot",
+  "S-B-arc",
+  "S-B-six-2",
+  "S-B-box-2",
+  "S-B-box-goal-2",
+  "S-B-corner-2",
+] as const;
+
+export const LANDMARK_IDS = [...ULTIMATE_LANDMARK_IDS, ...SOCCER_LANDMARK_IDS] as const;
 export type LandmarkId = (typeof LANDMARK_IDS)[number];
 
 export interface Landmark {
@@ -63,8 +126,84 @@ export interface Landmark {
   at: Vec2;
 }
 
+/** Fixed soccer markings, metres (Laws of the Game, Law 1). */
+const SOCCER = {
+  /** Penalty area: depth from the goal line, and half its width. */
+  boxDepth: 16.5,
+  boxHalf: 20.16,
+  /** Goal area. */
+  sixDepth: 5.5,
+  sixHalf: 9.16,
+  spot: 11,
+  circle: 9.15,
+} as const;
+
+function soccerLandmarks(L: number, W: number): Landmark[] {
+  const m = W / 2;
+  const { boxDepth: bd, boxHalf: bh, sixDepth: sd, sixHalf: sh, spot, circle: r } = SOCCER;
+  const end = (e: "A" | "B", x: (d: number) => number): Landmark[] => [
+    { id: `S-${e}-corner-1`, label: `Corner, end ${e} side 1`, at: [x(0), 0] },
+    { id: `S-${e}-box-goal-1`, label: `Penalty box meets goal line, end ${e} side 1`, at: [x(0), m - bh] },
+    { id: `S-${e}-box-1`, label: `Penalty box corner, end ${e} side 1`, at: [x(bd), m - bh] },
+    { id: `S-${e}-six-1`, label: `Goal box corner, end ${e} side 1`, at: [x(sd), m - sh] },
+    { id: `S-${e}-spot`, label: `Penalty spot, end ${e}`, at: [x(spot), m] },
+    { id: `S-${e}-arc`, label: `Top of the penalty arc, end ${e}`, at: [x(spot + r), m] },
+    { id: `S-${e}-six-2`, label: `Goal box corner, end ${e} side 2`, at: [x(sd), m + sh] },
+    { id: `S-${e}-box-2`, label: `Penalty box corner, end ${e} side 2`, at: [x(bd), m + bh] },
+    { id: `S-${e}-box-goal-2`, label: `Penalty box meets goal line, end ${e} side 2`, at: [x(0), m + bh] },
+    { id: `S-${e}-corner-2`, label: `Corner, end ${e} side 2`, at: [x(0), W] },
+  ] as Landmark[];
+  return [
+    ...end("A", (d) => d),
+    { id: "S-half-1", label: "Halfway line meets side 1", at: [L / 2, 0] },
+    { id: "S-circle-1", label: "Centre circle meets halfway line, side 1", at: [L / 2, m - r] },
+    { id: "S-centre", label: "Centre spot", at: [L / 2, m] },
+    { id: "S-circle-2", label: "Centre circle meets halfway line, side 2", at: [L / 2, m + r] },
+    { id: "S-half-2", label: "Halfway line meets side 2", at: [L / 2, W] },
+    ...end("B", (d) => L - d),
+  ];
+}
+
+/** A soccer pitch's paint as segments (the circle and arcs as short chords), field metres. */
+function soccerLines(L: number, W: number): [Vec2, Vec2][] {
+  const m = W / 2;
+  const { boxDepth: bd, boxHalf: bh, sixDepth: sd, sixHalf: sh, spot, circle: r } = SOCCER;
+  const lines: [Vec2, Vec2][] = [
+    [[0, 0], [L, 0]],
+    [[0, W], [L, W]],
+    [[0, 0], [0, W]],
+    [[L, 0], [L, W]],
+    [[L / 2, 0], [L / 2, W]],
+  ];
+  const rect = (x0: number, x1: number, y0: number, y1: number) => {
+    lines.push([[x0, y0], [x1, y0]], [[x1, y0], [x1, y1]], [[x1, y1], [x0, y1]]);
+  };
+  rect(0, bd, m - bh, m + bh);
+  rect(L, L - bd, m - bh, m + bh);
+  rect(0, sd, m - sh, m + sh);
+  rect(L, L - sd, m - sh, m + sh);
+  const arc = (cx: number, from: number, to: number) => {
+    const steps = 24;
+    for (let k = 0; k < steps; k++) {
+      const a = from + ((to - from) * k) / steps;
+      const b = from + ((to - from) * (k + 1)) / steps;
+      lines.push([
+        [cx + r * Math.cos(a), m + r * Math.sin(a)],
+        [cx + r * Math.cos(b), m + r * Math.sin(b)],
+      ]);
+    }
+  };
+  arc(L / 2, 0, 2 * Math.PI);
+  // The penalty arc is the part of the spot's circle outside the box.
+  const half = Math.acos((bd - spot) / r);
+  arc(spot, -half, half);
+  arc(L - spot, Math.PI - half, Math.PI + half);
+  return lines;
+}
+
 /** The marks a coach can click, with where they are on this field. */
 export function landmarks(field: FieldSpec): Landmark[] {
+  if (field.kind === "soccer") return soccerLandmarks(field.length, field.width);
   const { length: L, width: W, endzone: E, brick: K } = field;
   const mid = W / 2;
   return [
@@ -81,12 +220,20 @@ export function landmarks(field: FieldSpec): Landmark[] {
   ];
 }
 
+/** Whether a mark exists on this kind of field (ultimate marks are not on a soccer pitch, and back). */
+export function hasLandmark(field: FieldSpec, id: LandmarkId): boolean {
+  return (field.kind === "soccer" ? (SOCCER_LANDMARK_IDS as readonly string[]) : (ULTIMATE_LANDMARK_IDS as readonly string[])).includes(id);
+}
+
 export function landmarkAt(field: FieldSpec, id: LandmarkId): Vec2 {
-  return landmarks(field).find((l) => l.id === id)!.at;
+  const mark = landmarks(field).find((l) => l.id === id);
+  if (!mark) throw new Error(`${id} is not a mark on ${field.name}`);
+  return mark.at;
 }
 
 /** The field's outline and goal lines, as segments in field metres (for drawing over the video). */
 export function fieldLines(field: FieldSpec): [Vec2, Vec2][] {
+  if (field.kind === "soccer") return soccerLines(field.length, field.width);
   const { length: L, width: W, endzone: E } = field;
   return [
     [[0, 0], [L, 0]],
@@ -225,6 +372,128 @@ export interface FieldAnchor {
   t: number;
   field: FieldId;
   points: AnchorPoint[];
+  /** Soccer pitch size the anchor was saved with (given by the coach or measured from the clicks). */
+  size?: PitchSize | null;
+}
+
+/** The field spec an anchor maps onto. */
+export function anchorField(a: Pick<FieldAnchor, "field" | "size">): FieldSpec {
+  return fieldSpec(a.field, a.size);
+}
+
+export interface PitchFit {
+  size: PitchSize;
+  /**
+   * Per side: `measured` when the clicks pin it within MAX_PITCH_ERROR_M, `loose` when they lean on it but
+   * less tightly (the fit is still used: it beats a guess), `default` when they do not depend on it at all.
+   */
+  measured: { length: PitchSideFit; width: PitchSideFit };
+  /** About how far off each fitted side may be (two standard errors), metres; null for a default side. */
+  plusMinusM: { length: number | null; width: number | null };
+  /** Root mean square distance of the clicks from their marks at that size, metres. */
+  rmsM: number | null;
+}
+
+export type PitchSideFit = "measured" | "loose" | "default" | "given";
+
+/** How far a side is nudged to read how strongly the clicks hold it. */
+const PITCH_PROBE_M = 4;
+/** Clicks are never better than this (about a pixel on a 1080p frame from a usual height), metres. */
+const MIN_CLICK_ERROR_M = 0.1;
+/** A side counts as measured when two standard errors stay within this, metres. */
+export const MAX_PITCH_ERROR_M = 3;
+/**
+ * Past this the clicks barely depend on a side, so the default is as good as any. Below it the fitted side
+ * is used even when loose: a wrong default (105 m on a 100 m pitch) stretches every distance measured.
+ */
+const MAX_PITCH_FIT_M = 20;
+
+function pitchSse(points: AnchorPoint[], L: number, W: number): number {
+  const field = fieldSpec("soccer", { length: L, width: W });
+  const to = points.map((p) => landmarkAt(field, p.landmark));
+  const from = points.map((p) => p.image);
+  const H = solveHomography(from, to);
+  if (!H) return Infinity;
+  let sq = 0;
+  for (let k = 0; k < from.length; k++) {
+    const q = apply(H, from[k]!);
+    if (!q) return Infinity;
+    sq += (q[0] - to[k]![0]) ** 2 + (q[1] - to[k]![1]) ** 2;
+  }
+  return sq;
+}
+
+/** The best size on a grid over the allowed sizes for each free side, refined to 0.1 m. */
+function searchPitch(points: AnchorPoint[], free: { length: boolean; width: boolean }, fixed: PitchSize): { size: PitchSize; sse: number } {
+  const range = (free: boolean, [lo, hi]: readonly [number, number], at: number, step: number): number[] => {
+    if (!free) return [at];
+    const out: number[] = [];
+    for (let v = lo; v <= hi + 1e-9; v += step) out.push(Math.round(v * 100) / 100);
+    return out;
+  };
+  let best = { size: fixed, sse: pitchSse(points, fixed.length, fixed.width) };
+  const scan = (Ls: number[], Ws: number[]) => {
+    for (const L of Ls) {
+      for (const W of Ws) {
+        const sse = pitchSse(points, L, W);
+        if (sse < best.sse) best = { size: { length: L, width: W }, sse };
+      }
+    }
+  };
+  scan(range(free.length, PITCH_LIMITS.length, fixed.length, 1), range(free.width, PITCH_LIMITS.width, fixed.width, 1));
+  const near = (free: boolean, v: number, [lo, hi]: readonly [number, number]) =>
+    range(free, [Math.max(lo, v - 1), Math.min(hi, v + 1)], v, 0.1);
+  const c = best.size;
+  scan(near(free.length, c.length, PITCH_LIMITS.length), near(free.width, c.width, PITCH_LIMITS.width));
+  return best;
+}
+
+const NOT_MEASURED = (): PitchFit => ({
+  size: DEFAULT_PITCH,
+  measured: { length: "default", width: "default" },
+  plusMinusM: { length: null, width: null },
+  rmsM: null,
+});
+
+/**
+ * The soccer pitch size that best fits the clicks. Only the markings inside the pitch (boxes, circle, spots)
+ * are the same size on every pitch, so the clicks measure a side only when they include those and a mark
+ * whose place depends on that side (a corner, the halfway line, the far end). How well a side is held is read
+ * from how fast the fit worsens as it is moved, against the clicks' own scatter. A side the clicks lean on
+ * is fitted even when loosely held; one they do not depend on is the default's. Four clicks always fit
+ * exactly and measure nothing.
+ */
+export function measurePitch(points: AnchorPoint[]): PitchFit {
+  const usable = points.length >= 5 && points.every((p) => hasLandmark(FIELDS.soccer, p.landmark));
+  if (!usable) return NOT_MEASURED();
+  const n = points.length;
+  const first = searchPitch(points, { length: true, width: true }, DEFAULT_PITCH);
+  if (!Number.isFinite(first.sse)) return NOT_MEASURED();
+  // Click scatter: residuals over the degrees of freedom left after the homography (8) and the two sides.
+  const dof = Math.max(1, 2 * n - 10);
+  const sigma = Math.max(MIN_CLICK_ERROR_M, Math.sqrt(first.sse / dof));
+  const plusMinus = (side: "length" | "width"): number => {
+    const at = (d: number) => {
+      const s = { ...first.size, [side]: first.size[side] + d };
+      return pitchSse(points, s.length, s.width);
+    };
+    // SSE grows about as k * d^2 near the best size; one standard error is sigma / sqrt(k).
+    const k = ((at(-PITCH_PROBE_M) + at(PITCH_PROBE_M)) / 2 - first.sse) / PITCH_PROBE_M ** 2;
+    return k > 0 && Number.isFinite(k) ? (2 * sigma) / Math.sqrt(k) : Infinity;
+  };
+  const pm = { length: plusMinus("length"), width: plusMinus("width") };
+  const grade = (v: number): PitchSideFit => (v <= MAX_PITCH_ERROR_M ? "measured" : v <= MAX_PITCH_FIT_M ? "loose" : "default");
+  const measured = { length: grade(pm.length), width: grade(pm.width) };
+  const fitted = { length: measured.length !== "default", width: measured.width !== "default" };
+  const plusMinusM = { length: fitted.length ? pm.length : null, width: fitted.width ? pm.width : null };
+  const rms = (sse: number) => (Number.isFinite(sse) ? Math.sqrt(sse / n) : null);
+  if (fitted.length && fitted.width) return { size: first.size, measured, plusMinusM, rmsM: rms(first.sse) };
+  const fixed: PitchSize = {
+    length: fitted.length ? first.size.length : DEFAULT_PITCH.length,
+    width: fitted.width ? first.size.width : DEFAULT_PITCH.width,
+  };
+  const again = searchPitch(points, fitted, fixed);
+  return { size: again.size, measured, plusMinusM, rmsM: rms(again.sse) };
 }
 
 export interface AnchorCheck {
@@ -247,6 +516,7 @@ export function checkAnchor(field: FieldSpec, points: AnchorPoint[]): AnchorChec
   const bad = (problem: string): AnchorCheck => ({ homography: null, maxErrorM: null, problem });
   if (points.length < 4) return bad("Click at least 4 field marks");
   if (new Set(points.map((p) => p.landmark)).size !== points.length) return bad("Each field mark can be clicked only once");
+  if (!points.every((p) => hasLandmark(field, p.landmark))) return bad(`Some marks are not on ${field.name}`);
   const to = points.map((p) => landmarkAt(field, p.landmark));
   const from = points.map((p) => p.image);
   // The field marks must not all sit on one line, or the mapping is undetermined.
@@ -329,7 +599,7 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
   }
 
   const checked = anchors
-    .map((a) => ({ a, H: checkAnchor(FIELDS[a.field], a.points).homography }))
+    .map((a) => ({ a, H: checkAnchor(anchorField(a), a.points).homography }))
     .filter((x): x is { a: FieldAnchor; H: Mat3 } => x.H !== null);
 
   const step = (k: number): Mat3 => {

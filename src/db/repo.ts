@@ -872,7 +872,7 @@ export function createRepo(db: Db) {
 
     async listFieldAnchors(runId: string): Promise<FieldAnchor[]> {
       const rows = await db.select().from(fieldAnchors).where(eq(fieldAnchors.runId, runId)).orderBy(asc(fieldAnchors.t));
-      return rows.map(({ id, t, field, points }) => ({ id, t, field, points }));
+      return rows.map(({ id, t, field, points, size }) => ({ id, t, field, points, size }));
     },
 
     async addFieldAnchor(runId: string, anchor: Omit<FieldAnchor, "id">): Promise<FieldAnchor[]> {
