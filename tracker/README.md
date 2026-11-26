@@ -418,7 +418,7 @@ tracker/scripts/cuda.sh bench --video CLIP.mp4 --frames 30 --devices cuda,tensor
 
 The first FP32 row is the reference; use TensorRT only if its FP16 row keeps the boxes the reference has (the agreement column, as for ROCm FP16 above).
 
-**OpenVINO on an Intel laptop (opt-in, untested on hardware so far).** `--device openvino` runs the ONNX model through Intel's OpenVINO engine on the CPU, and `--device openvino-gpu` on the Intel integrated GPU, both through the `onnxruntime-ep-openvino` plugin, which loads into the installed ONNX Runtime instead of replacing it. On an Intel Windows laptop ONNX Runtime's own CPU provider measured 758 ms per tile and DirectML 1119 ms, so DirectML is no help there. The plugin is not in the lock file; `tracker.ps1` adds it when `FILM_ROOM_TRACKER_OPENVINO=1`. The GPU compiles the model on first use and caches it under `TRACKER_DATA_DIR/models/onnx/openvino-cache`. `openvino-gpu` counts as a graphics card for the tracking helper; `openvino` is a CPU and the helper refuses it. Compare both with the CPU provider before tracking with either:
+**OpenVINO on an Intel laptop (opt-in).** `--device openvino` runs the ONNX model through Intel's OpenVINO engine on the CPU, and `--device openvino-gpu` on the Intel integrated GPU, both through the `onnxruntime-ep-openvino` plugin, which loads into the installed ONNX Runtime instead of replacing it. On an Intel Windows laptop ONNX Runtime's own CPU provider measured 758 ms per tile and DirectML 1119 ms, so DirectML is no help there. The plugin is not in the lock file; `tracker.ps1` adds it when `FILM_ROOM_TRACKER_OPENVINO=1`. The GPU compiles the model on first use and caches it under `TRACKER_DATA_DIR/models/onnx/openvino-cache`. `openvino-gpu` counts as a graphics card for the tracking helper; `openvino` is a CPU and the helper refuses it. Compare both with the CPU provider before tracking with either:
 
 ```powershell
 $env:FILM_ROOM_TRACKER_OPENVINO = '1'
@@ -426,6 +426,16 @@ powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 bench --vid
 ```
 
 Use the faster one only if its agreement column matches the CPU reference.
+
+Measured on an Intel Windows laptop (10 frames of the 10/26 practice, 1080p, 28 tiles per frame):
+
+| Device | Precision | Batch | ms per tile | ms per frame | Boxes vs CPU |
+| --- | --- | --- | --- | --- | --- |
+| CPU, ONNX Runtime 1.24.4 | FP32 | 1 | 757 | 21206 | reference |
+| OpenVINO CPU | FP32 | 1 | 718 | 20097 | identical |
+| OpenVINO Intel GPU | FP32 | 1 | 367 | 10271 | 99.4% of boxes with confidence 0.45 or more (best missed 0.53) |
+
+The Intel GPU halves detection time. Its FP32 and FP16 rows gave identical boxes and speed, so the GPU probably computes in FP16 either way; treat its precision label as unverified.
 
 ## Sharing the GPU with Ollama
 
