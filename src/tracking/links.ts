@@ -27,6 +27,7 @@
  * were fitted on unbroken tracks of the 45 s drone test clip, the look defaults on the 10-26 practice;
  * `LinkParams` holds every number.
  */
+import { apply, invert, mul, type Mat3 } from "./field";
 import { labelAt, type Box, type Suggestion, type SuggestionOption, type TrackEnds, type TrackLabel } from "./labels";
 
 /** Motion spread for players moving at a speed up to `maxSpeed` (box heights per second). */
@@ -212,9 +213,12 @@ export function linkLogLikelihood(a: TrackEnds, b: TrackEnds, aspect: number, pa
   const hA = Math.max(a.lastBox[3], 1e-6);
   const hB = Math.max(b.firstBox[3], 1e-6);
 
+  // With the drone's motion recorded, carry B's start into A's last frame through the motion between
+  // them: during a pan the frame moves a player height or more a second under a standing player.
+  const carried = steadyStart(a, b);
   const [ax, ay] = centre(a.lastBox, aspect);
-  const [bx, by] = centre(b.firstBox, aspect);
-  const vel = a.lastVel ?? null;
+  const [bx, by] = carried ? [carried[0] * aspect, carried[1]] : centre(b.firstBox, aspect);
+  const vel = carried ? (a.lastVelSteady ?? null) : (a.lastVel ?? null);
   const [vx, vy] = vel ? [vel[0] * aspect, vel[1]] : [0, 0];
   const speed = Math.hypot(vx, vy) / hA;
   // Without a velocity the widest spread applies.
@@ -235,6 +239,15 @@ export function linkLogLikelihood(a: TrackEnds, b: TrackEnds, aspect: number, pa
 
   const size = logNormal(Math.log(hB / hA), Math.hypot(params.sizeSd0, params.sizeSd1 * gap));
   return position + size;
+}
+
+/** B's first box centre in A's last frame (normalized), when both are in one shot with the motion known. */
+export function steadyStart(a: TrackEnds, b: TrackEnds): [number, number] | null {
+  if (!a.lastCam || !b.firstCam || a.lastShot === undefined || a.lastShot !== b.firstShot) return null;
+  const fromB = invert(b.firstCam as Mat3);
+  if (!fromB) return null;
+  const H = mul(a.lastCam as Mat3, fromB);
+  return apply(H, [b.firstBox[0] + b.firstBox[2] / 2, b.firstBox[1] + b.firstBox[3] / 2]);
 }
 
 /** Log density, per unit of frame area, of the new track B being someone nobody named. */
