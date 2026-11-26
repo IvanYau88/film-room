@@ -402,7 +402,7 @@ Teams are the tracker's shirt-colour guess, so all of it is an estimate.
 
 How an anchor reaches other frames (`src/tracking/field.ts`): the tracker records how the drone moved between processed frames (tracker README, "Output"), and the anchor's mapping is chained through those motions, forward and back, up to 90 s and never across a scene cut or a frame whose motion is unknown, so each flight needs its own anchor.
 Runs tracked before camera motion was recorded can still be mapped while the drone hovers still: each anchor then holds for its whole shot.
-Positions are smoothed on the field before speeds are read, and a step faster than 11 m/s is treated as a tracking glitch.
+Positions are smoothed on the field before speeds are read. A step faster than 11 m/s is a track jumping onto someone else (an identity swap) or a bad box: the path is cut there and each piece read on its own, since smoothing across the jump turned it into a sprint nobody ran (on the 10/26 practice a 7.5 m/s "top speed" was one). Top speeds are read only where a pixel at the feet covers at most 0.25 m of grass; farther away, as across the field from a low drone, a few pixels of box jitter are metres. Distance still counts there.
 Anchors are coach-only (`/api/films/<id>/tracking/field`) and are dropped with the run when tracking is imported again.
 
 ## Privacy and access

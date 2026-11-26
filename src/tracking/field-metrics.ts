@@ -18,6 +18,12 @@ const FIELD_MARGIN_M = 8;
 const SMOOTH_HALF_SEC = 0.3;
 /** Speeds are read over at least this long, so one noisy step cannot set a top speed. */
 const SPEED_SPAN_SEC = 1.0;
+/**
+ * Top speeds are read only where one pixel at the feet covers at most this much ground, metres. Farther
+ * away (a low drone looking across the field) the box bottom's few pixels of jitter become metres, and a
+ * one-second speed reading turns into noise. Distance still counts there, after smoothing.
+ */
+export const MAX_SPEED_RES_M = 0.25;
 /** Gaps longer than this split a path: no distance is counted across them. */
 const MAX_STEP_GAP_SEC = 0.6;
 const CONTROL_CELL_M = 1;
@@ -30,6 +36,10 @@ export interface PlayerMetrics {
   distanceM: number;
   topSpeedMs: number | null;
   mappedSec: number;
+  /** Seconds of the path too far from the camera for a speed reading (see MAX_SPEED_RES_M). */
+  coarseSec: number;
+  /** Times the path jumped faster than anyone runs (an identity swap or a bad box); not counted as running. */
+  jumps: number;
 }
 
 export interface TeamMetrics {
@@ -61,11 +71,24 @@ export interface MetricsInput {
   field: FieldSpec;
   teams: ReadonlyMap<number, Team | null>;
   hidden?: ReadonlySet<number>;
+  /** The video's size in pixels, to know how much ground a pixel covers; without it every speed counts. */
+  frameSize?: { width: number; height: number };
 }
 
 interface PathPoint {
   t: number;
   p: Vec2;
+  /** Metres of ground one pixel covers at the feet here. */
+  res?: number;
+}
+
+/** Metres of ground one pixel covers at this point of the frame: the larger of a pixel's step across and down. */
+export function groundPerPixel(homography: FrameMapping["homography"], at: Vec2, frameSize: { width: number; height: number }): number | null {
+  const p = apply(homography, at);
+  const px = apply(homography, [at[0] + 1 / frameSize.width, at[1]]);
+  const py = apply(homography, [at[0], at[1] + 1 / frameSize.height]);
+  if (!p || !px || !py) return null;
+  return Math.max(Math.hypot(px[0] - p[0], px[1] - p[1]), Math.hypot(py[0] - p[0], py[1] - p[1]));
 }
 
 function onField(field: FieldSpec, [x, y]: Vec2): boolean {
@@ -84,22 +107,25 @@ export function smoothPath(path: PathPoint[]): PathPoint[] {
     const win = path.slice(Math.max(0, k - 2), k + 3).filter((q) => Math.abs(q.t - pt.t) <= MAX_STEP_GAP_SEC * 2);
     return { t: pt.t, p: [median(win.map((q) => q.p[0])), median(win.map((q) => q.p[1]))] as Vec2 };
   });
-  return med.map((pt) => {
+  return med.map((pt, k) => {
     const win = med.filter((q) => Math.abs(q.t - pt.t) <= SMOOTH_HALF_SEC);
     const x = win.reduce((s, q) => s + q.p[0], 0) / win.length;
     const y = win.reduce((s, q) => s + q.p[1], 0) / win.length;
-    return { t: pt.t, p: [x, y] };
+    return path[k]!.res === undefined ? { t: pt.t, p: [x, y] } : { t: pt.t, p: [x, y], res: path[k]!.res };
   });
 }
 
 /** Distance run and top speed along a smoothed path; steps across gaps or faster than MAX_SPEED_MS are left out. */
-export function pathStats(path: PathPoint[]): { distanceM: number; topSpeedMs: number | null; mappedSec: number } {
+export function pathStats(path: PathPoint[]): { distanceM: number; topSpeedMs: number | null; mappedSec: number; coarseSec: number } {
   let distanceM = 0;
   let mappedSec = 0;
+  let coarseSec = 0;
+  const coarse = (pt: PathPoint) => pt.res !== undefined && pt.res > MAX_SPEED_RES_M;
   for (let k = 1; k < path.length; k++) {
     const dt = path[k]!.t - path[k - 1]!.t;
     if (dt <= 0 || dt > MAX_STEP_GAP_SEC) continue;
     mappedSec += dt;
+    if (coarse(path[k]!) || coarse(path[k - 1]!)) coarseSec += dt;
     const d = Math.hypot(path[k]!.p[0] - path[k - 1]!.p[0], path[k]!.p[1] - path[k - 1]!.p[1]);
     if (d / dt <= MAX_SPEED_MS) distanceM += d;
   }
@@ -108,15 +134,53 @@ export function pathStats(path: PathPoint[]): { distanceM: number; topSpeedMs: n
   for (let k = 0; k < path.length; k++) {
     while (j < path.length && path[j]!.t - path[k]!.t < SPEED_SPAN_SEC) j++;
     if (j >= path.length) break;
-    // Only spans without a gap: every step between k and j is short.
-    let gap = false;
-    for (let m = k + 1; m <= j && !gap; m++) gap = path[m]!.t - path[m - 1]!.t > MAX_STEP_GAP_SEC;
+    // Only spans without a gap (every step between k and j is short), seen closely enough throughout.
+    let gap = coarse(path[k]!);
+    for (let m = k + 1; m <= j && !gap; m++) gap = path[m]!.t - path[m - 1]!.t > MAX_STEP_GAP_SEC || coarse(path[m]!);
     if (gap) continue;
     const dt = path[j]!.t - path[k]!.t;
     const v = Math.hypot(path[j]!.p[0] - path[k]!.p[0], path[j]!.p[1] - path[k]!.p[1]) / dt;
     if (v <= MAX_SPEED_MS && (top === null || v > top)) top = v;
   }
-  return { distanceM, topSpeedMs: top, mappedSec };
+  return { distanceM, topSpeedMs: top, mappedSec, coarseSec };
+}
+
+/**
+ * Cut a raw path wherever one step is faster than anyone runs: that is the track jumping to another person
+ * (an identity swap) or a bad box. Smoothing across such a jump spreads it over its neighbours, where it
+ * reads as a sprint nobody ran, so each piece is smoothed and read on its own.
+ */
+export function splitAtJumps(path: PathPoint[]): PathPoint[][] {
+  const pieces: PathPoint[][] = [];
+  let cur: PathPoint[] = [];
+  for (const pt of path) {
+    const prev = cur.at(-1);
+    if (prev) {
+      const dt = pt.t - prev.t;
+      const v = dt > 0 ? Math.hypot(pt.p[0] - prev.p[0], pt.p[1] - prev.p[1]) / dt : Infinity;
+      if (v > MAX_SPEED_MS) {
+        pieces.push(cur);
+        cur = [];
+      }
+    }
+    cur.push(pt);
+  }
+  if (cur.length) pieces.push(cur);
+  return pieces;
+}
+
+/** `pathStats` over the pieces of a path split at jumps, added up. */
+export function playerStats(path: PathPoint[]): ReturnType<typeof pathStats> & { jumps: number } {
+  const pieces = splitAtJumps(path);
+  const parts = pieces.map((p) => pathStats(smoothPath(p)));
+  const tops = parts.map((p) => p.topSpeedMs).filter((v): v is number => v !== null);
+  return {
+    distanceM: parts.reduce((s, p) => s + p.distanceM, 0),
+    topSpeedMs: tops.length ? Math.max(...tops) : null,
+    mappedSec: parts.reduce((s, p) => s + p.mappedSec, 0),
+    coarseSec: parts.reduce((s, p) => s + p.coarseSec, 0),
+    jumps: pieces.length - 1,
+  };
 }
 
 /** Area of the convex hull of the points (monotone chain), square metres; 0 for fewer than 3. */
@@ -171,7 +235,7 @@ function mean(xs: number[]): number | null {
   return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
 }
 
-export function fieldMetrics({ frames, mappings, field, teams, hidden }: MetricsInput): FieldMetrics {
+export function fieldMetrics({ frames, mappings, field, teams, hidden, frameSize }: MetricsInput): FieldMetrics {
   const paths = new Map<number, PathPoint[]>();
   const sampled: { t: number; at: Map<number, Vec2> }[] = [];
   let mapped = 0;
@@ -183,11 +247,13 @@ export function fieldMetrics({ frames, mappings, field, teams, hidden }: Metrics
     const here = new Map<number, Vec2>();
     for (const det of frame.dets) {
       if (hidden?.has(det.track_id)) continue;
-      const p = apply(m.homography, feet(det.box));
+      const at = feet(det.box);
+      const p = apply(m.homography, at);
       if (!p || !onField(field, p)) continue;
       here.set(det.track_id, p);
       const path = paths.get(det.track_id) ?? [];
-      path.push({ t: frame.t, p });
+      const res = frameSize ? groundPerPixel(m.homography, at, frameSize) : null;
+      path.push(res === null ? { t: frame.t, p } : { t: frame.t, p, res });
       paths.set(det.track_id, path);
     }
     if (frame.t >= nextSample) {
@@ -197,7 +263,7 @@ export function fieldMetrics({ frames, mappings, field, teams, hidden }: Metrics
   }
 
   const players: PlayerMetrics[] = [...paths.entries()]
-    .map(([trackId, path]) => ({ trackId, team: teams.get(trackId) ?? null, ...pathStats(smoothPath(path)) }))
+    .map(([trackId, path]) => ({ trackId, team: teams.get(trackId) ?? null, ...playerStats(path) }))
     .sort((a, b) => b.distanceM - a.distanceM);
 
   const per: Record<Team, { spacing: number[]; control: number[]; open: number[] }> = {

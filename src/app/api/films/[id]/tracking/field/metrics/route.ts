@@ -36,7 +36,14 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   ]);
   const teams = new Map<number, Team | null>(tracks.map((t) => [t.trackId, t.team === "A" || t.team === "B" ? t.team : null]));
   const field = windowField(window);
-  const metrics = fieldMetrics({ frames: window.frames, mappings: window.mappings, field, teams, hidden: new Set(run.hiddenTracks) });
+  const metrics = fieldMetrics({
+    frames: window.frames,
+    mappings: window.mappings,
+    field,
+    teams,
+    hidden: new Set(run.hiddenTracks),
+    frameSize: { width: run.width, height: run.height },
+  });
   return NextResponse.json({
     field: field.id,
     ...metrics,
