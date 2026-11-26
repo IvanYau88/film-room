@@ -401,6 +401,12 @@ def cmd_track(args: argparse.Namespace) -> int:
     )
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
+    # Each frame's detections are saved next to the output as they are made: run the same command again
+    # after a crash, restart or sleep and it carries on from there. Deleted once the result is written.
+    checkpoint = out.with_name(out.name + ".detections")
+    if args.fresh:
+        checkpoint.unlink(missing_ok=True)
+    spec = spec.model_copy(update={"checkpoint": str(checkpoint)})
 
     def progress(p: dict[str, Any]) -> None:
         if "frames_done" in p and p.get("fps"):
@@ -612,6 +618,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("file")
     p.add_argument("-o", "--output", required=True, help="output directory")
     p.add_argument("--job-id")
+    p.add_argument(
+        "--fresh",
+        action="store_true",
+        help="start over: ignore detections saved by an earlier, stopped run of the same command "
+        "(OUTPUT.detections)",
+    )
     _add_job_options(p)
     p.set_defaults(func=cmd_track)
 

@@ -310,3 +310,63 @@ def test_recorded_detections_replay_to_the_same_tracks(
     other = fake_profile.with_overrides({"tiling.overlap": 0.3})
     with pytest.raises(RuntimeError, match="tiles differ"):
         run_pipeline(_spec(synthetic_video, other, tmp_path), tmp_path / "c")
+
+
+def test_a_stopped_run_carries_on_from_its_saved_detections(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    """A CPU run of a practice takes days: one stopped part way must not start over, and must end the same."""
+    from film_room_tracker import detcache
+
+    whole = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), tmp_path / "whole")
+
+    ckpt = tmp_path / "run.detections"
+    checks = {"n": 0}
+
+    def stop_part_way() -> bool:
+        checks["n"] += 1
+        return checks["n"] > 25
+
+    with pytest.raises(Cancelled):
+        run_pipeline(
+            _spec(synthetic_video, fake_profile, tmp_path, checkpoint=str(ckpt)),
+            tmp_path / "run",
+            Hooks(should_cancel=stop_part_way),
+        )
+    saved = ckpt.stat().st_size
+    assert saved > 0
+    # A record cut short by the stop (a crash mid-write) is dropped, not read as garbage.
+    with ckpt.open("ab") as f:
+        f.write((10**9).to_bytes(8, "little") + b"half a record")
+
+    calls = {"detected": 0}
+    real_detect = detcache.CheckpointDetector.detect
+
+    def counting(self: detcache.CheckpointDetector, tiles, threshold):  # type: ignore[no-untyped-def]
+        if self.k >= len(self.cached):
+            calls["detected"] += 1
+        return real_detect(self, tiles, threshold)
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(detcache.CheckpointDetector, "detect", counting)
+    try:
+        again = run_pipeline(
+            _spec(synthetic_video, fake_profile, tmp_path, checkpoint=str(ckpt)), tmp_path / "run"
+        )
+    finally:
+        mp.undo()
+    frames = again.stats["frames_processed"]
+    assert 0 < calls["detected"] < frames  # only the frames the stopped run had not reached
+    assert again.header["tracks"] == whole.header["tracks"]
+    assert not ckpt.exists()  # gone once the result is written
+
+    # A checkpoint from other settings stops the run rather than mix two runs.
+    with pytest.raises(Cancelled):
+        run_pipeline(
+            _spec(synthetic_video, fake_profile, tmp_path, checkpoint=str(ckpt)),
+            tmp_path / "run2",
+            Hooks(should_cancel=lambda: ckpt.exists() and ckpt.stat().st_size > 0),
+        )
+    other = fake_profile.with_overrides({"tiling.overlap": 0.3})
+    with pytest.raises(detcache.CheckpointMismatch, match="--fresh"):
+        run_pipeline(_spec(synthetic_video, other, tmp_path, checkpoint=str(ckpt)), tmp_path / "run3")
