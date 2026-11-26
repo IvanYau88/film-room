@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Box, TrackEnds, TrackLabel } from "./labels";
 import {
+  steadyStart,
   DEFAULT_LINKS,
   edgeOf,
   linkContext,
@@ -443,5 +444,45 @@ describe("looks", () => {
     );
     expect(performance.now() - t0).toBeLessThan(500);
     expect(s.size).toBeGreaterThan(0);
+  });
+});
+
+describe("break suggestions with the drone's motion", () => {
+  it("weighs where players were on the ground, not where they were in a panning frame", () => {
+    // A stands still while the drone pans; B appears on A's spot 1 s later. By then the frame has moved
+    // 0.4 of its width, so in the frame B is far from A; carried back through the pan it is where A was.
+    const pan = (dx: number) => [1, 0, dx, 0, 1, 0, 0, 0, 1];
+    const a: TrackEnds = {
+      trackId: 1,
+      firstT: 0,
+      lastT: 5,
+      firstBox: [0.4, 0.5, 0.02, 0.06],
+      lastBox: [0.4, 0.5, 0.02, 0.06],
+      lastVel: [0.4, 0],
+      lastVelSteady: [0, 0],
+      team: null,
+      firstShot: 0,
+      lastShot: 0,
+      firstCam: pan(0),
+      lastCam: pan(0),
+    };
+    const b: TrackEnds = {
+      trackId: 2,
+      firstT: 6,
+      lastT: 9,
+      firstBox: [0.8, 0.5, 0.02, 0.06],
+      lastBox: [0.8, 0.5, 0.02, 0.06],
+      team: null,
+      firstShot: 0,
+      lastShot: 0,
+      firstCam: pan(0.4),
+      lastCam: pan(0.4),
+    };
+    expect(steadyStart(a, b)![0]).toBeCloseTo(0.41, 9);
+    const steady = linkLogLikelihood(a, b, 16 / 9);
+    const inFrame = linkLogLikelihood({ ...a, lastCam: undefined }, b, 16 / 9);
+    expect(steady).toBeGreaterThan(inFrame + 2);
+    // Another shot: the motion between them is unknown, so the frame is used.
+    expect(linkLogLikelihood(a, { ...b, firstShot: 1 }, 16 / 9)).toBeCloseTo(inFrame, 9);
   });
 });

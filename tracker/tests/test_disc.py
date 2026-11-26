@@ -774,3 +774,27 @@ def test_real_1505_throw_is_not_followed_back_across_a_scene_cut() -> None:
     # A cut between the release (0.67 s) and the first disc point (1.2 s) ends the look back at the cut.
     (f,), _ = _real_1505(release_search=True, scene_cuts=(0.9,))
     assert f.release is None or f.release.t >= 0.9
+
+
+def test_release_smoothing_steadies_the_earliest_blob() -> None:
+    from film_room_tracker.release import rts_smooth, smoothed_release
+
+    rng = np.random.default_rng(4)
+    errors_raw, errors_smooth = [], []
+    for _ in range(200):
+        # A disc leaving the hand at (500, 400), 600 px/s right and 150 px/s up, seen at 15 Hz with
+        # blob centres a few pixels off.
+        truth = [(500 + 600 * k / 15, 400 - 150 * k / 15) for k in range(12)]
+        pts = [
+            DiscPoint(t=k / 15, x=x + rng.normal(0, 3), y=y + rng.normal(0, 3))
+            for k, (x, y) in enumerate(truth)
+        ]
+        back = list(reversed(pts[:5]))  # the walk back, newest first; its last point is the release
+        rel = smoothed_release(back, pts[5:])
+        errors_raw.append(np.hypot(pts[0].x - 500, pts[0].y - 400))
+        errors_smooth.append(np.hypot(rel.x - 500, rel.y - 400))
+        assert rel.t == pts[0].t
+    assert np.mean(errors_smooth) < 0.85 * np.mean(errors_raw)
+    # Too few points to smooth: unchanged.
+    two = [DiscPoint(t=0, x=1, y=2), DiscPoint(t=0.1, x=3, y=4)]
+    assert rts_smooth(two) == [(1, 2), (3, 4)]

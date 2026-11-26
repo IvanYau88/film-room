@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { camMatrix, IDENTITY, invert, mul, apply as applyH, type Mat3 } from "./field";
 import type { Box, TrackEnds } from "./labels";
 import { trailingVelocity } from "./links";
 import {
@@ -68,6 +69,8 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   const thumbs: PreparedRun["thumbs"] = [];
   const ends = new Map<number, TrackEnds>();
   const tails = new Map<number, Array<[number, number, number]>>();
+  const refTails = new Map<number, Array<[number, number, number]>>();
+  const camera = header.pipeline.camera_motion ? newShotChain(header.scene_cuts ?? []) : null;
   const chunks: PreparedChunk[] = [];
   for (const item of header.chunks.items) {
     // Errors name the chunk's file, as the coach sees it in the job's result folder.
@@ -87,7 +90,7 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
       throw error;
     }
     if (chunk.index !== item.index) throw new TrackingImportError(`${file} holds chunk ${chunk.index} instead`);
-    for (const frame of chunk.frames) noteEnds(ends, tails, frame, team);
+    for (const frame of chunk.frames) noteEnds(ends, tails, frame, team, camera, refTails);
     for (const thumb of chunk.thumbs ?? []) thumbs.push({ trackId: thumb.track_id, data: Buffer.from(thumb.jpeg, "base64") });
     chunks.push({
       index: item.index,
@@ -99,6 +102,16 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   for (const [trackId, tail] of tails) {
     const vel = trailingVelocity(tail);
     if (vel) ends.get(trackId)!.lastVel = vel;
+  }
+  for (const [trackId, tail] of refTails) {
+    const e = ends.get(trackId)!;
+    if (!e.lastCam) continue;
+    const toLast = e.lastCam as Mat3;
+    const local = tail.flatMap(([t, x, y]) => {
+      const p = applyH(toLast, [x, y]);
+      return p ? [[t, p[0], p[1]] as [number, number, number]] : [];
+    });
+    e.lastVelSteady = trailingVelocity(local);
   }
   for (const [trackId, look] of looks) {
     const e = ends.get(trackId);
@@ -133,14 +146,47 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
 /** How far back a track's end velocity looks; `trailingVelocity` uses the same window. */
 const TAIL_SEC = 0.5;
 
+/**
+ * The drone's motion since the start of the current shot: `toRef` maps a point in the current frame
+ * (normalized) to the shot's first frame. A scene cut or a frame whose motion is unknown starts a new shot.
+ */
+interface ShotChain {
+  cuts: number[];
+  shot: number;
+  lastT: number | null;
+  /** Shot's first frame -> current frame. */
+  chain: Mat3;
+  toRef: Mat3;
+}
+
+function newShotChain(cuts: number[]): ShotChain {
+  return { cuts: [...cuts].sort((a, b) => a - b), shot: 0, lastT: null, chain: IDENTITY, toRef: IDENTITY };
+}
+
+function stepShot(c: ShotChain, frame: TrackingFrame): void {
+  const cut = c.lastT !== null && c.cuts.some((x) => c.lastT! < x && x <= frame.t);
+  if (c.lastT !== null && (cut || frame.cam == null)) {
+    c.shot += 1;
+    c.chain = IDENTITY;
+  } else if (c.lastT !== null && frame.cam) {
+    c.chain = mul(camMatrix(frame.cam), c.chain);
+  }
+  c.toRef = invert(c.chain) ?? IDENTITY;
+  c.lastT = frame.t;
+}
+
 function noteEnds(
   ends: Map<number, TrackEnds>,
   tails: Map<number, Array<[number, number, number]>>,
   frame: TrackingFrame,
   team: Map<number, TrackEnds["team"]>,
+  camera: ShotChain | null = null,
+  refTails: Map<number, Array<[number, number, number]>> = new Map(),
 ) {
+  if (camera) stepShot(camera, frame);
   for (const det of frame.dets) {
     const box = det.box as Box;
+    const centre: [number, number] = [box[0] + box[2] / 2, box[1] + box[3] / 2];
     const e = ends.get(det.track_id);
     if (!e) {
       ends.set(det.track_id, {
@@ -150,16 +196,31 @@ function noteEnds(
         firstBox: box,
         lastBox: box,
         team: team.get(det.track_id) ?? null,
+        ...(camera ? { firstShot: camera.shot, lastShot: camera.shot, firstCam: [...camera.chain], lastCam: [...camera.chain] } : {}),
       });
     } else if (frame.t >= e.lastT) {
       e.lastT = frame.t;
       e.lastBox = box;
+      if (camera) {
+        if (camera.shot !== e.lastShot) refTails.delete(det.track_id);
+        e.lastShot = camera.shot;
+        e.lastCam = [...camera.chain];
+      }
     } else continue;
     // Frames arrive in time order, so the tail only ever grows at the end.
     const tail = tails.get(det.track_id) ?? [];
-    tail.push([frame.t, box[0] + box[2] / 2, box[1] + box[3] / 2]);
+    tail.push([frame.t, centre[0], centre[1]]);
     while (tail.length > 1 && tail[0]![0] < frame.t - TAIL_SEC - 1e-9) tail.shift();
     tails.set(det.track_id, tail);
+    if (camera) {
+      // The tail in the shot's first frame; turned into the last frame's coordinates once the track ends.
+      const ref = applyH(camera.toRef, centre);
+      if (!ref) continue;
+      const rt = refTails.get(det.track_id) ?? [];
+      rt.push([frame.t, ref[0], ref[1]]);
+      while (rt.length > 1 && rt[0]![0] < frame.t - TAIL_SEC - 1e-9) rt.shift();
+      refTails.set(det.track_id, rt);
+    }
   }
 }
 

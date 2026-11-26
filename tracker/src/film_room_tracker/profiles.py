@@ -85,6 +85,14 @@ class ScenesSection(_Strict):
     cut_settle_ratio: float = Field(default=3.0, ge=1)
 
 
+class CameraSection(_Strict):
+    """Record how the camera moved between processed frames (`camera.py`), so the app can carry a field
+    mapping the coach anchored on one frame through the rest of a moving shot. Every processed frame is
+    then listed in the result, boxes or not."""
+
+    enabled: bool = True
+
+
 class TeamsSection(_Strict):
     enabled: bool = True
     min_samples: int = Field(default=5, ge=1)
@@ -271,6 +279,7 @@ class FootageProfile(_Strict):
     teams: TeamsSection = TeamsSection()
     appearance: AppearanceSection = AppearanceSection()
     field: FieldSection = FieldSection()
+    camera: CameraSection = CameraSection()
     disc: DiscSection = DiscSection()
 
     def player_px_at(self, frame_height: int) -> tuple[float, float]:

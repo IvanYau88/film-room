@@ -389,6 +389,22 @@ Tracks the new result tags that the old one did not are hidden, and a tracker su
 Anything else (another job, a different set of tracks) replaces the run and starts clean, as before.
 The 11-11 practice's result is under the tracker helper's data folder (`jobs/<job id>/result`), so: `tracker retag <that folder> -o <new folder>`, then upload `<new folder>` on the film's page.
 
+### Field mapping
+
+The Field panel places tracked players on the field, in metres, so a clip or the last minute gets numbers: distance and top speed per player, and per team how much of the field it holds (nearest-player zones), how spread out it is (the area its players cover) and how far its players are from the nearest opponent.
+Teams are the tracker's shirt-colour guess, so all of it is an estimate.
+
+1. Pause where field marks are clear and press **Anchor this frame**. Pick the field (WFDF 100 x 37 m, USA Ultimate 110 x 40 yd, or **Soccer pitch paint**), then click at least 4 marks on the video: back-line corners, goal-line cones, brick marks, or on a soccer pitch its corners, penalty and goal boxes, spots, arcs, halfway line and centre circle. A fifth lets a wrong click be caught. End A and sideline 1 can be either side, as long as the clicks agree.
+   Use **Soccer pitch paint** when the ultimate field is laid out on a soccer pitch with no cones. Type the pitch size if you know it; otherwise it is measured from the clicks (`measurePitch` in `src/tracking/field.ts`), which needs 5 or more marks including a box, spot or the circle (the same size on every full-size pitch) and a corner or the halfway line. The panel says how well each side was held: measured (within ±3 m), loose (still used, since a wrong default such as 105 m on a 100 m pitch stretches every distance), or, when the clicks do not depend on that side at all, the usual 105 x 68 m. Positions are then on the soccer pitch, x from end A's goal line; distances and speeds do not depend on it, but "Field held" is shared out over the whole pitch. The box sizes assume full-size markings (Law 1); a youth pitch with smaller boxes needs its size typed and corner or halfway clicks, not box clicks.
+   **Trace lines and curves** when fewer than 4 marks are in view (an ultimate field on part of a soccer pitch, one cone in sight): pick a painted line or curve in the panel (box front or side, goal line, halfway line, touchline, penalty arc, centre circle; on an ultimate field its sidelines and goal and back lines) and click a few points anywhere along it. Marks and traced paint are fitted together (`fitAnchor` in `src/tracking/field-fit.ts`): every traced click must land on its line or circle, within 3 m, or the anchor is refused. Trace only paint you are sure of: with little in view a wrong label can still fit (four lines across the field catch it; two do not). A circle seen only in part holds the pitch length loosely, and the panel says so; typing the pitch size makes the far side of the picture more accurate.
+2. **Show field lines** draws the field where the mapping puts it. When the lines sit on the paint, the mapping is good; when they drift off it, anchor again there.
+3. **Measure** reads the numbers for the clip being played, or the minute before the playhead.
+
+How an anchor reaches other frames (`src/tracking/field.ts`): the tracker records how the drone moved between processed frames (tracker README, "Output"), and the anchor's mapping is chained through those motions, forward and back, up to 90 s and never across a scene cut or a frame whose motion is unknown, so each flight needs its own anchor.
+Runs tracked before camera motion was recorded can still be mapped while the drone hovers still: each anchor then holds for its whole shot.
+Positions are smoothed on the field before speeds are read. A step faster than 11 m/s is a track jumping onto someone else (an identity swap) or a bad box: the path is cut there and each piece read on its own, since smoothing across the jump turned it into a sprint nobody ran (on the 10/26 practice a 7.5 m/s "top speed" was one). Top speeds are read only where a pixel at the feet covers at most 0.25 m of grass; farther away, as across the field from a low drone, a few pixels of box jitter are metres. Distance still counts there.
+Anchors are coach-only (`/api/films/<id>/tracking/field`) and are dropped with the run when tracking is imported again.
+
 ## Privacy and access
 
 Every page and API route needs a signed-in coach or player, checked on the server; see [Team login](#team-login) for who sees what.

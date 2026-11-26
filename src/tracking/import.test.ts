@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
-import { trailingVelocity } from "./links";
+import { steadyStart, trailingVelocity } from "./links";
 import { prepareRun, readChunk, TrackingImportError, uploadSource, type TrackingSource } from "./import";
 import { TrackingSchemaError } from "./schema";
 import { resolveThrows, throwDraft } from "./throws";
@@ -32,6 +32,57 @@ const anotherJob = () =>
     },
     () => gzipSync(JSON.stringify({ ...JSON.parse(gunzipSync(realChunk()).toString("utf8")), job_id: "trk_another_job" })),
   );
+
+describe("prepareRun with the drone's motion", () => {
+  it("takes a pan out of each track's end positions and velocity", async () => {
+    // The same run, filmed while the drone pans left: each frame is the last one moved right by a small
+    // share of the frame width. On the ground nothing changes, so with the pan taken out the ends match.
+    const PAN = 0.0002;
+    const original = JSON.parse(gunzipSync(realChunk()).toString("utf8")) as Json;
+    const panned = JSON.parse(JSON.stringify(original)) as Json;
+    panned.frames.forEach((f: Json, k: number) => {
+      f.cam = [1, 0, PAN, 0, 1, 0, 0, 0];
+      for (const d of f.dets) d.box[0] = Math.min(d.box[0] + PAN * k, 1 - d.box[2]);
+    });
+    const plain = await prepareRun(source());
+    const moved = await prepareRun(
+      source(
+        (h) => {
+          h.pipeline.camera_motion = { method: "sparse-flow-homography", version: 1, max_side_px: 960 };
+        },
+        () => gzipSync(JSON.stringify(panned)),
+      ),
+    );
+    const byId = new Map(plain.tracks.map((t) => [t.trackId, t]));
+    const cx = (b: number[]) => b[0]! + b[2]! / 2;
+    const pairs = moved.tracks.flatMap((a) => moved.tracks.filter((b) => b.firstT > a.lastT).map((b) => [a, b] as const));
+    let checked = 0;
+    for (const m of moved.tracks) {
+      const p = byId.get(m.trackId)!;
+      expect(m.firstShot).toBe(0);
+      expect(m.lastShot).toBe(0);
+      if (p.lastVel && m.lastVelSteady) {
+        expect(m.lastVelSteady[0]).toBeCloseTo(p.lastVel[0], 3);
+        // In the frame the pan shows as motion to the right that the player never made.
+        expect(m.lastVel![0]).toBeGreaterThan(p.lastVel[0]);
+        checked += 1;
+      }
+    }
+    // Carried into A's last frame, B's start sits where it was on the ground relative to A.
+    for (const [a, b] of pairs.slice(0, 40)) {
+      const pa = byId.get(a.trackId)!;
+      const pb = byId.get(b.trackId)!;
+      if (cx(a.lastBox) + 1e-9 >= 1 - a.lastBox[2] || cx(b.firstBox) + 1e-9 >= 1 - b.firstBox[2]) continue;
+      expect(steadyStart(a, b)![0] - cx(a.lastBox)).toBeCloseTo(cx(pb.firstBox) - cx(pa.lastBox), 6);
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it("records no ground positions for a run without camera motion", async () => {
+    const run = await prepareRun(source());
+    expect(run.tracks.every((t) => t.firstCam === undefined && t.lastShot === undefined)).toBe(true);
+  });
+});
 
 describe("prepareRun", () => {
   it("checks the header and chunks and records each track's first and last box", async () => {

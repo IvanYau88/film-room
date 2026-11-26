@@ -26,6 +26,8 @@ export interface TrackingRunInfo {
   throwCount: number;
   /** The job looked for the disc (its result has a disc section), whether or not it found any flights. */
   discTracked: boolean;
+  /** The run recorded camera motion, so a field anchor carries through a moving shot (`field.ts`). */
+  cameraMotion: boolean;
   importedAt: string;
 }
 

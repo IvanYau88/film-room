@@ -103,3 +103,47 @@ def estimate_teams(
         label = labels[own] if conf >= MIN_CONFIDENCE else "unknown"
         out[tr.track_id] = TeamEstimate(label=label, color_rgb=lab_to_rgb(lab), confidence=round(conf, 3))
     return out
+
+
+# How much closer (Euclidean, in the appearance space) a track's look must be to one team's mean look than
+# to the other's before a track without a shirt-colour team is given that team. On the 10-26 and 11-9
+# practices, tracks above this margin matched their shirt-colour team 36 times out of 37 (leave-one-out).
+LOOKS_MARGIN = 1.0
+
+
+def fill_from_looks(tracks: list[RawTrack], estimates: dict[int, TeamEstimate]) -> int:
+    """Give a team to tracks the shirt colours left without one ("unknown", or too few torso samples) when
+    their look is clearly nearer one team's. The filled estimate gets MIN_CONFIDENCE, the weakest a named
+    team can have, and the team's colour. Returns how many tracks were filled."""
+    looks = {tr.track_id: tr.looks.vector() for tr in tracks}
+    groups: dict[str, list[np.ndarray]] = {"A": [], "B": []}
+    colors: dict[str, list[list[int]]] = {"A": [], "B": []}
+    for tr in tracks:
+        est = estimates.get(tr.track_id)
+        look = looks[tr.track_id]
+        if est is None or est.label not in groups or look is None or tr.off_field is not None:
+            continue
+        groups[est.label].append(look)
+        colors[est.label].append(est.color_rgb)
+    if not groups["A"] or not groups["B"]:
+        return 0
+    means = {lab: np.mean(np.stack(v), axis=0) for lab, v in groups.items()}
+    filled = 0
+    for tr in tracks:
+        est = estimates.get(tr.track_id)
+        look = looks[tr.track_id]
+        if (est is not None and est.label != "unknown") or look is None:
+            continue
+        d = {lab: float(np.linalg.norm(look - m)) for lab, m in means.items()}
+        own = min(d, key=lambda k: d[k])
+        other = "B" if own == "A" else "A"
+        if d[other] - d[own] < LOOKS_MARGIN:
+            continue
+        color = (
+            est.color_rgb
+            if est is not None
+            else [int(np.median([c[i] for c in colors[own]])) for i in range(3)]
+        )
+        estimates[tr.track_id] = TeamEstimate(label=own, color_rgb=color, confidence=MIN_CONFIDENCE)
+        filled += 1
+    return filled

@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from film_room_tracker import (
     __version__,
     appearance,
+    camera,
     disc,
     field_filter,
     output,
@@ -230,6 +231,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             if profile.disc.enabled
             else None
         )
+        motion = camera.MotionRecorder(info.width, info.height) if profile.camera.enabled else None
+        cams: dict[int, tuple[float, list[float] | None]] = {}
         field_params = field_filter.params_of(profile.field) if profile.field.enabled else None
         ground = (
             field_filter.GroundSampler(info.width, info.height)
@@ -314,6 +317,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                     id_base = max(raw, default=0) + 1
                     if disc_finder is not None:
                         disc_finder.reset()
+                if motion is not None:
+                    cams[frame.index] = (frame.t, motion.update(frame.rgb, item.cut))
                 if disc_finder is not None:
                     disc_finder.update(frame.rgb, frame.index, frame.t, xyxy)
                 bgr = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR) if profile.tracker.cmc else None
@@ -404,6 +409,10 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         if profile.teams.enabled
         else {}
     )
+    if profile.teams.enabled and profile.appearance.enabled:
+        filled = teams.fill_from_looks(tracks, team_estimates)
+        if filled:
+            log.info("teams: %d track(s) without a shirt-colour team given one from how they look", filled)
 
     disc_doc: dict[str, Any] | None = None
     if disc_finder is not None:
@@ -430,7 +439,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             sum(1 for f in flights if f.release),
         )
 
-    frames = output.build_frames(tracks, info.width, info.height)
+    frames = output.build_frames(tracks, info.width, info.height, cams if profile.camera.enabled else None)
     thumbs: dict[int, bytes] = {}
     if profile.appearance.enabled:
         t_thumbs = time.perf_counter()
@@ -549,6 +558,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         header["pipeline"]["appearance"] = {**appearance.header_params(), "wall_sec": round(looks_sec, 2)}
     if field_doc is not None:
         header["pipeline"]["field_filter"] = field_doc
+    if profile.camera.enabled:
+        header["pipeline"]["camera_motion"] = camera.header_params()
     if disc_doc is not None:
         header["disc"] = disc_doc
     written = output.write_result(

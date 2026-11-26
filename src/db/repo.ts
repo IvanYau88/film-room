@@ -20,6 +20,7 @@ import { clipsFingerprint } from "@/summary/fingerprint";
 import { carriedHidden, sameTracking } from "@/tracking/carry";
 import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
+import type { FieldAnchor } from "@/tracking/field";
 import type { TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
 import { HELPER_ONLINE_SEC, MAX_REQUEST_TEXT, REQUEST_STALE_SEC } from "@/tracking/requests";
@@ -38,6 +39,7 @@ import {
   clipPlayers,
   clips,
   clipStrokes,
+  fieldAnchors,
   films,
   playerSummaries,
   players,
@@ -96,6 +98,7 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   offFieldTracks: r.tracks.filter((t) => t.offField).length,
   throwCount: discFlights(r.header).length,
   discTracked: r.header.disc !== undefined,
+  cameraMotion: (r.header.pipeline as Record<string, unknown> | undefined)?.camera_motion !== undefined,
   importedAt: r.importedAt.toISOString(),
 });
 
@@ -865,6 +868,25 @@ export function createRepo(db: Db) {
         .where(and(eq(trackingChunks.runId, runId), gt(trackingChunks.endT, fromT), lte(trackingChunks.startT, toT)))
         .orderBy(asc(trackingChunks.index));
       return rows.flatMap((r) => readChunk(r.data)).filter((f) => f.t >= fromT && f.t <= toT);
+    },
+
+    async listFieldAnchors(runId: string): Promise<FieldAnchor[]> {
+      const rows = await db.select().from(fieldAnchors).where(eq(fieldAnchors.runId, runId)).orderBy(asc(fieldAnchors.t));
+      return rows.map(({ id, t, field, points, size, traces, homography }) => ({ id, t, field, points, size, traces, homography }));
+    },
+
+    async addFieldAnchor(runId: string, anchor: Omit<FieldAnchor, "id">): Promise<FieldAnchor[]> {
+      await db.insert(fieldAnchors).values({ runId, ...anchor });
+      return repo.listFieldAnchors(runId);
+    },
+
+    /** Remove one anchor; false when the run has no such anchor. */
+    async deleteFieldAnchor(runId: string, id: string): Promise<boolean> {
+      const gone = await db
+        .delete(fieldAnchors)
+        .where(and(eq(fieldAnchors.runId, runId), eq(fieldAnchors.id, id)))
+        .returning({ id: fieldAnchors.id });
+      return gone.length > 0;
     },
 
     async listTrackLabels(runId: string): Promise<TrackLabel[]> {

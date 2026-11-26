@@ -30,6 +30,19 @@ export interface TrackEnds {
   /** How it looks over its first and last few seconds (`look` when the worker did not say). */
   firstLook?: number[] | null;
   lastLook?: number[] | null;
+  /**
+   * The drone's motion, for runs that recorded it (`cam`): the shot each end is in, and the homography
+   * (row-major, normalized) from the shot's first frame to the frame of that end. A new track's start is
+   * carried into the old track's last frame through the motion between them (`links.ts`), only within one
+   * shot. Chained over a whole shot the motion drifts, so positions are never compared in the shot's
+   * first frame itself. Missing on runs without camera motion, and on runs imported before it.
+   */
+  firstShot?: number;
+  lastShot?: number;
+  firstCam?: number[];
+  lastCam?: number[];
+  /** `lastVel` with the drone's motion over those last 0.5 s taken out, in the last frame's coordinates. */
+  lastVelSteady?: [number, number] | null;
   /** Torso-colour estimate from the worker; never ground truth. */
   team: "A" | "B" | "unknown" | null;
   /**

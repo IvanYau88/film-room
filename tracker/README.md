@@ -95,7 +95,17 @@ tracker/scripts/uv.sh sync --extra ml        # CPU PyTorch and ONNX Runtime; dro
 tracker/scripts/uv.sh run tracker doctor
 ```
 
-CPU is fine for a short clip (about 3 s per 1080p frame) and too slow for a game.
+CPU is fine for a short clip and too slow for a game.
+On a 2-core machine the night profile took about 19 s per 1080p frame (28 tiles: it enlarges the frame 1.5x for far players).
+For a quick look at 20 to 30 s of play, these settings found the same players at about 10 s per frame:
+
+```bash
+tracker/scripts/uv.sh run tracker track CLIP.mp4 -o out/clip --device cpu --profile drone-night \
+  --set tiling.max_scale=1.0 --set tracker.process_fps=7.5 --roi '0,0.2;1,0.2;1,1;0,1' --start 0 --end 24
+```
+
+`max_scale=1.0` keeps the frame at its own size (15 tiles instead of 28), the ROI skips the sky above the field (move its 0.2 down to where the field starts), and 7.5 frames a second is enough for players, though not for the disc (`disc.enabled` needs the profile's 15).
+Weights download from Roboflow on first use; with no network, put `rf-detr-medium.pth` in the models folder (`TRACKER_DATA_DIR/models`) and the ONNX export happens once from it.
 
 ### Full-game check
 
@@ -419,10 +429,12 @@ Shared fixtures in `tests/fixtures/schema/` are checked by both test suites.
 - Times are seconds from the first frame of the file (from presentation timestamps), and YouTube time is `t + youtube_offset_sec`.
 - Boxes are `[x, y, w, h]`, top-left, normalized 0 to 1 after rotation metadata; `video.width` and `video.height` are the upright size.
 - Each track has an optional team estimate from torso colour (`A` lighter shirts, `B` darker, or `unknown`), always marked `estimate: true`.
+  A track the colours leave without a team (too few torso samples, or `unknown`) takes the team whose mean look (`appearance`) is clearly nearer, by at least `teams.LOOKS_MARGIN`, at the lowest confidence (`teams.MIN_CONFIDENCE`). On the 10-26 and 11-9 practices, tracks that clear that margin matched their shirt-colour team 36 times out of 37 (leave-one-out); 8 tracks out of about 100 had no team.
 - Short gaps inside a track are filled in and marked `interp: true` with `conf: null`.
 - When the field filter ran, `pipeline.field_filter` holds its settings and how many tracks got each reason, and a suspected off-field track carries `off_field: {reason}` (see [Off-field people](#off-field-people)); without them the keys are absent.
 - `pipeline.appearance` (on by default) says how each track's optional `appearance` was read: a 16-number `vector` for the whole track, `first` and `last` for its first and last 3 s, and `samples`; each chunk then has `thumbs`, a JPEG strip of three pictures of every track that starts in it (see [Appearance](#appearance)).
 - When the job looked for the disc, `disc` lists its flights (see [Disc tracking](#disc-tracking-experimental)); without it the key is absent.
+- `pipeline.camera_motion` (on by default, `[camera] enabled`) means every processed frame is listed, boxes or not, with `cam`: how the drone moved since the previous processed frame, as a homography on normalized coordinates (`src/film_room_tracker/camera.py`: the disc finder's optical flow, fitted with a homography because the field is a plane). It is null at the start of a shot and when the motion could not be measured. The app chains these to carry the coach's field anchor through a moving flight (README "Field mapping"). `--set camera.enabled=false` leaves it out.
 
 ## Choosing defaults
 
@@ -515,6 +527,7 @@ At each processed frame it accepts the newly bright blob nearest the straight-li
 A blob counts only within `release_gate_px` (10 px at 1080p) of the prediction, heading the way the flight does (cosine of at least `release_min_cos`) and at least `release_min_speed_ratio` as fast.
 The walk stops after `release_max_misses` frames in a row without one, at a scene cut, or after `release_max_sec`.
 The farthest point back is the `release`.
+The release is not the earliest blob as found: a forward and backward (Rauch-Tung-Striebel) constant-velocity smoother runs over the walked-back points and the flight's first six, and the release takes the smoothed position at that time (`smoothed_release`). On simulated 15 Hz flights with 3 px of blob noise this cuts the release's error by about 30% (3.6 to 2.6 px) and costs 3% on flights curving far harder than a disc does; it is not yet checked against hand-marked releases.
 
 `assign_owners` then gives each track whose box is within `owner_max_dist_box_h` of the release a likelihood: a Gaussian of its distance in box heights (`owner_reach_sigma_box_h`), against a phantom "nobody" track `owner_none_box_h` away.
 The previous flight's receiver counts `owner_chain_gain` times as likely when that flight ended under `owner_chain_max_sec` earlier (whoever just caught it throws next: on the test clip track 9 catches at 7.3 s and throws at 9.7 s).

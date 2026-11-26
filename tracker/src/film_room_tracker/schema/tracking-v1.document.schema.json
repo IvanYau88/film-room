@@ -692,6 +692,33 @@
           ],
           "additionalProperties": false
         },
+        "camera_motion": {
+          "description": "Present when every processed frame is listed (boxes or not) and carries `cam`, for carrying a field mapping through a moving shot",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "sparse-flow-homography"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "max_side_px": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Frames are shrunk to this longest side before the motion is measured"
+            }
+          },
+          "required": [
+            "method",
+            "version",
+            "max_side_px"
+          ],
+          "additionalProperties": false
+        },
         "process_fps": {
           "type": "number",
           "exclusiveMinimum": 0,
@@ -1262,6 +1289,46 @@
               ],
               "additionalProperties": false
             }
+          },
+          "cam": {
+            "description": "Camera motion since the previous processed frame: the homography [h11, h12, h13, h21, h22, h23, h31, h32] (h33 = 1) taking a point of that frame to this one, on normalized coordinates; null at the start of a shot or when it could not be measured. Present on every processed frame when pipeline.camera_motion is",
+            "anyOf": [
+              {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "additionalItems": false,
+                "minItems": 8,
+                "maxItems": 8
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
