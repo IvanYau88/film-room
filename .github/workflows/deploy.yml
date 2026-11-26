@@ -1,4 +1,5 @@
-# Deploys main to Vercel production on every push, using a Vercel API token.
+# Checks every pull request and push, and deploys main to Vercel production
+# once the checks pass, using a Vercel API token.
 #
 # Why: on Vercel's Hobby plan, Git-triggered deployments are blocked unless the
 # commit author is the account owner, so a collaborator's merge never goes live.
@@ -7,18 +8,13 @@
 # `next build`) and the project's environment variables work as before.
 #
 # One-time setup: README "Deploying from GitHub Actions".
-name: Deploy to Vercel
+name: Check and deploy
 
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
-
-# One production deploy at a time, in order; never cancel one part way through
-# its migrations.
-concurrency:
-  group: vercel-production
-  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -29,9 +25,49 @@ env:
   GITHUB_REPO_ID: ${{ github.repository_id }}
 
 jobs:
+  # The gate: a push to main deploys only if these pass (AGENTS.md: all three
+  # must stay clean). Pull requests run the same checks.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Lint
+        run: npx eslint .
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npx vitest run
+
+  # The tracker's Python lint and tests (tracker/README.md). Reported on the run
+  # but not part of the gate, because they cannot block a web deploy.
+  tracker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint
+        run: |
+          tracker/scripts/uv.sh run --locked ruff check
+          tracker/scripts/uv.sh run --locked ruff format --check
+      - name: Test
+        run: tracker/scripts/uv.sh run --locked pytest -q
+
   deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # One production deploy at a time, in order; never cancel one part way
+    # through its migrations.
+    concurrency:
+      group: vercel-production
+      cancel-in-progress: false
     steps:
       - name: Create the production deployment
         id: create

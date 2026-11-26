@@ -177,6 +177,9 @@ On Vercel's Hobby plan a deployment started by a push is blocked unless the comm
 Vercel still does the build, so `vercel-build` (migrations, then `next build`) and the project's environment variables work as before.
 Anyone who can merge to `main` can now deploy, with no Vercel seat.
 
+The same workflow checks every pull request, and gates the deploy on it: `npx eslint .`, `npm run typecheck` and `npx vitest run` must pass before `main` is deployed.
+The tracker's Python lint and tests run beside them and show on the run, but they do not block a deploy.
+
 One-time setup, in this order:
 
 1. In Vercel, **Account Settings, Tokens**: create a token scoped to the team that owns the project.
@@ -188,7 +191,7 @@ One-time setup, in this order:
 
 The team and project ids in the workflow are not secrets.
 Change them there if the project moves.
-To deploy by hand, run the workflow from **Actions, Deploy to Vercel, Run workflow**.
+To deploy by hand, run the workflow from **Actions, Check and deploy, Run workflow**.
 
 ## Team login
 
