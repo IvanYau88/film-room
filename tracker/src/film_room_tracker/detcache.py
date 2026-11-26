@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import dataclasses
 import gzip
+import json
+import os
 import pickle
 from pathlib import Path
 from typing import Any
@@ -90,3 +92,104 @@ class ReplayDetector:
 
     def close(self) -> None:
         pass
+
+
+class CheckpointMismatch(ValueError):
+    """The checkpoint on disk is from another run (a different video, window, frame rate, tiling or model)."""
+
+
+class CheckpointDetector:
+    """Saves each frame's detections to `path` as they are made, so a stopped run picks up where it left off.
+
+    On a CPU a full practice takes days; a crash, a restart or a laptop going to sleep used to lose all of it.
+    The file starts with a fingerprint of everything detection depends on. When it exists and matches, the
+    calls it holds are answered from it (the same tiles in the same order, checked) and the detector runs only
+    for the rest, appending as it goes; the tracker then runs over the whole window as if nothing had stopped,
+    so the result is the one an uninterrupted run gives. Each record is flushed to disk before the next frame,
+    and a record cut short by the stop is dropped. Detection settings that differ stop the run
+    (`CheckpointMismatch`) rather than mix two runs.
+    """
+
+    def __init__(self, inner: Detector, path: Path, fingerprint: dict[str, Any]) -> None:
+        self.inner, self.path = inner, path
+        self.info = inner.info
+        self.fingerprint = json.loads(json.dumps(fingerprint, sort_keys=True, default=str))
+        self.cached: list[tuple[list[tuple[int, int]], float, list[tuple[np.ndarray, np.ndarray]]]] = []
+        self.k = 0
+        records, good = _read_records(path) if path.exists() else ([], 0)
+        if records:
+            if not isinstance(records[0], dict) or records[0].get("fingerprint") != self.fingerprint:
+                raise CheckpointMismatch(
+                    f"{path} is from a different run (video, window, frame rate, tiling or model "
+                    "changed): run with the same settings to carry on, or add --fresh to start over"
+                )
+            self.cached = records[1:]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not records:
+            self.out = path.open("wb")  # kept open for the run
+            self._write({"fingerprint": self.fingerprint})
+        else:
+            self.out = path.open("r+b")
+            self.out.truncate(good)  # drop a record cut short by the stop
+            self.out.seek(good)
+
+    @property
+    def resumed_calls(self) -> int:
+        return len(self.cached)
+
+    def _write(self, record: Any) -> None:
+        data = pickle.dumps(record, protocol=pickle.HIGHEST_PROTOCOL)
+        self.out.write(len(data).to_bytes(_LEN_BYTES, "little") + data)
+        self.out.flush()
+        os.fsync(self.out.fileno())
+
+    def detect(self, tiles: list[np.ndarray], threshold: float) -> list[TileDetections]:
+        shapes = [tuple(t.shape[:2]) for t in tiles]
+        if self.k < len(self.cached):
+            want, saved_threshold, boxes = self.cached[self.k]
+            if [tuple(s) for s in want] != shapes or saved_threshold != threshold:
+                raise CheckpointMismatch(
+                    f"{self.path}: frame {self.k} differs from the saved run; add --fresh to start over"
+                )
+            self.k += 1
+            return [TileDetections(xyxy, conf) for xyxy, conf in boxes]
+        out = self.inner.detect(tiles, threshold)
+        self._write((shapes, threshold, [(d.xyxy.copy(), d.conf.copy()) for d in out]))
+        self.k += 1
+        return out
+
+    def pause(self) -> None:
+        self.inner.pause()
+
+    def close(self) -> None:
+        self.out.close()
+        self.inner.close()
+
+    def finish(self) -> None:
+        """The run completed: the checkpoint is no longer needed."""
+        self.path.unlink(missing_ok=True)
+
+
+_LEN_BYTES = 8
+
+
+def _read_records(path: Path) -> tuple[list[Any], int]:
+    """The whole records in a checkpoint (each a length, then a pickle) and the byte offset after the last.
+
+    A record whose length runs past the end of the file, or whose bytes do not unpickle, was cut short by the
+    stop: it and anything after it are left out.
+    """
+    data = path.read_bytes()
+    records: list[Any] = []
+    at = 0
+    while at + _LEN_BYTES <= len(data):
+        n = int.from_bytes(data[at : at + _LEN_BYTES], "little")
+        end = at + _LEN_BYTES + n
+        if n == 0 or end > len(data):
+            break
+        try:
+            records.append(pickle.loads(data[at + _LEN_BYTES : end]))
+        except Exception:  # any damage ends the readable part
+            break
+        at = end
+    return records, at

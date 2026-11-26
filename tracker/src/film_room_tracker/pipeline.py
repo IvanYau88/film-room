@@ -93,6 +93,9 @@ class PipelineSpec(SourceOptions):
     precision: PrecisionRequest = "auto"
     models_dir: str
     chunk_sec: float = Field(default=output.DEFAULT_CHUNK_SEC, gt=0)
+    # Where to save each frame's detections as they are made, so the same run started again picks up where
+    # it stopped (`detcache.CheckpointDetector`); deleted once the result is written. `tracker track` sets it.
+    checkpoint: str | None = None
 
 
 class Cancelled(Exception):
@@ -222,6 +225,26 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             opened = dataclasses.replace(
                 opened, detector=detcache.RecordingDetector(opened.detector, Path(record))
             )
+        if spec.checkpoint:
+            fingerprint = {
+                "video_sha256": sha,
+                "start_sec": spec.start_sec,
+                "end_sec": window_end,
+                "stride": stride,
+                "detector": dataclasses.asdict(opened.detector.info),
+                "tiling": profile.tiling.model_dump(),
+                "roi": spec.roi,
+            }
+            try:
+                checkpoint = detcache.CheckpointDetector(opened.detector, Path(spec.checkpoint), fingerprint)
+            except detcache.CheckpointMismatch:
+                opened.detector.close()
+                raise
+            if checkpoint.resumed_calls:
+                log.info(
+                    "resuming: %d frames already detected in %s", checkpoint.resumed_calls, spec.checkpoint
+                )
+            opened = dataclasses.replace(opened, detector=checkpoint)
     hooks.on_device(opened)
     hooks.on_gpu(opened.choice.is_gpu)
     detector = opened.detector
@@ -602,6 +625,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         wall,
         ", ".join(f"{k}={v}" for k, v in stats.items()),
     )
+    if isinstance(opened.detector, detcache.CheckpointDetector):
+        opened.detector.finish()
     return PipelineResult(
         written=written, header=header, device=opened.choice.label, wall_sec=wall, stats=stats
     )

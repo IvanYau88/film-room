@@ -107,6 +107,9 @@ tracker/scripts/uv.sh run tracker track CLIP.mp4 -o out/clip --device cpu --prof
 `max_scale=1.0` keeps the frame at its own size (15 tiles instead of 28), the ROI skips the sky above the field (move its 0.2 down to where the field starts), and 7.5 frames a second is enough for players, though not for the disc (`disc.enabled` needs the profile's 15).
 Weights download from Roboflow on first use; with no network, put `rf-detr-medium.pth` in the models folder (`TRACKER_DATA_DIR/models`) and the ONNX export happens once from it.
 
+**A stopped run carries on.** At those speeds a practice takes days, so `tracker track` saves each frame's detections next to the output as it goes (`DIR.detections`, flushed to disk every frame). After a crash, a restart or the computer sleeping, run the same command again: it logs "resuming: N frames already detected", detects only the rest, and gives the result an uninterrupted run would (the tracker runs over the whole window again, which takes seconds). The file is deleted once the result is written.
+It is tied to the video (its SHA-256), the window, the frame rate, the tiling and the model: a run with any of those changed stops and says so, and `--fresh` starts over. Tracker settings (`--set tracker.*`) can change between the two runs. Checked on 2 s of the 11-9 practice on the CPU: killed after 13 of 29 frames, carried on from frame 14 and finished.
+
 ### Full-game check
 
 The first end-to-end run on a whole game, on the GPU machine, with the app running locally in WSL from the branch under test.
@@ -161,7 +164,7 @@ FP16 is the default here too; it was checked against FP32 on ROCm, so compare on
 | `tracker agent --site URL` | The tracking helper: works the site's Track this film requests (see [The tracking helper](#the-tracking-helper-track-this-film)). Needs `TRACKER_HELPER_TOKEN`. |
 | `tracker doctor [--device D]` | Pick the device, load the detector, run a forward pass, and log the choice in one line. |
 | `tracker bench --video V` | Detector throughput per device, precision and batch size on real frames, and how closely each setting reproduces the FP32 boxes. |
-| `tracker track FILE -o DIR` | Run the pipeline in the current process, without the service. |
+| `tracker track FILE -o DIR [--fresh]` | Run the pipeline in the current process, without the service. Run it again after a stop to carry on (`DIR.detections`, see [On Linux](#on-linux-tests-cpu-runs)); `--fresh` starts over. |
 | `tracker cut SRC -o DEST --start S --duration D` | Copy a segment without re-encoding (for test clips). |
 | `tracker render RESULT --video V -o out.mp4` | Debug video, or `--still T` for a still, with boxes, track IDs and disc flights. |
 | `tracker retag RESULT [-o DIR] [--profile P] [--set K=V]` | Tag the people off the field again in a finished result (see [Off-field people](#off-field-people)): from its boxes only, CPU, no video, the tracks and boxes stay as they were. Writes over the folder unless `-o` names another. |
