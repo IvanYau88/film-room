@@ -594,6 +594,44 @@ def _dist_to_box_h(x: float, y: float, box: np.ndarray) -> float:
     return math.hypot(dx, dy) / max(y2 - y1, 1e-6)
 
 
+def drop_riders(flights: list[Flight], tracks: list[RawTrack], section: DiscSection) -> list[Flight]:
+    """The flights that do not ride along with one player (`DiscSection.rider_*`), renumbered.
+
+    When the drone follows running players, a leg or a white shoe can make a straight, fast streak in the
+    image that moves with them. A real disc leaves the thrower and reaches the receiver, so its position
+    relative to any one player's box changes along the flight.
+    """
+    if section.rider_max_drift_box_h <= 0:
+        return flights
+    boxes: dict[float, list[tuple[int, np.ndarray]]] = defaultdict(list)
+    for tr in tracks:
+        for o in tr.obs:
+            boxes[round(o.t, 3)].append((tr.track_id, o.box))
+
+    def rider(f: Flight) -> int | None:
+        obs = f.observed
+        rel: dict[int, list[tuple[float, float]]] = defaultdict(list)
+        for p in obs:
+            for tid, box in boxes.get(round(p.t, 3), ()):
+                x1, y1, x2, y2 = (float(v) for v in box)
+                h = max(y2 - y1, 1e-6)
+                if _dist_to_box_h(p.x, p.y, box) <= section.rider_max_dist_box_h:
+                    rel[tid].append(((p.x - (x1 + x2) / 2) / h, (p.y - (y1 + y2) / 2) / h))
+                else:
+                    rel[tid].append((math.nan, math.nan))
+        for tid, offs in rel.items():
+            if len(offs) < section.rider_min_share * len(obs) or any(math.isnan(o[0]) for o in offs):
+                continue
+            if math.hypot(offs[-1][0] - offs[0][0], offs[-1][1] - offs[0][1]) < section.rider_max_drift_box_h:
+                return tid
+        return None
+
+    kept = [f for f in flights if rider(f) is None]
+    for n, f in enumerate(kept, start=1):
+        f.flight_id = n
+    return kept
+
+
 def assign_owners(flights: list[Flight], tracks: list[RawTrack], section: DiscSection) -> None:
     """Name the tracks at both ends of every flight, as estimates.
 

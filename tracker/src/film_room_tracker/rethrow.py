@@ -116,9 +116,14 @@ def add_throws(
             if processed
             else 0.0,
         )
+    tracks = tracks_from_frames(header, frames)
     flights = disc.link_flights(finder.candidates, processed, finder.link_params(process_fps, tuple(cuts)))
+    found = len(flights)
+    flights = disc.drop_riders(flights, tracks, profile.disc)
+    if found > len(flights):
+        log.info("throws: %d flight(s) moving with a player dropped", found - len(flights))
     release.find_releases(flights, video_path, finder, processed, process_fps, cuts)
-    disc.assign_owners(flights, tracks_from_frames(header, frames), profile.disc)
+    disc.assign_owners(flights, tracks, profile.disc)
     header["disc"] = disc.to_document(
         flights, len(finder.candidates), finder.header_params(round(process_fps, 6)), width, height
     )

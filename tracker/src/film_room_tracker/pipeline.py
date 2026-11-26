@@ -444,6 +444,10 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             [t for _, t in processed],
             disc_finder.link_params(process_fps, tuple(scene_cuts)),
         )
+        found = len(flights)
+        flights = disc.drop_riders(flights, on_field, profile.disc)
+        if found > len(flights):
+            log.info("disc: %d flight(s) moving with a player dropped", found - len(flights))
         hooks.on_phase("finalizing", "following the disc back to the release")
         release.find_releases(flights, path, disc_finder, [t for _, t in processed], process_fps, scene_cuts)
         disc.assign_owners(flights, on_field, profile.disc)

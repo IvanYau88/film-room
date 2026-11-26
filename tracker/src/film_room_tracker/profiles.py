@@ -221,6 +221,14 @@ class DiscSection(_Strict):
     # A flight that overlaps this many others is dropped with them: a burst of simultaneous "flights" is
     # the background during a camera move. Raise it for drills with several discs in the air.
     max_concurrent_flights: int = Field(default=3, ge=1)
+    # A flight that rides along with a player is legs or shoes while the drone follows the play, not a disc:
+    # dropped when one track's box is there for at least `rider_min_share` of its sightings, never more than
+    # `rider_max_dist_box_h` box heights from it, and the flight moves less than `rider_max_drift_box_h` box
+    # heights relative to that box from first to last. A real disc passes players (11-9 practice: the false
+    # flight drifted 0.06 box heights against its rider; the real one had no track that near).
+    rider_max_dist_box_h: float = Field(default=1.0, ge=0)
+    rider_max_drift_box_h: float = Field(default=0.5, ge=0)
+    rider_min_share: float = Field(default=0.8, gt=0, le=1)
     # Thrower and receiver: the closest player box within this many box heights of each end of a flight,
     # looking this far before the start and after the end.
     owner_max_dist_box_h: float = Field(default=0.75, ge=0)

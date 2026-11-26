@@ -473,6 +473,22 @@ What settled each default:
 - **15 Hz.** 30 Hz halves throughput for less than the matching change gained.
 - **Medium detector, tile scale 1.48 for this 1080p footage.** Not re-tuned in this step; RF-DETR medium was the approved default.
 
+**Checked again on clean footage (11-9 practice, 0:16 to 0:28 of the YouTube WebM, 15 Hz, recorded detections replayed).**
+Proxies: on-field tracks, tracks under 3 s, tracks of 10 s or more, and jumps (a box's feet moving more than 0.6 box heights in one 15 Hz frame after the drone's recorded motion is taken out, which a player cannot do).
+
+| Run | On-field tracks | Under 3 s | 10 s or longer | Jumps |
+| --- | --- | --- | --- | --- |
+| **Default** | 28 | 2 | 17 | 5 |
+| `track_buffer_sec` 1 / 4 | 28 / 28 | 2 / 2 | 18 / 17 | 7 / 5 |
+| Activation thresholds 0.35 / 0.55 | 33 / 27 | 5 / 4 | 16 / 17 | 9 / 5 |
+| `min_match_iou` 0.2 / 0.5 | 30 / 51 | 3 / 35 | 12 / 1 | 5 / 0 |
+| `minimum_consecutive_frames` 1 / 3 | 30 / 28 | 3 / 3 | 13 / 17 | 5 / 5 |
+| Stitching 3 s, 2.5 box heights | 28 | 2 | 17 | 5 |
+| ByteTrack | 34 | 10 | 9 | 25 |
+| Without camera-motion compensation | 37 | 12 | 7 | 18 |
+
+Nothing beat the defaults, so they stay. Twelve seconds of one practice is a small sample. Proxies stand in for labels until the coach names players, after which the app's `npm run tracking:score` (README "Scoring the tracking") counts breaks and swaps against those names.
+
 A hand-labelled test clip (for HOTA, IDF1 and ID-switch counts with `trackers eval`) is the next step for tuning beyond this.
 
 ### Known weaknesses on this footage
@@ -509,7 +525,8 @@ How it works (`src/film_room_tracker/disc.py`):
 3. A blob is a candidate when it is disc-sized and bright, outside every player box grown by `box_margin` (white shoes and shirts move too), not in a cluster of change that the players do not explain, and inside the field polygon when the job has one.
 4. After the run, candidates are chained with a constant-velocity prediction, chains broken for up to 0.6 s (behind a player) are joined, and only chains that are long, fast, dense and straight enough are kept as flights.
    A burst of overlapping flights (more than `max_concurrent_flights` at once) is the background during a camera move the motion estimate could not follow, and is dropped.
-5. Each flight is followed back through the pixels to the release (below), and the player tracks around it are ranked as the thrower.
+5. A flight that rides along with one player is dropped (`rider_*`): when the drone follows runners, a leg or a white shoe can streak straight and fast with them, but a real disc moves relative to every player box. On the 11-9 practice (0:16 to 0:28, 15 Hz) this removed the one false flight, which stayed within 0.06 box heights of its runner, and kept the one real throw.
+6. Each flight is followed back through the pixels to the release (below), and the player tracks around it are ranked as the thrower.
    The receiver is the player track closest to the path traced forward from where the flight ends (0.5 s), within 0.75 box heights.
 
 In the result, `disc.flights` holds normalized centre points (gaps filled in and marked `interp: true`), the mean speed in frame heights per second, and `thrower_track_id` and `receiver_track_id` (or null), every flight marked `estimate: true`.

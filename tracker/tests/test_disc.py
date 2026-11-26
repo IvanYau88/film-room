@@ -832,3 +832,21 @@ def test_throws_are_found_again_in_a_result_tracked_without_them(
     assert flight["first_t"] == pytest.approx(release, abs=0.25)
     assert flight["last_t"] == pytest.approx(catch, abs=0.25)
     assert flight["thrower_track_id"] != flight["receiver_track_id"]
+
+
+def test_a_flight_that_moves_with_a_player_is_dropped():
+    """The drone follows two runners; a white shoe streaks along with them. A real throw passes a player."""
+    times = [k / 15 for k in range(10)]
+    runner = RawTrack(track_id=9)
+    standing = RawTrack(track_id=4)
+    for k, t in enumerate(times):
+        x = 800 - 240 * t  # the runner and the shoe move together in the image
+        runner.obs.append(Obs(i=k, t=t, box=np.array([x - 15, 500, x + 15, 560.0]), conf=0.9))
+        standing.obs.append(Obs(i=k, t=t, box=np.array([395, 500, 425, 560.0]), conf=0.9))
+    shoe = disc.Flight([disc.DiscPoint(t, 800 - 240 * t + 25, 555) for t in times])
+    throw = disc.Flight([disc.DiscPoint(t, 300 + 400 * t, 520) for t in times])  # past the standing player
+    kept = disc.drop_riders([shoe, throw], [runner, standing], DiscSection(enabled=True))
+    assert kept == [throw]
+    assert throw.flight_id == 1
+    off = DiscSection(enabled=True, rider_max_drift_box_h=0)
+    assert len(disc.drop_riders([shoe, throw], [runner, standing], off)) == 2
