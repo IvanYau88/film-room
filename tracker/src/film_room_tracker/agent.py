@@ -47,7 +47,7 @@ log = logging.getLogger(__name__)
 #: One request to the site carries at most this much (Vercel refuses function bodies over 4.5 MB).
 MAX_PART_BYTES = 4 * 1024 * 1024
 #: Devices that are a graphics card. `cpu` (and the fake test detector) never count.
-GPU_KINDS = ("rocm", "cuda", "directml")
+GPU_KINDS = ("rocm", "cuda", "tensorrt", "directml")
 #: Longest failure reason the site keeps.
 MAX_REASON = 500
 CLAIM_HEADER = "X-Helper-Claim"

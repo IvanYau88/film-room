@@ -147,3 +147,70 @@ def test_cuda_probe_rejects_cpu_and_rocm_builds_and_missing_drivers(monkeypatch:
     monkeypatch.setitem(sys.modules, "torch", _fake_torch(cuda="12.8", hip=None, available=False))
     with pytest.raises(DeviceUnavailable, match="NVIDIA driver"):
         probe("cuda")
+
+
+def test_tensorrt_is_opt_in_and_fp16_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    import onnxruntime as ort
+
+    from film_room_tracker import devices
+
+    assert "tensorrt" not in devices.AUTO_ORDER  # its boxes must be checked against cuda first
+    monkeypatch.setattr(ort, "get_available_providers", lambda: ["CPUExecutionProvider"])
+    with pytest.raises(DeviceUnavailable, match="setup-trt"):
+        probe("tensorrt")
+    monkeypatch.setattr(
+        ort, "get_available_providers", lambda: ["TensorrtExecutionProvider", "CUDAExecutionProvider"]
+    )
+    choice = probe("tensorrt")
+    assert choice.is_gpu and not choice.is_torch_gpu
+    assert resolve_precision("auto", choice) == "fp16"
+    assert resolve_precision("fp32", choice) == "fp32"
+
+
+def test_tensorrt_engine_is_built_for_whole_frames_and_cached_per_precision(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    import onnxruntime as ort
+
+    from film_room_tracker.detectors import rfdetr
+
+    model = tmp_path / "onnx" / "rf-detr-medium.onnx"
+    model.parent.mkdir()
+    model.write_bytes(b"onnx")
+    (tmp_path / "rf-detr-medium.pth").write_bytes(b"weights")
+    monkeypatch.setattr(rfdetr, "export_onnx", lambda variant, models_dir: model)
+    seen: list[object] = []
+
+    class FakeInput:
+        name, shape = "input", ["batch", 3, 576, 576]
+
+    class FakeSession:
+        def __init__(
+            self, path: str, sess_options: object = None, providers: list[object] | None = None
+        ) -> None:
+            self.providers = providers or []
+            seen.append(self.providers)
+
+        def get_inputs(self) -> list[FakeInput]:
+            return [FakeInput()]
+
+        def get_providers(self) -> list[str]:
+            first = self.providers[0]
+            return [first[0] if isinstance(first, tuple) else first]  # type: ignore[index]
+
+    monkeypatch.setattr(ort, "InferenceSession", FakeSession)
+    monkeypatch.setattr(ort, "preload_dlls", lambda: None, raising=False)
+    det = rfdetr.RfDetrOnnxDetector("medium", tmp_path, "TensorrtExecutionProvider", "tensorrt:0")
+    name, opts = seen[-1][0]  # type: ignore[index, misc]
+    assert name == "TensorrtExecutionProvider" and seen[-1][1] == "CUDAExecutionProvider"  # type: ignore[index]
+    assert opts["trt_fp16_enable"] is True
+    assert opts["trt_profile_opt_shapes"] == "input:28x3x576x576"
+    assert opts["trt_profile_max_shapes"] == f"input:{rfdetr.TRT_MAX_BATCH}x3x576x576"
+    assert opts["trt_engine_cache_path"].endswith("trt-cache/fp16")
+    assert det.batch_size == rfdetr.TRT_MAX_BATCH and det.info.precision == "fp16"
+
+    fp32 = rfdetr.RfDetrOnnxDetector(
+        "medium", tmp_path, "TensorrtExecutionProvider", "tensorrt:0", trt_fp16=False
+    )
+    assert seen[-1][0][1]["trt_engine_cache_path"].endswith("trt-cache/fp32")  # type: ignore[index]
+    assert fp32.info.precision == "fp32"
