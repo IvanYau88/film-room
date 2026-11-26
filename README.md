@@ -366,6 +366,7 @@ A run from either source is used the same way:
    Where the tracker followed the disc back to the release it ranks the likely throwers (tracker README, "Who threw it"); the first is the thrower, the row offers the others ("Or was it track 12?") until the throw is drafted, and one click picks that track as the thrower.
    The pick is kept with the run, never made by the tracker, and a throw without those candidates (an older result) works as before.
    The receiver is the tracker's box nearest where it lost the disc, which in the catch is often a defender (right for 1 of 3 caught throws on the 11-9 practice), so each row also has "Caught by": a player from the roster, "Nobody (incomplete)", or back to the tracker's guess. It is kept with the run (`tracking_runs.receiver_picks`) and carried to a re-tagged copy of the same tracking; an incomplete throw drafts as "Throw by Josh, incomplete" once the thrower is named.
+   When the next throw starts within 8 s and its thrower is named, the row offers that player ("Ryan threw next, so probably caught it. Ryan?"): whoever throws next caught it, unless it was a turnover. One click sets it; nothing is set on its own.
    "Name" pauses on the release so the coach can name the thrower and receiver. "Draft clips" creates a pending clip ("Josh to Ryan", a coaching point, from 2 s before the release to 1.5 s after the catch) for each throw whose two players are both named; throws with an unnamed end are left for the coach, never guessed.
    Each flight is drafted at most once per run, so dismissing a draft does not bring it back.
 
@@ -414,6 +415,7 @@ Anchors are coach-only (`/api/films/<id>/tracking/field`) and are dropped with t
 
 **Workload** (`src/tracking/workload.ts`, `src/components/workload-panel.tsx`) adds the field numbers up by point. Each drone shot (the stretch between two scene cuts inside the tracked part of the film, 15 s or longer) is taken as a point; the coach unticks drills and breaks. "Measure every shot" reads each shot through the same metrics route, 5 minutes per request, and per named player shows points played (on the mapped field for at least 10 s of the shot, or a third of a short one), distance, distance per point, top speed and fast runs.
 A fast run starts when the 1 s speed reaches 4.17 m/s (15 km/h, a common high-speed-running cutoff in team-sport tracking; there is no agreed one) and ends below 85% of that, counted only where speeds can be read. Unnamed tracks are left out, and a shot without an anchor shows as "not mapped". Nothing is stored: the panel measures on demand.
+Below the totals, **Lines** lays out who played which counted point (players down, points across, each cell the player's distance in that point), for spotting who is playing too much or too little.
 
 ## Privacy and access
 

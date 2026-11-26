@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
 import { FAST_RUN_MS } from "@/tracking/field-metrics";
-import { partsOf, shotResult, workload, type NamedMetrics, type Shot, type ShotResult } from "@/tracking/workload";
+import { lineGrid, partsOf, shotResult, workload, type NamedMetrics, type Shot, type ShotResult } from "@/tracking/workload";
 import { btn } from "./ui";
 
 interface Props {
@@ -62,6 +62,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, onGo }: Props) 
     });
 
   const rows = workload(results, counted);
+  const lines = lineGrid(results, counted);
   const unmapped = results.filter((r) => r.mappedShare < 0.5).map((r) => r.shot.n);
 
   return (
@@ -142,9 +143,58 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, onGo }: Props) 
           </tbody>
         </table>
       )}
+      {lines.rows.length > 0 && lines.shots.length > 1 && <LinesTable lines={lines} names={names} onGo={onGo} />}
       {results.length > 0 && rows.length === 0 && !progress && (
         <p className="mt-2 text-xs text-soft">No named players on the field map in the counted shots yet. Name players first.</p>
       )}
     </section>
+  );
+}
+
+/** Who played each counted point: players down, shots across, their distance in each point they played. */
+export function LinesTable({
+  lines,
+  names,
+  onGo,
+}: {
+  lines: ReturnType<typeof lineGrid>;
+  names: Map<string, string>;
+  onGo: (t: number) => void;
+}) {
+  return (
+    <div className="mt-3">
+      <h3 className="text-sm font-semibold">Lines</h3>
+      <p className="text-xs text-soft">Who played each counted point, with their distance in it.</p>
+      <div className="mt-1 overflow-x-auto">
+        <table className="text-left text-xs">
+          <thead className="text-soft">
+            <tr>
+              <th className="pr-2 font-normal">Player</th>
+              {lines.shots.map((shot) => (
+                <th key={shot.n} className="px-1 text-center font-normal">
+                  <button type="button" className="tnum text-accent underline" onClick={() => onGo(shot.start)} title={`Go to shot ${shot.n} (${formatTime(shot.start)})`}>
+                    {shot.n}
+                  </button>
+                </th>
+              ))}
+              <th className="pl-2 font-normal">Points</th>
+            </tr>
+          </thead>
+          <tbody className="tnum">
+            {lines.rows.map((row) => (
+              <tr key={row.playerId} className="border-t border-line">
+                <td className="pr-2 text-sm">{names.get(row.playerId) ?? "Unknown"}</td>
+                {row.cells.map((d, k) => (
+                  <td key={lines.shots[k]!.n} className={`px-1 text-center ${d === null ? "text-soft" : "bg-accent/15"}`}>
+                    {d === null ? "·" : Math.round(d)}
+                  </td>
+                ))}
+                <td className="pl-2 text-sm">{row.points}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }

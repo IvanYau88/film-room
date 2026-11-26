@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { partsOf, played, shotResult, shotsOf, workload, type NamedMetrics, type Shot } from "./workload";
+import { lineGrid, partsOf, played, shotResult, shotsOf, workload, type NamedMetrics, type Shot } from "./workload";
 
 const metrics = (playerId: string | null, distanceM: number, topSpeedMs: number | null, fastRuns: number, mappedSec: number): NamedMetrics => ({
   trackId: 1,
@@ -64,6 +64,14 @@ describe("workload", () => {
       // Ryan was barely on the field in shot 2: one point.
       { playerId: "ryan", points: 1, distanceM: 150, perPointM: 150, topSpeedMs: 5, fastRuns: 1 },
     ]);
+    expect(lineGrid(results, new Set([1, 2]))).toEqual({
+      shots: [a, b],
+      rows: [
+        { playerId: "josh", cells: [200, 120], points: 2 },
+        { playerId: "ryan", cells: [150, null], points: 1 },
+      ],
+    });
+    expect(lineGrid(results, new Set([2])).rows).toEqual([{ playerId: "josh", cells: [120], points: 1 }]);
     // Shot 1 left out (a drill).
     expect(workload(results, new Set([2]))).toEqual([{ playerId: "josh", points: 1, distanceM: 120, perPointM: 120, topSpeedMs: 6.5, fastRuns: 2 }]);
   });

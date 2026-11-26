@@ -97,6 +97,24 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                   </select>
                 </label>
               )}
+              {status !== "drafted" &&
+                t.nextThrower &&
+                !t.receiverPicked &&
+                t.receiver.playerId !== t.nextThrower &&
+                names.has(t.nextThrower) && (
+                  <span className="flex basis-full items-center gap-2 text-xs text-soft">
+                    {names.get(t.nextThrower)} threw next, so probably caught it.
+                    <button
+                      type="button"
+                      className={`${btn} min-h-9 px-2.5`}
+                      disabled={busy}
+                      onClick={() => onPickReceiver(t, { playerId: t.nextThrower! })}
+                      title={`Set ${names.get(t.nextThrower)} as the receiver`}
+                    >
+                      {names.get(t.nextThrower)}?
+                    </button>
+                  </span>
+                )}
               {alternatives.length > 0 && (
                 <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-soft">
                   {t.throwerPicked ? "You picked the thrower. The tracker also considered" : "Or was it"}

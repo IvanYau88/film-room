@@ -127,3 +127,28 @@ export function workload(results: readonly ShotResult[], counted: ReadonlySet<nu
     .map((t) => ({ ...t, perPointM: t.distanceM / t.points }))
     .sort((a, b) => b.points - a.points || b.distanceM - a.distanceM);
 }
+
+export interface LineRow {
+  playerId: string;
+  /** Distance in each counted shot, in shot order; null where the player did not play it. */
+  cells: (number | null)[];
+  points: number;
+}
+
+/**
+ * Who played which point: one row per named player, one cell per counted shot (its distance, or null), the
+ * players with the most points first. For spotting who is playing too much or too little.
+ */
+export function lineGrid(results: readonly ShotResult[], counted: ReadonlySet<number>): { shots: Shot[]; rows: LineRow[] } {
+  const used = results.filter((r) => counted.has(r.shot.n));
+  const ids = new Set(used.flatMap((r) => [...r.players].filter(([, w]) => played(w, r.shot)).map(([id]) => id)));
+  const rows = [...ids].map((playerId) => {
+    const cells = used.map((r) => {
+      const w = r.players.get(playerId);
+      return w && played(w, r.shot) ? w.distanceM : null;
+    });
+    return { playerId, cells, points: cells.filter((c) => c !== null).length };
+  });
+  rows.sort((a, b) => b.points - a.points || a.playerId.localeCompare(b.playerId));
+  return { shots: used.map((r) => r.shot), rows };
+}
