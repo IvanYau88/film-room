@@ -850,3 +850,20 @@ def test_a_flight_that_moves_with_a_player_is_dropped():
     assert throw.flight_id == 1
     off = DiscSection(enabled=True, rider_max_drift_box_h=0)
     assert len(disc.drop_riders([shoe, throw], [runner, standing], off)) == 2
+
+
+def test_a_near_disc_streak_counts_beside_tall_players_only() -> None:
+    """Near the drone the blurred disc is longer than the profile's limits; tall players nearby allow it."""
+    world = _texture()
+
+    def found_with(box_h: float, growth: float = 4.0) -> int:
+        finder = _finder(max_size_growth=growth)
+        box = np.array([[520, 200 - box_h / 2, 520 + box_h / 3, 200 + box_h / 2]], dtype=np.float32)
+        finder.update(_frame(world, (0, 0)), 0, 0.0, box)
+        img = _frame(world, (0, 0))
+        cv2.ellipse(img, (300, 200), (20, 4), 0, 0, 360, DISC, -1)  # a 41 x 9 px streak
+        return len(finder.update(img, 2, 2 / FPS, box))
+
+    assert found_with(box_h=100) == 1  # players 2.8 times the typical height
+    assert found_with(box_h=30) == 0  # far players: the profile's 32 px limit holds
+    assert found_with(box_h=100, growth=1.0) == 0  # growth off

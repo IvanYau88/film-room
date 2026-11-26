@@ -306,7 +306,19 @@ class DiscFinder:
             return []
         area = stats[1:, cv2.CC_STAT_AREA]
         side = np.maximum(stats[1:, cv2.CC_STAT_WIDTH], stats[1:, cv2.CC_STAT_HEIGHT])
-        sized = (area >= self._min_area) & (area <= self._max_area) & (side <= self._max_side)
+        # Near the drone the disc (and its motion blur) is bigger than the profile's sizes allow: they
+        # are set for its typical player. Grow the upper limits with the height of the players at the
+        # blob's row, so a near disc counts without letting bigger blobs through on far players.
+        raw = np.asarray(player_xyxy, dtype=np.float32).reshape(-1, 4)
+        rows = (raw[:, 1] + raw[:, 3]) / 2 * self.scale
+        grow = np.clip((raw[:, 3] - raw[:, 1]) / max(self.typical_player_px, 1e-6), 1.0, s.max_size_growth)
+
+        def growth(y: float) -> float:
+            return float(grow[np.argmin(np.abs(rows - y))]) if s.max_size_growth > 1 and len(grow) else 1.0
+
+        most = float(grow.max()) if s.max_size_growth > 1 and len(grow) else 1.0
+        big, long = self._max_area * most * most, self._max_side * most
+        sized = (area >= self._min_area) & (area <= big) & (side <= long)
         keep = np.nonzero(sized)[0] + 1
         if len(keep) == 0:
             return []
@@ -324,13 +336,16 @@ class DiscFinder:
         found: list[DiscCandidate] = []
         for label in keep:
             x, y, bw, bh, a = (int(v) for v in stats[label])
+            g = growth(y + bh / 2)
+            if a > self._max_area * g * g or max(bw, bh) > self._max_side * g:
+                continue
             sub = labels[y : y + bh, x : x + bw] == label
             luma = float(grey[y : y + bh, x : x + bw][sub].mean())
             if luma < s.min_blob_luma:
                 continue
             x0, y0, x1, y1 = max(0, x - r), max(0, y - r), min(w, x + bw + r), min(h, y + bh + r)
             around = int(integral[y1, x1] - integral[y0, x1] - integral[y1, x0] + integral[y0, x0])
-            if around - 2 * a > self._iso_max:
+            if around - 2 * a > self._iso_max * g * g:
                 continue
             cx, cy = (float(v) / self.scale for v in centroids[label])
             if _in_boxes(cx, cy, boxes):
