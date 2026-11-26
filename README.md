@@ -170,6 +170,26 @@ Point previews at a separate Supabase project, or accept that they share product
 
 Vercel applies a changed environment variable only to new deployments, so redeploy after changing one.
 
+### Deploying from GitHub Actions
+
+On Vercel's Hobby plan a deployment started by a push is blocked unless the commit's author is the account owner ("the commit author doesn't have permission to create deployments for this project"), so a collaborator's merge to `main` never goes live.
+`.github/workflows/deploy.yml` fixes this: on every push to `main` it creates the production deployment through the Vercel API with the owner's token, then waits for the build.
+Vercel still does the build, so `vercel-build` (migrations, then `next build`) and the project's environment variables work as before.
+Anyone who can merge to `main` can now deploy, with no Vercel seat.
+
+One-time setup, in this order:
+
+1. In Vercel, **Account Settings, Tokens**: create a token scoped to the team that owns the project.
+2. In GitHub, **Settings, Secrets and variables, Actions**: add a repository secret named `VERCEL_TOKEN` with that token.
+3. Merge the workflow to `main`.
+   Its first run is the deployment of that merge: check **Actions** for a green run.
+4. In Vercel, **Settings, Git**: set **Create deployments** to disabled, so a push no longer starts a second, blocked deployment.
+   Do this only after step 3 has worked.
+
+The team and project ids in the workflow are not secrets.
+Change them there if the project moves.
+To deploy by hand, run the workflow from **Actions, Deploy to Vercel, Run workflow**.
+
 ## Team login
 
 Everyone has an account with a username and a password, stored in the app's own database.

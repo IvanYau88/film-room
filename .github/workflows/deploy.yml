@@ -1,0 +1,87 @@
+# Deploys main to Vercel production on every push, using a Vercel API token.
+#
+# Why: on Vercel's Hobby plan, Git-triggered deployments are blocked unless the
+# commit author is the account owner, so a collaborator's merge never goes live.
+# A deployment created through the API by the token's owner is not blocked.
+# Vercel still does the build itself, so `vercel-build` (migrations, then
+# `next build`) and the project's environment variables work as before.
+#
+# One-time setup: README "Deploying from GitHub Actions".
+name: Deploy to Vercel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One production deploy at a time, in order; never cancel one part way through
+# its migrations.
+concurrency:
+  group: vercel-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  VERCEL_TEAM_ID: team_hHqUKVA6NxyMDavdhz76B5u0
+  VERCEL_PROJECT_ID: prj_ulkltg5hgtxO3hQWQ5jhLkDWfu2r
+  GITHUB_REPO_ID: ${{ github.repository_id }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Create the production deployment
+        id: create
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::error::Add the VERCEL_TOKEN repository secret (README, Deploying from GitHub Actions)."
+            exit 1
+          fi
+          body=$(jq -n \
+            --arg project "$VERCEL_PROJECT_ID" \
+            --arg sha "$GITHUB_SHA" \
+            --argjson repoId "$GITHUB_REPO_ID" \
+            '{name: "film-room", project: $project, target: "production",
+              gitSource: {type: "github", repoId: $repoId, ref: "main", sha: $sha}}')
+          response=$(curl -sS -X POST \
+            "https://api.vercel.com/v13/deployments?teamId=$VERCEL_TEAM_ID&forceNew=1" \
+            -H "Authorization: Bearer $VERCEL_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "$body")
+          id=$(echo "$response" | jq -r '.id // empty')
+          if [ -z "$id" ]; then
+            echo "::error::Vercel refused the deployment: $(echo "$response" | jq -c '.error // .')"
+            exit 1
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "Deployment: https://vercel.com/deployments/$id" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for the build
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOYMENT_ID: ${{ steps.create.outputs.id }}
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 90); do
+            d=$(curl -sS "https://api.vercel.com/v13/deployments/$DEPLOYMENT_ID?teamId=$VERCEL_TEAM_ID" \
+              -H "Authorization: Bearer $VERCEL_TOKEN")
+            state=$(echo "$d" | jq -r '.readyState')
+            echo "state: $state"
+            case "$state" in
+              READY)
+                echo "Live: https://$(echo "$d" | jq -r '.url')" >> "$GITHUB_STEP_SUMMARY"
+                exit 0 ;;
+              ERROR|CANCELED|BLOCKED)
+                echo "::error::Deployment $state: $(echo "$d" | jq -r '.readyStateReason // .errorMessage // "see the Vercel build log"')"
+                exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Timed out waiting for the Vercel build."
+          exit 1
