@@ -409,6 +409,10 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         if profile.teams.enabled
         else {}
     )
+    if profile.teams.enabled and profile.appearance.enabled:
+        filled = teams.fill_from_looks(tracks, team_estimates)
+        if filled:
+            log.info("teams: %d track(s) without a shirt-colour team given one from how they look", filled)
 
     disc_doc: dict[str, Any] | None = None
     if disc_finder is not None:

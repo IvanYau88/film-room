@@ -73,3 +73,36 @@ def test_groups_can_be_found_among_some_tracks_and_given_to_all() -> None:
     assert separate[1].color_rgb == estimate_teams(field, min_samples=5)[1].color_rgb
     assert pulled[2].color_rgb == separate[2].color_rgb  # a track's own colour never depends on the others
     assert estimate_teams(everyone, min_samples=5, centers_from=field[:1]) == {}
+
+
+def _looked(track_id: int, look: list[float]) -> RawTrack:
+    from film_room_tracker.appearance import MIN_SAMPLES as LOOK_SAMPLES
+    from film_room_tracker.appearance import Looks
+
+    tr = RawTrack(track_id=track_id)
+    looks = Looks.empty()
+    for k in range(max(LOOK_SAMPLES, 3)):
+        looks.times.append(float(k))
+        looks.vectors.append(np.array(look, dtype=np.float64))
+    tr.looks = looks
+    return tr
+
+
+def test_fill_from_looks_names_a_clearly_closer_team_and_leaves_doubtful_ones() -> None:
+    from film_room_tracker.teams import MIN_CONFIDENCE, TeamEstimate, fill_from_looks
+
+    a1, a2, b1, b2 = _looked(1, [0, 0]), _looked(2, [0.2, 0]), _looked(3, [4, 0]), _looked(4, [4.2, 0])
+    near_a, between, no_colour = _looked(5, [0.5, 0]), _looked(6, [2.1, 0]), _looked(7, [3.9, 0.1])
+    est = {
+        1: TeamEstimate("A", [230, 230, 230], 0.6),
+        2: TeamEstimate("A", [230, 230, 230], 0.6),
+        3: TeamEstimate("B", [30, 30, 90], 0.6),
+        4: TeamEstimate("B", [30, 30, 90], 0.6),
+        5: TeamEstimate("unknown", [120, 120, 120], 0.05),
+        6: TeamEstimate("unknown", [120, 120, 120], 0.05),
+    }
+    filled = fill_from_looks([a1, a2, b1, b2, near_a, between, no_colour], est)
+    assert filled == 2
+    assert est[5].label == "A" and est[5].confidence == MIN_CONFIDENCE
+    assert est[6].label == "unknown"  # halfway between the two looks: left alone
+    assert est[7].label == "B" and est[7].color_rgb == [30, 30, 90]  # no shirt colour: the team's
