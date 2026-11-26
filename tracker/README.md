@@ -212,7 +212,7 @@ The local backend costs nothing, so its cost is always 0.
 | `TRACKER_MEDIA_ROOTS` | none | Folders submit-by-path may read, separated by `;` on Windows and `:` elsewhere. Unset turns submit-by-path off. |
 | `TRACKER_DATA_DIR` | `%LOCALAPPDATA%\film-room-tracker\data` or `~/.local/share/film-room-tracker` | Jobs, results, model weights, cost log. |
 | `TRACKER_HOST`, `TRACKER_PORT` | `127.0.0.1`, `8765` | Where the API listens. |
-| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `cuda`, `directml`, then `cpu`. A named device that does not work fails the job instead of falling back. |
+| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `cuda`, `directml`, then `cpu`. `tensorrt`, `openvino` and `openvino-gpu` are opt-in (Devices and speed). A named device that does not work fails the job instead of falling back. |
 | `TRACKER_PRECISION` | `auto` | `auto` is FP16 on a PyTorch GPU and FP32 elsewhere. |
 | `TRACKER_DETECTOR_VARIANT` | `medium` | RF-DETR `nano`, `small`, `medium` or `large`. |
 | `TRACKER_PROFILE`, `TRACKER_PROFILES_DIR` | `drone-night` | Footage profile name, and an extra folder of profiles. |
@@ -417,6 +417,15 @@ tracker/scripts/cuda.sh bench --video CLIP.mp4 --frames 30 --devices cuda,tensor
 ```
 
 The first FP32 row is the reference; use TensorRT only if its FP16 row keeps the boxes the reference has (the agreement column, as for ROCm FP16 above).
+
+**OpenVINO on an Intel laptop (opt-in, untested on hardware so far).** `--device openvino` runs the ONNX model through Intel's OpenVINO engine on the CPU, and `--device openvino-gpu` on the Intel integrated GPU, both through the `onnxruntime-ep-openvino` plugin, which loads into the installed ONNX Runtime instead of replacing it. On an Intel Windows laptop ONNX Runtime's own CPU provider measured 758 ms per tile and DirectML 1119 ms, so DirectML is no help there. The plugin is not in the lock file; `tracker.ps1` adds it when `FILM_ROOM_TRACKER_OPENVINO=1`. The GPU compiles the model on first use and caches it under `TRACKER_DATA_DIR/models/onnx/openvino-cache`. `openvino-gpu` counts as a graphics card for the tracking helper; `openvino` is a CPU and the helper refuses it. Compare both with the CPU provider before tracking with either:
+
+```powershell
+$env:FILM_ROOM_TRACKER_OPENVINO = '1'
+powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 bench --video CLIP.mp4 --frames 10 --devices cpu,openvino,openvino-gpu --precisions fp32,fp16 --batch-sizes 1,16
+```
+
+Use the faster one only if its agreement column matches the CPU reference.
 
 ## Sharing the GPU with Ollama
 

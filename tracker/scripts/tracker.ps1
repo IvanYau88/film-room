@@ -20,7 +20,8 @@
   $env:TRACKER_HELPER_TOKEN = '...'; powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 agent --site https://film-room.example.com
 #>
 # No declared parameters on purpose: every argument (including ones like -o) goes to `tracker`.
-# Settings: FILM_ROOM_TRACKER_HOME (the folder above), FILM_ROOM_TRACKER_NO_SYNC=1 (skip `uv sync`).
+# Settings: FILM_ROOM_TRACKER_HOME (the folder above), FILM_ROOM_TRACKER_NO_SYNC=1 (skip `uv sync`),
+# FILM_ROOM_TRACKER_OPENVINO=1 (add Intel's OpenVINO plugin for `--device openvino` / `openvino-gpu`).
 $TrackerArgs = $args
 $TrackerHome = if ($env:FILM_ROOM_TRACKER_HOME) { $env:FILM_ROOM_TRACKER_HOME } else { Join-Path $env:LOCALAPPDATA 'film-room-tracker' }
 $ErrorActionPreference = 'Stop'
@@ -63,8 +64,18 @@ if (-not $env:TRACKER_DATA_DIR) { $env:TRACKER_DATA_DIR = Join-Path $TrackerHome
 $env:PYTHONUTF8 = '1'
 
 if ($env:FILM_ROOM_TRACKER_NO_SYNC -ne '1') {
-  & $Uv sync --project $Src --locked --extra ml --no-dev --quiet
+  $SyncArgs = @('sync', '--project', $Src, '--locked', '--extra', 'ml', '--no-dev', '--quiet')
+  # The OpenVINO plugin is not in the lock file; --inexact keeps sync from removing it again.
+  if ($env:FILM_ROOM_TRACKER_OPENVINO -eq '1') { $SyncArgs += '--inexact' }
+  & $Uv @SyncArgs
   if ($LASTEXITCODE -ne 0) { throw "uv sync failed (exit $LASTEXITCODE)" }
+  if ($env:FILM_ROOM_TRACKER_OPENVINO -eq '1') {
+    # --no-deps: the plugin loads into the onnxruntime-directml already installed. Letting it pull the
+    # plain onnxruntime package would overwrite that and take DirectML away.
+    $Python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
+    & $Uv pip install --python $Python --no-deps --quiet 'onnxruntime-ep-openvino>=1.8,<2'
+    if ($LASTEXITCODE -ne 0) { throw "installing the OpenVINO plugin failed (exit $LASTEXITCODE)" }
+  }
 }
 
 & $Uv run --project $Src --no-sync tracker @TrackerArgs

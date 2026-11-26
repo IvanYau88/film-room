@@ -30,10 +30,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from film_room_tracker import __version__
 from film_room_tracker.config import ConfigError, Settings
+from film_room_tracker.devices import DeviceRequest
 from film_room_tracker.logs import setup_logging
 
 log = logging.getLogger("film_room_tracker.cli")
@@ -144,7 +145,7 @@ def _add_job_options(p: argparse.ArgumentParser) -> None:
         help="override a profile setting, e.g. --set tracker.algo=bytetrack",
     )
     p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
-    p.add_argument("--device", choices=["auto", "rocm", "cuda", "tensorrt", "directml", "cpu"])
+    p.add_argument("--device", choices=get_args(DeviceRequest))
     p.add_argument("--precision", choices=["auto", "fp16", "fp32"])
     p.add_argument("--start", dest="start_sec", type=float, default=0.0, help="process from this file time")
     p.add_argument("--end", dest="end_sec", type=float, help="process up to this file time")
@@ -594,7 +595,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_health)
 
     p = sub.add_parser("doctor", help="check the device: pick it, load the detector, run a forward pass")
-    p.add_argument("--device", choices=["auto", "rocm", "cuda", "tensorrt", "directml", "cpu"])
+    p.add_argument("--device", choices=get_args(DeviceRequest))
     p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
     p.add_argument("--precision", choices=["auto", "fp16", "fp32"])
     p.add_argument("--json", action="store_true", help="one JSON line on stdout")
