@@ -216,7 +216,8 @@ TRT_MAX_BATCH = 32
 
 
 class RfDetrOnnxDetector:
-    """RF-DETR on ONNX Runtime: TensorRT on an NVIDIA GPU, DirectML on any DirectX 12 GPU, or the CPU.
+    """RF-DETR on ONNX Runtime: TensorRT on an NVIDIA GPU, DirectML on any DirectX 12 GPU, OpenVINO on an
+    Intel CPU or GPU, or the CPU provider.
 
     TensorRT builds an engine for this GPU from the ONNX file on first use (minutes) and caches it next to
     the weights (`onnx/trt-cache/fp16` or `fp32`), so later runs start in seconds. It is opt-in: DETR-style
@@ -232,6 +233,8 @@ class RfDetrOnnxDetector:
         device_label: str,
         batch_size: int | None = None,
         trt_fp16: bool = True,
+        ov_target: str = "CPU",
+        ov_fp16: bool = False,
     ) -> None:
         import onnxruntime as ort
 
@@ -274,14 +277,32 @@ class RfDetrOnnxDetector:
                 # Nodes TensorRT cannot take run on CUDA rather than failing the session.
                 "CUDAExecutionProvider",
             ]
-        self._session = ort.InferenceSession(str(path), sess_options=opts, providers=providers)
+        ov = provider == "OpenVINOExecutionProvider"
+        if ov:
+            from film_room_tracker.ovep import ep_device
+
+            # A plugin provider is added through its device, not by name in `providers`.
+            device, provider = ep_device(ov_target)  # type: ignore[arg-type]
+            ov_options: dict[str, str] = {}
+            if ov_target == "GPU":
+                # The GPU compiles the model on first use; the cache makes later runs start fast.
+                cache = path.parent / "openvino-cache"
+                cache.mkdir(parents=True, exist_ok=True)
+                ov_options = {"precision": "FP16" if ov_fp16 else "FP32", "cache_dir": str(cache)}
+            opts.add_provider_for_devices([device], ov_options)
+            self._session = ort.InferenceSession(str(path), sess_options=opts)
+        else:
+            self._session = ort.InferenceSession(str(path), sess_options=opts, providers=providers)
         if self._session.get_providers()[0] != provider:
             raise RuntimeError(f"ONNX Runtime did not activate {provider}: {self._session.get_providers()}")
         inp = self._session.get_inputs()[0]
         self._input_name = inp.name
         # Measured with `tracker bench`: DirectML is fastest with a whole frame of tiles per call, the CPU
         # provider with one tile per call.
+        # OpenVINO is unmeasured: one tile per call on its CPU, like the CPU provider, a frame on its GPU.
         batched = {"DmlExecutionProvider": 32, "TensorrtExecutionProvider": TRT_MAX_BATCH}
+        if ov and ov_target == "GPU":
+            batched[provider] = 16
         self.batch_size = batch_size or batched.get(provider, 1)
         trt = provider == "TensorrtExecutionProvider"
         self.info = DetectorInfo(
@@ -292,7 +313,7 @@ class RfDetrOnnxDetector:
             weights_sha256=_file_sha256(models_dir / f"rf-detr-{variant}.pth"),
             license=RFDETR_LICENSE,
             input_px=int(inp.shape[-1]),
-            precision="fp16" if trt and trt_fp16 else "fp32",
+            precision="fp16" if (trt and trt_fp16) or (ov and ov_target == "GPU" and ov_fp16) else "fp32",
             runtime=f"onnxruntime {ort.__version__} {provider}",
             device=device_label,
         )

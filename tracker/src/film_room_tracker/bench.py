@@ -138,8 +138,9 @@ def run_bench(
     reference: list[tuple[np.ndarray, np.ndarray]] | None = None
     reference_name: str | None = None
     for choice in choices:
+        fp16_ok = choice.is_torch_gpu or choice.kind in ("tensorrt", "openvino-gpu")
         for precision in precisions:
-            if precision == "fp16" and not (choice.is_torch_gpu or choice.kind == "tensorrt"):
+            if precision == "fp16" and not fp16_ok:
                 continue
             gpu_gate = gate if choice.is_gpu else None
             try:

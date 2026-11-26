@@ -2,8 +2,9 @@
 
 `auto` walks that order and records why each skipped option was skipped. Naming a device makes it
 mandatory: if it does not work the job fails instead of silently running somewhere slower. `tensorrt`
-(an NVIDIA GPU through ONNX Runtime's TensorRT provider) is never picked by `auto`: check its boxes
-against `cuda` with `tracker bench` before relying on it.
+(an NVIDIA GPU through ONNX Runtime's TensorRT provider), `openvino` (Intel's engine on the CPU) and
+`openvino-gpu` (Intel's engine on an Intel GPU) are never picked by `auto`: check their boxes against
+`cuda` or `cpu` with `tracker bench` before relying on them.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from film_room_tracker.detection import Detector, FakeDetector, Precision
 
 log = logging.getLogger(__name__)
 
-DeviceRequest = Literal["auto", "rocm", "cuda", "tensorrt", "directml", "cpu"]
+DeviceRequest = Literal["auto", "rocm", "cuda", "tensorrt", "directml", "openvino", "openvino-gpu", "cpu"]
 PrecisionRequest = Literal["auto", "fp16", "fp32"]
 AUTO_ORDER: tuple[DeviceRequest, ...] = ("rocm", "cuda", "directml", "cpu")
 
@@ -32,14 +33,14 @@ class DeviceUnavailable(RuntimeError):
 
 @dataclass
 class DeviceChoice:
-    kind: Literal["rocm", "cuda", "tensorrt", "directml", "cpu", "fake"]
+    kind: Literal["rocm", "cuda", "tensorrt", "directml", "openvino", "openvino-gpu", "cpu", "fake"]
     label: str  # human readable, e.g. "rocm:0 AMD Radeon RX 7800 XT"
     details: dict[str, object] = field(default_factory=dict)
     skipped: list[str] = field(default_factory=list)  # why earlier options in `auto` were not used
 
     @property
     def is_gpu(self) -> bool:
-        return self.kind in ("rocm", "cuda", "tensorrt", "directml")
+        return self.kind in ("rocm", "cuda", "tensorrt", "directml", "openvino-gpu")
 
     @property
     def is_torch_gpu(self) -> bool:
@@ -127,6 +128,18 @@ def _probe_directml() -> DeviceChoice:
     return DeviceChoice(kind="directml", label="directml:0", details={"onnxruntime": ort.__version__})
 
 
+def _probe_openvino(kind: Literal["openvino", "openvino-gpu"]) -> DeviceChoice:
+    """Intel's OpenVINO engine through its ONNX Runtime plugin, on the CPU or an Intel GPU (`ovep.py`)."""
+    from film_room_tracker.ovep import OpenVinoUnavailable, describe
+
+    target = "GPU" if kind == "openvino-gpu" else "CPU"
+    try:
+        details = describe(target)
+    except OpenVinoUnavailable as e:
+        raise DeviceUnavailable(f"{kind}: {e}") from e
+    return DeviceChoice(kind=kind, label=f"openvino:{details.get('ov_device', target)}", details=details)
+
+
 def _probe_cpu() -> DeviceChoice:
     try:
         import onnxruntime as ort
@@ -149,6 +162,8 @@ def probe(kind: DeviceRequest) -> DeviceChoice:
         return _probe_tensorrt()
     if kind == "directml":
         return _probe_directml()
+    if kind in ("openvino", "openvino-gpu"):
+        return _probe_openvino(kind)
     if kind == "cpu":
         return _probe_cpu()
     raise ValueError(f"unknown device {kind!r}")
@@ -158,6 +173,10 @@ def resolve_precision(requested: PrecisionRequest, choice: DeviceChoice) -> Prec
     if choice.kind == "tensorrt":
         # The point of TensorRT is its FP16 engine; fp32 is there to compare against.
         return "fp32" if requested == "fp32" else "fp16"
+    if choice.kind == "openvino-gpu":
+        # Intel GPUs run FP16 by default in OpenVINO; FP32 stays the default here until bench shows the
+        # FP16 boxes match.
+        return "fp16" if requested == "fp16" else "fp32"
     if requested == "auto":
         # FP16 detections were checked against FP32 on real footage (on ROCm) before becoming the GPU
         # default (see the tracker README, "Choosing defaults"); CUDA runs the same PyTorch model.
@@ -188,6 +207,15 @@ def build_detector(
         )
     if choice.kind == "directml":
         return RfDetrOnnxDetector(variant, models_dir, "DmlExecutionProvider", choice.label)
+    if choice.kind in ("openvino", "openvino-gpu"):
+        return RfDetrOnnxDetector(
+            variant,
+            models_dir,
+            "OpenVINOExecutionProvider",
+            choice.label,
+            ov_target="GPU" if choice.kind == "openvino-gpu" else "CPU",
+            ov_fp16=precision == "fp16",
+        )
     if choice.kind == "cpu":
         # ONNX Runtime's CPU provider is about twice as fast as PyTorch on CPU for this model.
         return RfDetrOnnxDetector(variant, models_dir, "CPUExecutionProvider", choice.label)
@@ -218,7 +246,7 @@ class OpenedDetector:
             f"device={self.choice.kind}",
             f'name="{d.get("name", self.choice.label)}"',
         ]
-        for key in ("arch", "hip", "cuda", "torch", "onnxruntime"):
+        for key in ("arch", "hip", "cuda", "torch", "onnxruntime", "openvino_ep"):
             if d.get(key):
                 parts.append(f"{key}={d[key]}")
         if "vram_free_gib" in d:

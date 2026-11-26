@@ -214,3 +214,103 @@ def test_tensorrt_engine_is_built_for_whole_frames_and_cached_per_precision(
     )
     assert seen[-1][0][1]["trt_engine_cache_path"].endswith("trt-cache/fp32")  # type: ignore[index]
     assert fp32.info.precision == "fp32"
+
+
+def _fake_openvino(monkeypatch: pytest.MonkeyPatch, ov_devices: list[str]) -> list[tuple[object, dict]]:
+    """An OpenVINO plugin that lists `ov_devices`; returns the (device, options) pairs added to sessions."""
+    import sys
+    import types
+
+    import onnxruntime as ort
+
+    from film_room_tracker import ovep
+
+    ep = "OpenVINOExecutionProvider"
+    module = types.ModuleType("onnxruntime_ep_openvino")
+    module.get_library_path = lambda: "/fake/openvino_ep.so"  # type: ignore[attr-defined]
+    module.get_ep_name = lambda: ep  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "onnxruntime_ep_openvino", module)
+    monkeypatch.setattr(ovep, "_registered", False)
+    registered: list[str] = []
+    monkeypatch.setattr(
+        ort, "register_execution_provider_library", lambda name, path: registered.append(path), raising=False
+    )
+    found = [types.SimpleNamespace(ep_name=ep, ep_metadata={"ov_device": d}) for d in ov_devices]
+    other = types.SimpleNamespace(ep_name="CPUExecutionProvider", ep_metadata={})
+    monkeypatch.setattr(ort, "get_ep_devices", lambda: [other, *found], raising=False)
+    added: list[tuple[object, dict]] = []
+
+    class FakeOptions:
+        enable_mem_pattern = True
+        execution_mode = None
+
+        def add_provider_for_devices(self, devices: list[object], options: dict) -> None:
+            added.append((devices[0], options))
+
+    class FakeInput:
+        name, shape = "input", ["batch", 3, 576, 576]
+
+    class FakeSession:
+        def __init__(self, path: str, sess_options: object = None, providers: object = None) -> None:
+            assert providers is None  # a plugin provider comes in through its device
+
+        def get_inputs(self) -> list[FakeInput]:
+            return [FakeInput()]
+
+        def get_providers(self) -> list[str]:
+            return [ep, "CPUExecutionProvider"]
+
+    monkeypatch.setattr(ort, "SessionOptions", FakeOptions)
+    monkeypatch.setattr(ort, "InferenceSession", FakeSession)
+    return added
+
+
+def test_openvino_is_opt_in_and_says_how_to_install(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from film_room_tracker import devices
+
+    assert "openvino" not in devices.AUTO_ORDER and "openvino-gpu" not in devices.AUTO_ORDER
+    monkeypatch.setitem(sys.modules, "onnxruntime_ep_openvino", None)  # not installed
+    with pytest.raises(DeviceUnavailable, match="FILM_ROOM_TRACKER_OPENVINO=1"):
+        probe("openvino")
+
+
+def test_openvino_finds_the_cpu_and_the_intel_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_openvino(monkeypatch, ["CPU", "GPU.0"])
+    cpu = probe("openvino")
+    assert cpu.label == "openvino:CPU" and not cpu.is_gpu
+    assert resolve_precision("auto", cpu) == "fp32"
+    with pytest.raises(DeviceUnavailable):
+        resolve_precision("fp16", cpu)
+    gpu = probe("openvino-gpu")
+    assert gpu.label == "openvino:GPU.0" and gpu.is_gpu and not gpu.is_torch_gpu
+    assert resolve_precision("auto", gpu) == "fp32" and resolve_precision("fp16", gpu) == "fp16"
+
+    _fake_openvino(monkeypatch, ["CPU"])
+    with pytest.raises(DeviceUnavailable, match="no GPU device"):
+        probe("openvino-gpu")
+
+
+def test_openvino_session_uses_the_plugin_device(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from film_room_tracker.detectors import rfdetr
+    from film_room_tracker.devices import build_detector
+
+    added = _fake_openvino(monkeypatch, ["CPU", "GPU"])
+    model = tmp_path / "onnx" / "rf-detr-medium.onnx"
+    model.parent.mkdir()
+    model.write_bytes(b"onnx")
+    (tmp_path / "rf-detr-medium.pth").write_bytes(b"weights")
+    monkeypatch.setattr(rfdetr, "export_onnx", lambda variant, models_dir: model)
+
+    cpu = build_detector(probe("openvino"), "rfdetr", "medium", "fp32", tmp_path)
+    device, opts = added[-1]
+    assert device.ep_metadata["ov_device"] == "CPU" and opts == {}  # type: ignore[attr-defined]
+    assert cpu.info.runtime.endswith("OpenVINOExecutionProvider") and cpu.info.precision == "fp32"
+    assert cpu.batch_size == 1  # type: ignore[attr-defined]
+
+    gpu = build_detector(probe("openvino-gpu"), "rfdetr", "medium", "fp16", tmp_path)
+    device, opts = added[-1]
+    assert device.ep_metadata["ov_device"] == "GPU" and opts["precision"] == "FP16"  # type: ignore[attr-defined]
+    assert opts["cache_dir"].endswith("openvino-cache")
+    assert gpu.info.precision == "fp16" and gpu.batch_size == 16  # type: ignore[attr-defined]
