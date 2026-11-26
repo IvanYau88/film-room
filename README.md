@@ -389,6 +389,12 @@ Tracks the new result tags that the old one did not are hidden, and a tracker su
 Anything else (another job, a different set of tracks) replaces the run and starts clean, as before.
 The 11-11 practice's result is under the tracker helper's data folder (`jobs/<job id>/result`), so: `tracker retag <that folder> -o <new folder>`, then upload `<new folder>` on the film's page.
 
+### Scoring the tracking
+
+Once the coach has named the players in a stretch of film, those names are the ground truth for who is who, and every place the coach had to step in is a tracking mistake.
+`npm run tracking:score -- --film <film id>` (`src/tracking/score.ts`; `DATABASE_URL`, or the local database with `npm run dev` stopped) reports, per named player, how many tracks carried their name (breaks: the tracker lost them), coverage (the share of the time between their first and last named moment with a named box), and every track carrying two players' names (identity swaps).
+Only named stretches count, so name a whole point, not just the easy parts, before comparing tracker settings by it.
+
 ### Field mapping
 
 The Field panel places tracked players on the field, in metres, so a clip or the last minute gets numbers: distance and top speed per player, and per team how much of the field it holds (nearest-player zones), how spread out it is (the area its players cover) and how far its players are from the nearest opponent.

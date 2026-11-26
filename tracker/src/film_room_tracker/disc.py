@@ -165,6 +165,21 @@ def estimate_motion(prev: np.ndarray, cur: np.ndarray) -> np.ndarray | None:
     return m
 
 
+# A frame repeats the one before (a stuttering screen capture repeats most frames) when hardly any pixel
+# changed: a re-encoded duplicate differs by a few grey levels everywhere, while a moving disc, a player
+# or the drone's motion changes some pixels a lot even when the rest of the picture is still.
+# On the 10-26 capture repeats had 0 such pixels and new frames thousands (11-9: never under 2,000).
+REPEAT_STRONG_DIFF = 25
+REPEAT_MAX_STRONG_PIXELS = 2
+
+
+def _repeats(prev: np.ndarray, cur: np.ndarray) -> bool:
+    if prev.shape != cur.shape:
+        return False
+    strong = int(np.count_nonzero(cv2.absdiff(prev, cur) > REPEAT_STRONG_DIFF))
+    return strong <= REPEAT_MAX_STRONG_PIXELS
+
+
 def _grow(xyxy: np.ndarray, margin: float) -> np.ndarray:
     """Boxes grown on every side by `margin` times their height (detector boxes often clip feet and hands)."""
     if len(xyxy) == 0 or margin <= 0:
@@ -215,6 +230,7 @@ class DiscFinder:
         self._prev_boxes = np.zeros((0, 4), dtype=np.float32)
         self.candidates: list[DiscCandidate] = []
         self.noisy_frames = 0
+        self.repeated_frames = 0
 
     def release_finder(self) -> DiscFinder:
         """A finder for the look back from a flight's start toward the release (`release.py`).
@@ -252,6 +268,11 @@ class DiscFinder:
         s = self.section
         grey = self._grey(rgb)
         boxes = _grow(np.asarray(player_xyxy, dtype=np.float32).reshape(-1, 4), s.box_margin)
+        if self._prev is not None and _repeats(self._prev, grey):
+            # A repeated frame (a stuttering screen capture repeats most frames): nothing in it is newly
+            # bright, so the disc would vanish. Keep comparing with the last frame that changed.
+            self.repeated_frames += 1
+            return []
         prev, self._prev = self._prev, grey
         prev_boxes, self._prev_boxes = self._prev_boxes, boxes
         if prev is None:
@@ -571,6 +592,44 @@ def _dist_to_box_h(x: float, y: float, box: np.ndarray) -> float:
     dx = max(x1 - x, 0.0, x - x2)
     dy = max(y1 - y, 0.0, y - y2)
     return math.hypot(dx, dy) / max(y2 - y1, 1e-6)
+
+
+def drop_riders(flights: list[Flight], tracks: list[RawTrack], section: DiscSection) -> list[Flight]:
+    """The flights that do not ride along with one player (`DiscSection.rider_*`), renumbered.
+
+    When the drone follows running players, a leg or a white shoe can make a straight, fast streak in the
+    image that moves with them. A real disc leaves the thrower and reaches the receiver, so its position
+    relative to any one player's box changes along the flight.
+    """
+    if section.rider_max_drift_box_h <= 0:
+        return flights
+    boxes: dict[float, list[tuple[int, np.ndarray]]] = defaultdict(list)
+    for tr in tracks:
+        for o in tr.obs:
+            boxes[round(o.t, 3)].append((tr.track_id, o.box))
+
+    def rider(f: Flight) -> int | None:
+        obs = f.observed
+        rel: dict[int, list[tuple[float, float]]] = defaultdict(list)
+        for p in obs:
+            for tid, box in boxes.get(round(p.t, 3), ()):
+                x1, y1, x2, y2 = (float(v) for v in box)
+                h = max(y2 - y1, 1e-6)
+                if _dist_to_box_h(p.x, p.y, box) <= section.rider_max_dist_box_h:
+                    rel[tid].append(((p.x - (x1 + x2) / 2) / h, (p.y - (y1 + y2) / 2) / h))
+                else:
+                    rel[tid].append((math.nan, math.nan))
+        for tid, offs in rel.items():
+            if len(offs) < section.rider_min_share * len(obs) or any(math.isnan(o[0]) for o in offs):
+                continue
+            if math.hypot(offs[-1][0] - offs[0][0], offs[-1][1] - offs[0][1]) < section.rider_max_drift_box_h:
+                return tid
+        return None
+
+    kept = [f for f in flights if rider(f) is None]
+    for n, f in enumerate(kept, start=1):
+        f.flight_id = n
+    return kept
 
 
 def assign_owners(flights: list[Flight], tracks: list[RawTrack], section: DiscSection) -> None:

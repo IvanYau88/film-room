@@ -1,0 +1,150 @@
+"""Find throws (`disc.py`, `release.py`) in a finished result, from its video, without tracking again.
+
+The disc finder needs the player boxes (to ignore blobs on players) and the pixels; the boxes are already
+in the result, so only the frames are decoded: no detector, no graphics card. That makes it cheap to add
+throws to a result tracked without them, and to try disc settings (`--set disc.<name>=...`) against known
+throws in seconds instead of a full tracking run. The tracks, their IDs and every box stay as they were;
+only the header's `disc` changes.
+
+The finder sees the result's processed frames only. It was tuned at 15 a second; a result tracked at 7.5
+gives it half the sightings, and short flights may not reach `min_points`.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from film_room_tracker import disc, output, release, video
+from film_room_tracker.postprocess import Obs, RawTrack
+from film_room_tracker.profiles import load_profile
+
+log = logging.getLogger(__name__)
+
+
+def tracks_from_frames(header: dict[str, Any], frames: list[dict[str, Any]]) -> list[RawTrack]:
+    """The result's tracks as the pipeline holds them (boxes in source pixels), for handing the disc out."""
+    width, height = header["video"]["width"], header["video"]["height"]
+    by_id: dict[int, RawTrack] = {}
+    for frame in frames:
+        for det in frame["dets"]:
+            x, y, w, h = det["box"]
+            box = np.array([x * width, y * height, (x + w) * width, (y + h) * height])
+            tr = by_id.setdefault(det["track_id"], RawTrack(track_id=det["track_id"]))
+            tr.obs.append(
+                Obs(i=frame["i"], t=frame["t"], box=box, conf=det.get("conf"), interp=bool(det.get("interp")))
+            )
+    off = {t["track_id"] for t in header["tracks"] if t.get("off_field")}
+    return [tr for tid, tr in sorted(by_id.items()) if tid not in off]
+
+
+def add_throws(
+    result_dir: Path,
+    video_path: Path,
+    out_dir: Path,
+    profile_name: str | None = None,
+    overrides: dict[str, Any] | None = None,
+    profiles_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Write `result_dir` again to `out_dir` (may be the same folder) with the disc's flights found anew.
+
+    The video must be the file the result was tracked from (its SHA-256 is checked). The disc section of
+    the profile (the result's, unless `profile_name` says another, with `overrides`) is used, enabled or not.
+    Returns the new header.
+    """
+    header = json.loads((result_dir / "header.json").read_text(encoding="utf-8"))
+    output.validate("header", header)
+    if video.sha256_file(video_path) != header["video"]["sha256"]:
+        raise ValueError(f"{video_path.name} is not the file this result was tracked from (SHA-256 differs)")
+    used = header["pipeline"]["footage_profile"]
+    name = profile_name or used["name"]
+    # The run's own footage sizes (they may have been overridden when it was tracked): the disc's pixel
+    # sizes are scaled from them.
+    footage = {
+        "footage.expected_player_px": used["expected_player_px"],
+        "footage.reference_height_px": used["reference_height_px"],
+    }
+    profile = load_profile(name, profiles_dir).with_overrides(
+        {**footage, "disc.enabled": True, **(overrides or {})}
+    )
+    frames, thumbs = output.read_chunks(result_dir, header)
+    width, height = header["video"]["width"], header["video"]["height"]
+    pipeline = header["pipeline"]
+    process_fps = float(pipeline["process_fps"])
+    window = pipeline["window"]
+    roi = pipeline["tiling"].get("roi")
+    roi_px = np.array([[x * width, y * height] for x, y in roi], dtype=np.float32) if roi else None
+    lo_px, hi_px = profile.player_px_at(height)
+    finder = disc.DiscFinder(
+        profile.disc, width, height, profile.footage.reference_height_px, (lo_px * hi_px) ** 0.5, roi_px
+    )
+    cuts = sorted(header.get("scene_cuts") or [])
+    by_index = {f["i"]: f for f in frames}
+    started = time.monotonic()
+    processed: list[float] = []
+    last_t: float | None = None
+    for frame in video.iter_frames(
+        video_path, stride=pipeline["frame_stride"], start_sec=window["start_sec"], end_sec=window["end_sec"]
+    ):
+        entry = by_index.get(frame.index)
+        if entry is None:
+            continue
+        if last_t is not None and any(last_t < c <= frame.t for c in cuts):
+            finder.reset()
+        last_t = frame.t
+        xyxy = np.array(
+            [
+                [x * width, y * height, (x + w) * width, (y + h) * height]
+                for x, y, w, h in (d["box"] for d in entry["dets"])
+            ],
+            dtype=np.float64,
+        ).reshape(-1, 4)
+        finder.update(frame.rgb, frame.index, frame.t, xyxy)
+        processed.append(frame.t)
+    if finder.repeated_frames > len(processed) / 3:
+        log.warning(
+            "%d of %d processed frames repeat the one before: this video stutters (a screen capture?), so "
+            "the disc is seen in only %.1f frames a second; use the original file if there is one",
+            finder.repeated_frames,
+            len(processed),
+            (len(processed) - finder.repeated_frames) / max(1e-6, processed[-1] - processed[0])
+            if processed
+            else 0.0,
+        )
+    tracks = tracks_from_frames(header, frames)
+    flights = disc.link_flights(finder.candidates, processed, finder.link_params(process_fps, tuple(cuts)))
+    found = len(flights)
+    flights = disc.drop_riders(flights, tracks, profile.disc)
+    if found > len(flights):
+        log.info("throws: %d flight(s) moving with a player dropped", found - len(flights))
+    release.find_releases(flights, video_path, finder, processed, process_fps, cuts)
+    disc.assign_owners(flights, tracks, profile.disc)
+    header["disc"] = disc.to_document(
+        flights, len(finder.candidates), finder.header_params(round(process_fps, 6)), width, height
+    )
+    base_header = {k: v for k, v in header.items() if k != "chunks"}
+    output.write_result(
+        out_dir,
+        base_header,
+        frames,
+        window_start_sec=window["start_sec"],
+        chunk_sec=header["chunks"]["window_sec"],
+        thumbs=thumbs,
+    )
+    log.info(
+        "throws: %d candidates (%d noisy and %d repeated frames skipped), %d flights, "
+        "%d followed back, %.1fs",
+        len(finder.candidates),
+        finder.noisy_frames,
+        finder.repeated_frames,
+        len(flights),
+        sum(1 for f in flights if f.release),
+        time.monotonic() - started,
+    )
+    written: dict[str, Any] = json.loads((out_dir / "header.json").read_text(encoding="utf-8"))
+    return written

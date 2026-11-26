@@ -8,6 +8,7 @@ Local tools that need no server:
     tracker cut SRC -o DEST --start S --duration D    tracker render RESULT --video SRC -o out.mp4
     tracker quality RESULT
     tracker looks RESULT --video SRC    tracker retag RESULT [-o DIR]     (fix a finished result; CPU only)
+    tracker throws RESULT --video SRC [--set disc.KEY=VALUE]           (find throws again; CPU only)
 The tracking helper, which works the site's "Track this film" requests (outbound only, GPU only):
     tracker agent --site URL      (TRACKER_HELPER_TOKEN)
 
@@ -490,6 +491,29 @@ def cmd_looks(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_throws(args: argparse.Namespace) -> int:
+    from film_room_tracker.rethrow import add_throws
+
+    settings = Settings.from_env()
+    src = Path(args.result)
+    out = Path(args.output) if args.output else src
+    header = add_throws(
+        src, Path(args.video), out, args.profile, _parse_overrides(args.overrides), settings.profiles_dir
+    )
+    flights = header["disc"]["flights"]
+    print(
+        json.dumps(
+            {
+                "output": str(out),
+                "candidates": header["disc"]["candidates"],
+                "flights": len(flights),
+                "released": sum(1 for f in flights if f.get("release")),
+            }
+        )
+    )
+    return 0
+
+
 def cmd_retag(args: argparse.Namespace) -> int:
     from film_room_tracker.retag import retag
 
@@ -618,6 +642,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video", required=True, help="the video file the result was tracked from")
     p.add_argument("-o", "--output", help="write here instead of over the result directory")
     p.set_defaults(func=cmd_looks)
+
+    p = sub.add_parser(
+        "throws",
+        help="find the disc's flights in a finished result again, from its boxes and the video; CPU only",
+    )
+    p.add_argument("result", help="result directory (header.json and chunks/)")
+    p.add_argument("--video", required=True, help="the video file the result was tracked from")
+    p.add_argument(
+        "--profile", help="footage profile whose [disc] settings to use (default: the result's own)"
+    )
+    p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
+    p.add_argument("-o", "--output", help="write here instead of over the result directory")
+    p.set_defaults(func=cmd_throws)
 
     p = sub.add_parser(
         "retag",
