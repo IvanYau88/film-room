@@ -207,7 +207,9 @@ class DiscSection(_Strict):
     max_gap_sec: float = Field(default=0.25, gt=0)
     stitch_max_gap_sec: float = Field(default=0.6, ge=0)
     min_points: int = Field(default=5, ge=2)
-    min_flight_sec: float = Field(default=0.3, ge=0)
+    # 5 sightings at 15 Hz span 0.27 s, so 0.3 asked for a sixth: the 11-9 practice lost a clean 5-sighting
+    # throw (0:47.8) to it. At 0.25, two stretches of that practice (42 s) gained it and no false flight.
+    min_flight_sec: float = Field(default=0.25, ge=0)
     min_straightness: float = Field(default=0.9, gt=0, le=1)
     min_coverage: float = Field(default=0.5, gt=0, le=1)
     # Flight-level checks, from every flight on the full 10-26 practice checked by eye (tracker README):

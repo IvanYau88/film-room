@@ -608,6 +608,17 @@ On 0:16 to 0:28 of the 11-9 practice (the YouTube WebM, clean 30 fps, tracked at
 
 So 2 of 3 found and no false flights left; the rider check dropped 5 false ones (a runner's shoes or legs while the drone panned), each checked by eye.
 
+The next 30 s (0:28 to 0:58: the end of that point, a cut, a drill and the start of another point) holds 3 clear throws:
+
+| Throw | Found | Thrower | Receiver |
+| --- | --- | --- | --- |
+| 0:30.6, high pass over a defender | No: the disc, big and near the drone, was a candidate in only 7 of 15 frames | | |
+| 0:47.4, drill throw that lands and rolls | Only with `min_flight_sec` 0.25 (5 sightings over 0.27 s) | Right (first of 2) | None (incomplete) |
+| 0:56.4 | Yes | Second of 2 (the marker ranked first) | Wrong (the receiver was further than the closest player) |
+
+Two more were unclear by eye (a hand-off or an ID swap at 0:33.3, and a catch from a thrower off the frame at 0:41.5) and are not counted.
+Over both stretches: 4 of 6 clear throws found, no false flights, the right thrower first in 3 of 4, the right receiver in 1 of the 3 caught. Receivers (still the closest box at the end of the flight) are the weak part.
+
 ### Known weaknesses
 
 - **Not yet run on the original file or through the whole worker.** The numbers above come from a capture of the YouTube copy, with the worker's own player boxes for 10 s of it.
@@ -617,7 +628,7 @@ So 2 of 3 found and no false flights left; the rider check dropped 5 false ones 
   The thrower is ranked from the release (above), but a release the walk overshoots (a marker behind the thrower) or that it never finds still names the wrong track, hence the candidate list.
 - **High throws can leave the field polygon** in the image. `--set disc.use_roi=false` looks everywhere, at the cost of flights from cars and passers-by.
 - **Frames where the drone's motion cannot be estimated** (fast pans, too few features) produce noise; frames with more than `max_candidates_per_frame` candidates are skipped.
-- **Short throws are dropped.** A flight needs 5 sightings over 0.3 s at 15 Hz, outside player boxes. A short pass that goes past the mark is hidden for part of its flight: the 3-to-6 backhand at 0:16.5 on the 11-9 practice was seen in only 4 frames.
+- **Short throws are dropped.** A flight needs 5 sightings over 0.25 s at 15 Hz, outside player boxes (0.3 s until the 11-9 check below, which asked for a sixth sighting). A short pass that goes past the mark is hidden for part of its flight: the 3-to-6 backhand at 0:16.5 on the 11-9 practice was seen in only 4 frames.
 - **Near players, the disc is bigger.** The size limits (`max_area_px`, `max_side_px`) are for the profile's typical player height and grow with the height of the players at the blob's row, up to `max_size_growth` times. Without that, the 11-9 practice's near disc streak (32 to 39 px long, 150 px in area, beside players 2.5 times the night profile's typical height) was never a candidate.
 - **Stuttering files.** A screen capture or re-encode that repeats frames (the 10-26 file is 30 fps nominal with about 6 distinct frames a second) leaves the disc too far apart between real frames to link: `tracker throws` found 0 flights there. The finder skips a frame that repeats the previous one (at most 2 pixels differ by more than 25 grey levels), so repeats no longer break chains, and both commands log the count and warn when over a third of frames repeat. Track the original drone file instead.
 - **White shoes and shirts of players the detector missed** can pass for a disc for a frame or two; straight-line linking rejects most of them.
