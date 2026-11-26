@@ -125,7 +125,7 @@ async function dropFinishedRequest(tx: Tx, filmId: string): Promise<void> {
  * Replace a film's run (and its labels) with a checked result, inside the caller's transaction. When the result is
  * the very tracking the film already has (same job, same tracks: a re-tagged copy of it), the coach's work moves
  * to the new run instead of going with the old one: names, "Find all" answers, hidden marks (with the
- * tracker's off-field suggestions following the new tags), thrower picks, drafted throws and the sync offset.
+ * tracker's off-field suggestions following the new tags), thrower and receiver picks, drafted throws and the sync offset.
  */
 async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<TrackingRunInfo> {
   const [old] = await tx.select().from(trackingRuns).where(eq(trackingRuns.filmId, filmId)).for("update");
@@ -139,6 +139,7 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
         youtubeOffsetSec: carry.youtubeOffsetSec,
         draftedFlights: carry.draftedFlights,
         throwerPicks: carry.throwerPicks,
+        receiverPicks: carry.receiverPicks,
         hiddenTracks: carriedHidden(carry.hiddenTracks, carry.tracks, run.hiddenTracks),
       }
     : {};
@@ -535,16 +536,43 @@ export function createRepo(db: Db) {
       });
     },
 
-    async getDiscFlights(
-      runId: string,
-    ): Promise<{ flights: TrackingDiscFlight[]; drafted: number[]; picks: Record<string, number> }> {
+    async getDiscFlights(runId: string): Promise<{
+      flights: TrackingDiscFlight[];
+      drafted: number[];
+      picks: Record<string, number>;
+      receiverPicks: Record<string, string | null>;
+    }> {
       const [row] = await db
-        .select({ header: trackingRuns.header, drafted: trackingRuns.draftedFlights, picks: trackingRuns.throwerPicks })
+        .select({
+          header: trackingRuns.header,
+          drafted: trackingRuns.draftedFlights,
+          picks: trackingRuns.throwerPicks,
+          receiverPicks: trackingRuns.receiverPicks,
+        })
         .from(trackingRuns)
         .where(eq(trackingRuns.id, runId));
       return row
-        ? { flights: discFlights(row.header), drafted: row.drafted, picks: row.picks }
-        : { flights: [], drafted: [], picks: {} };
+        ? { flights: discFlights(row.header), drafted: row.drafted, picks: row.picks, receiverPicks: row.receiverPicks }
+        : { flights: [], drafted: [], picks: {}, receiverPicks: {} };
+    },
+
+    /**
+     * The receiver the coach set for a flight: a player id, null for "incomplete", or undefined to go back to the
+     * tracker's guess.
+     */
+    async setReceiverPick(runId: string, flightId: number, playerId: string | null | undefined): Promise<void> {
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ picks: trackingRuns.receiverPicks })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId))
+          .for("update");
+        if (!row) return;
+        const picks = { ...row.picks };
+        if (playerId === undefined) delete picks[String(flightId)];
+        else picks[String(flightId)] = playerId;
+        await tx.update(trackingRuns).set({ receiverPicks: picks }).where(eq(trackingRuns.id, runId));
+      });
     },
 
     /** The thrower the coach chose for a flight from its candidates; null goes back to the tracker's own pick. */

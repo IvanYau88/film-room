@@ -92,6 +92,35 @@ describe("resolveThrows", () => {
   });
 });
 
+describe("receiver picks", () => {
+  const labels = [label(12, "josh", 0, 20), label(9, "noah", 0, 20)];
+
+  it("replace the tracker's receiver with the coach's player, whatever track it named", () => {
+    const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 0, labels, {}, [], { "1": "ryan" });
+    expect(t!.receiver).toEqual({ trackId: null, playerId: "ryan" });
+    expect(t!).toMatchObject({ receiverPicked: true, incomplete: false });
+    expect(throwDraft(t!, names)!.note).toBe("Josh to Ryan");
+    // No receiver track at all: the coach's pick still counts, so it is not "no players".
+    const [lost] = resolveThrows([flight(2, 1, 2, null, null)], 0, labels, {}, [], { "2": "ryan" });
+    expect(throwStatus(lost!, names, new Set())).toBe("needs-names");
+  });
+
+  it("mark a throw incomplete, drafted as the thrower's alone", () => {
+    const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 0, labels, {}, [], { "1": null });
+    expect(t!).toMatchObject({ incomplete: true, receiverPicked: true, receiver: { trackId: null, playerId: null } });
+    expect(throwDraft(t!, names)).toMatchObject({ note: "Throw by Josh, incomplete", playerIds: ["josh"] });
+    expect(throwStatus(t!, names, new Set())).toBe("ready");
+    // The thrower still needs a name.
+    const [unnamed] = resolveThrows([flight(1, 5.9, 7.3, 30, 9)], 0, labels, {}, [], { "1": null });
+    expect(throwDraft(unnamed!, names)).toBeNull();
+  });
+
+  it("leave the tracker's guess when there is none for the flight", () => {
+    const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 0, labels, {}, [], { "2": "ryan" });
+    expect(t!).toMatchObject({ receiver: { trackId: 9, playerId: "noah" }, receiverPicked: false, incomplete: false });
+  });
+});
+
 /** The 15:05 throw as the tracker now reports it: the marker (12) next to the thrower (14), neither sure. */
 const ranked = (...p: Array<[number, number]>): TrackingDiscFlight => ({
   ...flight(1, 5.9, 7.3, p[0]![0], 9),

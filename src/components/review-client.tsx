@@ -387,6 +387,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       setThrowData((d) => (d ? { ...d, ...res } : d));
     });
 
+  const pickReceiver = (t: Throw, receiver: { playerId: string } | "incomplete" | null) =>
+    run(async () => {
+      const res = await api<{ throws: Throw[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`, {
+        method: "PUT",
+        body: { flightId: t.flightId, receiver },
+      });
+      setThrowData((d) => (d ? { ...d, ...res } : d));
+    });
+
   const markIn = useCallback(() => setMarkStart(getTime()), [getTime]);
   const markOut = useCallback(() => {
     const range = completeMark(markStart, getTime(), durationSec || null);
@@ -640,6 +649,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             busy={busy}
             onGo={goToThrow}
             onPickThrower={pickThrower}
+            onPickReceiver={pickReceiver}
             onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
             onDraft={draftThrows}
           />
