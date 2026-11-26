@@ -1,7 +1,9 @@
 """Device selection for the local backend: ROCm GPU, CUDA GPU, then DirectML, then CPU.
 
 `auto` walks that order and records why each skipped option was skipped. Naming a device makes it
-mandatory: if it does not work the job fails instead of silently running somewhere slower.
+mandatory: if it does not work the job fails instead of silently running somewhere slower. `tensorrt`
+(an NVIDIA GPU through ONNX Runtime's TensorRT provider) is never picked by `auto`: check its boxes
+against `cuda` with `tracker bench` before relying on it.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from film_room_tracker.detection import Detector, FakeDetector, Precision
 
 log = logging.getLogger(__name__)
 
-DeviceRequest = Literal["auto", "rocm", "cuda", "directml", "cpu"]
+DeviceRequest = Literal["auto", "rocm", "cuda", "tensorrt", "directml", "cpu"]
 PrecisionRequest = Literal["auto", "fp16", "fp32"]
 AUTO_ORDER: tuple[DeviceRequest, ...] = ("rocm", "cuda", "directml", "cpu")
 
@@ -30,14 +32,14 @@ class DeviceUnavailable(RuntimeError):
 
 @dataclass
 class DeviceChoice:
-    kind: Literal["rocm", "cuda", "directml", "cpu", "fake"]
+    kind: Literal["rocm", "cuda", "tensorrt", "directml", "cpu", "fake"]
     label: str  # human readable, e.g. "rocm:0 AMD Radeon RX 7800 XT"
     details: dict[str, object] = field(default_factory=dict)
     skipped: list[str] = field(default_factory=list)  # why earlier options in `auto` were not used
 
     @property
     def is_gpu(self) -> bool:
-        return self.kind in ("rocm", "cuda", "directml")
+        return self.kind in ("rocm", "cuda", "tensorrt", "directml")
 
     @property
     def is_torch_gpu(self) -> bool:
@@ -97,6 +99,21 @@ def _probe_cuda() -> DeviceChoice:
     return DeviceChoice(kind="cuda", label=f"cuda:0 {name}", details=details)
 
 
+def _probe_tensorrt() -> DeviceChoice:
+    """An NVIDIA GPU through ONNX Runtime's TensorRT provider (onnxruntime-gpu; scripts/cuda.sh setup-trt)."""
+    try:
+        import onnxruntime as ort
+    except ImportError as e:
+        raise DeviceUnavailable("tensorrt: ONNX Runtime is not installed (install the ml extra)") from e
+    providers = ort.get_available_providers()
+    if "TensorrtExecutionProvider" not in providers:
+        raise DeviceUnavailable(
+            f"tensorrt: ONNX Runtime {ort.__version__} has no TensorRT provider "
+            "(it needs onnxruntime-gpu and TensorRT: tracker/scripts/cuda.sh setup-trt)"
+        )
+    return DeviceChoice(kind="tensorrt", label="tensorrt:0", details={"onnxruntime": ort.__version__})
+
+
 def _probe_directml() -> DeviceChoice:
     try:
         import onnxruntime as ort
@@ -128,6 +145,8 @@ def probe(kind: DeviceRequest) -> DeviceChoice:
         return _probe_rocm()
     if kind == "cuda":
         return _probe_cuda()
+    if kind == "tensorrt":
+        return _probe_tensorrt()
     if kind == "directml":
         return _probe_directml()
     if kind == "cpu":
@@ -136,6 +155,9 @@ def probe(kind: DeviceRequest) -> DeviceChoice:
 
 
 def resolve_precision(requested: PrecisionRequest, choice: DeviceChoice) -> Precision:
+    if choice.kind == "tensorrt":
+        # The point of TensorRT is its FP16 engine; fp32 is there to compare against.
+        return "fp32" if requested == "fp32" else "fp16"
     if requested == "auto":
         # FP16 detections were checked against FP32 on real footage (on ROCm) before becoming the GPU
         # default (see the tracker README, "Choosing defaults"); CUDA runs the same PyTorch model.
@@ -160,6 +182,10 @@ def build_detector(
 
     if choice.is_torch_gpu:
         return RfDetrTorchDetector(variant, models_dir, "cuda:0", choice.label, precision)
+    if choice.kind == "tensorrt":
+        return RfDetrOnnxDetector(
+            variant, models_dir, "TensorrtExecutionProvider", choice.label, trt_fp16=precision == "fp16"
+        )
     if choice.kind == "directml":
         return RfDetrOnnxDetector(variant, models_dir, "DmlExecutionProvider", choice.label)
     if choice.kind == "cpu":

@@ -210,8 +210,19 @@ def export_onnx(variant: str, models_dir: Path) -> Path:
     return target
 
 
+#: Tiles per TensorRT call: a whole 1080p frame (15 to 28 tiles) in one call. The engine is built for
+#: batches of 1 to this many, so a larger frame is split into calls of at most this size.
+TRT_MAX_BATCH = 32
+
+
 class RfDetrOnnxDetector:
-    """RF-DETR on ONNX Runtime: DirectML on any DirectX 12 GPU, or the CPU provider."""
+    """RF-DETR on ONNX Runtime: TensorRT on an NVIDIA GPU, DirectML on any DirectX 12 GPU, or the CPU.
+
+    TensorRT builds an engine for this GPU from the ONNX file on first use (minutes) and caches it next to
+    the weights (`onnx/trt-cache/fp16` or `fp32`), so later runs start in seconds. It is opt-in: DETR-style
+    models have lost detections under TensorRT FP16 on some GPU and TensorRT versions, so compare it
+    with `tracker bench --devices cuda,tensorrt` (the agreement column) before tracking with it.
+    """
 
     def __init__(
         self,
@@ -220,6 +231,7 @@ class RfDetrOnnxDetector:
         provider: str,
         device_label: str,
         batch_size: int | None = None,
+        trt_fp16: bool = True,
     ) -> None:
         import onnxruntime as ort
 
@@ -231,14 +243,47 @@ class RfDetrOnnxDetector:
             # DirectML needs these (ONNX Runtime DirectML EP docs) and one Run call at a time per session.
             opts.enable_mem_pattern = False
             opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        self._session = ort.InferenceSession(str(path), sess_options=opts, providers=[provider])
+        providers: list[Any] = [provider]
+        if provider == "TensorrtExecutionProvider":
+            # CUDA and cuDNN come from the pip packages the CUDA PyTorch install brought (scripts/cuda.sh).
+            if hasattr(ort, "preload_dlls"):
+                ort.preload_dlls()
+            # The input's name and size, read on the CPU, to give TensorRT the batch sizes to build for.
+            probe = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"]).get_inputs()[0]
+            name, px = probe.name, int(probe.shape[-1])
+
+            def shape(n: int) -> str:
+                return f"{name}:{n}x3x{px}x{px}"
+
+            cache = path.parent / "trt-cache" / ("fp16" if trt_fp16 else "fp32")
+            cache.mkdir(parents=True, exist_ok=True)
+            providers = [
+                (
+                    provider,
+                    {
+                        "trt_fp16_enable": trt_fp16,
+                        "trt_engine_cache_enable": True,
+                        "trt_engine_cache_path": str(cache),
+                        "trt_timing_cache_enable": True,
+                        "trt_timing_cache_path": str(cache),
+                        "trt_profile_min_shapes": shape(1),
+                        "trt_profile_opt_shapes": shape(28),
+                        "trt_profile_max_shapes": shape(TRT_MAX_BATCH),
+                    },
+                ),
+                # Nodes TensorRT cannot take run on CUDA rather than failing the session.
+                "CUDAExecutionProvider",
+            ]
+        self._session = ort.InferenceSession(str(path), sess_options=opts, providers=providers)
         if self._session.get_providers()[0] != provider:
             raise RuntimeError(f"ONNX Runtime did not activate {provider}: {self._session.get_providers()}")
         inp = self._session.get_inputs()[0]
         self._input_name = inp.name
         # Measured with `tracker bench`: DirectML is fastest with a whole frame of tiles per call, the CPU
         # provider with one tile per call.
-        self.batch_size = batch_size or (32 if provider == "DmlExecutionProvider" else 1)
+        batched = {"DmlExecutionProvider": 32, "TensorrtExecutionProvider": TRT_MAX_BATCH}
+        self.batch_size = batch_size or batched.get(provider, 1)
+        trt = provider == "TensorrtExecutionProvider"
         self.info = DetectorInfo(
             name="rf-detr",
             variant=variant,
@@ -247,7 +292,7 @@ class RfDetrOnnxDetector:
             weights_sha256=_file_sha256(models_dir / f"rf-detr-{variant}.pth"),
             license=RFDETR_LICENSE,
             input_px=int(inp.shape[-1]),
-            precision="fp32",
+            precision="fp16" if trt and trt_fp16 else "fp32",
             runtime=f"onnxruntime {ort.__version__} {provider}",
             device=device_label,
         )

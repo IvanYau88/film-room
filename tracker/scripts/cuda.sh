@@ -2,6 +2,7 @@
 # Linux with an NVIDIA GPU (for example a rented A10): the locked environment, with the CPU PyTorch
 # wheels that uv.lock pins on Linux swapped for CUDA builds.
 #   tracker/scripts/cuda.sh setup        # once, and again after anything runs `uv sync`
+#   tracker/scripts/cuda.sh setup-trt    # optional, after setup: TensorRT for --device tensorrt
 #   tracker/scripts/cuda.sh doctor       # any tracker command, run without re-syncing
 # TORCH_CUDA picks the wheel variant and must suit the driver (the "CUDA Version" nvidia-smi shows):
 # cu128 (default) needs driver 570 or newer, cu130 needs 580. Each variant only carries some PyTorch
@@ -12,6 +13,15 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 uv="$here/uv.sh"
 
+if [[ "${1:-}" == "setup-trt" ]]; then
+  # Optional, after `setup`: ONNX Runtime's GPU build with its TensorRT provider, for `--device tensorrt`.
+  # Check its boxes against `--device cuda` first: tracker bench --devices cuda,tensorrt ...
+  "$uv" pip uninstall onnxruntime || true
+  "$uv" pip install "onnxruntime-gpu>=1.24" "tensorrt-cu12>=10.9"
+  exec "$uv" run --no-sync python -c \
+    'import onnxruntime as o; o.preload_dlls(); print("onnxruntime", o.__version__, o.get_available_providers())'
+fi
+
 if [[ "${1:-}" == "setup" ]]; then
   "$uv" sync --frozen --extra ml
   "$uv" pip install --reinstall-package torch --reinstall-package torchvision \
@@ -19,6 +29,12 @@ if [[ "${1:-}" == "setup" ]]; then
     "torch>=2.9.1" "torchvision>=0.24.1"
   exec "$uv" run --no-sync python -c \
     'import torch; print("torch", torch.__version__, "cuda", torch.version.cuda, "gpu", torch.cuda.is_available() and torch.cuda.get_device_name(0))'
+fi
+
+# TensorRT's libraries come as a pip package; ONNX Runtime finds them on the library path.
+trt_libs="$("$uv" run --no-sync python -c 'import os, tensorrt_libs; print(os.path.dirname(tensorrt_libs.__file__))' 2>/dev/null || true)"
+if [[ -n "$trt_libs" ]]; then
+  export LD_LIBRARY_PATH="$trt_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 
 # `uv run` would re-sync to the lockfile and put the CPU wheels back.

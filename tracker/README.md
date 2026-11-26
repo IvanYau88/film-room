@@ -409,6 +409,15 @@ At the default 15 Hz the whole pipeline runs about 4.9 times slower than real ti
 DirectML is the fallback if a driver update breaks AMD's PyTorch wheels.
 The first GPU run compiles MIOpen kernels for a few minutes; they are cached under the tracker folder.
 
+**TensorRT on an NVIDIA GPU (opt-in, untested on hardware so far).** `--device tensorrt` runs the exported ONNX model through ONNX Runtime's TensorRT provider with an FP16 engine built for this GPU, a whole frame of tiles (up to 32) per call. Install it with `tracker/scripts/cuda.sh setup-trt` after `setup`. The first run builds the engine (minutes) and caches it under `TRACKER_DATA_DIR/models/onnx/trt-cache/fp16`. TensorRT FP16 is often 2 to 4 times faster than PyTorch FP16 on small detectors, but DETR-style models have lost detections under it on some GPU and TensorRT versions (reported for a D-FINE model on an RTX 5090 with TensorRT 10.14), so it is never picked by `auto`.
+Before tracking with it, compare its boxes with PyTorch's on real frames:
+
+```bash
+tracker/scripts/cuda.sh bench --video CLIP.mp4 --frames 30 --devices cuda,tensorrt --precisions fp32,fp16 --batch-sizes 28
+```
+
+The first FP32 row is the reference; use TensorRT only if its FP16 row keeps the boxes the reference has (the agreement column, as for ROCm FP16 above).
+
 ## Sharing the GPU with Ollama
 
 Ollama and the tracker share the same 16 GB GPU.
