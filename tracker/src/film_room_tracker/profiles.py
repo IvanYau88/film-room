@@ -207,7 +207,9 @@ class DiscSection(_Strict):
     max_gap_sec: float = Field(default=0.25, gt=0)
     stitch_max_gap_sec: float = Field(default=0.6, ge=0)
     min_points: int = Field(default=5, ge=2)
-    min_flight_sec: float = Field(default=0.3, ge=0)
+    # 5 sightings at 15 Hz span 0.27 s, so 0.3 asked for a sixth: the 11-9 practice lost a clean 5-sighting
+    # throw (0:47.8) to it. At 0.25, two stretches of that practice (42 s) gained it and no false flight.
+    min_flight_sec: float = Field(default=0.25, ge=0)
     min_straightness: float = Field(default=0.9, gt=0, le=1)
     min_coverage: float = Field(default=0.5, gt=0, le=1)
     # Flight-level checks, from every flight on the full 10-26 practice checked by eye (tracker README):
@@ -221,6 +223,11 @@ class DiscSection(_Strict):
     # A flight that overlaps this many others is dropped with them: a burst of simultaneous "flights" is
     # the background during a camera move. Raise it for drills with several discs in the air.
     max_concurrent_flights: int = Field(default=3, ge=1)
+    # The size limits above are for the profile's typical player height; near the drone (players taller
+    # than that) they grow with the height of the players at the blob's row, up to this many times. On the
+    # 11-9 practice, players 2.5 times the night profile's typical height carried a disc streak 32 to 39 px
+    # long and 150 px in area, over the 32 and 120 allowed. 1 turns growth off.
+    max_size_growth: float = Field(default=4.0, ge=1)
     # A flight that rides along with a player is legs or shoes while the drone follows the play, not a disc:
     # dropped when one track's box is there for at least `rider_min_share` of its sightings, never more than
     # `rider_max_dist_box_h` box heights from it, and the flight moves less than `rider_max_drift_box_h` box
