@@ -165,6 +165,21 @@ def estimate_motion(prev: np.ndarray, cur: np.ndarray) -> np.ndarray | None:
     return m
 
 
+# A frame repeats the one before (a stuttering screen capture repeats most frames) when hardly any pixel
+# changed: a re-encoded duplicate differs by a few grey levels everywhere, while a moving disc, a player
+# or the drone's motion changes some pixels a lot even when the rest of the picture is still.
+# On the 10-26 capture repeats had 0 such pixels and new frames thousands (11-9: never under 2,000).
+REPEAT_STRONG_DIFF = 25
+REPEAT_MAX_STRONG_PIXELS = 2
+
+
+def _repeats(prev: np.ndarray, cur: np.ndarray) -> bool:
+    if prev.shape != cur.shape:
+        return False
+    strong = int(np.count_nonzero(cv2.absdiff(prev, cur) > REPEAT_STRONG_DIFF))
+    return strong <= REPEAT_MAX_STRONG_PIXELS
+
+
 def _grow(xyxy: np.ndarray, margin: float) -> np.ndarray:
     """Boxes grown on every side by `margin` times their height (detector boxes often clip feet and hands)."""
     if len(xyxy) == 0 or margin <= 0:
@@ -215,6 +230,7 @@ class DiscFinder:
         self._prev_boxes = np.zeros((0, 4), dtype=np.float32)
         self.candidates: list[DiscCandidate] = []
         self.noisy_frames = 0
+        self.repeated_frames = 0
 
     def release_finder(self) -> DiscFinder:
         """A finder for the look back from a flight's start toward the release (`release.py`).
@@ -252,6 +268,11 @@ class DiscFinder:
         s = self.section
         grey = self._grey(rgb)
         boxes = _grow(np.asarray(player_xyxy, dtype=np.float32).reshape(-1, 4), s.box_margin)
+        if self._prev is not None and _repeats(self._prev, grey):
+            # A repeated frame (a stuttering screen capture repeats most frames): nothing in it is newly
+            # bright, so the disc would vanish. Keep comparing with the last frame that changed.
+            self.repeated_frames += 1
+            return []
         prev, self._prev = self._prev, grey
         prev_boxes, self._prev_boxes = self._prev_boxes, boxes
         if prev is None:

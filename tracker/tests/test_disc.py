@@ -798,3 +798,37 @@ def test_release_smoothing_steadies_the_earliest_blob() -> None:
     # Too few points to smooth: unchanged.
     two = [DiscPoint(t=0, x=1, y=2), DiscPoint(t=0.1, x=3, y=4)]
     assert rts_smooth(two) == [(1, 2), (3, 4)]
+
+
+def test_repeated_frames_do_not_hide_the_disc() -> None:
+    # A stuttering screen capture: every picture appears three times. The finder skips the repeats and
+    # compares each new picture with the last one that changed, so the disc is seen in every new picture.
+    world = _texture()
+    finder = _finder()
+    found = []
+    k = 0
+    for step in range(6):
+        img = _frame(world, (0, 0))
+        _disc_at(img, 200 + 30 * step, 150)
+        for _ in range(3):
+            found.append((step, finder.update(img.copy(), k * STEP, k * STEP / FPS, NO_BOXES)))
+            k += 1
+    new_pictures = [c for (step, c) in found[3::3]]
+    assert all(len(c) == 1 for c in new_pictures)
+    assert finder.repeated_frames == 12
+
+
+def test_throws_are_found_again_in_a_result_tracked_without_them(
+    disc_profile: FootageProfile, tmp_path: Path
+) -> None:
+    from film_room_tracker.rethrow import add_throws
+
+    path, (release, catch) = _write_throw_video(tmp_path / "throw.mp4")
+    plain = disc_profile.with_overrides({"disc.enabled": False})
+    run_pipeline(_spec(path, plain, tmp_path), tmp_path / "out")
+    header = add_throws(tmp_path / "out", path, tmp_path / "again", profile_name=None, overrides={})
+    assert header["tracks"] == json.loads((tmp_path / "out" / "header.json").read_text())["tracks"]
+    (flight,) = header["disc"]["flights"]
+    assert flight["first_t"] == pytest.approx(release, abs=0.25)
+    assert flight["last_t"] == pytest.approx(catch, abs=0.25)
+    assert flight["thrower_track_id"] != flight["receiver_track_id"]

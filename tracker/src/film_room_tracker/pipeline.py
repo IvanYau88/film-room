@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
+import os
 import queue
 import threading
 import time
@@ -21,6 +23,7 @@ from film_room_tracker import (
     __version__,
     appearance,
     camera,
+    detcache,
     disc,
     field_filter,
     output,
@@ -31,7 +34,13 @@ from film_room_tracker import (
     video,
 )
 from film_room_tracker.detection import RFDETR_VARIANTS, BoxFilter
-from film_room_tracker.devices import DeviceRequest, OpenedDetector, PrecisionRequest, open_detector
+from film_room_tracker.devices import (
+    DeviceChoice,
+    DeviceRequest,
+    OpenedDetector,
+    PrecisionRequest,
+    open_detector,
+)
 from film_room_tracker.gpu import GpuGate
 from film_room_tracker.profiles import FootageProfile
 from film_room_tracker.scenes import SceneCutDetector
@@ -198,7 +207,21 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
     if hooks.should_cancel():
         raise Cancelled
     hooks.on_phase("preparing", "loading the detector")
-    opened = open_detector(spec.device, spec.detector, spec.variant, spec.precision, Path(spec.models_dir))
+    replay = os.environ.get(detcache.REPLAY_ENV)
+    if replay:
+        det = detcache.ReplayDetector(Path(replay))
+        opened = OpenedDetector(
+            DeviceChoice(kind="cpu", label=f"cpu (replayed detections: {Path(replay).name})"), det, 0.0
+        )
+    else:
+        opened = open_detector(
+            spec.device, spec.detector, spec.variant, spec.precision, Path(spec.models_dir)
+        )
+        record = os.environ.get(detcache.RECORD_ENV)
+        if record:
+            opened = dataclasses.replace(
+                opened, detector=detcache.RecordingDetector(opened.detector, Path(record))
+            )
     hooks.on_device(opened)
     hooks.on_gpu(opened.choice.is_gpu)
     detector = opened.detector
@@ -432,9 +455,11 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             info.height,
         )
         log.info(
-            "disc: %d candidates (%d noisy frames skipped), %d flights, %d followed back to a release",
+            "disc: %d candidates (%d noisy and %d repeated frames skipped), %d flights, "
+            "%d followed back to a release",
             len(disc_finder.candidates),
             disc_finder.noisy_frames,
+            disc_finder.repeated_frames,
             len(flights),
             sum(1 for f in flights if f.release),
         )

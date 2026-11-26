@@ -16,6 +16,7 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "tracking:schema": "tsx scripts/export-tracking-schema.ts",
     "tracking:import": "tsx scripts/import-tracking.ts",
+    "tracking:score": "tsx scripts/score-tracking.ts",
     "tracker:lint": "tracker/scripts/uv.sh run --locked ruff check && tracker/scripts/uv.sh run --locked ruff format --check",
     "tracker:test": "tracker/scripts/uv.sh run --locked pytest -q"
   },

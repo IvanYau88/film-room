@@ -288,3 +288,25 @@ def test_the_off_field_filter_can_be_turned_off(fake_profile: FootageProfile, tm
     validate("document", doc)
     assert len(doc["tracks"]) == len(_LIT_PLAYERS) + 1
     assert "field_filter" not in doc["pipeline"]
+
+
+def test_recorded_detections_replay_to_the_same_tracks(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from film_room_tracker import detcache
+
+    rec = tmp_path / "dets.pkl.gz"
+    monkeypatch.setenv(detcache.RECORD_ENV, str(rec))
+    first = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), tmp_path / "a")
+    monkeypatch.delenv(detcache.RECORD_ENV)
+    assert rec.stat().st_size > 0
+    monkeypatch.setenv(detcache.REPLAY_ENV, str(rec))
+    again = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), tmp_path / "b")
+    assert "replayed" in again.device
+    strip = lambda h: [{k: v for k, v in t.items() if k != "appearance"} for t in h["tracks"]]  # noqa: E731
+    assert strip(again.header) == strip(first.header)
+
+    # A replay with other tiles stops rather than guess.
+    other = fake_profile.with_overrides({"tiling.overlap": 0.3})
+    with pytest.raises(RuntimeError, match="tiles differ"):
+        run_pipeline(_spec(synthetic_video, other, tmp_path), tmp_path / "c")
