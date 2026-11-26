@@ -23,6 +23,8 @@ import { TrackingOverlay } from "./tracking-overlay";
 import { ThrowsPanel } from "./throws-panel";
 import { TrackingPanel, type TrackingState } from "./tracking-panel";
 import { useClipStrokes } from "./use-clip-strokes";
+import { WorkloadPanel } from "./workload-panel";
+import { shotsOf } from "@/tracking/workload";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
@@ -673,6 +675,17 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               setFieldData((f) => (f && fieldKey ? { key: fieldKey, info: { ...f.info, anchors } } : f));
               setFieldVersion((v) => v + 1);
             }}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
+          />
+        )}
+
+        {tracking?.run && field && (
+          <WorkloadPanel
+            key={tracking.run.id}
+            filmId={film.id}
+            shots={shotsOf(tracking.run.sceneCuts, tracking.run.trackedSpan, tracking.run.youtubeOffsetSec)}
+            roster={roster}
+            anchored={field.anchors.length > 0}
             onGo={(t) => playerRef.current?.pauseAt(t)}
           />
         )}

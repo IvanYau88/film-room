@@ -31,6 +31,21 @@ describe("path statistics", () => {
   it("keeps an impossible speed out of the top speed", () => {
     expect(pathStats(run(20, 2)).topSpeedMs).toBeNull();
   });
+
+  it("counts each fast run once, and none at a jog", () => {
+    // Jog, sprint, jog, sprint: two fast runs.
+    const legs = [2, 6, 2, 6].map((v, n) => run(v, 3).map((pt) => ({ t: pt.t + n * 3.2, p: pt.p })));
+    let x = 0;
+    const path = legs.flatMap((leg, n) => {
+      const start = x;
+      const speed = [2, 6, 2, 6][n]!;
+      x += speed * 3.2;
+      return leg.map((pt) => ({ t: pt.t, p: [start + (pt.p[0] - 10), 10] as Vec2 }));
+    });
+    expect(pathStats(smoothPath(path)).fastRuns).toBe(2);
+    expect(pathStats(smoothPath(run(3, 6))).fastRuns).toBe(0);
+    expect(pathStats(smoothPath(run(5, 6))).fastRuns).toBe(1);
+  });
 });
 
 describe("team shape", () => {
