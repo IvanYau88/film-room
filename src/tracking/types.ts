@@ -14,6 +14,8 @@ export interface TrackingRunInfo {
   processFps: number;
   durationSec: number;
   sceneCuts: number[];
+  /** File time of the first and last tracked box: a run may cover part of the video. */
+  trackedSpan: [number, number];
   trackCount: number;
   /** Tracks the tracker tagged as off the field (they started hidden; the coach may have restored some). */
   offFieldTracks: number;

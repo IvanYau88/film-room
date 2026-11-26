@@ -24,6 +24,12 @@ const SPEED_SPAN_SEC = 1.0;
  * one-second speed reading turns into noise. Distance still counts there, after smoothing.
  */
 export const MAX_SPEED_RES_M = 0.25;
+/**
+ * A fast run starts when the speed over SPEED_SPAN_SEC reaches this (15 km/h, a common "high-speed running"
+ * cutoff in team-sport tracking; there is no agreed one) and ends when it drops below FAST_RUN_END of it.
+ */
+export const FAST_RUN_MS = 4.17;
+const FAST_RUN_END = 0.85;
 /** Gaps longer than this split a path: no distance is counted across them. */
 const MAX_STEP_GAP_SEC = 0.6;
 const CONTROL_CELL_M = 1;
@@ -40,6 +46,8 @@ export interface PlayerMetrics {
   coarseSec: number;
   /** Times the path jumped faster than anyone runs (an identity swap or a bad box); not counted as running. */
   jumps: number;
+  /** Runs at FAST_RUN_MS or more, counted where speeds can be read (see MAX_SPEED_RES_M). */
+  fastRuns: number;
 }
 
 export interface TeamMetrics {
@@ -116,7 +124,13 @@ export function smoothPath(path: PathPoint[]): PathPoint[] {
 }
 
 /** Distance run and top speed along a smoothed path; steps across gaps or faster than MAX_SPEED_MS are left out. */
-export function pathStats(path: PathPoint[]): { distanceM: number; topSpeedMs: number | null; mappedSec: number; coarseSec: number } {
+export function pathStats(path: PathPoint[]): {
+  distanceM: number;
+  topSpeedMs: number | null;
+  mappedSec: number;
+  coarseSec: number;
+  fastRuns: number;
+} {
   let distanceM = 0;
   let mappedSec = 0;
   let coarseSec = 0;
@@ -130,6 +144,8 @@ export function pathStats(path: PathPoint[]): { distanceM: number; topSpeedMs: n
     if (d / dt <= MAX_SPEED_MS) distanceM += d;
   }
   let top: number | null = null;
+  let fastRuns = 0;
+  let fast = false;
   let j = 0;
   for (let k = 0; k < path.length; k++) {
     while (j < path.length && path[j]!.t - path[k]!.t < SPEED_SPAN_SEC) j++;
@@ -137,12 +153,20 @@ export function pathStats(path: PathPoint[]): { distanceM: number; topSpeedMs: n
     // Only spans without a gap (every step between k and j is short), seen closely enough throughout.
     let gap = coarse(path[k]!);
     for (let m = k + 1; m <= j && !gap; m++) gap = path[m]!.t - path[m - 1]!.t > MAX_STEP_GAP_SEC || coarse(path[m]!);
-    if (gap) continue;
+    if (gap) {
+      fast = false;
+      continue;
+    }
     const dt = path[j]!.t - path[k]!.t;
     const v = Math.hypot(path[j]!.p[0] - path[k]!.p[0], path[j]!.p[1] - path[k]!.p[1]) / dt;
-    if (v <= MAX_SPEED_MS && (top === null || v > top)) top = v;
+    if (v > MAX_SPEED_MS) continue;
+    if (top === null || v > top) top = v;
+    if (!fast && v >= FAST_RUN_MS) {
+      fast = true;
+      fastRuns++;
+    } else if (fast && v < FAST_RUN_MS * FAST_RUN_END) fast = false;
   }
-  return { distanceM, topSpeedMs: top, mappedSec, coarseSec };
+  return { distanceM, topSpeedMs: top, mappedSec, coarseSec, fastRuns };
 }
 
 /**
@@ -179,6 +203,7 @@ export function playerStats(path: PathPoint[]): ReturnType<typeof pathStats> & {
     topSpeedMs: tops.length ? Math.max(...tops) : null,
     mappedSec: parts.reduce((s, p) => s + p.mappedSec, 0),
     coarseSec: parts.reduce((s, p) => s + p.coarseSec, 0),
+    fastRuns: parts.reduce((s, p) => s + p.fastRuns, 0),
     jumps: pieces.length - 1,
   };
 }

@@ -1,0 +1,150 @@
+"use client";
+
+import { useState } from "react";
+import { api } from "@/lib/api";
+import { formatTime } from "@/lib/clip-range";
+import type { Player } from "@/lib/types";
+import { FAST_RUN_MS } from "@/tracking/field-metrics";
+import { partsOf, shotResult, workload, type NamedMetrics, type Shot, type ShotResult } from "@/tracking/workload";
+import { btn } from "./ui";
+
+interface Props {
+  filmId: string;
+  shots: Shot[];
+  roster: Player[];
+  /** The film has at least one field anchor; without one there is nothing to measure. */
+  anchored: boolean;
+  onGo: (t: number) => void;
+}
+
+const fmt = (v: number | null, digits: number, unit: string) => (v === null ? "-" : `${v.toFixed(digits)}${unit}`);
+
+/**
+ * Workload by point: each drone shot measured on the field map, and per named player the points played, distance,
+ * top speed and fast runs over the shots the coach counts (drills and breaks unticked).
+ */
+export function WorkloadPanel({ filmId, shots, roster, anchored, onGo }: Props) {
+  const [results, setResults] = useState<ShotResult[]>([]);
+  const [counted, setCounted] = useState<Set<number>>(() => new Set(shots.map((s) => s.n)));
+  const [progress, setProgress] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const names = new Map(roster.map((p) => [p.id, p.name]));
+
+  const measure = async () => {
+    setError(null);
+    const done: ShotResult[] = [];
+    try {
+      for (const shot of shots) {
+        setProgress(`Measuring shot ${shot.n} of ${shots.length}...`);
+        const parts = [];
+        for (const part of partsOf(shot)) {
+          const m = await api<{ mappedShare: number; players: NamedMetrics[] }>(
+            `/api/films/${filmId}/tracking/field/metrics?from=${part.start}&to=${part.end}`,
+          );
+          parts.push({ mappedShare: m.mappedShare, seconds: part.end - part.start, players: m.players });
+        }
+        done.push(shotResult(shot, parts));
+        setResults([...done]);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not measure");
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  const toggle = (n: number) =>
+    setCounted((c) => {
+      const next = new Set(c);
+      if (next.has(n)) next.delete(n);
+      else next.add(n);
+      return next;
+    });
+
+  const rows = workload(results, counted);
+  const unmapped = results.filter((r) => r.mappedShare < 0.5).map((r) => r.shot.n);
+
+  return (
+    <section aria-label="Workload" className="glass rounded-xl p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-semibold">
+          Workload{" "}
+          <span className="font-normal text-soft">
+            ({shots.length} shot{shots.length === 1 ? "" : "s"})
+          </span>
+        </h2>
+        <button type="button" className={btn} disabled={!anchored || progress !== null || shots.length === 0} onClick={measure}>
+          {results.length ? "Measure again" : "Measure every shot"}
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-soft">
+        Each drone shot is usually a point. Untick drills and breaks. Numbers are for named players, on the field map only, and
+        are estimates; a fast run is {(FAST_RUN_MS * 3.6).toFixed(0)} km/h or more.
+        {!anchored && " Anchor the field first (Field panel)."}
+      </p>
+      {progress && <p className="mt-1 text-xs text-soft">{progress}</p>}
+      {error && (
+        <p className="mt-1 text-sm text-negative" role="alert">
+          {error}
+        </p>
+      )}
+
+      <ul className="mt-2 flex flex-wrap gap-1.5 text-xs">
+        {shots.map((s) => {
+          const r = results.find((x) => x.shot.n === s.n);
+          return (
+            <li key={s.n} className="flex items-center gap-1 rounded-md border border-line px-1.5 py-1">
+              <input
+                type="checkbox"
+                aria-label={`Count shot ${s.n} as a point`}
+                checked={counted.has(s.n)}
+                onChange={() => toggle(s.n)}
+              />
+              <button type="button" className="tnum font-mono text-accent underline" onClick={() => onGo(s.start)} title="Go to this shot">
+                {s.n}. {formatTime(s.start)}
+              </button>
+              <span className="text-soft">{formatTime(s.end - s.start)}</span>
+              {r && r.mappedShare < 0.5 && <span className="text-soft">(not mapped)</span>}
+            </li>
+          );
+        })}
+      </ul>
+      {unmapped.length > 0 && (
+        <p className="mt-1 text-xs text-soft">
+          Shot{unmapped.length === 1 ? "" : "s"} {unmapped.join(", ")} {unmapped.length === 1 ? "is" : "are"} mostly off the field map: anchor
+          the field there for its numbers.
+        </p>
+      )}
+
+      {rows.length > 0 && (
+        <table className="mt-2 w-full text-left text-sm">
+          <thead className="text-xs text-soft">
+            <tr>
+              <th className="font-normal">Player</th>
+              <th className="font-normal">Points</th>
+              <th className="font-normal">Distance</th>
+              <th className="font-normal">Per point</th>
+              <th className="font-normal">Top speed</th>
+              <th className="font-normal">Fast runs</th>
+            </tr>
+          </thead>
+          <tbody className="tnum">
+            {rows.map((r) => (
+              <tr key={r.playerId}>
+                <td>{names.get(r.playerId) ?? "Unknown"}</td>
+                <td>{r.points}</td>
+                <td>{fmt(r.distanceM, 0, " m")}</td>
+                <td>{fmt(r.perPointM, 0, " m")}</td>
+                <td>{fmt(r.topSpeedMs, 1, " m/s")}</td>
+                <td>{r.fastRuns}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {results.length > 0 && rows.length === 0 && !progress && (
+        <p className="mt-2 text-xs text-soft">No named players on the field map in the counted shots yet. Name players first.</p>
+      )}
+    </section>
+  );
+}

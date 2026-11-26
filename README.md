@@ -412,6 +412,9 @@ Runs tracked before camera motion was recorded can still be mapped while the dro
 Positions are smoothed on the field before speeds are read. A step faster than 11 m/s is a track jumping onto someone else (an identity swap) or a bad box: the path is cut there and each piece read on its own, since smoothing across the jump turned it into a sprint nobody ran (on the 10/26 practice a 7.5 m/s "top speed" was one). Top speeds are read only where a pixel at the feet covers at most 0.25 m of grass; farther away, as across the field from a low drone, a few pixels of box jitter are metres. Distance still counts there.
 Anchors are coach-only (`/api/films/<id>/tracking/field`) and are dropped with the run when tracking is imported again.
 
+**Workload** (`src/tracking/workload.ts`, `src/components/workload-panel.tsx`) adds the field numbers up by point. Each drone shot (the stretch between two scene cuts inside the tracked part of the film, 15 s or longer) is taken as a point; the coach unticks drills and breaks. "Measure every shot" reads each shot through the same metrics route, 5 minutes per request, and per named player shows points played (on the mapped field for at least 10 s of the shot, or a third of a short one), distance, distance per point, top speed and fast runs.
+A fast run starts when the 1 s speed reaches 4.17 m/s (15 km/h, a common high-speed-running cutoff in team-sport tracking; there is no agreed one) and ends below 85% of that, counted only where speeds can be read. Unnamed tracks are left out, and a shot without an anchor shows as "not mapped". Nothing is stored: the panel measures on demand.
+
 ## Privacy and access
 
 Every page and API route needs a signed-in coach or player, checked on the server; see [Team login](#team-login) for who sees what.

@@ -93,6 +93,9 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   processFps: r.processFps,
   durationSec: r.durationSec,
   sceneCuts: r.sceneCuts,
+  trackedSpan: r.tracks.length
+    ? [Math.min(...r.tracks.map((t) => t.firstT)), Math.max(...r.tracks.map((t) => t.lastT))]
+    : [0, 0],
   hiddenTracks: r.hiddenTracks,
   trackCount: r.tracks.length,
   offFieldTracks: r.tracks.filter((t) => t.offField).length,
