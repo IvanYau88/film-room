@@ -156,6 +156,11 @@ export const trackingRuns = pgTable("tracking_runs", {
   /** Throwers the coach chose from a flight's candidates, flight id -> track id. Never set by the worker. */
   throwerPicks: jsonb("thrower_picks").$type<Record<string, number>>().notNull().default({}),
   /**
+   * Receivers the coach set, flight id -> player id, or null for "incomplete" (nobody caught it). Picked from the
+   * roster, not from tracks: the tracker's receiver is the box nearest where it lost the disc, often a defender.
+   */
+  receiverPicks: jsonb("receiver_picks").$type<Record<string, string | null>>().notNull().default({}),
+  /**
    * Tracks that are hidden, by track id: marked "Not a player" by the coach (bench, passers-by), or tagged off
    * the field by the tracker (`TrackEnds.offField`) and not restored. Starts as the tracker's tags. Dropped with
    * the run on re-import, except when the same tracking is delivered again (`insertRun`).

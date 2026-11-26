@@ -16,6 +16,8 @@ interface Props {
   onDraft: () => void;
   /** Use another of the tracker's candidates as the thrower. */
   onPickThrower: (t: Throw, trackId: number) => void;
+  /** Set who caught it from the roster, "incomplete", or null to go back to the tracker's guess. */
+  onPickReceiver: (t: Throw, receiver: { playerId: string } | "incomplete" | null) => void;
 }
 
 const STATUS_TEXT: Record<ThrowStatus, string> = {
@@ -26,7 +28,7 @@ const STATUS_TEXT: Record<ThrowStatus, string> = {
 };
 
 /** The disc flights the tracker found, and one button to draft clips for those between named players. */
-export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft, onPickThrower }: Props) {
+export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft, onPickThrower, onPickReceiver }: Props) {
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const done = new Set(drafted);
   const statuses = throws.map((t) => throwStatus(t, names, done));
@@ -47,7 +49,8 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
       <p className="mt-1 text-xs text-soft">
         Found from the disc&apos;s motion, so some are missed and a few are not throws. A clip is drafted only when both
         players are named; open a throw and click a box to name someone. The tracker&apos;s best guess at the thrower comes
-        first, with the other likely throwers offered next to it: pick one if it is them.
+        first, with the other likely throwers offered next to it: pick one if it is them. The receiver is often wrong (the
+        tracker loses the disc in the catch), so set it from the list when it is.
       </p>
       <ul className="mt-2 max-h-72 divide-y divide-line overflow-y-auto text-sm">
         {throws.map((t, i) => {
@@ -62,13 +65,37 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                 <span className={t.thrower.playerId ? "font-medium" : "text-soft"}>{end(t.thrower)}</span>
                 <span aria-hidden> → </span>
                 <span className="sr-only"> to </span>
-                <span className={t.receiver.playerId ? "font-medium" : "text-soft"}>{end(t.receiver)}</span>
+                <span className={t.receiver.playerId ? "font-medium" : "text-soft"}>
+                  {t.incomplete ? "incomplete" : end(t.receiver)}
+                </span>
               </span>
               <span className={`text-xs ${status === "ready" ? "text-accent" : "text-soft"}`}>{STATUS_TEXT[status]}</span>
               {status === "needs-names" && (
                 <button type="button" className={`${btn} min-h-9`} onClick={() => onGo(t)}>
                   Name
                 </button>
+              )}
+              {status !== "drafted" && (
+                <label className="flex items-center gap-1 text-xs text-soft">
+                  <span>Caught by</span>
+                  <select
+                    className="min-h-9 field w-auto px-2 text-base sm:text-sm"
+                    disabled={busy}
+                    value={t.incomplete ? "incomplete" : t.receiverPicked ? (t.receiver.playerId ?? "") : ""}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      onPickReceiver(t, v === "" ? null : v === "incomplete" ? "incomplete" : { playerId: v });
+                    }}
+                  >
+                    <option value="">Tracker&apos;s guess</option>
+                    <option value="incomplete">Nobody (incomplete)</option>
+                    {roster.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
               {alternatives.length > 0 && (
                 <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-soft">

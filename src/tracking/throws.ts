@@ -9,8 +9,9 @@ import type { TrackingDiscFlight } from "./schema";
  * A flight's thrower and receiver are the tracker's guesses (the receiver is the track nearest where the
  * disc's path ends; the thrower is the likeliest of the `thrower_candidates` when the tracker followed the
  * disc back to the release, else the track nearest where the path starts). The coach can pick another of the
- * candidates for the thrower; the tracker's list is never applied on its own. Only a track the coach has
- * named becomes a player; nothing here guesses a name.
+ * candidates for the thrower; the tracker's list is never applied on its own. The receiver the coach sets from
+ * the roster (or marks the throw incomplete), since the tracker loses the disc in the catcher's hands and its
+ * nearest box is often a defender. Only a track the coach has named becomes a player; nothing here guesses a name.
  */
 
 export interface DiscPoint {
@@ -51,12 +52,18 @@ export interface Throw {
   throwerCandidates: ThrowCandidate[];
   /** The coach chose `thrower` from the candidates instead of leaving the tracker's first. */
   throwerPicked: boolean;
+  /** Who caught it: the coach's pick from the roster if set (no track), else the tracker's nearest box. */
   receiver: ThrowEnd;
+  /** The coach set the receiver (or marked the throw incomplete) instead of leaving the tracker's guess. */
+  receiverPicked: boolean;
+  /** The coach marked that nobody caught it. */
+  incomplete: boolean;
 }
 
 /**
  * Flights on the YouTube clock with the players named at each end. `picks` maps a flight id to the
  * thrower track the coach chose; a pick that is no longer one of the flight's candidates is ignored.
+ * `receiverPicks` maps a flight id to the receiving player the coach set, or null for incomplete.
  */
 export function resolveThrows(
   flights: TrackingDiscFlight[],
@@ -64,9 +71,22 @@ export function resolveThrows(
   labels: TrackLabel[],
   picks: Readonly<Record<string, number>> = {},
   hidden: readonly number[] = [],
+  receiverPicks: Readonly<Record<string, string | null>> = {},
 ): Throw[] {
   const notPlayers = hiddenSet(hidden);
   const player = (trackId: number, fileT: number) => labelAt(labels, trackId, fileT)?.playerId ?? null;
+  const receiverEnd = (flightId: number, track: number | null, endT: number) => {
+    const key = String(flightId);
+    if (key in receiverPicks) {
+      const playerId = receiverPicks[key] ?? null;
+      return { receiver: { trackId: null, playerId }, receiverPicked: true, incomplete: playerId === null };
+    }
+    return {
+      receiver: { trackId: track, playerId: track === null ? null : player(track, endT) },
+      receiverPicked: false,
+      incomplete: false,
+    };
+  };
   return flights
     .map((f) => {
       // Who held the disc is judged at the release when the tracker found it, else where the flight starts.
@@ -95,10 +115,7 @@ export function resolveThrows(
         },
         throwerCandidates: candidates,
         throwerPicked: picked,
-        receiver: {
-          trackId: receiverTrack,
-          playerId: receiverTrack === null ? null : player(receiverTrack, f.last_t),
-        },
+        ...receiverEnd(f.flight_id, receiverTrack, f.last_t),
       };
     })
     .sort((a, b) => a.startSec - b.startSec);
@@ -121,16 +138,24 @@ export interface ThrowDraft {
   playerIds: string[];
 }
 
-/** The pending clip for a throw between two named players, or null while either end has no name. */
+/**
+ * The pending clip for a throw between two named players (or by a named thrower, marked incomplete), or null
+ * while an end it needs has no name.
+ */
 export function throwDraft(t: Throw, names: Map<string, string>, durationSec?: number): ThrowDraft | null {
   const from = t.thrower.playerId;
   const to = t.receiver.playerId;
-  if (!from || !to || !names.has(from) || !names.has(to)) return null;
+  if (!from || !names.has(from)) return null;
   const end = t.endSec + THROW_TAIL_SEC;
-  return {
+  const range = {
     flightId: t.flightId,
     startSec: Math.max(0, t.startSec - THROW_LEAD_SEC),
     endSec: durationSec ? Math.min(durationSec, end) : end,
+  };
+  if (t.incomplete) return { ...range, note: `Throw by ${names.get(from)}, incomplete`, playerIds: [from] };
+  if (!to || !names.has(to)) return null;
+  return {
+    ...range,
     note: from === to ? `Throw by ${names.get(from)}` : `${names.get(from)} to ${names.get(to)}`,
     playerIds: from === to ? [from] : [from, to],
   };
@@ -142,7 +167,7 @@ export type ThrowStatus = "drafted" | "ready" | "needs-names" | "no-players";
 export function throwStatus(t: Throw, names: Map<string, string>, drafted: ReadonlySet<number>): ThrowStatus {
   if (drafted.has(t.flightId)) return "drafted";
   if (throwDraft(t, names)) return "ready";
-  if (t.thrower.trackId === null && t.receiver.trackId === null) return "no-players";
+  if (t.thrower.trackId === null && t.receiver.trackId === null && !t.receiverPicked) return "no-players";
   return "needs-names";
 }
 

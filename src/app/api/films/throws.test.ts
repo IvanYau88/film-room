@@ -135,6 +135,45 @@ describe("throws route", () => {
   });
 });
 
+describe("receiver picks", () => {
+  beforeEach(async () => {
+    ({ filmId, runId } = await newRun("receiver picks"));
+    return () => repo.deleteFilm(filmId).then(() => undefined);
+  });
+
+  const receive = (flightId: number, receiver: unknown) => call("PUT", { flightId, receiver });
+
+  it("sets the receiver from the roster or as incomplete, keeps it, and clears it", async () => {
+    const ryan = (await repo.getPlayerBySlug("ryan"))!;
+    const set = (await (await receive(1, { playerId: ryan.id })).json()) as { throws: Array<Record<string, unknown>> };
+    expect(set.throws[0]).toMatchObject({ receiver: { trackId: null, playerId: ryan.id }, receiverPicked: true });
+    expect((await repo.getDiscFlights(runId)).receiverPicks).toEqual({ "1": ryan.id });
+    await receive(2, "incomplete");
+    expect((await repo.getDiscFlights(runId)).receiverPicks).toEqual({ "1": ryan.id, "2": null });
+    const listedNow = (await (await call("GET")).json()) as { throws: Array<Record<string, unknown>> };
+    expect(listedNow.throws[1]).toMatchObject({ incomplete: true });
+    await receive(1, null);
+    expect((await repo.getDiscFlights(runId)).receiverPicks).toEqual({ "2": null });
+    // The thrower pick is separate and untouched.
+    expect((await repo.getDiscFlights(runId)).picks).toEqual({});
+  });
+
+  it("refuses a player who is not on the roster and a malformed receiver", async () => {
+    expect((await receive(1, { playerId: "not-a-player" })).status).toBe(400);
+    expect((await receive(1, "nobody")).status).toBe(400);
+    expect((await receive(9, "incomplete")).status).toBe(404);
+    expect((await repo.getDiscFlights(runId)).receiverPicks).toEqual({});
+  });
+
+  it("drafts an incomplete throw as the thrower's", async () => {
+    const josh = (await repo.getPlayerBySlug("josh"))!;
+    await repo.setTrackLabel(runId, 14, { startT: 0, endT: 45 }, josh.id);
+    await receive(1, "incomplete");
+    const { clips } = (await (await call("POST", {})).json()) as { clips: Array<{ note: string }> };
+    expect(clips.map((c) => c.note)).toEqual(["Throw by Josh, incomplete"]);
+  });
+});
+
 describe("drafting throws", () => {
   it("names the thrower the coach picked, not the tracker's first", async () => {
     ({ filmId, runId } = await newRun("drafting"));

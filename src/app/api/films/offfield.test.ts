@@ -139,6 +139,7 @@ describe("the same tracking delivered again", () => {
     await repo.setTrackingOffset(filmId, 899.5);
     await repo.setTrackHidden(runId, 3, true); // by the coach
     await repo.setTrackHidden(runId, 21, false); // restored a suggestion
+    await repo.setReceiverPick(runId, 1, josh);
 
     const run = await deliver(
       retagged({ 15: { reason: "ground" }, 21: { reason: "stray" }, 22: { reason: "crowd" }, 7: { reason: "crowd" } }),
@@ -150,6 +151,7 @@ describe("the same tracking delivered again", () => {
     expect((await repo.listTrackLabels(run.id)).map((l) => [l.trackId, l.playerId, l.startT, l.endT])).toEqual([[1, josh, 0, 5]]);
     expect((await repo.listTrackRejections(run.id)).get(josh)).toEqual(new Set([4]));
     expect(await repo.listTrackLabels(runId)).toEqual([]);
+    expect((await repo.getDiscFlights(run.id)).receiverPicks).toEqual({ "1": josh });
     runId = run.id;
   });
 
