@@ -115,6 +115,22 @@ describe("receiver picks", () => {
     expect(throwDraft(unnamed!, names)).toBeNull();
   });
 
+  it("offer the next throw's named thrower as the receiver when it comes soon after", () => {
+    const labelled = [label(12, "josh", 0, 30), label(9, "noah", 0, 30), label(14, "ryan", 0, 30)];
+    const [first, second, third] = resolveThrows(
+      [flight(1, 5.9, 7.3, 12, 9), flight(2, 10, 11, 14, 9), flight(3, 30, 31, 12, 9)],
+      0,
+      labelled,
+    );
+    // Ryan threw 2.7 s after the first flight ended: he caught it, whatever box the tracker named.
+    expect(first!.nextThrower).toBe("ryan");
+    // The third throw is 19 s later: too long to say.
+    expect(second!.nextThrower).toBeNull();
+    expect(third!.nextThrower).toBeNull();
+    // An unnamed next thrower offers nothing.
+    expect(resolveThrows([flight(1, 5.9, 7.3, 12, 9), flight(2, 10, 11, 40, 9)], 0, labelled)[0]!.nextThrower).toBeNull();
+  });
+
   it("leave the tracker's guess when there is none for the flight", () => {
     const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 0, labels, {}, [], { "2": "ryan" });
     expect(t!).toMatchObject({ receiver: { trackId: 9, playerId: "noah" }, receiverPicked: false, incomplete: false });

@@ -1,0 +1,94 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { resolveThrows } from "@/tracking/throws";
+import { lineGrid, shotResult, type NamedMetrics } from "@/tracking/workload";
+import { ThrowsPanel } from "./throws-panel";
+import { LinesTable } from "./workload-panel";
+
+/** The panels' markup for real inputs, so a render error or a missing piece shows without a browser. */
+
+const metrics = (playerId: string, distanceM: number): NamedMetrics => ({
+  trackId: 1,
+  team: null,
+  distanceM,
+  topSpeedMs: 5,
+  mappedSec: 40,
+  coarseSec: 0,
+  jumps: 0,
+  fastRuns: 1,
+  playerId,
+});
+
+const noop = () => {};
+
+describe("Lines", () => {
+  it("shows each player's distance in the points they played and a dot where they sat", () => {
+    const a = { n: 1, start: 0, end: 60 };
+    const b = { n: 2, start: 80, end: 140 };
+    const results = [
+      shotResult(a, [{ mappedShare: 1, seconds: 60, players: [metrics("josh", 210.4), metrics("ryan", 150)] }]),
+      shotResult(b, [{ mappedShare: 1, seconds: 60, players: [metrics("josh", 120)] }]),
+    ];
+    const html = renderToStaticMarkup(
+      createElement(LinesTable, { lines: lineGrid(results, new Set([1, 2])), names: new Map([["josh", "Josh"], ["ryan", "Ryan"]]), onGo: noop }),
+    );
+    expect(html).toContain("Josh");
+    expect(html).toMatch(/Josh<\/td><td[^>]*>210<\/td><td[^>]*>120<\/td><td[^>]*>2<\/td>/);
+    expect(html).toMatch(/Ryan<\/td><td[^>]*>150<\/td><td[^>]*>·<\/td><td[^>]*>1<\/td>/);
+  });
+});
+
+describe("Throws panel", () => {
+  const flight = (id: number, t0: number, t1: number, thrower: number, receiver: number) => ({
+    flight_id: id,
+    first_t: t0,
+    last_t: t1,
+    points: [
+      { t: t0, xy: [0.2, 0.5] as [number, number] },
+      { t: t1, xy: [0.6, 0.5] as [number, number] },
+    ],
+    speed: 0.3,
+    thrower_track_id: thrower,
+    receiver_track_id: receiver,
+    estimate: true as const,
+  });
+  const labels = [
+    { id: "a", trackId: 12, playerId: "josh", startT: 0, endT: 30 },
+    { id: "b", trackId: 9, playerId: "noah", startT: 0, endT: 30 },
+    { id: "c", trackId: 14, playerId: "ryan", startT: 0, endT: 30 },
+  ];
+  const roster = [
+    { id: "josh", slug: "josh", name: "Josh" },
+    { id: "noah", slug: "noah", name: "Noah" },
+    { id: "ryan", slug: "ryan", name: "Ryan" },
+  ];
+  const render = (receiverPicks: Record<string, string | null> = {}) =>
+    renderToStaticMarkup(
+      createElement(ThrowsPanel, {
+        throws: resolveThrows([flight(1, 5.9, 7.3, 12, 9), flight(2, 10, 11, 14, 9)], 0, labels, {}, [], receiverPicks),
+        drafted: [],
+        roster,
+        busy: false,
+        onGo: noop,
+        onPlay: noop,
+        onDraft: noop,
+        onPickThrower: noop,
+        onPickReceiver: noop,
+      }),
+    );
+
+  it("offers the next thrower as the receiver, with the roster to choose from", () => {
+    const html = render();
+    expect(html).toContain("Ryan threw next, so probably caught it.");
+    expect(html).toContain("Ryan?</button>");
+    expect(html).toContain("Nobody (incomplete)");
+  });
+
+  it("stops offering once the coach has set the receiver, and shows an incomplete throw", () => {
+    expect(render({ "1": "noah" })).not.toContain("threw next");
+    const html = render({ "1": null });
+    expect(html).not.toContain("threw next");
+    expect(html).toContain("incomplete</span>");
+  });
+});

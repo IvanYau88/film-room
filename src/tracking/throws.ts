@@ -58,7 +58,15 @@ export interface Throw {
   receiverPicked: boolean;
   /** The coach marked that nobody caught it. */
   incomplete: boolean;
+  /**
+   * The named thrower of the next throw, when it starts within NEXT_THROW_MAX_SEC: whoever throws next caught
+   * this one (unless it was a turnover). Offered to the coach as the receiver, never applied on its own.
+   */
+  nextThrower: string | null;
 }
+
+/** A throw this soon after another one ends is the catcher's next throw (a pivot and a fake take a few seconds). */
+export const NEXT_THROW_MAX_SEC = 8;
 
 /**
  * Flights on the YouTube clock with the players named at each end. `picks` maps a flight id to the
@@ -116,9 +124,15 @@ export function resolveThrows(
         throwerCandidates: candidates,
         throwerPicked: picked,
         ...receiverEnd(f.flight_id, receiverTrack, f.last_t),
+        nextThrower: null as string | null,
       };
     })
-    .sort((a, b) => a.startSec - b.startSec);
+    .sort((a, b) => a.startSec - b.startSec)
+    .map((t, k, all) => {
+      const next = all[k + 1];
+      const soon = next && next.startSec - t.endSec <= NEXT_THROW_MAX_SEC;
+      return soon && next.thrower.playerId ? { ...t, nextThrower: next.thrower.playerId } : t;
+    });
 }
 
 /** The other tracks the coach can pick as the thrower, whatever the tracker's (uncalibrated) confidence. */
