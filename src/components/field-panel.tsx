@@ -56,7 +56,7 @@ const fmt = (x: number | null | undefined, digits = 0, unit = "") => (x === null
 
 /** Place players on the field: anchor frames by clicking field marks, check the lines, read the numbers (coach-only). */
 export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLines, onShowLines, onDraft, onAnchors, onGo }: Props) {
-  const [fieldId, setFieldId] = useState<FieldId>(info.anchors.at(-1)?.field ?? "wfdf");
+  const [fieldId, setFieldId] = useState<FieldId>(info.anchors.at(-1)?.field ?? "usau");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

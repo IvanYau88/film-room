@@ -40,7 +40,7 @@ export interface FieldSpec {
   brick: number;
 }
 
-export const FIELD_IDS = ["wfdf", "usau", "soccer"] as const;
+export const FIELD_IDS = ["usau", "wfdf", "soccer"] as const;
 export type FieldId = (typeof FIELD_IDS)[number];
 
 const YARD = 0.9144;
