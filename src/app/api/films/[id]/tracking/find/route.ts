@@ -5,6 +5,7 @@ import type { Repo } from "@/db/repo";
 import { findPlayer } from "@/tracking/find";
 import { visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { overlap } from "@/tracking/links";
+import { learnLooks } from "@/tracking/look-metric";
 import { requireCoach } from "@/tracking/server";
 import type { FindList } from "@/tracking/types";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
@@ -27,7 +28,9 @@ async function listFor(repo: Repo, filmId: string, playerId: string): Promise<Fi
   // A track marked "Not a player" is neither listed nor counted towards anyone's look.
   const tracks = visibleTracks(allTracks, run.hiddenTracks);
   const labels = visibleLabels(allLabels, run.hiddenTracks);
-  const found = findPlayer(playerId, tracks, labels, run.sceneCuts, run.width / run.height, rejected);
+  // Looks are compared the way the coach's names on this film say works best (`look-metric.ts`).
+  const learned = learnLooks(tracks, labels, run.sceneCuts);
+  const found = findPlayer(playerId, learned.tracks, labels, run.sceneCuts, run.width / run.height, rejected, learned.params);
   const offset = run.youtubeOffsetSec;
   return {
     runId: run.id,
@@ -35,6 +38,7 @@ async function listFor(repo: Repo, filmId: string, playerId: string): Promise<Fi
     namedTracks: new Set(labels.filter((l) => l.playerId === playerId).map((l) => l.trackId)).size,
     noLook: found.noLook,
     candidates: found.candidates.map((c) => ({ ...c, firstT: c.firstT + offset, lastT: c.lastT + offset })),
+    lookCheck: { baseline: learned.baseline, learned: learned.learned, used: learned.used },
   };
 }
 
