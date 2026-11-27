@@ -216,17 +216,19 @@ describe("tracking storage", () => {
     ]);
     expect(await repo.setTrackLabel(run.id, trackId, { startT: 0, endT: 10 }, null)).toEqual([]);
 
-    // Importing a different tracking replaces the run and its labels; deleting the film removes everything.
+    // Importing another tracking replaces the run; the name moves to the box in the same place (`carryNames`).
+    // Deleting the film removes everything.
     await repo.setTrackLabel(run.id, trackId, { startT: 0, endT: 10 }, josh.id);
     const again = await repo.saveTrackingRun(film.id, await prepareRun(anotherJob()));
     expect(again.id).not.toBe(run.id);
-    expect(await repo.listTrackLabels(again.id)).toEqual([]);
+    expect(again.carriedNames).toEqual({ carried: 1, unmatched: 0 });
+    expect((await repo.listTrackLabels(again.id)).map((l) => l.playerId)).toEqual([josh.id]);
     expect(await repo.listTrackLabels(run.id)).toEqual([]);
     await repo.deleteFilm(film.id);
     expect(await repo.getTrackingRun(film.id)).toBeNull();
   });
 
-  it("hides tracks as not a player, restores them, and drops them with the run on re-import", async () => {
+  it("hides tracks as not a player, restores them, and moves the marks to another tracking of the film", async () => {
     const film = await repo.createFilm({ title: "Hidden", youtubeId: "hidden00000", filmedOn: "2026-10-26" });
     const run = await repo.saveTrackingRun(film.id, await prepareRun(source()));
     expect(run.hiddenTracks).toEqual([]);
@@ -236,7 +238,7 @@ describe("tracking storage", () => {
     expect((await repo.getTrackingRun(film.id))!.hiddenTracks).toEqual([2, 5]);
     expect(await repo.setTrackHidden(run.id, 5, false)).toEqual([2]);
     const again = await repo.saveTrackingRun(film.id, await prepareRun(anotherJob()));
-    expect(again.hiddenTracks).toEqual([]);
+    expect(again.hiddenTracks).toEqual([2]);
     await repo.deleteFilm(film.id);
   });
 

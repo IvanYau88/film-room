@@ -155,17 +155,24 @@ describe("the same tracking delivered again", () => {
     runId = run.id;
   });
 
-  it("starts clean when it is not the same tracking", async () => {
+  it("moves names, answers and the coach's hidden marks to another tracking of the film by where the boxes are", async () => {
     const josh = (await repo.getPlayerBySlug("josh"))!.id;
     await repo.setTrackLabel(runId, 1, { startT: 0, endT: 5 }, josh);
-    // The same job, but a track is missing: the ids no longer mean what they did.
+    await repo.applyFindAll(runId, josh, [], [4]);
+    await repo.setTrackHidden(runId, 3, true);
+    // A new job of the same film: every track numbered differently, the boxes where they were.
     const chunk = JSON.parse(gunzipSync(readFileSync(new URL("0000.json.gz", DIR))).toString("utf8"));
-    for (const f of chunk.frames) f.dets = f.dets.filter((d: { track_id: number }) => d.track_id !== 14);
+    for (const f of chunk.frames) for (const d of f.dets) d.track_id += 100;
+    chunk.job_id = `${chunk.job_id}x`;
     const header = retagged({});
-    header.tracks = header.tracks.filter((t: { track_id: number }) => t.track_id !== 14);
+    header.job.id = `${header.job.id}x`;
+    for (const t of header.tracks) t.track_id += 100;
     const run = await deliver(header, gzipSync(JSON.stringify(chunk)));
-    expect(run.hiddenTracks).toEqual([]);
-    expect(await repo.listTrackLabels(run.id)).toEqual([]);
+    expect(run.carriedNames).toEqual({ carried: 1, unmatched: 0 });
+    const labels = await repo.listTrackLabels(run.id);
+    expect(labels.map((l) => [l.trackId, l.playerId])).toEqual([[101, josh]]);
+    expect((await repo.listTrackRejections(run.id)).get(josh)).toEqual(new Set([104]));
+    expect(run.hiddenTracks).toContain(103);
     runId = run.id;
   });
 });

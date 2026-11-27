@@ -34,6 +34,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deliveredRunId, setDeliveredRunId] = useState<string | null>(null);
+  const [carried, setCarried] = useState<TrackingRunInfo["carriedNames"] | null>(null);
 
   const [showHidden, setShowHidden] = useState(false);
   const [hidden, setHidden] = useState<HiddenTrack[]>([]);
@@ -283,6 +284,32 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
                 Remove tracking
               </button>
             </div>
+            {carried && (
+              <p role="status" className="rounded-lg bg-surface-2 p-2">
+                Names moved to the new tracking where the boxes match: {carried.carried} named stretches
+                {carried.unmatched > 0 && `; ${carried.unmatched} earlier names had no matching box and were left out, so check those players`}.
+              </p>
+            )}
+            {!requestActive && (
+              <div className="space-y-1">
+                <p className="font-medium">Replace with a newer tracking of this film</p>
+                <p className="text-xs text-soft">
+                  Names, &ldquo;Not them&rdquo; answers and &ldquo;Not a player&rdquo; marks move to the new boxes where they overlap the old ones.
+                </p>
+                <TrackingUpload
+                  filmId={filmId}
+                  quiet
+                  disabled={busy}
+                  onBusy={setBusy}
+                  onUploaded={(uploaded) => {
+                    setOffset(String(uploaded.youtubeOffsetSec));
+                    setCarried(uploaded.carriedNames ?? null);
+                    setRun(uploaded);
+                    onShow(true);
+                  }}
+                />
+              </div>
+            )}
           </div>
         )}
 
