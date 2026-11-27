@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { suggestLabels } from "@/tracking/links";
+import { learnLooks } from "@/tracking/look-metric";
 import { visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { buildOverlayFrames } from "@/tracking/overlay";
 import { requireCoach } from "@/tracking/server";
@@ -30,13 +31,8 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     repo.listTrackRejections(run.id),
   ]);
   const hidden = run.hiddenTracks;
-  const suggestions = suggestLabels(
-    visibleTracks(tracks, hidden),
-    visibleLabels(labels, hidden),
-    run.sceneCuts,
-    run.width / run.height,
-    undefined,
-    rejected,
-  );
+  const named = visibleLabels(labels, hidden);
+  const learned = learnLooks(visibleTracks(tracks, hidden), named, run.sceneCuts);
+  const suggestions = suggestLabels(learned.tracks, named, run.sceneCuts, run.width / run.height, learned.params, rejected);
   return NextResponse.json({ frames: buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, hidden) });
 });

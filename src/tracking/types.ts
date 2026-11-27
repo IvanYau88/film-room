@@ -1,5 +1,6 @@
 import type { FindCandidate } from "./find";
 import type { Box, Suggestion, TrackEnds, TrackLabel } from "./labels";
+import type { LookEval } from "./look-metric";
 import type { OffFieldReason } from "./schema";
 
 /** What the review screen knows about a film's tracking run (coach-only). */
@@ -76,9 +77,14 @@ export interface FindList {
   /** None of the player's named tracks says how they look, so only tracks right after them can be found. */
   noLook: boolean;
   candidates: FindCandidate[];
+  /**
+   * How well looks pick the right player on this film's names, shot by shot (`look-metric.ts`): the
+   * worker's comparison, the one learned from the names, and whether the learned one is in use.
+   */
+  lookCheck?: { baseline: LookEval | null; learned: LookEval | null; used: boolean };
 }
 
-export type { Box, FindCandidate, Suggestion, TrackEnds, TrackLabel };
+export type { Box, FindCandidate, LookEval, Suggestion, TrackEnds, TrackLabel };
 
 /** The statuses a request is worked in: the helper reports these three, and a request is queued before it. */
 export const HELPER_STAGES = ["downloading", "tracking", "uploading"] as const;
