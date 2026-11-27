@@ -370,3 +370,32 @@ def test_a_stopped_run_carries_on_from_its_saved_detections(
     other = fake_profile.with_overrides({"tiling.overlap": 0.3})
     with pytest.raises(detcache.CheckpointMismatch, match="--fresh"):
         run_pipeline(_spec(synthetic_video, other, tmp_path, checkpoint=str(ckpt)), tmp_path / "run3")
+
+
+def test_detecting_every_second_frame_halves_detector_calls_and_keeps_every_frame_boxed(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = {"n": 0}
+    real = FakeDetector.detect
+
+    def counting(self: FakeDetector, tiles, threshold):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        return real(self, tiles, threshold)
+
+    monkeypatch.setattr(FakeDetector, "detect", counting)
+    every = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), tmp_path / "a")
+    full_calls = calls["n"]
+    calls["n"] = 0
+    profile = fake_profile.with_overrides({"tracker.detect_every": 2})
+    half = run_pipeline(_spec(synthetic_video, profile, tmp_path), tmp_path / "b")
+    warm_up = 3  # open_detector's dummy passes, in both runs
+    assert calls["n"] - warm_up == (full_calls - warm_up + 1) // 2
+
+    doc = read_document(half.written.result_path)
+    validate("document", doc)
+    assert len(doc["tracks"]) == len(DEFAULT_PLAYERS)
+    assert all(t["last_t"] - t["first_t"] > 2.5 for t in doc["tracks"])
+    # Frames between detections still carry every player, filled in from the tracks.
+    full = [f for f in doc["frames"] if len(f["dets"]) == 4]
+    assert len(full) >= len(doc["frames"]) - 3
+    assert len(doc["frames"]) == len(read_document(every.written.result_path)["frames"])

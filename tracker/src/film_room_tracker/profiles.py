@@ -64,6 +64,10 @@ class TrackerSection(_Strict):
     minimum_consecutive_frames: int = Field(default=2, ge=1)
     min_match_iou: float | None = Field(default=None, gt=0, lt=1)
     cmc: bool = True
+    # Find players on every Nth processed frame only; the boxes between are filled in from the track
+    # (postprocess.interpolate). The disc finder and the camera motion still read every processed frame,
+    # and a frame right after a scene cut is always detected. 2 roughly halves the GPU time.
+    detect_every: int = Field(default=1, ge=1, le=4)
 
 
 class PostprocessSection(_Strict):
