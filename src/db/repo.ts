@@ -17,7 +17,7 @@ import type {
 } from "@/lib/types";
 import { MAX_CLIP_STROKES, type Stroke } from "@/pen/strokes";
 import { clipsFingerprint } from "@/summary/fingerprint";
-import { carriedHidden, sameTracking } from "@/tracking/carry";
+import { carriedHidden, carryNames, sameTracking } from "@/tracking/carry";
 import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
 import type { FieldAnchor } from "@/tracking/field";
@@ -135,6 +135,8 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
   const carry = old && sameTracking(old, run) ? old : null;
   const labels = carry ? await tx.select().from(trackLabels).where(eq(trackLabels.runId, carry.id)) : [];
   const rejections = carry ? await tx.select().from(trackRejections).where(eq(trackRejections.runId, carry.id)) : [];
+  // Another tracking of the same film: names, "Not them" answers and "Not a player" marks follow the boxes.
+  const moved = old && !carry ? await moveCoachWork(tx, old, run) : null;
   await tx.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId));
   const { chunks, thumbs, ...fields } = run;
   const kept = carry
@@ -146,7 +148,14 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
         hiddenTracks: carriedHidden(carry.hiddenTracks, carry.tracks, run.hiddenTracks),
       }
     : {};
-  const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields, ...kept }).returning();
+  const hidden = moved ? { hiddenTracks: [...new Set([...run.hiddenTracks, ...moved.hidden])].sort((a, b) => a - b) } : {};
+  const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields, ...kept, ...hidden }).returning();
+  if (moved?.labels.length) {
+    await tx.insert(trackLabels).values(moved.labels.map((l) => ({ runId: row!.id, ...l })));
+  }
+  if (moved?.rejections.length) {
+    await tx.insert(trackRejections).values(moved.rejections.map((r) => ({ runId: row!.id, ...r })));
+  }
   if (labels.length) {
     await tx
       .insert(trackLabels)
@@ -173,7 +182,43 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
       })),
     );
   }
-  return toRunInfo(row!);
+  const info = toRunInfo(row!);
+  return moved ? { ...info, carriedNames: { carried: moved.labels.length, unmatched: moved.unmatched } } : info;
+}
+
+/**
+ * The coach's names, answers and hidden marks on the film's earlier tracking, moved to the new one by where
+ * the boxes overlap (`carryNames`). Read before the old run is deleted.
+ */
+async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run: PreparedRun) {
+  const [labels, rejections] = await Promise.all([
+    tx.select().from(trackLabels).where(eq(trackLabels.runId, old.id)),
+    tx.select().from(trackRejections).where(eq(trackRejections.runId, old.id)),
+  ]);
+  const wasTagged = new Set(old.tracks.filter((t) => t.offField).map((t) => t.trackId));
+  const coachHidden = old.hiddenTracks.filter((id) => !wasTagged.has(id));
+  if (!labels.length && !rejections.length && !coachHidden.length) return null;
+  const chunks = await tx
+    .select({ data: trackingChunks.data })
+    .from(trackingChunks)
+    .where(eq(trackingChunks.runId, old.id))
+    .orderBy(asc(trackingChunks.index));
+  const oldFrames = chunks.flatMap((c) => readChunk(c.data));
+  const newFrames = [...run.chunks].sort((a, b) => a.index - b.index).flatMap((c) => readChunk(c.data));
+  const out = carryNames(oldFrames, newFrames, labels);
+  const seen = new Set<string>();
+  const moved = rejections.flatMap((r) => {
+    const trackId = out.trackMap.get(r.trackId);
+    const key = `${trackId}:${r.playerId}`;
+    if (trackId === undefined || seen.has(key)) return [];
+    seen.add(key);
+    return [{ trackId, playerId: r.playerId, createdAt: r.createdAt }];
+  });
+  const hidden = coachHidden.flatMap((id) => {
+    const to = out.trackMap.get(id);
+    return to === undefined ? [] : [to];
+  });
+  return { labels: out.labels, rejections: moved, hidden, unmatched: out.unmatched.length };
 }
 
 /** Name (or clear) one track over a file-time range, inside the caller's transaction; overlapped labels give way. */

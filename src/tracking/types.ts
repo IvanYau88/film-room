@@ -32,6 +32,11 @@ export interface TrackingRunInfo {
   /** The run recorded camera motion, so a field anchor carries through a moving shot (`field.ts`). */
   cameraMotion: boolean;
   importedAt: string;
+  /**
+   * Only on the answer to an import that replaced another tracking of the film: the coach's names moved over
+   * by where the boxes overlap (`carryNames`), and how many could not be placed.
+   */
+  carriedNames?: { carried: number; unmatched: number };
 }
 
 /** A track that is hidden, for the Show hidden list. Times are YouTube time. */
