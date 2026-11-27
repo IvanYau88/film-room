@@ -454,49 +454,53 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
         <FilmHeader film={film} onChange={setFilm} />
 
         <div className="sticky top-0 z-20 -mx-4 space-y-2 sticky-bar px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0">
-          <YouTubePlayer
-            ref={playerRef}
-            videoId={film.youtubeId}
-            onReady={onReady}
-            onTick={(t, isPlaying) => {
-              setNowSec(t);
-              setPlaying(isPlaying);
-            }}
-          >
-            {tracking?.run && field && !drawing && (
-              <FieldOverlay
-                filmId={film.id}
-                run={tracking.run}
-                nowSec={nowSec}
-                paused={!playing}
-                showLines={showFieldLines}
-                version={fieldVersion}
-                draft={anchorDraft}
-                landmarkLabels={landmarkLabels}
-                onClick={placeMark}
+          {/* Pinned, the video stays at most half the window tall, so the naming panel and clips below it
+              still scroll into view on a short window. */}
+          <div className="mx-auto max-w-[calc(50vh*16/9)] lg:max-w-none">
+            <YouTubePlayer
+              ref={playerRef}
+              videoId={film.youtubeId}
+              onReady={onReady}
+              onTick={(t, isPlaying) => {
+                setNowSec(t);
+                setPlaying(isPlaying);
+              }}
+            >
+              {tracking?.run && field && !drawing && (
+                <FieldOverlay
+                  filmId={film.id}
+                  run={tracking.run}
+                  nowSec={nowSec}
+                  paused={!playing}
+                  showLines={showFieldLines}
+                  version={fieldVersion}
+                  draft={anchorDraft}
+                  landmarkLabels={landmarkLabels}
+                  onClick={placeMark}
+                />
+              )}
+              {tracking?.run && showTracking && !drawing && !anchorDraft && (
+                <TrackingOverlay
+                  filmId={film.id}
+                  run={tracking.run}
+                  roster={roster}
+                  nowSec={nowSec}
+                  paused={!playing}
+                  selectedTrack={picked?.box.trackId ?? null}
+                  spotlight={finding && shownTrack !== null ? { trackId: shownTrack, name: names.get(finding) ?? "Them" } : null}
+                  version={labelVersion}
+                  throws={throws?.throws ?? []}
+                  onSelect={onPickBox}
+                />
+              )}
+              <StrokeLayer
+                player={playerRef}
+                strokes={activeStrokes ?? NO_STROKES}
+                pass={`${activeClip?.id}:${playPass}`}
+                pen={drawing && drawClip ? { tool: penTool, color: penColor, onStroke: (s) => addStroke(drawClip, s) } : null}
               />
-            )}
-            {tracking?.run && showTracking && !drawing && !anchorDraft && (
-              <TrackingOverlay
-                filmId={film.id}
-                run={tracking.run}
-                roster={roster}
-                nowSec={nowSec}
-                paused={!playing}
-                selectedTrack={picked?.box.trackId ?? null}
-                spotlight={finding && shownTrack !== null ? { trackId: shownTrack, name: names.get(finding) ?? "Them" } : null}
-                version={labelVersion}
-                throws={throws?.throws ?? []}
-                onSelect={onPickBox}
-              />
-            )}
-            <StrokeLayer
-              player={playerRef}
-              strokes={activeStrokes ?? NO_STROKES}
-              pass={`${activeClip?.id}:${playPass}`}
-              pen={drawing && drawClip ? { tool: penTool, color: penColor, onStroke: (s) => addStroke(drawClip, s) } : null}
-            />
-          </YouTubePlayer>
+            </YouTubePlayer>
+          </div>
           <Timeline
             durationSec={durationSec}
             nowSec={nowSec}
