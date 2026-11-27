@@ -6,8 +6,9 @@
 #   tracker/scripts/windows.sh submit "$(wslpath -w /mnt/c/Users/me/Videos/game.mp4)" --wait
 set -euo pipefail
 
-# The helper's token and site address (README "The tracking helper") reach Windows when they are set here.
-for name in TRACKER_HELPER_TOKEN TRACKER_SITE_URL; do
+# The helper's token and site address (README "The tracking helper"), and the speed settings under
+# "Devices and speed" in the README, reach Windows when they are set here.
+for name in TRACKER_HELPER_TOKEN TRACKER_SITE_URL TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL PYTORCH_TUNABLEOP_ENABLED; do
   if [[ -n "${!name:-}" && ":${WSLENV:-}:" != *":$name:"* ]]; then
     export WSLENV="${WSLENV:+$WSLENV:}$name"
   fi

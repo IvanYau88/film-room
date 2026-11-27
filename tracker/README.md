@@ -409,6 +409,28 @@ At the default 15 Hz the whole pipeline runs about 4.9 times slower than real ti
 DirectML is the fallback if a driver update breaks AMD's PyTorch wheels.
 The first GPU run compiles MIOpen kernels for a few minutes; they are cached under the tracker folder.
 
+**Faster on the AMD GPU (to measure).** Three changes from the November 2026 speed research, none on by default until they are measured on real footage:
+
+- `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1` (environment): the fused attention kernels PyTorch keeps off for the RX 7000 series (it warns about it on every attention call; `detectors/rfdetr.py` silences the warning). Expected 10 to 30% less time per tile if the Windows wheel has the kernels for this card.
+- `--set tiling.max_scale=1.33`: 18 tiles a 1080p frame instead of 28 (the tile count drops in steps; 1.35 to 1.40 still gives 24). Far players about 10% smaller, so check they are still found.
+- `--set tracker.detect_every=2`: players detected on every second processed frame, the boxes between filled in from the tracks; the disc finder and camera motion still read every frame. About 1.8 times faster; more ID swaps in a fast stack is the risk.
+
+To measure on the AMD PC, from PowerShell in the repo (`CLIP` a practice video, `T` a busy 2-minute window; run each line through `powershell -ExecutionPolicy Bypass -File` as above if scripts are blocked):
+
+```powershell
+# 1. Attention kernels: compare ms/tile of the fp16 rows, and their agreement column against the fp32 reference.
+tracker\scripts\tracker.ps1 bench --video CLIP --frames 30 --devices rocm --precisions fp32,fp16 --batch-sizes 28
+$env:TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL = '1'
+tracker\scripts\tracker.ps1 bench --video CLIP --frames 30 --devices rocm --precisions fp32,fp16 --batch-sizes 28
+# 2. Fewer tiles and frames: the same window three ways, then compare wall time and `quality` (track count, breaks).
+tracker\scripts\tracker.ps1 track CLIP -o base --profile drone-night --start T --end T+120
+tracker\scripts\tracker.ps1 track CLIP -o scale133 --profile drone-night --start T --end T+120 --set tiling.max_scale=1.33
+tracker\scripts\tracker.ps1 track CLIP -o every2 --profile drone-night --start T --end T+120 --set tracker.detect_every=2
+tracker\scripts\tracker.ps1 quality base\result.json.gz   # and the other two
+```
+
+Keep a change when its boxes agree (bench) or its tracks are not more broken (quality), and render a few seconds of a stack with `tracker render` to check by eye.
+
 **TensorRT on an NVIDIA GPU (opt-in, untested on hardware so far).** `--device tensorrt` runs the exported ONNX model through ONNX Runtime's TensorRT provider with an FP16 engine built for this GPU, a whole frame of tiles (up to 32) per call. Install it with `tracker/scripts/cuda.sh setup-trt` after `setup`. The first run builds the engine (minutes) and caches it under `TRACKER_DATA_DIR/models/onnx/trt-cache/fp16`. TensorRT FP16 is often 2 to 4 times faster than PyTorch FP16 on small detectors, but DETR-style models have lost detections under it on some GPU and TensorRT versions (reported for a D-FINE model on an RTX 5090 with TensorRT 10.14), so it is never picked by `auto`.
 Before tracking with it, compare its boxes with PyTorch's on real frames:
 

@@ -233,6 +233,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                 "stride": stride,
                 "detector": dataclasses.asdict(opened.detector.info),
                 "tiling": profile.tiling.model_dump(),
+                "detect_every": profile.tracker.detect_every,
                 "roi": spec.roi,
             }
             try:
@@ -287,7 +288,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         )
         tparams = TrackerParams(
             algo=profile.tracker.algo,
-            process_fps=process_fps,
+            # The tracker only sees the frames players are detected on.
+            process_fps=process_fps / profile.tracker.detect_every,
             track_buffer_sec=profile.tracker.track_buffer_sec,
             track_activation_threshold=profile.tracker.track_activation_threshold,
             high_conf_det_threshold=profile.tracker.high_conf_det_threshold,
@@ -333,6 +335,9 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         producer.start()
         last_report = 0.0
         loop_start = time.monotonic()
+        detect_every = profile.tracker.detect_every
+        since_detect = detect_every  # the first frame is always detected
+        last_xyxy = np.zeros((0, 4), dtype=np.float32)
         looks_on = profile.appearance.enabled
         looks_sec = 0.0
         try:
@@ -350,12 +355,16 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                     if hooks.should_cancel():
                         raise Cancelled
 
-                per_tile = detector.detect(item.tiles, profile.detector.conf_threshold)
-                xyxy, conf = tiling.merge_tile_detections(
-                    grid, [(d.xyxy, d.conf) for d in per_tile], profile.tiling.merge_iou
-                )
-                xyxy, conf = box_filter.apply(xyxy, conf)
-                detections_total += len(conf)
+                detect = item.cut or since_detect >= detect_every
+                since_detect = 1 if detect else since_detect + 1
+                if detect:
+                    per_tile = detector.detect(item.tiles, profile.detector.conf_threshold)
+                    xyxy, conf = tiling.merge_tile_detections(
+                        grid, [(d.xyxy, d.conf) for d in per_tile], profile.tiling.merge_iou
+                    )
+                    xyxy, conf = box_filter.apply(xyxy, conf)
+                    detections_total += len(conf)
+                    last_xyxy = xyxy
                 if item.cut:
                     log.info("scene cut at t=%.2fs: tracking starts over", frame.t)
                     scene_cuts.append(frame.t)
@@ -366,36 +375,43 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                 if motion is not None:
                     cams[frame.index] = (frame.t, motion.update(frame.rgb, item.cut))
                 if disc_finder is not None:
-                    disc_finder.update(frame.rgb, frame.index, frame.t, xyxy)
-                bgr = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR) if profile.tracker.cmc else None
-                ids = tracker.update(xyxy, conf, bgr, frame.t)
+                    # Between detections the players' last boxes stand in (they move a few px a frame).
+                    disc_finder.update(frame.rgb, frame.index, frame.t, last_xyxy)
                 processed.append((frame.index, frame.t))
-                ground_luma = ground.sample(ground.prepare(frame.rgb), xyxy) if ground is not None else None
-                rel_heights = appearance.relative_heights(xyxy) if looks_on else None
-                for k, (box, c, tid) in enumerate(zip(xyxy, conf, ids, strict=True)):
-                    if tid < 0:
-                        continue
-                    key = id_base + int(tid)
-                    tr = raw.setdefault(key, postprocess.RawTrack(track_id=key))
-                    tr.obs.append(
-                        postprocess.Obs(
-                            i=frame.index,
-                            t=frame.t,
-                            box=box.copy(),
-                            conf=float(c),
-                            ground=None if ground_luma is None else float(ground_luma[k]),
-                        )
+                if detect:
+                    bgr = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR) if profile.tracker.cmc else None
+                    ids = tracker.update(xyxy, conf, bgr, frame.t)
+                    ground_luma = (
+                        ground.sample(ground.prepare(frame.rgb), xyxy) if ground is not None else None
                     )
-                    if profile.teams.enabled and box[3] - box[1] >= MIN_COLOR_BOX_PX:
-                        lab = teams.torso_lab(frame.rgb, box)
-                        if lab is not None:
-                            tr.colors.append(lab)
-                    if looks_on and tr.looks.due(frame.t):
-                        looks_t0 = time.perf_counter()
-                        tr.looks.add(
-                            frame.t, frame.rgb, box, None if rel_heights is None else float(rel_heights[k])
+                    rel_heights = appearance.relative_heights(xyxy) if looks_on else None
+                    for k, (box, c, tid) in enumerate(zip(xyxy, conf, ids, strict=True)):
+                        if tid < 0:
+                            continue
+                        key = id_base + int(tid)
+                        tr = raw.setdefault(key, postprocess.RawTrack(track_id=key))
+                        tr.obs.append(
+                            postprocess.Obs(
+                                i=frame.index,
+                                t=frame.t,
+                                box=box.copy(),
+                                conf=float(c),
+                                ground=None if ground_luma is None else float(ground_luma[k]),
+                            )
                         )
-                        looks_sec += time.perf_counter() - looks_t0
+                        if profile.teams.enabled and box[3] - box[1] >= MIN_COLOR_BOX_PX:
+                            lab = teams.torso_lab(frame.rgb, box)
+                            if lab is not None:
+                                tr.colors.append(lab)
+                        if looks_on and tr.looks.due(frame.t):
+                            looks_t0 = time.perf_counter()
+                            tr.looks.add(
+                                frame.t,
+                                frame.rgb,
+                                box,
+                                None if rel_heights is None else float(rel_heights[k]),
+                            )
+                            looks_sec += time.perf_counter() - looks_t0
 
                 now = time.monotonic()
                 if now - last_report >= hooks.progress_interval_sec:
