@@ -149,8 +149,26 @@ def test_cuda_probe_rejects_cpu_and_rocm_builds_and_missing_drivers(monkeypatch:
         probe("cuda")
 
 
+def _onnxruntime(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    """ONNX Runtime, or a stand-in when the ml extra is not installed (CI); tests replace what they use."""
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        import types
+
+        ort = types.ModuleType("onnxruntime")
+        ort.__version__ = "0+stub"  # type: ignore[attr-defined]
+        ort.get_available_providers = lambda: ["CPUExecutionProvider"]  # type: ignore[attr-defined]
+        ort.set_default_logger_severity = lambda level: None  # type: ignore[attr-defined]
+        ort.ExecutionMode = types.SimpleNamespace(ORT_SEQUENTIAL=0)  # type: ignore[attr-defined]
+        ort.SessionOptions = object  # type: ignore[attr-defined]
+        ort.InferenceSession = object  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    return ort
+
+
 def test_tensorrt_is_opt_in_and_fp16_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    import onnxruntime as ort
+    ort = _onnxruntime(monkeypatch)
 
     from film_room_tracker import devices
 
@@ -170,7 +188,7 @@ def test_tensorrt_is_opt_in_and_fp16_by_default(monkeypatch: pytest.MonkeyPatch)
 def test_tensorrt_engine_is_built_for_whole_frames_and_cached_per_precision(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:  # type: ignore[no-untyped-def]
-    import onnxruntime as ort
+    ort = _onnxruntime(monkeypatch)
 
     from film_room_tracker.detectors import rfdetr
 
@@ -179,6 +197,7 @@ def test_tensorrt_engine_is_built_for_whole_frames_and_cached_per_precision(
     model.write_bytes(b"onnx")
     (tmp_path / "rf-detr-medium.pth").write_bytes(b"weights")
     monkeypatch.setattr(rfdetr, "export_onnx", lambda variant, models_dir: model)
+    monkeypatch.setattr(rfdetr, "rfdetr_version", lambda: "test")  # without the ml extra in CI
     seen: list[object] = []
 
     class FakeInput:
@@ -221,7 +240,7 @@ def _fake_openvino(monkeypatch: pytest.MonkeyPatch, ov_devices: list[str]) -> li
     import sys
     import types
 
-    import onnxruntime as ort
+    ort = _onnxruntime(monkeypatch)
 
     from film_room_tracker import ovep
 
@@ -266,6 +285,7 @@ def _fake_openvino(monkeypatch: pytest.MonkeyPatch, ov_devices: list[str]) -> li
 
 
 def test_openvino_is_opt_in_and_says_how_to_install(monkeypatch: pytest.MonkeyPatch) -> None:
+    _onnxruntime(monkeypatch)
     import sys
 
     from film_room_tracker import devices
@@ -302,6 +322,7 @@ def test_openvino_session_uses_the_plugin_device(monkeypatch: pytest.MonkeyPatch
     model.write_bytes(b"onnx")
     (tmp_path / "rf-detr-medium.pth").write_bytes(b"weights")
     monkeypatch.setattr(rfdetr, "export_onnx", lambda variant, models_dir: model)
+    monkeypatch.setattr(rfdetr, "rfdetr_version", lambda: "test")  # without the ml extra in CI
 
     cpu = build_detector(probe("openvino"), "rfdetr", "medium", "fp32", tmp_path)
     device, opts = added[-1]

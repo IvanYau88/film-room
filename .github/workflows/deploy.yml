@@ -51,12 +51,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      # --frozen installs from uv.lock as written. --locked would first re-check the lock against
+      # pyproject.toml, which downloads AMD's ROCm source package (Windows-only, not needed here) to read its
+      # metadata; that download fails from GitHub's runners and is what failed this job.
       - name: Lint
         run: |
-          tracker/scripts/uv.sh run --locked ruff check
-          tracker/scripts/uv.sh run --locked ruff format --check
+          tracker/scripts/uv.sh run --frozen ruff check
+          tracker/scripts/uv.sh run --frozen ruff format --check
       - name: Test
-        run: tracker/scripts/uv.sh run --locked pytest -q
+        run: tracker/scripts/uv.sh run --frozen pytest -q
 
   deploy:
     needs: check
