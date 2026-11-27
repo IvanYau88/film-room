@@ -17,8 +17,8 @@
     "tracking:schema": "tsx scripts/export-tracking-schema.ts",
     "tracking:import": "tsx scripts/import-tracking.ts",
     "tracking:score": "tsx scripts/score-tracking.ts",
-    "tracker:lint": "tracker/scripts/uv.sh run --locked ruff check && tracker/scripts/uv.sh run --locked ruff format --check",
-    "tracker:test": "tracker/scripts/uv.sh run --locked pytest -q"
+    "tracker:lint": "tracker/scripts/uv.sh run --frozen ruff check && tracker/scripts/uv.sh run --frozen ruff format --check",
+    "tracker:test": "tracker/scripts/uv.sh run --frozen pytest -q"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",
