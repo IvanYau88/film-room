@@ -24,7 +24,9 @@ import { ThrowsPanel } from "./throws-panel";
 import { TrackingPanel, type TrackingState } from "./tracking-panel";
 import { useClipStrokes } from "./use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
+import { NamingProgressPanel } from "./naming-progress";
 import { shotsOf } from "@/tracking/workload";
+import { shotIndexAt, shotStarts } from "@/tracking/shots";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
@@ -44,6 +46,9 @@ const NO_STROKES: Stroke[] = [];
 
 const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.localeCompare(b.createdAt);
 
+/** Seconds into a shot to pause at: past the cut, where the drone has settled and tracks have started. */
+const SHOT_SETTLE_SEC = 3;
+
 export function ReviewClient({ film: initialFilm, initialClips, roster, speech, tracking: initialTracking }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [film, setFilm] = useState(initialFilm);
@@ -54,6 +59,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   const [showTracking, setShowTracking] = useState(true);
   const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
   const [labelVersion, setLabelVersion] = useState(0);
+  /** Players named in this session, most recent first: the naming panel lists them first. */
+  const [recent, setRecent] = useState<string[]>([]);
   const [notice, setNotice] = useState<{ text: string; box?: OverlayBox; atSec?: number; findPlayerId?: string } | null>(null);
   // "Find all of <name>": the player being looked for, and the track a row of that list is showing.
   const [finding, setFinding] = useState<string | null>(null);
@@ -169,6 +176,12 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   }, [clips, activeId, nowSec]);
 
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
+  // Drone shots in YouTube time, for previous/next shot ([ and ]).
+  const shotRunInfo = tracking?.run ?? null;
+  const shots = useMemo(
+    () => (shotRunInfo ? shotStarts(shotRunInfo.sceneCuts, shotRunInfo.trackedSpan, shotRunInfo.youtubeOffsetSec) : []),
+    [shotRunInfo],
+  );
 
   // Drawing is on the clip being reviewed (played from its card or the timeline), once its drawings are in.
   const activeStrokes = activeClip ? strokes.get(activeClip.id) : undefined;
@@ -277,6 +290,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
         body: { trackId: box.trackId, playerId, scope, atSec },
       });
       if (addToClip && playerId && activeClip) await addPlayerToClip(activeClip, playerId);
+      if (playerId) setRecent((r) => [playerId, ...r.filter((x) => x !== playerId)].slice(0, 15));
       setLabelVersion((v) => v + 1);
       setPicked(null);
       const name = playerId ? names.get(playerId) : null;
@@ -404,6 +418,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     setComposer({ start: range.start, end: range.end });
   }, [markStart, getTime, durationSec]);
 
+  /** Pause a few seconds into the previous or next drone shot, past the cut. */
+  const jumpShot = useCallback(
+    (step: 1 | -1) => {
+      const k = shotIndexAt(shots, getTime());
+      const to = shots[Math.min(shots.length - 1, Math.max(0, k + step))];
+      if (to !== undefined) playerRef.current?.pauseAt(to + SHOT_SETTLE_SEC);
+    },
+    [shots, getTime],
+  );
+
   // Hotkeys never fire while typing in a field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -421,6 +445,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       else if (e.key === "e" || e.key === "E") markOut();
       else if (e.key === "m" || e.key === "M") toggleVoice();
       else if (e.key === "d" || e.key === "D") toggleDrawing();
+      else if ((e.key === "[" || e.key === "]") && shots.length > 1) jumpShot(e.key === "]" ? 1 : -1);
       else if (e.key === " " && !el.closest("button, a")) {
         e.preventDefault();
         playerRef.current?.toggle();
@@ -431,7 +456,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [markIn, markOut, toggleVoice, toggleDrawing, getTime]);
+  }, [markIn, markOut, toggleVoice, toggleDrawing, getTime, shots, jumpShot]);
 
   const onReady = useCallback(
     (duration: number) => {
@@ -537,6 +562,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               Draw
               <kbd className={`hidden rounded border px-1 font-mono text-xs sm:inline ${drawing ? "border-accent-ink/40" : "border-line text-soft"}`}>D</kbd>
             </button>
+            {shots.length > 1 && (
+              <span className="flex items-center gap-1">
+                <button type="button" className={btn} onClick={() => jumpShot(-1)} title="Previous drone shot ([)" aria-label="Previous shot">
+                  ‹
+                </button>
+                <span className="tnum text-sm text-soft">
+                  Shot {shotIndexAt(shots, nowSec) + 1}/{shots.length}
+                </span>
+                <button type="button" className={btn} onClick={() => jumpShot(1)} title="Next drone shot (])" aria-label="Next shot">
+                  ›
+                </button>
+              </span>
+            )}
             {markStart !== null && <span className="tnum font-mono text-sm text-soft">In at {formatTime(markStart)}</span>}
           </div>
           {drawing && (
@@ -607,6 +645,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             box={picked.box}
             atSec={picked.atSec}
             roster={roster}
+            recent={recent}
             clip={activeClip}
             busy={busy}
             onAssign={assignTrack}
@@ -622,6 +661,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             filmId={film.id}
             playerId={finding}
             name={names.get(finding) ?? "this player"}
+            roster={roster}
             onShow={showTrack}
             onNamed={onNamedInBulk}
             onClose={() => {
@@ -629,6 +669,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               setShownTrack(null);
             }}
           />
+        )}
+
+        {tracking?.run && (
+          <NamingProgressPanel filmId={film.id} roster={roster} version={labelVersion} onGo={(t) => playerRef.current?.pauseAt(t)} />
         )}
 
         {tracking && (
@@ -690,6 +734,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             shots={shotsOf(tracking.run.sceneCuts, tracking.run.trackedSpan, tracking.run.youtubeOffsetSec)}
             roster={roster}
             anchored={field.anchors.length > 0}
+            anchorTimes={field.anchors.map((a) => a.t + tracking.run!.youtubeOffsetSec)}
             onGo={(t) => playerRef.current?.pauseAt(t)}
           />
         )}

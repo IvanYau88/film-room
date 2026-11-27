@@ -14,6 +14,8 @@ interface Props {
   roster: Player[];
   /** The film has at least one field anchor; without one there is nothing to measure. */
   anchored: boolean;
+  /** YouTube time of each field anchor: a shot with none has no field map yet. */
+  anchorTimes?: number[];
   onGo: (t: number) => void;
 }
 
@@ -23,7 +25,7 @@ const fmt = (v: number | null, digits: number, unit: string) => (v === null ? "-
  * Workload by point: each drone shot measured on the field map, and per named player the points played, distance,
  * top speed and fast runs over the shots the coach counts (drills and breaks unticked).
  */
-export function WorkloadPanel({ filmId, shots, roster, anchored, onGo }: Props) {
+export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [], onGo }: Props) {
   const [results, setResults] = useState<ShotResult[]>([]);
   const [counted, setCounted] = useState<Set<number>>(() => new Set(shots.map((s) => s.n)));
   const [progress, setProgress] = useState<string | null>(null);
@@ -82,6 +84,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, onGo }: Props) 
         Each drone shot is usually a point. Untick drills and breaks. Numbers are for named players, on the field map only, and
         are estimates; a fast run is {(FAST_RUN_MS * 3.6).toFixed(0)} km/h or more.
         {!anchored && " Anchor the field first (Field panel)."}
+        {anchored && anchorTimes.length > 0 && ` ${shots.filter((s) => anchorTimes.some((t) => t >= s.start && t < s.end)).length} of ${shots.length} shots have a field anchor.`}
       </p>
       {progress && <p className="mt-1 text-xs text-soft">{progress}</p>}
       {error && (
@@ -105,6 +108,15 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, onGo }: Props) 
                 {s.n}. {formatTime(s.start)}
               </button>
               <span className="text-soft">{formatTime(s.end - s.start)}</span>
+              {anchorTimes.some((t) => t >= s.start && t < s.end) ? (
+                <span className="text-positive" title="This shot has a field anchor">
+                  anchored
+                </span>
+              ) : (
+                <span className="text-soft" title="No field anchor in this shot yet">
+                  no anchor
+                </span>
+              )}
               {r && r.mappedShare < 0.5 && <span className="text-soft">(not mapped)</span>}
             </li>
           );

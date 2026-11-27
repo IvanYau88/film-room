@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import { resolveThrows } from "@/tracking/throws";
 import { lineGrid, shotResult, type NamedMetrics } from "@/tracking/workload";
 import { ThrowsPanel } from "./throws-panel";
-import { LinesTable } from "./workload-panel";
+import { FindRow } from "./find-all";
+import { TrackIdentify } from "./track-identify";
+import { LinesTable, WorkloadPanel } from "./workload-panel";
 
 /** The panels' markup for real inputs, so a render error or a missing piece shows without a browser. */
 
@@ -90,5 +92,77 @@ describe("Throws panel", () => {
     const html = render({ "1": null });
     expect(html).not.toContain("threw next");
     expect(html).toContain("incomplete</span>");
+  });
+});
+
+describe("naming panel and workload shots", () => {
+  const roster = [
+    { id: "a", name: "Asher", slug: "asher" },
+    { id: "b", name: "Barr", slug: "barr" },
+    { id: "c", name: "Connor", slug: "connor" },
+  ] as never[];
+
+  it("lists recently named players first, with a name filter and Swap here on a named track", () => {
+    const html = renderToStaticMarkup(
+      createElement(TrackIdentify, {
+        box: { trackId: 7, box: [0, 0, 0.1, 0.1], playerId: "a" } as never,
+        atSec: 65,
+        roster,
+        recent: ["c", "b"],
+        clip: null,
+        busy: false,
+        onAssign: noop,
+        onFindAll: noop,
+        onHide: noop,
+        onCancel: noop,
+      }),
+    );
+    expect(html).toContain('aria-label="Filter the roster"');
+    expect(html.indexOf(">Connor<")).toBeLessThan(html.indexOf(">Barr<"));
+    expect(html.indexOf(">Barr<")).toBeLessThan(html.indexOf(">Asher<"));
+    expect(html).toContain("Swap here");
+  });
+
+  it("marks which workload shots have a field anchor", () => {
+    const html = renderToStaticMarkup(
+      createElement(WorkloadPanel, {
+        filmId: "f",
+        shots: [
+          { n: 1, start: 0, end: 60 },
+          { n: 2, start: 60, end: 120 },
+        ],
+        roster,
+        anchored: true,
+        anchorTimes: [10],
+        onGo: noop,
+      }),
+    );
+    expect(html).toContain("1 of 2 shots have a field anchor");
+    expect(html.match(/>anchored</g)).toHaveLength(1);
+    expect(html.match(/>no anchor</g)).toHaveLength(1);
+  });
+});
+
+describe("Find all rows", () => {
+  it("offer Someone else from the rest of the roster, and Yes to here below the first row", () => {
+    const row = (upTo: boolean) =>
+      renderToStaticMarkup(
+        createElement(FindRow, {
+          c: { trackId: 9, firstT: 10, lastT: 20, score: 0.7, likely: true, via: "looks", conflictsWith: null },
+          filmId: "f",
+          runId: "r",
+          busy: false,
+          others: [{ id: "b", name: "Barr", slug: "barr" }] as never[],
+          onShow: noop,
+          onAnswer: async () => {},
+          onElse: noop,
+          onUpTo: upTo ? noop : undefined,
+          upToCount: 3,
+        }),
+      );
+    expect(row(true)).toContain("Someone else");
+    expect(row(true)).toContain(">Barr<");
+    expect(row(true)).toContain("Yes to here (3)");
+    expect(row(false)).not.toContain("Yes to here");
   });
 });

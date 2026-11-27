@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatTime } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
 import type { SuggestionOption } from "@/tracking/labels";
@@ -13,6 +13,8 @@ interface Props {
   box: OverlayBox;
   atSec: number;
   roster: Player[];
+  /** Players named most recently, most recent first: listed first, since the same few players fill a shot. */
+  recent?: string[];
   /** The clip being reviewed at this moment, if any: the named player can be added to it too. */
   clip: Clip | null;
   busy: boolean;
@@ -25,7 +27,7 @@ interface Props {
 }
 
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onFindAll, onHide, onCancel }: Props) {
+export function TrackIdentify({ box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onCancel }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -35,6 +37,23 @@ export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onFind
     .filter((o): o is SuggestionOption => Boolean(o) && names.has(o!.playerId))
     .map((o) => ({ ...o, name: names.get(o.playerId)! }));
   const assign = (id: string | null) => onAssign(id, scope, Boolean(clip) && addToClip && id !== null);
+  const [filter, setFilter] = useState("");
+  const [swapping, setSwapping] = useState(false);
+  const filterRef = useRef<HTMLInputElement>(null);
+  // Recently named players first, then the rest in roster order; typing narrows the list.
+  const rank = new Map(recent.map((id, i) => [id, i]));
+  const ordered = [...roster].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+  const wanted = filter.trim().toLowerCase();
+  const shown = wanted ? ordered.filter((p) => p.name.toLowerCase().includes(wanted)) : ordered;
+  // With a mouse and keyboard, typing a name right away is the quick way; on a phone it would only pop the keyboard.
+  useEffect(() => {
+    if (window.matchMedia?.("(pointer: fine)").matches) filterRef.current?.focus();
+  }, []);
+  const startSwap = () => {
+    setSwapping(true);
+    setScope("from");
+    filterRef.current?.focus();
+  };
 
   return (
     <section aria-label="Who is this?" className="glass glass-accent rounded-xl p-3">
@@ -68,8 +87,32 @@ export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onFind
         </div>
       )}
 
+      {swapping && (
+        <p className="mb-2 text-sm font-medium">
+          From {formatTime(atSec)} on, this track is:
+        </p>
+      )}
+      <input
+        ref={filterRef}
+        type="search"
+        className="mb-2 min-h-9 w-full max-w-xs rounded-lg border border-line bg-surface px-2 text-sm text-ink"
+        placeholder="Type a name, Enter to pick"
+        aria-label="Filter the roster"
+        value={filter}
+        disabled={busy}
+        onChange={(e) => setFilter(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && shown.length > 0) {
+            e.preventDefault();
+            assign(shown[0]!.id);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            onCancel();
+          }
+        }}
+      />
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Roster">
-        {roster.map((p) => (
+        {shown.map((p) => (
           <button
             key={p.id}
             type="button"
@@ -83,6 +126,7 @@ export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onFind
             {p.name}
           </button>
         ))}
+        {shown.length === 0 && <span className="text-sm text-soft">No one on the roster matches &ldquo;{filter}&rdquo;.</span>}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -102,6 +146,17 @@ export function TrackIdentify({ box, atSec, roster, clip, busy, onAssign, onFind
             <input type="checkbox" checked={addToClip} onChange={(e) => setAddToClip(e.target.checked)} />
             Also add to the clip at {formatTime(clip.startSec)}
           </label>
+        )}
+        {current && !swapping && (
+          <button
+            type="button"
+            className={btn}
+            disabled={busy}
+            title={`The tracker swapped players here: name who this track is from ${formatTime(atSec)} on; ${current} keeps the part before`}
+            onClick={startSwap}
+          >
+            Swap here
+          </button>
         )}
         {current && (
           <>
