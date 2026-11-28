@@ -708,15 +708,18 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             </YouTubePlayer>
           </div>
           </div>
-          <Timeline
-            durationSec={durationSec}
-            nowSec={nowSec}
-            clips={clips}
-            activeId={activeId}
-            markStart={markStart}
-            onSeek={(s) => playerRef.current?.seekTo(s)}
-            onPlayClip={playClip}
-          />
+          {/* A map of the clips; YouTube's own bar does the seeking, so it shows only once there is a clip or a start mark. */}
+          {(clips.length > 0 || markStart !== null) && (
+            <Timeline
+              durationSec={durationSec}
+              nowSec={nowSec}
+              clips={clips}
+              activeId={activeId}
+              markStart={markStart}
+              onSeek={(s) => playerRef.current?.seekTo(s)}
+              onPlayClip={playClip}
+            />
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <MicButton
               status={voice.status}
