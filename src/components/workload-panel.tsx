@@ -6,7 +6,20 @@ import { formatTime } from "@/lib/clip-range";
 import { SECTION_LABELS, sectionOver, type Section } from "@/lib/sections";
 import type { Player } from "@/lib/types";
 import { FAST_RUN_MS } from "@/tracking/field-metrics";
-import { lineGrid, partsOf, shotResult, workload, type NamedMetrics, type Shot, type ShotResult } from "@/tracking/workload";
+import type { Throw } from "@/tracking/throws";
+import {
+  lineGrid,
+  matchupsOver,
+  partsOf,
+  shotResult,
+  teamsByShot,
+  throwStats,
+  workload,
+  type ShotPart,
+  type Shot,
+  type ShotResult,
+  type ShotTeams,
+} from "@/tracking/workload";
 import { btn } from "./ui";
 
 interface Props {
@@ -19,6 +32,8 @@ interface Props {
   anchorTimes?: number[];
   /** Practice sections: each shot shows its section, and breaks are left out of the totals. */
   sections?: Section[];
+  /** The film's throws, for throws and catches per player. */
+  throws?: Throw[];
   onGo: (t: number) => void;
 }
 
@@ -28,7 +43,7 @@ const fmt = (v: number | null, digits: number, unit: string) => (v === null ? "-
  * Workload by point: each drone shot measured on the field map, and per named player the points played, distance,
  * top speed and fast runs over the shots the coach counts (drills and breaks unticked).
  */
-export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [], sections = [], onGo }: Props) {
+export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [], sections = [], throws = [], onGo }: Props) {
   const [results, setResults] = useState<ShotResult[]>([]);
   // The coach's ticks and unticks; a shot with none follows its section (breaks are not workload).
   const [ticks, setTicks] = useState<Map<number, boolean>>(() => new Map());
@@ -46,10 +61,15 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
         setProgress(`Measuring shot ${shot.n} of ${shots.length}...`);
         const parts = [];
         for (const part of partsOf(shot)) {
-          const m = await api<{ mappedShare: number; players: NamedMetrics[] }>(
-            `/api/films/${filmId}/tracking/field/metrics?from=${part.start}&to=${part.end}`,
-          );
-          parts.push({ mappedShare: m.mappedShare, seconds: part.end - part.start, players: m.players });
+          const m = await api<Omit<ShotPart, "seconds">>(`/api/films/${filmId}/tracking/field/metrics?from=${part.start}&to=${part.end}`);
+          parts.push({
+            mappedShare: m.mappedShare,
+            seconds: part.end - part.start,
+            players: m.players,
+            matchups: m.matchups,
+            cuts: m.cuts,
+            teams: m.teams,
+          });
         }
         done.push(shotResult(shot, parts));
         setResults([...done]);
@@ -65,13 +85,16 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
 
   const rows = workload(results, counted);
   const lines = lineGrid(results, counted);
+  const onWhom = matchupsOver(results, counted);
+  const passing = throwStats(throws, shots, counted);
+  const teamRows = teamsByShot(results, counted);
   const unmapped = results.filter((r) => r.mappedShare < 0.5).map((r) => r.shot.n);
 
   return (
     <section aria-label="Workload" className="glass rounded-xl p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
-          Workload{" "}
+          Workload and player stats{" "}
           <span className="font-normal text-soft">
             ({shots.length} shot{shots.length === 1 ? "" : "s"})
           </span>
@@ -140,6 +163,10 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
               <th className="font-normal">Per point</th>
               <th className="font-normal">Top speed</th>
               <th className="font-normal">Fast runs</th>
+              <th className="font-normal">Cuts</th>
+              <th className="font-normal" title="Completed of thrown (incomplete marked by you)">Throws</th>
+              <th className="font-normal">Catches</th>
+              <th className="font-normal" title="The opponent they were nearest to most, within 5 m">Matched with</th>
             </tr>
           </thead>
           <tbody className="tnum">
@@ -151,12 +178,29 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
                 <td>{fmt(r.perPointM, 0, " m")}</td>
                 <td>{fmt(r.topSpeedMs, 1, " m/s")}</td>
                 <td>{r.fastRuns}</td>
+                <td>{r.cuts}</td>
+                <td>{passing.get(r.playerId) ? `${passing.get(r.playerId)!.completed}/${passing.get(r.playerId)!.thrown}` : "-"}</td>
+                <td>{passing.get(r.playerId)?.caught ?? 0}</td>
+                <td className="text-xs">
+                  {(onWhom.get(r.playerId) ?? [])
+                    .slice(0, 2)
+                    .map((m) => `${names.get(m.opponentId) ?? "Unknown"} ${Math.round(m.sec)}s`)
+                    .join(", ") || "-"}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
+      {rows.length > 0 && (
+        <p className="mt-1 text-xs text-soft">
+          Throws count where you or the tracker named both players; the tracker&apos;s receiver is often a defender, so check
+          receivers in Throws first. Matched with is the opponent each player was nearest (within 5 m) for longest: on
+          defence their mark, on offence who marked them.
+        </p>
+      )}
       {lines.rows.length > 0 && lines.shots.length > 1 && <LinesTable lines={lines} names={names} onGo={onGo} />}
+      {teamRows.length > 0 && <TeamsTable rows={teamRows} onGo={onGo} />}
       {results.length > 0 && rows.length === 0 && !progress && (
         <p className="mt-2 text-xs text-soft">No named players on the field map in the counted shots yet. Name players first.</p>
       )}
@@ -203,6 +247,53 @@ export function LinesTable({
                   </td>
                 ))}
                 <td className="pl-2 text-sm">{row.points}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+const pctOf = (v: number | null) => (v === null ? "-" : `${Math.round(v * 100)}%`);
+
+/** Each counted point's team shape: spacing, space control and open space, team A then B. */
+export function TeamsTable({ rows, onGo }: { rows: ShotTeams[]; onGo: (t: number) => void }) {
+  return (
+    <div className="mt-3">
+      <h3 className="text-sm font-semibold">Teams by point</h3>
+      <p className="text-xs text-soft">
+        Teams are told apart by shirt colour. Spacing is the area the team covers, control the share of the field nearer
+        to it, open the mean distance from its players to the nearest opponent.
+      </p>
+      <div className="mt-1 overflow-x-auto">
+        <table className="text-left text-xs">
+          <thead className="text-soft">
+            <tr>
+              <th className="pr-2 font-normal">Point</th>
+              <th className="px-1 font-normal">Spacing A</th>
+              <th className="px-1 font-normal">Spacing B</th>
+              <th className="px-1 font-normal">Control A</th>
+              <th className="px-1 font-normal">Control B</th>
+              <th className="px-1 font-normal">Open A</th>
+              <th className="px-1 font-normal">Open B</th>
+            </tr>
+          </thead>
+          <tbody className="tnum">
+            {rows.map(({ shot, teams }) => (
+              <tr key={shot.n} className="border-t border-line">
+                <td className="pr-2">
+                  <button type="button" className="text-accent underline" onClick={() => onGo(shot.start)}>
+                    {shot.n}. {formatTime(shot.start)}
+                  </button>
+                </td>
+                <td className="px-1">{fmt(teams.A.spacingM2, 0, " m²")}</td>
+                <td className="px-1">{fmt(teams.B.spacingM2, 0, " m²")}</td>
+                <td className="px-1">{pctOf(teams.A.controlShare)}</td>
+                <td className="px-1">{pctOf(teams.B.controlShare)}</td>
+                <td className="px-1">{fmt(teams.A.openSpaceM, 1, " m")}</td>
+                <td className="px-1">{fmt(teams.B.openSpaceM, 1, " m")}</td>
               </tr>
             ))}
           </tbody>

@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { lineGrid, partsOf, played, shotResult, shotsOf, workload, type NamedMetrics, type Shot } from "./workload";
+import type { Throw, ThrowEnd } from "./throws";
+import {
+  lineGrid,
+  matchupsOver,
+  partsOf,
+  played,
+  shotResult,
+  shotsOf,
+  teamsByShot,
+  throwStats,
+  workload,
+  type NamedMetrics,
+  type Shot,
+} from "./workload";
 
 const metrics = (playerId: string | null, distanceM: number, topSpeedMs: number | null, fastRuns: number, mappedSec: number): NamedMetrics => ({
   trackId: 1,
@@ -60,9 +73,9 @@ describe("workload", () => {
       shotResult(b, [{ mappedShare: 1, seconds: 60, players: [metrics("josh", 120, 6.5, 2, 50), metrics("ryan", 5, null, 0, 3)] }]),
     ];
     expect(workload(results, new Set([1, 2]))).toEqual([
-      { playerId: "josh", points: 2, distanceM: 320, perPointM: 160, topSpeedMs: 6.5, fastRuns: 5 },
+      { playerId: "josh", points: 2, distanceM: 320, perPointM: 160, topSpeedMs: 6.5, fastRuns: 5, cuts: 0 },
       // Ryan was barely on the field in shot 2: one point.
-      { playerId: "ryan", points: 1, distanceM: 150, perPointM: 150, topSpeedMs: 5, fastRuns: 1 },
+      { playerId: "ryan", points: 1, distanceM: 150, perPointM: 150, topSpeedMs: 5, fastRuns: 1, cuts: 0 },
     ]);
     expect(lineGrid(results, new Set([1, 2]))).toEqual({
       shots: [a, b],
@@ -73,6 +86,63 @@ describe("workload", () => {
     });
     expect(lineGrid(results, new Set([2])).rows).toEqual([{ playerId: "josh", cells: [120], points: 1 }]);
     // Shot 1 left out (a drill).
-    expect(workload(results, new Set([2]))).toEqual([{ playerId: "josh", points: 1, distanceM: 120, perPointM: 120, topSpeedMs: 6.5, fastRuns: 2 }]);
+    expect(workload(results, new Set([2]))).toEqual([{ playerId: "josh", points: 1, distanceM: 120, perPointM: 120, topSpeedMs: 6.5, fastRuns: 2, cuts: 0 }]);
+  });
+});
+
+describe("player stats", () => {
+  const a: Shot = { n: 1, start: 0, end: 90 };
+  const b: Shot = { n: 2, start: 100, end: 160 };
+  const team = (spacingM2: number, controlShare: number, openSpaceM: number) => ({ spacingM2, controlShare, openSpaceM });
+  const josh = (distanceM: number, mappedSec: number): NamedMetrics => ({
+    trackId: 1,
+    team: "A",
+    distanceM,
+    topSpeedMs: 6,
+    mappedSec,
+    coarseSec: 0,
+    jumps: 0,
+    fastRuns: 0,
+    playerId: "josh",
+  });
+
+  it("adds cuts, matchups and team numbers across a shot's parts", () => {
+    const r = shotResult(a, [
+      {
+        mappedShare: 1,
+        seconds: 60,
+        players: [josh(100, 50)],
+        cuts: [{ playerId: "josh", n: 2 }],
+        matchups: [{ playerId: "josh", opponentId: "ryan", sec: 20 }],
+        teams: { A: team(400, 0.6, 4), B: team(300, 0.4, 3) },
+      },
+      {
+        mappedShare: 0.5,
+        seconds: 60,
+        players: [josh(50, 20)],
+        cuts: [{ playerId: "josh", n: 1 }],
+        matchups: [{ playerId: "josh", opponentId: "ryan", sec: 4 }, { playerId: "josh", opponentId: "kian", sec: 3 }],
+        teams: { A: team(100, 0.3, 1), B: team(300, 0.7, 3) },
+      },
+    ]);
+    expect(r.cuts.get("josh")).toBe(3);
+    // Weighted by mapped seconds: 60 and 30.
+    expect(r.teams.A.spacingM2).toBe(300);
+    expect(r.teams.A.controlShare).toBeCloseTo(0.5);
+    expect(workload([r], new Set([1]))[0]!.cuts).toBe(3);
+    // Kian's 3 s is under the 5 s floor.
+    expect(matchupsOver([r], new Set([1])).get("josh")).toEqual([{ playerId: "josh", opponentId: "ryan", sec: 24 }]);
+    expect(matchupsOver([r], new Set())).toEqual(new Map());
+    expect(teamsByShot([r], new Set([1]))).toEqual([{ shot: a, teams: r.teams }]);
+  });
+
+  it("counts throws and catches in the counted shots", () => {
+    const end = (playerId: string | null): ThrowEnd => ({ trackId: null, playerId }) as ThrowEnd;
+    const t = (startSec: number, thrower: string | null, receiver: string | null, incomplete = false) =>
+      ({ startSec, releaseSec: null, thrower: end(thrower), receiver: end(receiver), incomplete }) as unknown as Throw;
+    const throws = [t(10, "josh", "ryan"), t(20, "ryan", "josh"), t(30, "josh", null, true), t(40, "josh", null), t(120, "josh", "ryan")];
+    const s = throwStats(throws, [a, b], new Set([1]));
+    expect(s.get("josh")).toEqual({ playerId: "josh", thrown: 3, completed: 1, incomplete: 1, caught: 1 });
+    expect(s.get("ryan")).toEqual({ playerId: "ryan", thrown: 1, completed: 1, incomplete: 0, caught: 1 });
   });
 });
