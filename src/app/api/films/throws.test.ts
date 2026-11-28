@@ -135,6 +135,32 @@ describe("throws route", () => {
   });
 });
 
+describe("thrower from the roster", () => {
+  beforeEach(async () => {
+    ({ filmId, runId } = await newRun("thrower from roster"));
+    return () => repo.deleteFilm(filmId).then(() => undefined);
+  });
+
+  it("sets a thrower the tracker never offered, drafts with it, and clears it", async () => {
+    const josh = (await repo.getPlayerBySlug("josh"))!;
+    const noah = (await repo.getPlayerBySlug("noah"))!;
+    const set = await listed(await call("PUT", { flightId: 1, thrower: { playerId: josh.id } }));
+    expect(set.throws[0]).toMatchObject({ thrower: { trackId: null, playerId: josh.id }, throwerPicked: true });
+    expect((await repo.getDiscFlights(runId)).picks).toEqual({ "1": { playerId: josh.id } });
+    await repo.setTrackLabel(runId, 9, { startT: 0, endT: 45 }, noah.id);
+    const { clips } = (await (await call("POST", {})).json()) as { clips: Array<{ note: string }> };
+    expect(clips[0]!.note).toBe("Josh to Noah");
+  });
+
+  it("refuses a player not on the roster, and a candidate pick replaces a roster one", async () => {
+    expect((await call("PUT", { flightId: 1, thrower: { playerId: "nobody" } })).status).toBe(400);
+    const josh = (await repo.getPlayerBySlug("josh"))!;
+    await call("PUT", { flightId: 1, thrower: { playerId: josh.id } });
+    const back = await listed(await pick(1, null));
+    expect(back.throws[0]).toMatchObject({ thrower: { trackId: 14 }, throwerPicked: false });
+  });
+});
+
 describe("receiver picks", () => {
   beforeEach(async () => {
     ({ filmId, runId } = await newRun("receiver picks"));

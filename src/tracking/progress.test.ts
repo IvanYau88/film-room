@@ -58,5 +58,7 @@ describe("nextShotToName", () => {
     ].map((s): ShotProgress => ({ ...s, busiest: null }));
     expect(nextShotToName(shots)).toBe(2);
     expect(nextShotToName(shots.slice(0, 2))).toBeNull();
+    // Only shots from 150 s on (a section).
+    expect(nextShotToName(shots, 0.8, (s) => s.start >= 150)).toBe(3);
   });
 });

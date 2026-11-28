@@ -26,6 +26,7 @@ import { useClipStrokes } from "./use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
 import { NamingProgressPanel } from "./naming-progress";
 import { CutsPanel, type CutDraft } from "./cuts-panel";
+import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import type { Section } from "@/lib/sections";
 import { shotsOf } from "@/tracking/workload";
@@ -449,11 +450,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       setNotice({ text: res.clips.length ? `Drafted ${res.clips.length} throw clip${res.clips.length === 1 ? "" : "s"} for review.` : "No new throws to draft." });
     });
 
-  const pickThrower = (t: Throw, trackId: number) =>
+  const pickThrower = (t: Throw, pick: number | { playerId: string } | null) =>
     run(async () => {
       const res = await api<{ throws: Throw[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`, {
         method: "PUT",
-        body: { flightId: t.flightId, trackId },
+        body: typeof pick === "object" && pick !== null ? { flightId: t.flightId, thrower: pick } : { flightId: t.flightId, trackId: pick },
       });
       setThrowData((d) => (d ? { ...d, ...res } : d));
     });
@@ -783,6 +784,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
             onDraft={draftCut}
           />
+        )}
+
+        {tracking?.run && (
+          <CrossingsPanel filmId={film.id} shot={currentShot} names={names} onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))} />
         )}
 
         {tracking?.run && (
