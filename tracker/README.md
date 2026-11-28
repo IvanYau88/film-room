@@ -461,18 +461,26 @@ The Intel GPU halves detection time. Its FP32 and FP16 rows gave identical boxes
 
 ### Fine-tuning the detector
 
-The pretrained RF-DETR has never seen night drone footage of ultimate. It can learn from frames the coach checked in the app: on the review screen, Name tab, **Train the detector**, pause on a frame, **Check this frame**, drag a box around anyone without one, click boxes that are not people, **Frame checked**. About 100 frames spread over different shots, lights and distances is a useful first set. **Download labels** gives the file `tracker finetune` reads.
+The pretrained RF-DETR has never seen night drone footage of ultimate. It can learn from frames the coach checked in the app: on the review screen, Name tab, **Train the detector**, pause on a frame (the panel suggests frames where tracks start, end or flicker mid-shot, spread over shots), **Check this frame**, drag a box around anyone without one, click boxes that are not people, **Frame checked**. About 100 frames per night, a few from every shot, is a useful set. **Download labels** gives the file `tracker finetune` reads; it records each frame's shot.
 
-On a machine with an NVIDIA GPU (after `scripts/cuda.sh setup`):
+On a machine with an NVIDIA GPU (after `scripts/cuda.sh setup`), with the videos the films were tracked from:
 
 ```bash
-tracker/scripts/cuda.sh finetune film.webm detector-labels-<youtube id>.json -o ~/film-room-detector --epochs 30
+tracker/scripts/cuda.sh finetune \
+  --film 11-11.webm detector-labels-11-11.json \
+  --film 11-18.webm detector-labels-11-18.json \
+  --test 11-25.webm detector-labels-11-25.json \
+  -o ~/film-room-detector
 ```
 
-Use the video the film was tracked from (the labels carry its size and are on its clock). Each checked frame is cut into the tiles the tracker detects on, every 5th frame is held out, RF-DETR is trained from the pretrained weights (`finetune.py`, `rfdetr`'s own trainer), and both detectors are scored on the held-out frames: the share of people found and the share of boxes that are people, at IoU 0.5. The output folder holds the new `rf-detr-<variant>.pth`, `finetune.json` (one class, the person in slot 0, and where it came from) and `eval.json`.
+What it does (`finetune.py`):
 
-Track with it only if it scored better: `TRACKER_DETECTOR_DIR=~/film-room-detector` (the ONNX and TensorRT caches for it are kept in that folder too). Checked frames from more films and more nights make it better; a few dozen frames from one shot mostly teach it that shot.
-The fine-tuned weights come from Apache-2.0 RF-DETR weights and the coach's own labels, so they can be used like the pretrained ones.
+- **Splits so the score means something.** Frames a second apart in one shot are near copies, so testing on shots the model trained on flatters it. The `--test` night (or, without it, the last `--film` when there are two or more) is never trained on. Training picks its best epoch, and the new detector's threshold is set, on whole shots held out of the training nights, never on the test frames. With a single night, whole shots are held out for the test and the report says the score is optimistic.
+- **Trains on the tracker's own tiles,** at the profile's scale, keeping one in four tiles with nobody in them.
+- **Uses a small-data recipe:** RF-DETR's trainer from the pretrained weights, lr 5e-5 for the head and the encoder, an effective batch of 16, up to 80 epochs with early stopping (patience 15, ignoring the first 5), drop path 0.1, no expanded scale jitter, and photometric augmentation for stadium light and night video (brightness, contrast, gamma, noise, slight motion blur, recompression). `--epochs` and `--lr` change it.
+- **Scores both detectors on the test night** at the same false boxes per frame (the old detector's at the profile threshold, matched on the held-out shots): share of people found, by player height (under 32, 32-48, 48-64, over 64 px), and a 95% interval for the gain from resampling shots.
+
+The output folder holds the new `rf-detr-<variant>.pth`, `finetune.json` (one class, the person in slot 0, the suggested threshold, where it came from) and `eval.json`. Track with it only when the interval is above zero on a night it never saw: `TRACKER_DETECTOR_DIR=~/film-room-detector` with `--set detector.conf_threshold=<the suggested one>` (the ONNX and TensorRT caches for it are kept in that folder too). The fine-tuned weights come from Apache-2.0 RF-DETR weights and the coach's own labels, so they can be used like the pretrained ones.
 
 ## Sharing the GPU with Ollama
 

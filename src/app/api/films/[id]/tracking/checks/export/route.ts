@@ -23,6 +23,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
     { width: run.width, height: run.height, durationSec: film.durationSec ?? null },
     checks,
     run.youtubeOffsetSec,
+    run.sceneCuts,
   );
   return new NextResponse(JSON.stringify(labels), {
     headers: {

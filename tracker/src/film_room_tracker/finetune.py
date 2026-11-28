@@ -1,18 +1,27 @@
-"""Fine-tuning the person detector on frames the coach checked: `tracker finetune VIDEO LABELS -o DIR`.
+"""Fine-tuning the person detector on frames the coach checked: `tracker finetune`.
 
 The labels come from the app's "Train the detector" panel ("Download labels"): frames where every person is
-boxed, the tracker's misses added and its false boxes removed. Training on the tracker's own boxes alone
-would only teach it what it already does.
+boxed, the tracker's misses added and its false boxes removed. Training on the tracker's own boxes alone would
+only teach it what it already does.
 
-Each checked frame is cut into the same tiles the tracker detects on (`tiling.py`, at the profile's scale), so
-the detector learns at the size it is used. Every `holdout_every`-th frame is kept out of training, and both
-the pretrained and the fine-tuned detector are scored on those: share of people found (recall) and share of
-boxes that are people (precision), at IoU 0.5. Use the new weights only if they beat the old ones there:
+    tracker finetune --film night1.webm labels1.json --film night2.webm labels2.json \\
+                     --test night3.webm labels3.json -o DIR
 
-    TRACKER_DETECTOR_DIR=DIR tracker track ...
+How it keeps itself honest (tracker README, "Fine-tuning the detector"):
 
-The output directory holds `rf-detr-<variant>.pth`, `finetune.json` (what the detector needs to load it and
-where it came from) and `eval.json`.
+- **Test on a night it never saw.** Frames a second apart in one shot are near copies, so a model scored on
+  frames from shots it trained on looks better than it is. The `--test` film (or, without one, the last
+  `--film` when there are two or more) is held out whole. With a single film, whole shots are held out and the
+  report says the score is optimistic.
+- **Tune nothing on the test frames.** Training picks its best epoch, and the fine-tuned detector's threshold
+  is set, on whole shots held out of the training films (`valid`).
+- **Compare at the same number of false boxes.** Both detectors run at a low threshold; the new one is scored
+  at the threshold that gives it the old one's false boxes per frame on `valid`, with recall by player height
+  and a confidence interval for the gain from resampling test shots.
+
+Each frame is cut into the tiles the tracker detects on (`tiling.py`, at the profile's scale), so the detector
+learns at the size it is used. The output directory holds `rf-detr-<variant>.pth`, `finetune.json` (what the
+detector needs to load it, its threshold, and where it came from) and `eval.json`.
 """
 
 from __future__ import annotations
@@ -20,8 +29,8 @@ from __future__ import annotations
 import json
 import logging
 import shutil
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +49,39 @@ MIN_INSIDE = 0.5
 #: Frames are looked for this close to the labelled time (the app stores the tracking frame's own time).
 FRAME_TOLERANCE_SEC = 0.05
 MATCH_IOU = 0.5
+#: Tiles with nobody in them are mostly grass; one in this many is kept, so training is not mostly background.
+EMPTY_TILE_EVERY = 4
+#: Both detectors are run this low and scored at higher thresholds afterwards.
+SCORE_FLOOR = 0.05
+#: Recall is reported per player height in source pixels: below 32, 32-48, 48-64, above 64.
+HEIGHT_BINS = (32.0, 48.0, 64.0)
+BOOTSTRAP_ROUNDS = 1000
+
+#: Photometric augmentation for stadium light and night video (Albumentations names, rfdetr's `aug_config`).
+NIGHT_AUG: dict[str, Any] = {
+    "HorizontalFlip": {"p": 0.5},
+    "RandomBrightnessContrast": {"brightness_limit": 0.2, "contrast_limit": 0.2, "p": 0.5},
+    "RandomGamma": {"gamma_limit": (80, 125), "p": 0.3},
+    "GaussNoise": {"std_range": (0.01, 0.04), "p": 0.3},
+    "MotionBlur": {"blur_limit": 3, "p": 0.2},
+    "ImageCompression": {"quality_range": (60, 95), "p": 0.3},
+}
+#: The recipe: a gentle learning rate for a few hundred frames, an effective batch of 16, early stopping
+#: on the held-out shots (after the first epochs, whose scores from the pretrained weights can be
+#: inflated), and no expanded scale jitter, so 25 px players are not shrunk out of sight.
+DEFAULT_TRAIN_OPTIONS: dict[str, Any] = {
+    "epochs": 80,
+    "lr": 5e-5,
+    "lr_encoder": 5e-5,
+    "batch_size": 4,
+    "grad_accum_steps": 4,
+    "drop_path": 0.1,
+    "early_stopping": True,
+    "early_stopping_patience": 15,
+    "skip_best_epochs": 5,
+    "expanded_scales": False,
+    "aug_config": NIGHT_AUG,
+}
 
 
 class FinetuneError(ValueError):
@@ -50,9 +92,22 @@ class FinetuneError(ValueError):
 class LabelledFrame:
     t: float
     boxes: np.ndarray  # (N, 4) xyxy in source pixels
+    shot: int = 0
+    film: int = 0
 
 
-def load_labels(path: Path, info: video.VideoInfo) -> list[LabelledFrame]:
+@dataclass(frozen=True)
+class Film:
+    """One night's video and the frames checked on it."""
+
+    video: Path
+    labels: Path
+    info: video.VideoInfo
+    frames: list[LabelledFrame]
+    images: dict[float, np.ndarray] = field(repr=False)
+
+
+def load_labels(path: Path, info: video.VideoInfo, film: int = 0) -> list[LabelledFrame]:
     """The checked frames, boxes in this video's pixels; refuses labels from a video of another size."""
     doc = json.loads(path.read_text())
     if doc.get("format") != LABELS_FORMAT or doc.get("version") != 1:
@@ -62,28 +117,17 @@ def load_labels(path: Path, info: video.VideoInfo) -> list[LabelledFrame]:
     size = doc.get("video") or {}
     if (size.get("width"), size.get("height")) != (info.width, info.height):
         raise FinetuneError(
-            f"the labels are for a {size.get('width')}x{size.get('height')} video, this one is "
+            f"{path.name} is for a {size.get('width')}x{size.get('height')} video, this one is "
             f"{info.width}x{info.height}: use the video the film was tracked from"
         )
+    scale = np.array([info.width, info.height, info.width, info.height], dtype=np.float32)
     frames = []
     for f in doc.get("frames") or []:
         b = np.asarray(f["boxes"], dtype=np.float32).reshape(-1, 4)
-        xyxy = (
-            np.stack(
-                [
-                    b[:, 0] * info.width,
-                    b[:, 1] * info.height,
-                    (b[:, 0] + b[:, 2]) * info.width,
-                    (b[:, 1] + b[:, 3]) * info.height,
-                ],
-                axis=1,
-            )
-            if len(b)
-            else np.zeros((0, 4), dtype=np.float32)
-        )
-        frames.append(LabelledFrame(float(f["t"]), xyxy))
+        xyxy = np.concatenate([b[:, :2], b[:, :2] + b[:, 2:]], axis=1) * scale
+        frames.append(LabelledFrame(float(f["t"]), xyxy, int(f.get("shot", 0)), film))
     if not frames:
-        raise FinetuneError("the labels file has no checked frames")
+        raise FinetuneError(f"{path.name} has no checked frames")
     return sorted(frames, key=lambda f: f.t)
 
 
@@ -96,16 +140,64 @@ def read_frames(path: Path, times: list[float]) -> dict[float, np.ndarray]:
             best[n] = (t, rgb)
     missing = [times[n] for n in range(len(times)) if n not in best]
     if missing:
-        raise FinetuneError(f"no frame in the video at {', '.join(f'{t:.2f}s' for t in missing[:5])}")
+        raise FinetuneError(f"no frame in {path.name} at {', '.join(f'{t:.2f}s' for t in missing[:5])}")
     return {times[n]: rgb for n, (_, rgb) in best.items()}
 
 
-def split(frames: list[LabelledFrame], holdout_every: int) -> tuple[list[LabelledFrame], list[LabelledFrame]]:
-    """Every holdout_every-th frame (in time order) is held out to score on; one at least, given two."""
-    if len(frames) < 2:
-        return frames, []
-    held = [f for k, f in enumerate(frames) if k % holdout_every == holdout_every - 1] or [frames[-1]]
-    return [f for f in frames if f not in held], held
+def load_film(video_path: Path, labels_path: Path, index: int) -> Film:
+    info = video.probe(video_path)
+    frames = load_labels(labels_path, info, index)
+    return Film(video_path, labels_path, info, frames, read_frames(video_path, [f.t for f in frames]))
+
+
+def hold_out_shots(
+    frames: list[LabelledFrame], every: int
+) -> tuple[list[LabelledFrame], list[LabelledFrame]]:
+    """Every `every`-th shot (per film) held out whole; a one-shot film loses its last stretch instead."""
+    kept: list[LabelledFrame] = []
+    held: list[LabelledFrame] = []
+    for film in sorted({f.film for f in frames}):
+        mine = [f for f in frames if f.film == film]
+        shots = sorted({f.shot for f in mine})
+        if len(shots) >= 2:
+            out = {s for k, s in enumerate(shots) if k % every == every - 1} or {shots[-1]}
+            held += [f for f in mine if f.shot in out]
+            kept += [f for f in mine if f.shot not in out]
+        elif len(mine) >= 2:
+            cut = max(1, len(mine) // every)
+            kept += mine[:-cut]
+            held += mine[-cut:]
+        else:
+            kept += mine
+    return kept, held
+
+
+@dataclass(frozen=True)
+class Plan:
+    train: list[LabelledFrame]
+    valid: list[LabelledFrame]
+    test: list[LabelledFrame]
+    #: How the test frames were chosen: "night" (a film never trained on) or "shots" (same night, optimistic).
+    test_kind: str
+
+
+def plan_splits(train_films: Sequence[Film], test_film: Film | None) -> Plan:
+    """Test on a whole night when there is one; checkpoints and thresholds use shots held out of training."""
+    films = list(train_films)
+    if test_film is None and len(films) >= 2:
+        test_film = films.pop()
+    pool = [f for film in films for f in film.frames]
+    if test_film is not None:
+        test, kind = list(test_film.frames), "night"
+    else:
+        pool, test = hold_out_shots(pool, 4)
+        kind = "shots"
+    train, valid = hold_out_shots(pool, 6)
+    if not train or not valid or not test:
+        raise FinetuneError(
+            "too few checked frames to train, pick a checkpoint and test: check more frames or shots"
+        )
+    return Plan(train, valid, test, kind)
 
 
 def tile_boxes(boxes: np.ndarray, grid: tiling.TileGrid, tile: tiling.Tile) -> np.ndarray:
@@ -120,112 +212,236 @@ def tile_boxes(boxes: np.ndarray, grid: tiling.TileGrid, tile: tiling.Tile) -> n
     return clipped[keep]
 
 
-def write_dataset(
-    root: Path,
-    parts: dict[str, list[LabelledFrame]],
-    images: dict[float, np.ndarray],
-    grid: tiling.TileGrid,
-) -> dict[str, dict[str, int]]:
-    """COCO-style folders (train/, valid/, test/ = valid/) of tiles and their person boxes."""
-    stats: dict[str, dict[str, int]] = {}
-    for name, frames in parts.items():
-        folder = root / name
-        folder.mkdir(parents=True, exist_ok=True)
-        imgs: list[dict[str, Any]] = []
-        anns: list[dict[str, Any]] = []
-        for f in frames:
-            tiles = tiling.cut_tiles(tiling.resize_frame(images[f.t], grid), grid)
-            for k, (tile, pixels) in enumerate(zip(grid.tiles, tiles, strict=True)):
-                file = f"t{f.t:010.3f}-{k:02d}.jpg"
-                cv2.imwrite(
-                    str(folder / file),
-                    cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR),
-                    [cv2.IMWRITE_JPEG_QUALITY, 95],
+Images = dict[tuple[int, float], np.ndarray]
+
+
+def write_split(
+    folder: Path,
+    frames: list[LabelledFrame],
+    images: Images,
+    grids: dict[int, tiling.TileGrid],
+    keep_empty_every: int = EMPTY_TILE_EVERY,
+) -> dict[str, int]:
+    """One COCO folder of tiles and their person boxes; most tiles with nobody in them are left out."""
+    folder.mkdir(parents=True, exist_ok=True)
+    imgs: list[dict[str, Any]] = []
+    anns: list[dict[str, Any]] = []
+    empty = 0
+    for f in frames:
+        grid = grids[f.film]
+        tiles = tiling.cut_tiles(tiling.resize_frame(images[(f.film, f.t)], grid), grid)
+        for k, (tile, pixels) in enumerate(zip(grid.tiles, tiles, strict=True)):
+            boxes = tile_boxes(f.boxes, grid, tile)
+            if not len(boxes):
+                empty += 1
+                if (empty - 1) % keep_empty_every:
+                    continue
+            file = f"f{f.film}-t{f.t:010.3f}-{k:02d}.jpg"
+            cv2.imwrite(
+                str(folder / file), cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95]
+            )
+            image_id = len(imgs)
+            imgs.append({"id": image_id, "file_name": file, "width": grid.tile_px, "height": grid.tile_px})
+            for x0, y0, x1, y1 in boxes:
+                w, h = float(x1 - x0), float(y1 - y0)
+                anns.append(
+                    {
+                        "id": len(anns),
+                        "image_id": image_id,
+                        "category_id": 1,
+                        "bbox": [float(x0), float(y0), w, h],
+                        "area": w * h,
+                        "iscrowd": 0,
+                    }
                 )
-                image_id = len(imgs)
-                imgs.append(
-                    {"id": image_id, "file_name": file, "width": grid.tile_px, "height": grid.tile_px}
-                )
-                for x0, y0, x1, y1 in tile_boxes(f.boxes, grid, tile):
-                    w, h = float(x1 - x0), float(y1 - y0)
-                    anns.append(
-                        {
-                            "id": len(anns),
-                            "image_id": image_id,
-                            "category_id": 1,
-                            "bbox": [float(x0), float(y0), w, h],
-                            "area": w * h,
-                            "iscrowd": 0,
-                        }
-                    )
-        doc = {
-            "images": imgs,
-            "annotations": anns,
-            "categories": [{"id": 1, "name": "person", "supercategory": "none"}],
-        }
-        (folder / "_annotations.coco.json").write_text(json.dumps(doc))
-        stats[name] = {"frames": len(frames), "tiles": len(imgs), "boxes": len(anns)}
-    if "valid" in parts:
-        shutil.copytree(root / "valid", root / "test", dirs_exist_ok=True)
-    return stats
+    doc = {
+        "images": imgs,
+        "annotations": anns,
+        "categories": [{"id": 1, "name": "person", "supercategory": "none"}],
+    }
+    (folder / "_annotations.coco.json").write_text(json.dumps(doc))
+    return {"frames": len(frames), "tiles": len(imgs), "boxes": len(anns)}
+
+
+# -- scoring ---------------------------------------------------------------------------------------------
 
 
 def iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return tiling.iou_matrix(a, b) if len(a) and len(b) else np.zeros((len(a), len(b)), dtype=np.float32)
 
 
-def score(found: np.ndarray, truth: np.ndarray, match_iou: float = MATCH_IOU) -> tuple[int, int, int]:
-    """(true positives, boxes found, people there): each person matched to at most one box, best first."""
+def match(found: np.ndarray, truth: np.ndarray, match_iou: float = MATCH_IOU) -> np.ndarray:
+    """For each true box, whether a found box matched it; best overlaps first, each box used once."""
     m = iou(found, truth)
-    hits = 0
-    used_f: set[int] = set()
-    used_t: set[int] = set()
+    hit = np.zeros(len(truth), dtype=bool)
+    used: set[int] = set()
     for flat in np.argsort(-m, axis=None):
         i, j = np.unravel_index(flat, m.shape)
         if m[i, j] < match_iou:
             break
-        if i in used_f or j in used_t:
+        if i in used or hit[j]:
             continue
-        used_f.add(int(i))
-        used_t.add(int(j))
-        hits += 1
-    return hits, len(found), len(truth)
+        used.add(int(i))
+        hit[j] = True
+    return hit
+
+
+def score(found: np.ndarray, truth: np.ndarray, match_iou: float = MATCH_IOU) -> tuple[int, int, int]:
+    """(people matched, boxes found, people there)."""
+    return int(match(found, truth, match_iou).sum()), len(found), len(truth)
 
 
 def detect_frame(
-    detector: Detector, rgb: np.ndarray, grid: tiling.TileGrid, profile: FootageProfile, box_filter: BoxFilter
-) -> np.ndarray:
-    """Person boxes in one frame, the way the tracker finds them: tiles, merge, size filter."""
-    tiles = tiling.cut_tiles(tiling.resize_frame(rgb, grid), grid)
-    per_tile = detector.detect(tiles, profile.detector.conf_threshold)
-    xyxy, conf = tiling.merge_tile_detections(
-        grid, [(d.xyxy, d.conf) for d in per_tile], profile.tiling.merge_iou
-    )
-    xyxy, _ = box_filter.apply(xyxy, conf)
-    return xyxy
-
-
-def evaluate(
     detector: Detector,
-    frames: list[LabelledFrame],
-    images: dict[float, np.ndarray],
+    rgb: np.ndarray,
     grid: tiling.TileGrid,
     profile: FootageProfile,
     box_filter: BoxFilter,
-) -> dict[str, float | int]:
-    hits = found = there = 0
-    for f in frames:
-        h, n, m = score(detect_frame(detector, images[f.t], grid, profile, box_filter), f.boxes)
-        hits, found, there = hits + h, found + n, there + m
+    threshold: float | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Person boxes and scores in one frame, the way the tracker finds them: tiles, merge, size filter."""
+    tiles = tiling.cut_tiles(tiling.resize_frame(rgb, grid), grid)
+    th = profile.detector.conf_threshold if threshold is None else threshold
+    per_tile = detector.detect(tiles, th)
+    xyxy, conf = tiling.merge_tile_detections(
+        grid, [(d.xyxy, d.conf) for d in per_tile], profile.tiling.merge_iou
+    )
+    return box_filter.apply(xyxy, conf)
+
+
+@dataclass
+class Scored:
+    """One detector on one frame: its boxes and scores, and the frame's true boxes."""
+
+    shot: tuple[int, int]
+    boxes: np.ndarray
+    scores: np.ndarray
+    truth: np.ndarray
+
+
+def at_threshold(frames: list[Scored], th: float) -> tuple[int, int, int, list[np.ndarray]]:
+    """Matched, false boxes, people, and per-frame hit masks, keeping boxes scored at least th."""
+    hits = fp = people = 0
+    masks = []
+    for s in frames:
+        keep = s.scores >= th
+        mask = match(s.boxes[keep], s.truth)
+        hits += int(mask.sum())
+        fp += int(keep.sum() - mask.sum())
+        people += len(s.truth)
+        masks.append(mask)
+    return hits, fp, people, masks
+
+
+def threshold_for_fp(frames: list[Scored], fp_per_frame: float) -> float:
+    """The lowest threshold keeping false boxes per frame within budget: most recall for that noise."""
+    best = 1.0
+    for th in sorted({float(x) for s in frames for x in s.scores}, reverse=True):
+        _, fp, _, _ = at_threshold(frames, th)
+        if fp / max(len(frames), 1) > fp_per_frame:
+            break
+        best = th
+    return best
+
+
+def recall_by_height(frames: list[Scored], masks: list[np.ndarray]) -> dict[str, float | None]:
+    edges = (0.0, *HEIGHT_BINS, float("inf"))
+    names = ("<32", "32-48", "48-64", ">64")
+    out: dict[str, float | None] = {}
+    for name, lo, hi in zip(names, edges[:-1], edges[1:], strict=True):
+        hit = there = 0
+        for s, mask in zip(frames, masks, strict=True):
+            h = s.truth[:, 3] - s.truth[:, 1] if len(s.truth) else np.zeros(0)
+            sel = (h >= lo) & (h < hi)
+            hit += int(mask[sel].sum())
+            there += int(sel.sum())
+        out[name] = round(hit / there, 4) if there else None
+    return out
+
+
+def summary(frames: list[Scored], th: float) -> dict[str, Any]:
+    hits, fp, people, masks = at_threshold(frames, th)
     return {
-        "frames": len(frames),
-        "people": there,
-        "found": found,
-        "matched": hits,
-        "recall": round(hits / there, 4) if there else 0.0,
-        "precision": round(hits / found, 4) if found else 0.0,
+        "threshold": round(th, 4),
+        "recall": round(hits / people, 4) if people else 0.0,
+        "false_per_frame": round(fp / max(len(frames), 1), 3),
+        "precision": round(hits / (hits + fp), 4) if hits + fp else 0.0,
+        "recall_by_height_px": recall_by_height(frames, masks),
     }
 
+
+def bootstrap_recall_gain(
+    old: list[Scored],
+    old_th: float,
+    new: list[Scored],
+    new_th: float,
+    rounds: int = BOOTSTRAP_ROUNDS,
+    seed: int = 0,
+) -> tuple[float, float]:
+    """95% interval for new recall minus old, resampling whole shots (a shot's frames are not independent)."""
+    _, _, _, old_masks = at_threshold(old, old_th)
+    _, _, _, new_masks = at_threshold(new, new_th)
+    shots = sorted({s.shot for s in old})
+    per_shot = {
+        shot: (
+            sum(int(m.sum()) for s, m in zip(old, old_masks, strict=True) if s.shot == shot),
+            sum(int(m.sum()) for s, m in zip(new, new_masks, strict=True) if s.shot == shot),
+            sum(len(s.truth) for s in old if s.shot == shot),
+        )
+        for shot in shots
+    }
+    rng = np.random.default_rng(seed)
+    gains = []
+    for _ in range(rounds):
+        a = b = n = 0
+        for k in rng.integers(0, len(shots), len(shots)):
+            o, w, p = per_shot[shots[k]]
+            a, b, n = a + o, b + w, n + p
+        if n:
+            gains.append((b - a) / n)
+    if not gains:
+        return 0.0, 0.0
+    lo, hi = np.percentile(gains, [2.5, 97.5])
+    return round(float(lo), 4), round(float(hi), 4)
+
+
+def run_detector(
+    detector: Detector,
+    frames: list[LabelledFrame],
+    images: Images,
+    grids: dict[int, tiling.TileGrid],
+    profile: FootageProfile,
+    filters: dict[int, BoxFilter],
+) -> list[Scored]:
+    out = []
+    for f in frames:
+        boxes, scores = detect_frame(
+            detector, images[(f.film, f.t)], grids[f.film], profile, filters[f.film], threshold=SCORE_FLOOR
+        )
+        out.append(Scored((f.film, f.shot), boxes, scores, f.boxes))
+    return out
+
+
+def compare(
+    old_valid: list[Scored],
+    new_valid: list[Scored],
+    old_test: list[Scored],
+    new_test: list[Scored],
+    profile: FootageProfile,
+) -> dict[str, Any]:
+    """Both detectors at the profile threshold, and the new one at its matched threshold (set on valid)."""
+    th = profile.detector.conf_threshold
+    budget = summary(old_valid, th)["false_per_frame"]
+    matched_th = threshold_for_fp(new_valid, budget)
+    return {
+        "pretrained": summary(old_test, th),
+        "finetuned": summary(new_test, th),
+        "finetuned_at_same_false_boxes": summary(new_test, matched_th),
+        "recall_gain_95": bootstrap_recall_gain(old_test, th, new_test, matched_th),
+    }
+
+
+# -- training -------------------------------------------------------------------------------------------
 
 Trainer = Callable[[Path, Path, dict[str, Any]], Path]
 
@@ -247,8 +463,8 @@ def rfdetr_trainer(variant: str, base_models_dir: Path) -> Trainer:
 
 
 def finetune(
-    video_path: Path,
-    labels_path: Path,
+    films: Sequence[tuple[Path, Path]],
+    test: tuple[Path, Path] | None,
     out_dir: Path,
     profile: FootageProfile,
     variant: str,
@@ -257,71 +473,117 @@ def finetune(
     open_detector: Callable[[Path], Detector],
     base_models_dir: Path,
     *,
-    holdout_every: int = 5,
     train_options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the dataset, train, score both detectors on the held-out frames, and write the new weights."""
-    info = video.probe(video_path)
-    frames = load_labels(labels_path, info)
-    train_frames, held = split(frames, holdout_every)
+    """Build the splits, train, score both detectors, and write the new weights with their threshold."""
+    if not films:
+        raise FinetuneError("give at least one --film VIDEO LABELS")
+    loaded = [load_film(v, lab, k) for k, (v, lab) in enumerate(films)]
+    test_film = load_film(test[0], test[1], len(loaded)) if test else None
+    plan = plan_splits(loaded, test_film)
+    everything = [*loaded, *([test_film] if test_film else [])]
+    images: Images = {(film.frames[0].film, t): rgb for film in everything for t, rgb in film.images.items()}
+    grids: dict[int, tiling.TileGrid] = {}
+    filters: dict[int, BoxFilter] = {}
+    for film in everything:
+        k = film.frames[0].film
+        h = film.info.height
+        grids[k] = tiling.make_grid(
+            film.info.width, h, profile.tile_scale(h), tile_px, profile.tiling.overlap
+        )
+        min_h, max_h = profile.box_height_range(h)
+        filters[k] = BoxFilter(min_h, max_h, profile.filters.min_aspect, profile.filters.max_aspect, None)
     log.info(
-        "%d checked frames: %d to train on, %d held out to score", len(frames), len(train_frames), len(held)
+        "%d frames to train on, %d to pick the checkpoint and threshold, %d to test (%s)",
+        len(plan.train),
+        len(plan.valid),
+        len(plan.test),
+        "a night never trained on" if plan.test_kind == "night" else "held-out shots of the same nights",
     )
-    images = read_frames(video_path, [f.t for f in frames])
-    grid = tiling.make_grid(
-        info.width, info.height, profile.tile_scale(info.height), tile_px, profile.tiling.overlap
-    )
-    min_h, max_h = profile.box_height_range(info.height)
-    box_filter = BoxFilter(min_h, max_h, profile.filters.min_aspect, profile.filters.max_aspect, None)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    work = out_dir / "work"
-    stats = write_dataset(
-        work / "dataset", {"train": train_frames, "valid": held or train_frames[-1:]}, images, grid
-    )
+    dataset = out_dir / "work" / "dataset"
+    stats = {
+        "train": write_split(dataset / "train", plan.train, images, grids),
+        "valid": write_split(dataset / "valid", plan.valid, images, grids),
+    }
+    shutil.copytree(dataset / "valid", dataset / "test", dirs_exist_ok=True)
     log.info("dataset: %s", stats)
-    best = trainer(work / "dataset", work / "training", train_options or {})
-    weights = out_dir / f"rf-detr-{variant}.pth"
-    shutil.copy(best, weights)
-    meta = {
+    options = {**DEFAULT_TRAIN_OPTIONS, **(train_options or {})}
+    best = trainer(dataset, out_dir / "work" / "training", options)
+    shutil.copy(best, out_dir / f"rf-detr-{variant}.pth")
+
+    meta: dict[str, Any] = {
         "variant": variant,
         # One category, remapped to label 0 by RF-DETR's COCO loader.
         "num_classes": 1,
         "person_slot": 0,
         "base_models_dir": str(base_models_dir),
-        "labels": str(labels_path),
-        "video": video_path.name,
+        "films": [{"video": f.video.name, "labels": f.labels.name, "frames": len(f.frames)} for f in loaded],
+        "test": {"video": test_film.video.name, "labels": test_film.labels.name} if test_film else None,
+        "test_kind": plan.test_kind,
         "dataset": stats,
         "profile": profile.name,
-        "train_options": train_options or {},
+        "train_options": {k: v for k, v in options.items() if k != "aug_config"},
+        "aug_config": {k: str(v) for k, v in options.get("aug_config", {}).items()},
     }
     (out_dir / "finetune.json").write_text(json.dumps(meta, indent=2))
 
-    report: dict[str, Any] = {"held_out_frames": len(held)}
-    if held:
-        for name, models_dir in (("pretrained", base_models_dir), ("finetuned", out_dir)):
-            det = open_detector(models_dir)
-            try:
-                report[name] = evaluate(det, held, images, grid, profile, box_filter)
-            finally:
-                det.close()
+    scored: dict[str, tuple[list[Scored], list[Scored]]] = {}
+    for name, models_dir in (("pretrained", base_models_dir), ("finetuned", out_dir)):
+        det = open_detector(models_dir)
+        try:
+            scored[name] = (
+                run_detector(det, plan.valid, images, grids, profile, filters),
+                run_detector(det, plan.test, images, grids, profile, filters),
+            )
+        finally:
+            det.close()
+    (old_valid, old_test), (new_valid, new_test) = scored["pretrained"], scored["finetuned"]
+    report = {
+        "test_kind": plan.test_kind,
+        "test_frames": len(plan.test),
+        "test_shots": len({s.shot for s in old_test}),
+        "people": sum(len(f.boxes) for f in plan.test),
+        **compare(old_valid, new_valid, old_test, new_test, profile),
+    }
+    meta["suggested_conf_threshold"] = report["finetuned_at_same_false_boxes"]["threshold"]
+    (out_dir / "finetune.json").write_text(json.dumps(meta, indent=2))
     (out_dir / "eval.json").write_text(json.dumps(report, indent=2))
     return report
 
 
 def format_report(report: dict[str, Any]) -> str:
-    if "pretrained" not in report:
-        return "no frames were held out, so nothing was scored: check more frames"
-    lines = [
-        f"scored on {report['held_out_frames']} held-out frames ({report['pretrained']['people']} people)"
-    ]
-    for name in ("pretrained", "finetuned"):
-        r = report[name]
-        lines.append(
-            f"  {name:<10} found {r['recall']:.1%} of people, {r['precision']:.1%} of boxes were people"
-        )
-    better = report["finetuned"]["recall"] > report["pretrained"]["recall"] and (
-        report["finetuned"]["precision"] >= report["pretrained"]["precision"] - 0.02
+    where = (
+        "a night it never trained on"
+        if report["test_kind"] == "night"
+        else "held-out shots of the same nights (optimistic: add --test with another night)"
     )
-    lines.append("use it: TRACKER_DETECTOR_DIR=<this folder>" if better else "keep the pretrained detector")
+    old, same, matched = report["pretrained"], report["finetuned"], report["finetuned_at_same_false_boxes"]
+    lo, hi = report["recall_gain_95"]
+    heights = old["recall_by_height_px"]
+    lines = [
+        f"scored on {report['test_frames']} frames from {report['test_shots']} shots of {where}, "
+        f"{report['people']} people",
+        f"  pretrained  found {old['recall']:.1%} of people, {old['false_per_frame']} false per frame",
+        f"  fine-tuned  found {same['recall']:.1%} of people, {same['false_per_frame']} false per frame",
+        f"  fine-tuned at the same false boxes: {matched['recall']:.1%} "
+        f"(threshold {matched['threshold']}, {matched['false_per_frame']} false per frame)",
+        f"  recall gain, 95% interval over shots: {lo:+.1%} to {hi:+.1%}",
+        "  by player height: "
+        + ", ".join(
+            f"{k} px {heights[k]:.0%} -> {matched['recall_by_height_px'][k] or 0:.0%}"
+            for k in heights
+            if heights[k] is not None
+        ),
+    ]
+    if lo > 0 and report["test_kind"] == "night":
+        lines.append(
+            "use it: TRACKER_DETECTOR_DIR=<this folder> with "
+            f"--set detector.conf_threshold={matched['threshold']}"
+        )
+    elif lo > 0:
+        lines.append("better on these shots; confirm on another night (--test) before using it")
+    else:
+        lines.append("keep the pretrained detector: the gain is not clear yet")
     return "\n".join(lines)
