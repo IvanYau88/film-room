@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import { SECTION_LABELS, sectionOver, type Section } from "@/lib/sections";
 import type { Player } from "@/lib/types";
-import { MIN_SHOT_SEC, nextShotToName, type NamingProgress } from "@/tracking/progress";
+import { INTO_SHOT_SEC, MIN_SHOT_SEC, nextShotToName, type NamingProgress } from "@/tracking/progress";
 import { btnPrimary } from "./ui";
 
 interface Props {
@@ -17,9 +17,6 @@ interface Props {
   sections?: Section[];
   onGo: (t: number) => void;
 }
-
-/** Pause this far into a shot: past the cut, where the drone has settled and tracks have started. */
-const INTO_SHOT_SEC = 3;
 
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((100 * part) / whole) : 0);
 const minutes = (sec: number) => `${(sec / 60).toFixed(1)} min`;
@@ -62,9 +59,21 @@ export function NamingProgressPanel({ filmId, roster, version, sections = [], on
       <div className="mt-2 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           {next !== null ? (
-            <button type="button" className={btnPrimary} onClick={() => onGo(data.shots[next]!.start + INTO_SHOT_SEC)}>
-              Next shot to name: {formatTime(data.shots[next]!.start)}
-            </button>
+            (() => {
+              const shot = data.shots[next]!;
+              const at = shot.busiest?.t ?? shot.start + INTO_SHOT_SEC;
+              return (
+                <button
+                  type="button"
+                  className={btnPrimary}
+                  onClick={() => onGo(at)}
+                  title="Pauses where this shot has the most people still unnamed"
+                >
+                  Next to name: {formatTime(at)}
+                  {shot.busiest && ` (${shot.busiest.unnamed} unnamed)`}
+                </button>
+              );
+            })()
           ) : (
             <span className="text-soft">No shot of {MIN_SHOT_SEC} s or more is left to name.</span>
           )}
