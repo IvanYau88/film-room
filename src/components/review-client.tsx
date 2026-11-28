@@ -952,7 +952,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                 run(async () => {
                   const t = getTime();
                   const near = checks.find((c) => Math.abs(c.t - t) < 0.1);
-                  const draft = await startCheck(film.id, tracking.run!, t, near);
+                  // Unsure areas drawn on the nearest checked frame of this shot start this one too (often the
+                  // same background people); a click takes one away.
+                  const inShot = currentShot ? checks.filter((c) => c.t >= currentShot.start && c.t < currentShot.end && c !== near) : [];
+                  const previous = inShot.sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+                  const draft = await startCheck(film.id, tracking.run!, t, near, near ? undefined : previous);
                   if (!draft) throw new Error("No tracking frame here to check");
                   playerRef.current?.pauseAt(draft.t);
                   setCheckDraft(draft);
