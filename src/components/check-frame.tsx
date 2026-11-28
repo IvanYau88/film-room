@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import { boxFromCorners, type CheckBox, type DetectorCheck } from "@/tracking/detector-checks";
@@ -135,6 +135,17 @@ export function DetectorTrainingPanel({
   onDelete: (c: DetectorCheck) => void;
   onGo: (t: number) => void;
 }) {
+  const [suggested, setSuggested] = useState<{ t: number; signals: number }[]>([]);
+  // Read again after each check, so a checked moment drops off the list.
+  useEffect(() => {
+    let cancelled = false;
+    api<{ frames: { t: number; signals: number }[] }>(`/api/films/${filmId}/tracking/checks/suggest`)
+      .then((r) => !cancelled && setSuggested(r.frames))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [filmId, checks.length]);
   const added = checks.reduce((s, c) => s + c.added, 0);
   const removed = checks.reduce((s, c) => s + c.removed, 0);
   const people = draft ? draftResult(draft) : null;
@@ -149,8 +160,9 @@ export function DetectorTrainingPanel({
       <div className="mt-2 space-y-2">
         <p className="text-xs text-soft">
           Pause on a frame and check it: box anyone the tracker missed, remove boxes that are not people (bags, cones,
-          shadows). People off the field count too. About 100 frames from different shots, lights and distances make a
-          useful set; spread them out rather than checking frames a second apart.
+          shadows). People off the field count too. About 100 frames per night, from different shots, lights and
+          distances, make a useful set; a few frames from every shot beat many from one. Checked frames from several
+          nights let the new detector be tested on a night it never saw.
         </p>
         {draft && people ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -174,6 +186,27 @@ export function DetectorTrainingPanel({
                 Download labels
               </a>
             )}
+          </div>
+        )}
+        {!draft && suggested.length > 0 && (
+          <div className="space-y-1">
+            <p className="text-xs text-soft">
+              Suggested frames, where the tracker lost someone or a box flickered. They teach the detector the most:
+            </p>
+            <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Suggested frames">
+              {suggested.map((f) => (
+                <li key={f.t}>
+                  <button
+                    type="button"
+                    className="rounded-md border border-line px-1.5 py-1 font-mono text-accent hover:border-accent"
+                    onClick={() => onGo(f.t)}
+                    title={`${f.signals} track ${f.signals === 1 ? "start, end or flicker" : "starts, ends and flickers"} nearby`}
+                  >
+                    {formatTime(f.t)}
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
         {checks.length > 0 && (

@@ -12,21 +12,28 @@ import pytest
 from film_room_tracker import tiling, video
 from film_room_tracker.detection import BoxFilter, FakeDetector
 from film_room_tracker.finetune import (
+    DEFAULT_TRAIN_OPTIONS,
     FinetuneError,
     LabelledFrame,
+    Scored,
+    bootstrap_recall_gain,
     detect_frame,
     finetune,
     format_report,
+    hold_out_shots,
     load_labels,
     read_frames,
     score,
-    split,
+    summary,
+    threshold_for_fp,
     tile_boxes,
 )
 from film_room_tracker.profiles import FootageProfile
 
 
-def labels_for(path: Path, frames: list[tuple[float, np.ndarray]], size: tuple[int, int]) -> Path:
+def labels_for(
+    path: Path, frames: list[tuple[float, np.ndarray]], size: tuple[int, int], shots: list[int] | None = None
+) -> Path:
     w, h = size
     doc = {
         "format": "film-room-detector-labels",
@@ -36,12 +43,13 @@ def labels_for(path: Path, frames: list[tuple[float, np.ndarray]], size: tuple[i
         "frames": [
             {
                 "t": t,
+                "shot": (shots or [0] * len(frames))[k],
                 "boxes": [
                     [float(x0) / w, float(y0) / h, float(x1 - x0) / w, float(y1 - y0) / h]
                     for x0, y0, x1, y1 in boxes
                 ],
             }
-            for t, boxes in frames
+            for k, (t, boxes) in enumerate(frames)
         ],
     }
     path.write_text(json.dumps(doc))
@@ -63,12 +71,31 @@ def test_tile_boxes_keep_what_is_mostly_inside() -> None:
     assert left.tolist() == [[10, 10, 20, 40], [80, 10, 100, 40]]
 
 
-def test_split_holds_out_every_fifth_frame() -> None:
-    frames = [LabelledFrame(float(k), np.zeros((0, 4))) for k in range(12)]
-    train, held = split(frames, 5)
-    assert [f.t for f in held] == [4.0, 9.0]
-    assert len(train) == 10
-    assert split(frames[:1], 5) == (frames[:1], [])
+def test_whole_shots_are_held_out() -> None:
+    frames = [LabelledFrame(float(k), np.zeros((0, 4)), shot=k // 3) for k in range(18)]  # 6 shots of 3
+    kept, held = hold_out_shots(frames, 3)
+    assert sorted({f.shot for f in held}) == [2, 5]
+    assert not {f.shot for f in kept} & {f.shot for f in held}
+    # One shot: the last stretch of it.
+    one = [LabelledFrame(float(k), np.zeros((0, 4))) for k in range(10)]
+    kept, held = hold_out_shots(one, 5)
+    assert [f.t for f in held] == [8.0, 9.0]
+
+
+def test_the_new_detector_is_compared_at_the_old_ones_false_boxes() -> None:
+    truth = np.array([[0, 0, 10, 40], [50, 0, 60, 40]], dtype=np.float32)
+    false = np.array([[200, 0, 210, 40]], dtype=np.float32)
+    # Old: one person at 0.5 and a false box at 0.6. New: both people at 0.3 and a false box at 0.25.
+    old = [Scored((0, k), np.concatenate([truth[:1], false]), np.array([0.5, 0.6]), truth) for k in range(4)]
+    new = [
+        Scored((0, k), np.concatenate([truth, false]), np.array([0.3, 0.3, 0.25]), truth) for k in range(4)
+    ]
+    assert summary(old, 0.2)["false_per_frame"] == 1.0
+    th = threshold_for_fp(new, 1.0)
+    assert th == 0.25 and summary(new, th)["recall"] == 1.0
+    assert summary(old, 0.2)["recall_by_height_px"] == {"<32": None, "32-48": 0.5, "48-64": None, ">64": None}
+    lo, hi = bootstrap_recall_gain(old, 0.2, new, th, rounds=200)
+    assert lo == hi == 0.5
 
 
 def test_labels_for_another_video_size_are_refused(tmp_path: Path, synthetic_video: Path) -> None:
@@ -78,11 +105,11 @@ def test_labels_for_another_video_size_are_refused(tmp_path: Path, synthetic_vid
         load_labels(path, info)
 
 
-def test_finetune_builds_the_dataset_trains_and_scores_both(
+def test_finetune_tests_on_a_night_it_never_trained_on(
     tmp_path: Path, synthetic_video: Path, fake_profile: FootageProfile
 ) -> None:
     info = video.probe(synthetic_video)
-    times = [0.5 + 0.4 * k for k in range(6)]
+    times = [0.3 + 0.2 * k for k in range(12)]
     images = read_frames(synthetic_video, times)
     grid = tiling.make_grid(
         info.width, info.height, fake_profile.tile_scale(info.height), 64, fake_profile.tiling.overlap
@@ -92,24 +119,27 @@ def test_finetune_builds_the_dataset_trains_and_scores_both(
         min_h, max_h, fake_profile.filters.min_aspect, fake_profile.filters.max_aspect, None
     )
     # The "checked" boxes are what the fake detector finds, so it should score perfectly against them.
-    truth = [(t, detect_frame(FakeDetector(), images[t], grid, fake_profile, box_filter)) for t in times]
+    truth = [(t, detect_frame(FakeDetector(), images[t], grid, fake_profile, box_filter)[0]) for t in times]
     assert all(len(b) for _, b in truth)
-    labels = labels_for(tmp_path / "labels.json", truth, (info.width, info.height))
+    shots = [k // 2 for k in range(12)]  # six shots
+    night1 = labels_for(tmp_path / "night1.json", truth, (info.width, info.height), shots)
+    night2 = labels_for(tmp_path / "night2.json", truth[:6], (info.width, info.height), shots[:6])
 
     trained: list[dict[str, Any]] = []
 
     def fake_trainer(dataset: Path, output: Path, options: dict[str, Any]) -> Path:
         coco = json.loads((dataset / "train" / "_annotations.coco.json").read_text())
-        trained.append({"images": len(coco["images"]), "boxes": len(coco["annotations"]), **options})
-        assert (dataset / "valid" / "_annotations.coco.json").is_file() and (dataset / "test").is_dir()
+        valid = json.loads((dataset / "valid" / "_annotations.coco.json").read_text())
+        trained.append({"train": coco, "valid": valid, **options})
+        assert (dataset / "test").is_dir()
         output.mkdir(parents=True)
         (output / "checkpoint_best_total.pth").write_bytes(b"weights")
         return output / "checkpoint_best_total.pth"
 
     out = tmp_path / "out"
     report = finetune(
-        synthetic_video,
-        labels,
+        [(synthetic_video, night1)],
+        (synthetic_video, night2),
         out,
         fake_profile,
         "medium",
@@ -117,16 +147,42 @@ def test_finetune_builds_the_dataset_trains_and_scores_both(
         fake_trainer,
         lambda models_dir: FakeDetector(),
         tmp_path / "models",
-        holdout_every=3,
         train_options={"epochs": 2},
     )
-    assert trained and trained[0]["epochs"] == 2 and trained[0]["boxes"] > 0
+    [run] = trained
+    # The recipe, with the coach's override on top; checkpoints are picked on whole held-out shots.
+    assert run["epochs"] == 2 and run["lr"] == DEFAULT_TRAIN_OPTIONS["lr"] and run["early_stopping"] is True
+    assert run["train"]["annotations"] and run["valid"]["annotations"]
+    train_files = {i["file_name"] for i in run["train"]["images"]}
+    valid_files = {i["file_name"] for i in run["valid"]["images"]}
+    assert not train_files & valid_files
+    # Empty tiles are thinned: fewer images than frames times tiles.
+    assert len(train_files) < 10 * len(grid.tiles)
     assert (out / "rf-detr-medium.pth").read_bytes() == b"weights"
     meta = json.loads((out / "finetune.json").read_text())
-    assert (meta["variant"], meta["num_classes"], meta["person_slot"]) == ("medium", 1, 0)
-    assert report["held_out_frames"] == 2
-    assert report["pretrained"]["recall"] == 1.0 and report["finetuned"]["precision"] == 1.0
+    assert (meta["variant"], meta["num_classes"], meta["person_slot"], meta["test_kind"]) == (
+        "medium",
+        1,
+        0,
+        "night",
+    )
+    assert meta["suggested_conf_threshold"] > 0
+    assert report["test_kind"] == "night" and report["test_frames"] == 6 and report["test_shots"] == 3
+    assert report["pretrained"]["recall"] == 1.0 and report["finetuned_at_same_false_boxes"]["recall"] == 1.0
     assert "keep the pretrained detector" in format_report(report)
+
+
+def test_one_night_tests_on_held_out_shots_and_says_so(tmp_path: Path) -> None:
+    from film_room_tracker.finetune import Film, plan_splits
+
+    frames = [LabelledFrame(float(k), np.zeros((0, 4)), shot=k // 2) for k in range(24)]
+    film = Film(Path("v"), Path("l"), None, frames, {})  # type: ignore[arg-type]
+    plan = plan_splits([film], None)
+    assert plan.test_kind == "shots"
+    shots = [{f.shot for f in part} for part in (plan.train, plan.valid, plan.test)]
+    assert not shots[0] & shots[1] and not shots[0] & shots[2] and not shots[1] & shots[2]
+    with pytest.raises(FinetuneError, match="too few"):
+        plan_splits([Film(Path("v"), Path("l"), None, frames[:1], {})], None)  # type: ignore[arg-type]
 
 
 def test_fine_tuned_weights_say_where_the_person_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

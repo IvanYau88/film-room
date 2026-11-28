@@ -357,15 +357,15 @@ def cmd_finetune(args: argparse.Namespace) -> int:
     probe = opened(base)
     tile_px = probe.info.input_px
     probe.close()
-    options: dict[str, Any] = {
-        "epochs": args.epochs,
-        "batch_size": args.batch_size,
-        "device": args.train_device,
-    }
+    options: dict[str, Any] = {"device": args.train_device}
+    if args.epochs is not None:
+        options["epochs"] = args.epochs
+    if args.lr is not None:
+        options["lr"] = options["lr_encoder"] = args.lr
     try:
         report = finetune(
-            Path(args.video),
-            Path(args.labels),
+            [(Path(v), Path(lab)) for v, lab in args.film],
+            (Path(args.test[0]), Path(args.test[1])) if args.test else None,
             Path(args.output),
             profile,
             variant,
@@ -373,7 +373,6 @@ def cmd_finetune(args: argparse.Namespace) -> int:
             rfdetr_trainer(variant, base),
             opened,
             base,
-            holdout_every=args.holdout_every,
             train_options=options,
         )
     except FinetuneError as e:
@@ -663,14 +662,23 @@ def build_parser() -> argparse.ArgumentParser:
         "finetune",
         help="fine-tune the person detector on frames checked in the app; score it against the old one",
     )
-    p.add_argument("video", help="the video the film was tracked from")
-    p.add_argument("labels", help="the labels file from the app (Train the detector, Download labels)")
-    p.add_argument("-o", "--output", required=True, help="folder for the new weights (TRACKER_DETECTOR_DIR)")
-    p.add_argument("--epochs", type=int, default=30)
-    p.add_argument("--batch-size", default=4, type=lambda v: v if v == "auto" else int(v))
     p.add_argument(
-        "--holdout-every", type=int, default=5, help="score on every Nth checked frame (default 5)"
+        "--film",
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("VIDEO", "LABELS"),
+        help="a night to train on: the video it was tracked from and its labels (repeat for more nights)",
     )
+    p.add_argument(
+        "--test",
+        nargs=2,
+        metavar=("VIDEO", "LABELS"),
+        help="a night to score on and never train on (default: the last --film when there are two or more)",
+    )
+    p.add_argument("-o", "--output", required=True, help="folder for the new weights (TRACKER_DETECTOR_DIR)")
+    p.add_argument("--epochs", type=int, help="most epochs (default 80, with early stopping)")
+    p.add_argument("--lr", type=float, help="learning rate for the head and the encoder (default 5e-5)")
     p.add_argument("--train-device", default="cuda", help="where to train (default cuda)")
     p.add_argument("--device", default="auto", help="where to score both detectors (default auto)")
     p.add_argument("--precision", default="auto", choices=["auto", "fp16", "fp32"])

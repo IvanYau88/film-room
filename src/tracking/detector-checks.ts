@@ -32,7 +32,8 @@ export interface TrainingLabels {
   youtubeId: string;
   /** The video these frames are from, as the current tracking knows it, to check the right file is used. */
   video: { width: number; height: number; durationSec: number | null };
-  frames: { t: number; boxes: CheckBox[] }[];
+  /** `shot`: which drone shot the frame is in (scene cuts before it), so the tracker holds out whole shots. */
+  frames: { t: number; shot: number; boxes: CheckBox[] }[];
 }
 
 export function trainingLabels(
@@ -40,12 +41,89 @@ export function trainingLabels(
   video: TrainingLabels["video"],
   checks: readonly DetectorCheck[],
   offsetSec: number,
+  sceneCuts: readonly number[] = [],
 ): TrainingLabels {
   return {
     format: "film-room-detector-labels",
     version: 1,
     youtubeId,
     video,
-    frames: checks.map((c) => ({ t: Math.round((c.t - offsetSec) * 1e4) / 1e4, boxes: c.boxes })),
+    frames: checks.map((c) => {
+      const t = Math.round((c.t - offsetSec) * 1e4) / 1e4;
+      return { t, shot: sceneCuts.filter((cut) => cut <= t).length, boxes: c.boxes };
+    }),
   };
+}
+
+/**
+ * Where checking a frame teaches the detector most: moments the tracker's own record suggests it struggled. A
+ * track starting or ending in the middle of a shot, away from the picture's edge, is usually a player the
+ * detector lost (or a false box appearing); a track only a moment long is usually a flicker. Each such end
+ * scores the seconds around it, and the busiest moments are picked, spread out: at most `perShot` from one
+ * shot, at least `apartSec` apart, and away from frames already checked.
+ */
+export interface SuggestedFrame {
+  /** File time. */
+  t: number;
+  /** How many track starts, ends and flickers are within a second of it. */
+  signals: number;
+}
+
+export interface SuggestTrack {
+  trackId: number;
+  firstT: number;
+  lastT: number;
+  firstBox: CheckBox;
+  lastBox: CheckBox;
+}
+
+const EDGE = 0.03;
+const NEAR_CUT_SEC = 1.5;
+const FLICKER_SEC = 1.5;
+const WINDOW_SEC = 1;
+
+export function suggestCheckFrames(
+  tracks: readonly SuggestTrack[],
+  sceneCuts: readonly number[],
+  span: readonly [number, number],
+  hidden: ReadonlySet<number>,
+  checked: readonly number[],
+  {
+    count = 12,
+    perShot = 3,
+    apartSec = 2,
+    include = () => true,
+  }: { count?: number; perShot?: number; apartSec?: number; include?: (t: number) => boolean } = {},
+): SuggestedFrame[] {
+  const edges = [span[0], ...sceneCuts.filter((c) => c > span[0] && c < span[1]), span[1]];
+  const nearCut = (t: number) => edges.some((e) => Math.abs(t - e) < NEAR_CUT_SEC);
+  const atEdge = (b: CheckBox) => b[0] < EDGE || b[1] < EDGE || b[0] + b[2] > 1 - EDGE || b[1] + b[3] > 1 - EDGE;
+  const events: number[] = [];
+  for (const tr of tracks) {
+    if (hidden.has(tr.trackId)) continue;
+    if (tr.lastT - tr.firstT < FLICKER_SEC) {
+      if (!nearCut(tr.firstT)) events.push((tr.firstT + tr.lastT) / 2);
+      continue;
+    }
+    if (!nearCut(tr.firstT) && !atEdge(tr.firstBox)) events.push(tr.firstT);
+    if (!nearCut(tr.lastT) && !atEdge(tr.lastBox)) events.push(tr.lastT);
+  }
+  events.sort((a, b) => a - b);
+  // Candidate moments: each event, scored by the events within a second of it.
+  const candidates = events
+    .map((t) => ({ t, signals: events.filter((u) => Math.abs(u - t) <= WINDOW_SEC).length }))
+    .filter((c) => include(c.t) && !nearCut(c.t))
+    .sort((a, b) => b.signals - a.signals || a.t - b.t);
+  const shotOf = (t: number) => edges.filter((e) => e <= t).length - 1;
+  const perShotCount = new Map<number, number>();
+  const picked: SuggestedFrame[] = [];
+  for (const c of candidates) {
+    if (picked.length >= count) break;
+    const shot = shotOf(c.t);
+    if ((perShotCount.get(shot) ?? 0) >= perShot) continue;
+    if ([...picked.map((p) => p.t), ...checked].some((t) => Math.abs(t - c.t) < apartSec)) continue;
+    picked.push(c);
+    perShotCount.set(shot, (perShotCount.get(shot) ?? 0) + 1);
+  }
+  return picked.sort((a, b) => a.t - b.t);
 }

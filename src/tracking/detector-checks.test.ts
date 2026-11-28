@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { draftResult } from "@/components/check-frame";
-import { boxFromCorners, trainingLabels } from "./detector-checks";
+import { boxFromCorners, suggestCheckFrames, trainingLabels, type SuggestTrack } from "./detector-checks";
 
 describe("detector checks", () => {
   it("turns a drag into a box inside the picture, and ignores a click", () => {
@@ -16,7 +16,60 @@ describe("detector checks", () => {
   });
 
   it("writes the labels on the tracked video's clock", () => {
-    const labels = trainingLabels("abc", { width: 1920, height: 1080, durationSec: 100 }, [{ id: "1", t: 12.5, boxes: [], added: 0, removed: 0 }], 2);
-    expect(labels).toMatchObject({ format: "film-room-detector-labels", version: 1, youtubeId: "abc", frames: [{ t: 10.5, boxes: [] }] });
+    const labels = trainingLabels(
+      "abc",
+      { width: 1920, height: 1080, durationSec: 100 },
+      [
+        { id: "1", t: 12.5, boxes: [], added: 0, removed: 0 },
+        { id: "2", t: 52, boxes: [], added: 0, removed: 0 },
+      ],
+      2,
+      [30, 45],
+    );
+    expect(labels).toMatchObject({
+      format: "film-room-detector-labels",
+      version: 1,
+      youtubeId: "abc",
+      frames: [
+        { t: 10.5, shot: 0, boxes: [] },
+        { t: 50, shot: 2, boxes: [] },
+      ],
+    });
+  });
+});
+
+describe("suggestCheckFrames", () => {
+  const mid: [number, number, number, number] = [0.5, 0.5, 0.02, 0.05];
+  const edge: [number, number, number, number] = [0.99, 0.5, 0.01, 0.05];
+  const track = (trackId: number, firstT: number, lastT: number, firstBox = mid, lastBox = mid): SuggestTrack => ({
+    trackId,
+    firstT,
+    lastT,
+    firstBox,
+    lastBox,
+  });
+
+  it("picks the moments with the most tracks starting, ending or flickering mid-shot, spread out", () => {
+    const tracks = [
+      track(1, 0, 20), // ends mid-shot at 20
+      track(2, 20.5, 50), // starts at 20.5, right after: a lost player
+      track(3, 21, 21.5), // a flicker at 21
+      track(4, 35, 40, edge, edge), // walks in and out at the edge: not a sign
+      track(5, 59.5, 80), // starts at the cut at 60
+      track(6, 70, 90), // starts at 70
+      track(7, 5, 6), // flicker, hidden
+    ];
+    const picked = suggestCheckFrames(tracks, [60], [0, 100], new Set([7]), []);
+    // 20.5 has the end at 20 and the flicker at 21.25 within a second; 20 and 21.25 are then too close to pick.
+    expect(picked[0]).toMatchObject({ t: 20.5, signals: 3 });
+    expect(picked.map((p) => p.t)).toEqual([20.5, 50, 70, 80, 90]);
+  });
+
+  it("caps each shot, keeps away from checked frames and leaves out what include refuses", () => {
+    const tracks = Array.from({ length: 10 }, (_, k) => track(k + 1, 5 + k * 5, 7.5 + k * 5));
+    const all = suggestCheckFrames(tracks, [], [0, 100], new Set(), [], { perShot: 3 });
+    expect(all).toHaveLength(3);
+    expect(suggestCheckFrames(tracks, [], [0, 100], new Set(), [all[0]!.t], { perShot: 3 }).map((p) => p.t)).not.toContain(all[0]!.t);
+    expect(suggestCheckFrames(tracks, [], [0, 100], new Set(), [], { include: (t) => t > 30 }).every((p) => p.t > 30)).toBe(true);
   });
 });
