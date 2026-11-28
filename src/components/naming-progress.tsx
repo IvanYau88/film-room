@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
+import { SECTION_LABELS, sectionOver, type Section } from "@/lib/sections";
 import type { Player } from "@/lib/types";
 import { MIN_SHOT_SEC, nextShotToName, type NamingProgress } from "@/tracking/progress";
 import { btnPrimary } from "./ui";
@@ -12,6 +13,8 @@ interface Props {
   roster: Player[];
   /** Changes whenever names change, so the numbers are read again. */
   version: number;
+  /** Practice sections, to show what each shot was. */
+  sections?: Section[];
   onGo: (t: number) => void;
 }
 
@@ -25,7 +28,7 @@ const minutes = (sec: number) => `${(sec / 60).toFixed(1)} min`;
  * How much of the film is named: each shot's share of tracked time that has a name, each player's named minutes,
  * and a button to the shot with the most left to name.
  */
-export function NamingProgressPanel({ filmId, roster, version, onGo }: Props) {
+export function NamingProgressPanel({ filmId, roster, version, sections = [], onGo }: Props) {
   const [data, setData] = useState<NamingProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -70,7 +73,7 @@ export function NamingProgressPanel({ filmId, roster, version, onGo }: Props) {
           </span>
         </div>
 
-        <ul aria-label="Shots" className="grid grid-cols-[auto_auto_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
+        <ul aria-label="Shots" className="grid grid-cols-[auto_auto_auto_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
           {data.shots.map((s, k) => {
             const share = pct(s.namedSec, s.trackedSec);
             const short = s.end - s.start < MIN_SHOT_SEC;
@@ -85,6 +88,10 @@ export function NamingProgressPanel({ filmId, roster, version, onGo }: Props) {
                   {formatTime(s.start)}
                 </button>
                 <span className="tnum text-soft">{formatTime(s.end - s.start)}</span>
+                <span className="text-soft">{(() => {
+                  const sec = sectionOver(sections, s.start, s.end);
+                  return sec ? SECTION_LABELS[sec.kind] : "";
+                })()}</span>
                 <span className="h-1.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
                   <span className={`block h-full rounded-full ${k === next ? "bg-coaching" : "bg-accent"}`} style={{ width: `${share}%` }} />
                 </span>

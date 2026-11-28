@@ -17,6 +17,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
+import type { SectionKind } from "@/lib/sections";
 import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
 import type { AnchorPoint, FieldId, Mat3, PitchSize } from "@/tracking/field";
 import type { AnchorTrace } from "@/tracking/field-fit";
@@ -47,6 +48,21 @@ export const films = pgTable("films", {
   durationSec: doublePrecision("duration_sec"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
+
+/** Practice sections the coach labels on a film, in YouTube seconds (`src/lib/sections.ts`). Coach-only. */
+export const filmSections = pgTable(
+  "film_sections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    filmId: uuid("film_id")
+      .notNull()
+      .references(() => films.id, { onDelete: "cascade" }),
+    startSec: doublePrecision("start_sec").notNull(),
+    endSec: doublePrecision("end_sec").notNull(),
+    kind: text("kind").$type<SectionKind>().notNull(),
+  },
+  (t) => [index("film_sections_film_idx").on(t.filmId, t.startSec)],
+).enableRLS();
 
 export const clips = pgTable(
   "clips",

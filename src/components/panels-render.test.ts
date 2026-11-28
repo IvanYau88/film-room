@@ -5,6 +5,7 @@ import { resolveThrows } from "@/tracking/throws";
 import { lineGrid, shotResult, type NamedMetrics } from "@/tracking/workload";
 import { ThrowsPanel } from "./throws-panel";
 import { CutsPanel, cutSummary } from "./cuts-panel";
+import { SectionsPanel } from "./sections-panel";
 import { FindRow } from "./find-all";
 import { TrackIdentify } from "./track-identify";
 import { LinesTable, WorkloadPanel } from "./workload-panel";
@@ -178,5 +179,39 @@ describe("cuts panel", () => {
   it("asks for a shot before looking", () => {
     const html = renderToStaticMarkup(createElement(CutsPanel, { filmId: "f", shot: null, names: new Map(), onGo: noop, onDraft: async () => {} }));
     expect(html).toContain("Play a shot to look for cuts");
+  });
+});
+
+describe("practice sections", () => {
+  const sections = [
+    { startSec: 0, endSec: 60, kind: "zone" as const },
+    { startSec: 60, endSec: 120, kind: "break" as const },
+  ];
+
+  it("lists the film's sections with a way to start a new one", () => {
+    const html = renderToStaticMarkup(
+      createElement(SectionsPanel, { sections, nowSec: 30, durationSec: 120, busy: false, onSave: async () => {}, onGo: noop }),
+    );
+    expect(html).toContain("Zone, Break");
+    expect(html).toContain("Start here (0:30)");
+  });
+
+  it("shows each workload shot's section and leaves breaks unticked", () => {
+    const html = renderToStaticMarkup(
+      createElement(WorkloadPanel, {
+        filmId: "f",
+        shots: [
+          { n: 1, start: 0, end: 60 },
+          { n: 2, start: 60, end: 120 },
+        ],
+        roster: [],
+        anchored: false,
+        sections,
+        onGo: noop,
+      }),
+    );
+    expect(html).toContain(">Zone<");
+    expect(html).toContain(">Break<");
+    expect(html.match(/checked=""/g)).toHaveLength(1);
   });
 });

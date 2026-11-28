@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
 import type { Account, AccountRole } from "@/auth/viewer";
+import type { Section } from "@/lib/sections";
 import { uniqueSlug } from "@/lib/slug";
 import type {
   Clip,
@@ -40,6 +41,7 @@ import {
   clips,
   clipStrokes,
   fieldAnchors,
+  filmSections,
   films,
   playerSummaries,
   players,
@@ -944,6 +946,20 @@ export function createRepo(db: Db) {
         .where(and(eq(trackingChunks.runId, runId), gt(trackingChunks.endT, fromT), lte(trackingChunks.startT, toT)))
         .orderBy(asc(trackingChunks.index));
       return rows.flatMap((r) => readChunk(r.data)).filter((f) => f.t >= fromT && f.t <= toT);
+    },
+
+    async listSections(filmId: string): Promise<Section[]> {
+      const rows = await db.select().from(filmSections).where(eq(filmSections.filmId, filmId)).orderBy(asc(filmSections.startSec));
+      return rows.map(({ startSec, endSec, kind }) => ({ startSec, endSec, kind }));
+    },
+
+    /** Replace a film's practice sections. */
+    async setSections(filmId: string, sections: readonly Section[]): Promise<Section[]> {
+      await db.transaction(async (tx) => {
+        await tx.delete(filmSections).where(eq(filmSections.filmId, filmId));
+        if (sections.length) await tx.insert(filmSections).values(sections.map((s) => ({ filmId, ...s })));
+      });
+      return repo.listSections(filmId);
     },
 
     async listFieldAnchors(runId: string): Promise<FieldAnchor[]> {
