@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clickBox, draftResult, sweepRemove } from "@/components/check-frame";
+import { carriedUnsure, clickBox, draftResult, sweepRemove } from "@/components/check-frame";
 import { boxFromCorners, suggestCheckFrames, trainingLabels, type SuggestTrack } from "./detector-checks";
 
 describe("detector checks", () => {
@@ -43,6 +43,14 @@ describe("detector checks", () => {
     // A right click on a box removes just that box.
     const one = sweepRemove({ t: 1, tracker: [{ box: b(0.5), removed: false }], added: [] }, [0.51, 0.52, 0, 0]);
     expect(one.tracker[0]!.removed).toBe(true);
+  });
+
+  it("carries a nearby check's big unsure areas, not its single unsure boxes", () => {
+    const person: [number, number, number, number] = [0.5, 0.5, 0.01, 0.03];
+    const background: [number, number, number, number] = [0, 0, 1, 0.15];
+    const carry = { id: "1", t: 5, boxes: [person], unsure: [background, [0.7, 0.1, 0.01, 0.02] as [number, number, number, number]], added: 0, removed: 0 };
+    expect(carriedUnsure(carry, [person])).toEqual([background]);
+    expect(carriedUnsure(undefined, [person])).toEqual([]);
   });
 
   it("writes the labels on the tracked video's clock", () => {

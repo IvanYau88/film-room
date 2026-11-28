@@ -19,13 +19,22 @@ export interface CheckDraft {
   unsure?: CheckBox[];
 }
 
-/** Load the tracking frame nearest t (YouTube time), every person in it, as a draft to check. */
-export async function startCheck(filmId: string, run: TrackingRunInfo, t: number, existing?: DetectorCheck): Promise<CheckDraft | null> {
+/**
+ * Load the tracking frame nearest t (YouTube time), every person in it, as a draft to check. `carry` is a checked
+ * frame from the same shot whose unsure areas start this draft too, since the same background people tend to stay.
+ */
+export async function startCheck(
+  filmId: string,
+  run: TrackingRunInfo,
+  t: number,
+  existing?: DetectorCheck,
+  carry?: DetectorCheck,
+): Promise<CheckDraft | null> {
   const { frames } = await api<{ frames: OverlayFrame[] }>(`/api/films/${filmId}/tracking/frames?from=${t - 0.5}&to=${t + 0.5}&all=1`);
   const frame = frameAt(frames, t, 0.75 / run.processFps + 0.05);
   if (!frame) return null;
   const tracker = frame.boxes.map((b) => ({ box: b.box as CheckBox, removed: false }));
-  if (!existing) return { t: frame.t, tracker, added: [], unsure: [] };
+  if (!existing) return { t: frame.t, tracker, added: [], unsure: carriedUnsure(carry, tracker.map((x) => x.box)) };
   // Checking again: the saved boxes the tracker also has stay kept (or unsure), the rest of the tracker's are
   // removed, and saved boxes the tracker does not have were added (or drawn as unsure).
   const same = (a: CheckBox, b: CheckBox) => a.every((v, k) => Math.abs(v - b[k]!) < 1e-3);
@@ -39,6 +48,17 @@ export async function startCheck(filmId: string, run: TrackingRunInfo, t: number
     added: existing.boxes.filter((b) => !tracker.some((x) => same(b, x.box))),
     unsure: unsure.filter((b) => !tracker.some((x) => same(b, x.box))),
   };
+}
+
+/**
+ * The unsure areas of a nearby checked frame worth starting a new check with: the ones larger than a single
+ * person (drawn over background people), not those that were one of that frame's own tracker boxes.
+ */
+export function carriedUnsure(carry: DetectorCheck | undefined, here: readonly CheckBox[]): CheckBox[] {
+  if (!carry) return [];
+  const same = (a: CheckBox, b: CheckBox) => a.every((v, k) => Math.abs(v - b[k]!) < 1e-3);
+  const biggest = Math.max(0, ...carry.boxes.map((b) => b[2] * b[3]), ...here.map((b) => b[2] * b[3]));
+  return carry.unsure.filter((u) => u[2] * u[3] > Math.max(biggest, 0.0004) * 2 && !here.some((b) => same(b, u)));
 }
 
 /**
@@ -249,7 +269,8 @@ export function DetectorTrainingPanel({
         <p className="text-xs text-soft">
           Pause on a frame and check it: box anyone the tracker missed, remove boxes that are not people (bags, cones,
           shadows). People off the field count too. If you cannot tell whether a far speck is a person, mark it unsure
-          (Shift+click, or Shift+drag) instead of guessing; training skips it. About 100 frames per night, from different shots, lights and
+          (Shift+click, or Shift+drag) instead of guessing; training skips it. A Shift+drag over background people is
+          drawn again on your next check in the same shot; click it away if it no longer fits. About 100 frames per night, from different shots, lights and
           distances, make a useful set; a few frames from every shot beat many from one. Checked frames from several
           nights let the new detector be tested on a night it never saw.
         </p>
