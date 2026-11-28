@@ -450,6 +450,7 @@ A fast run starts when the 1 s speed reaches 4.17 m/s (15 km/h, a common high-sp
 Below the totals, **Lines** lays out who played which counted point (players down, points across, each cell the player's distance in that point), for spotting who is playing too much or too little.
 The same table has each player's cuts (the Cuts rule above, counted where the track is named at the cut's peak), throws completed of thrown and catches (from the Throws panel, in counted shots; the tracker's receiver is often a defender until the coach sets it), and **Matched with**: the opponent they were nearest to for longest, within 5 m, at the 2-per-second field samples (`src/tracking/matchups.ts`). On defence that is their mark, on offence who marked them; both rest on shirt-colour teams.
 **Teams by point** gives each counted, mapped point's spacing, space control and open space per team, the Field panel's numbers per shot.
+**Crossings** (`src/tracking/crossings.ts`, coach-only `GET .../tracking/crossings?from&to`): in the shot being watched, every moment two boxes overlapped by 30% of the smaller one for 0.2 s or more and came apart, when at least one is named. **Check** pauses 0.5 s after they separate; a swap is fixed on the box with Swap here. Most crossings are fine, so this turns hunting for swaps into a short list.
 
 ## Privacy and access
 

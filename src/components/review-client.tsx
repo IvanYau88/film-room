@@ -26,6 +26,7 @@ import { useClipStrokes } from "./use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
 import { NamingProgressPanel } from "./naming-progress";
 import { CutsPanel, type CutDraft } from "./cuts-panel";
+import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import type { Section } from "@/lib/sections";
 import { shotsOf } from "@/tracking/workload";
@@ -783,6 +784,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
             onDraft={draftCut}
           />
+        )}
+
+        {tracking?.run && (
+          <CrossingsPanel filmId={film.id} shot={currentShot} names={names} onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))} />
         )}
 
         {tracking?.run && (
