@@ -26,6 +26,8 @@ import { useClipStrokes } from "./use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
 import { NamingProgressPanel } from "./naming-progress";
 import { CutsPanel, type CutDraft } from "./cuts-panel";
+import { SectionsPanel } from "./sections-panel";
+import type { Section } from "@/lib/sections";
 import { shotsOf } from "@/tracking/workload";
 import { shotIndexAt, shotStarts } from "@/tracking/shots";
 import type { Throw } from "@/tracking/throws";
@@ -60,6 +62,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   const [showTracking, setShowTracking] = useState(true);
   const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
   const [labelVersion, setLabelVersion] = useState(0);
+  /** Practice sections of this film (`src/lib/sections.ts`), read once the screen opens. */
+  const [sections, setSections] = useState<Section[]>([]);
+
   /** Players named in this session, most recent first: the naming panel lists them first. */
   const [recent, setRecent] = useState<string[]>([]);
   const [notice, setNotice] = useState<{ text: string; box?: OverlayBox; atSec?: number; findPlayerId?: string } | null>(null);
@@ -131,6 +136,21 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ sections: Section[] }>(`/api/films/${film.id}/sections`)
+      .then((r) => !cancelled && setSections(r.sections))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [film.id]);
+  const saveSections = (next: Section[]) =>
+    run(async () => {
+      const r = await api<{ sections: Section[] }>(`/api/films/${film.id}/sections`, { method: "PUT", body: { sections: next } });
+      setSections(r.sections);
+    });
 
   const replace = (clip: Clip) => setClips((cs) => cs.map((c) => (c.id === clip.id ? clip : c)));
 
@@ -691,6 +711,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
           />
         )}
 
+        <SectionsPanel
+          sections={sections}
+          nowSec={nowSec}
+          durationSec={film.durationSec ?? null}
+          busy={busy}
+          onSave={saveSections}
+          onGo={(t) => playerRef.current?.pauseAt(t)}
+        />
+
         {tracking?.run && (
           <CutsPanel
             filmId={film.id}
@@ -702,7 +731,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
         )}
 
         {tracking?.run && (
-          <NamingProgressPanel filmId={film.id} roster={roster} version={labelVersion} onGo={(t) => playerRef.current?.pauseAt(t)} />
+          <NamingProgressPanel
+            filmId={film.id}
+            roster={roster}
+            version={labelVersion}
+            sections={sections}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
+          />
         )}
 
         {tracking && (
@@ -765,6 +800,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             roster={roster}
             anchored={field.anchors.length > 0}
             anchorTimes={field.anchors.map((a) => a.t + tracking.run!.youtubeOffsetSec)}
+            sections={sections}
             onGo={(t) => playerRef.current?.pauseAt(t)}
           />
         )}

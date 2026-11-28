@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
+import { SECTION_LABELS, sectionOver, type Section } from "@/lib/sections";
 import type { Player } from "@/lib/types";
 import { FAST_RUN_MS } from "@/tracking/field-metrics";
 import { lineGrid, partsOf, shotResult, workload, type NamedMetrics, type Shot, type ShotResult } from "@/tracking/workload";
@@ -16,6 +17,8 @@ interface Props {
   anchored: boolean;
   /** YouTube time of each field anchor: a shot with none has no field map yet. */
   anchorTimes?: number[];
+  /** Practice sections: each shot shows its section, and breaks are left out of the totals. */
+  sections?: Section[];
   onGo: (t: number) => void;
 }
 
@@ -25,9 +28,12 @@ const fmt = (v: number | null, digits: number, unit: string) => (v === null ? "-
  * Workload by point: each drone shot measured on the field map, and per named player the points played, distance,
  * top speed and fast runs over the shots the coach counts (drills and breaks unticked).
  */
-export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [], onGo }: Props) {
+export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [], sections = [], onGo }: Props) {
   const [results, setResults] = useState<ShotResult[]>([]);
-  const [counted, setCounted] = useState<Set<number>>(() => new Set(shots.map((s) => s.n)));
+  // The coach's ticks and unticks; a shot with none follows its section (breaks are not workload).
+  const [ticks, setTicks] = useState<Map<number, boolean>>(() => new Map());
+  const sectionOf = (s: Shot) => sectionOver(sections, s.start, s.end);
+  const counted = new Set(shots.filter((s) => ticks.get(s.n) ?? sectionOf(s)?.kind !== "break").map((s) => s.n));
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -55,13 +61,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
     }
   };
 
-  const toggle = (n: number) =>
-    setCounted((c) => {
-      const next = new Set(c);
-      if (next.has(n)) next.delete(n);
-      else next.add(n);
-      return next;
-    });
+  const toggle = (n: number) => setTicks((t) => new Map(t).set(n, !counted.has(n)));
 
   const rows = workload(results, counted);
   const lines = lineGrid(results, counted);
@@ -108,6 +108,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
                 {s.n}. {formatTime(s.start)}
               </button>
               <span className="text-soft">{formatTime(s.end - s.start)}</span>
+              {sectionOf(s) && <span className="text-soft">{SECTION_LABELS[sectionOf(s)!.kind]}</span>}
               {anchorTimes.some((t) => t >= s.start && t < s.end) ? (
                 <span className="text-positive" title="This shot has a field anchor">
                   anchored

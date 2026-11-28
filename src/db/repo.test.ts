@@ -293,3 +293,20 @@ describe("player summaries", () => {
     expect((await repo.getSummary(parker.id, await repo.listPlayerClips(parker.id)))!.stale).toBe(true);
   });
 });
+
+describe("practice sections", () => {
+  it("replaces a film's sections, keeps them in order, and drops them with the film", async () => {
+    const film = await repo.createFilm({ title: "Sections", youtubeId: "dQw4w9WgXcQ", filmedOn: "2026-11-11" });
+    expect(await repo.listSections(film.id)).toEqual([]);
+    const saved = await repo.setSections(film.id, [
+      { startSec: 690, endSec: 1030, kind: "endzone" },
+      { startSec: 0, endSec: 690, kind: "zone" },
+    ]);
+    expect(saved.map((s) => s.kind)).toEqual(["zone", "endzone"]);
+    expect(await repo.setSections(film.id, [{ startSec: 1030, endSec: 1708, kind: "scrim" }])).toEqual([
+      { startSec: 1030, endSec: 1708, kind: "scrim" },
+    ]);
+    await repo.deleteFilm(film.id);
+    expect(await repo.listSections(film.id)).toEqual([]);
+  });
+});
