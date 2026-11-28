@@ -394,6 +394,7 @@ class Agent:
         poll_sec: float = 20.0,
         report_sec: float = 8.0,
         cookies_file: Path | None = None,
+        video_file: Path | None = None,
         profile_overrides: dict[str, Any] | None = None,
         service: TrackerService | None = None,
         downloader: Callable[..., Path] = download_video,
@@ -405,6 +406,9 @@ class Agent:
         self.poll_sec = poll_sec
         self.report_sec = report_sec
         self.cookies_file = cookies_file
+        # A copy of the film already on this machine, for a rented server YouTube will not serve:
+        # used in place of the download, and never deleted. It must be the film's YouTube video.
+        self.video_file = video_file
         self.profile_overrides = profile_overrides or {}
         self.service = service or TrackerService(settings)
         self._download = downloader
@@ -425,14 +429,20 @@ class Agent:
         try:
             reporter.send("downloading", None, "checking the graphics card", force=True)
             device = self._check_gpu(self.settings)
-            reporter.send("downloading", 0.0, force=True)
-            video = self._download(
-                claim.youtube_id,
-                work,
-                lambda fraction: reporter.send("downloading", fraction),
-                self.cookies_file,
-            )
-            log.info("request %s: downloaded %s (%.0f MB)", claim.id, video.name, video.stat().st_size / 1e6)
+            if self.video_file is not None:
+                video = self.video_file
+                log.info("request %s: using %s instead of downloading", claim.id, video)
+            else:
+                reporter.send("downloading", 0.0, force=True)
+                video = self._download(
+                    claim.youtube_id,
+                    work,
+                    lambda fraction: reporter.send("downloading", fraction),
+                    self.cookies_file,
+                )
+                log.info(
+                    "request %s: downloaded %s (%.0f MB)", claim.id, video.name, video.stat().st_size / 1e6
+                )
             reporter.send("tracking", 0.0, force=True)
             result_dir = self._track(claim, video, device, reporter)
             shutil.rmtree(work, ignore_errors=True)

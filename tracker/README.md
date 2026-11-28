@@ -153,6 +153,18 @@ tracker/scripts/cuda.sh track game.mp4 -o out/game
 `TORCH_CUDA` picks the wheel variant to match the driver: `cu128` (default) for driver 570 or newer, `cu130` for 580 or newer. `cu128` tops out at PyTorch 2.11, so on a 570 driver the GPU runs 2.11 while the lock's CPU build is newer. Run `setup` again after anything that runs `uv sync`.
 FP16 is the default here too; it was checked against FP32 on ROCm, so compare once with `tracker bench` on a new GPU.
 
+#### On a rented GPU, in one command
+
+Rent a Linux machine with an NVIDIA GPU (an RTX 4090 tracks a 28-minute night practice with the disc in about 50 minutes, for about $0.50), copy the `tracker` folder onto it, press **Track again** on the film, and run:
+
+```bash
+TRACKER_HELPER_TOKEN=... tracker/scripts/cloud.sh https://your-site.example
+```
+
+`cloud.sh` sets up the CUDA environment (`cuda.sh setup`), then runs the tracking helper once (`tracker agent --once`): it claims the request, downloads the film from YouTube, tracks it on the GPU in FP16, uploads the result to the site and exits. Destroy the machine afterwards.
+YouTube often refuses downloads from rented servers. Then copy the film onto the machine (the YouTube video itself, so the boxes line up) and give its path: `cloud.sh https://your-site.example film.webm` (`tracker agent --video`, never deleted).
+`TRACKER_HELPER_TOKEN` is the token set on the site (Vercel); keep it out of shell history on shared machines.
+
 ## Commands
 
 | Command | What it does |
