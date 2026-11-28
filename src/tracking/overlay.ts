@@ -50,3 +50,35 @@ export function contentRect(width: number, height: number, playerAspect = 16 / 9
   const w = aspect / playerAspect;
   return { x: (1 - w) / 2, y: 0, w, h: 1 };
 }
+
+/**
+ * Boxes at YouTube time t while the video plays: each track's box slid between the frames on either side of t,
+ * so boxes move smoothly between the tracker's frames. A track in only one of the two keeps that frame's box.
+ * Null when no frame is within `maxGapSec` (a gap in the tracking, or frames not loaded yet).
+ */
+export function boxesAt(frames: readonly OverlayFrame[], t: number, maxGapSec: number): OverlayFrame | null {
+  let before: OverlayFrame | null = null;
+  let after: OverlayFrame | null = null;
+  for (const f of frames) {
+    if (f.t <= t && (!before || f.t > before.t)) before = f;
+    if (f.t >= t && (!after || f.t < after.t)) after = f;
+  }
+  const near = (f: OverlayFrame | null) => f !== null && Math.abs(f.t - t) <= maxGapSec;
+  if (!near(before)) before = null;
+  if (!near(after)) after = null;
+  if (!before || !after || before === after || after.t - before.t > 2 * maxGapSec) {
+    const only = before && after ? (t - before.t <= after.t - t ? before : after) : (before ?? after);
+    return only ? { t, boxes: only.boxes } : null;
+  }
+  const k = (t - before.t) / (after.t - before.t);
+  const next = new Map(after.boxes.map((b) => [b.trackId, b]));
+  const boxes = before.boxes.map((b) => {
+    const n = next.get(b.trackId);
+    if (!n) return k < 0.5 ? b : null;
+    const box = b.box.map((v, i) => v + (n.box[i]! - v) * k) as typeof b.box;
+    return { ...(k < 0.5 ? b : n), box };
+  });
+  const seen = new Set(before.boxes.map((b) => b.trackId));
+  for (const n of after.boxes) if (!seen.has(n.trackId) && k >= 0.5) boxes.push(n);
+  return { t, boxes: boxes.filter((b): b is NonNullable<typeof b> => b !== null) };
+}
