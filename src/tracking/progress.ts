@@ -1,7 +1,7 @@
 /**
  * How much of a film the coach has named: per shot, the seconds of named player against the seconds of
  * tracked (not hidden) people, and per player, the seconds named and in how many shots. Drives the naming
- * progress panel and its "Next shot to name".
+ * progress panel and its "Next to name", which pauses where a shot has the most people still unnamed.
  */
 import type { TrackEnds, TrackLabel } from "./labels";
 
@@ -13,6 +13,8 @@ export interface ShotProgress {
   namedSec: number;
   /** Seconds of visible track, summed over tracks: what could be named. */
   trackedSec: number;
+  /** The moment in the shot with the most visible people still unnamed (file time), and how many; null when none. */
+  busiest: { t: number; unnamed: number } | null;
 }
 
 export interface PlayerProgress {
@@ -28,6 +30,47 @@ export interface NamingProgress {
   trackedSec: number;
 }
 
+/** Skip this much after a cut: the drone settles and tracks start. */
+export const INTO_SHOT_SEC = 3;
+
+/** Parts of [from, to] not covered by any of the ranges. */
+function uncovered(from: number, to: number, ranges: readonly (readonly [number, number])[]): [number, number][] {
+  const out: [number, number][] = [];
+  let at = from;
+  for (const [a, b] of [...ranges].sort((x, y) => x[0] - y[0])) {
+    if (b <= at) continue;
+    if (a >= to) break;
+    if (a > at) out.push([at, a]);
+    at = Math.max(at, b);
+  }
+  if (at < to) out.push([at, to]);
+  return out;
+}
+
+/**
+ * The time in [start, end] where the most unnamed stretches overlap. Ties go to the earliest; the time is a little
+ * into the busiest stretch so a paused frame shows its boxes.
+ */
+function busiestMoment(gaps: readonly (readonly [number, number])[], start: number, end: number): { t: number; unnamed: number } | null {
+  const events: [number, number][] = [];
+  for (const [a, b] of gaps) {
+    const from = Math.max(a, start);
+    const to = Math.min(b, end);
+    if (to <= from) continue;
+    events.push([from, 1], [to, -1]);
+  }
+  // Ends before starts at the same time, so touching stretches do not count as overlapping.
+  events.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  let count = 0;
+  let best: { t: number; unnamed: number } | null = null;
+  events.forEach(([t, d], k) => {
+    count += d;
+    const next = events[k + 1]?.[0] ?? t;
+    if (d > 0 && next > t && (!best || count > best.unnamed)) best = { t: t + Math.min(1, (next - t) / 2), unnamed: count };
+  });
+  return best;
+}
+
 const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 
 /** Shots run from one cut to the next over the tracked span. */
@@ -39,7 +82,13 @@ export function namingProgress(
   span: readonly [number, number],
 ): NamingProgress {
   const edges = [span[0], ...sceneCuts.filter((c) => c > span[0] && c < span[1]), span[1]];
-  const shots: ShotProgress[] = edges.slice(0, -1).map((start, k) => ({ start, end: edges[k + 1]!, namedSec: 0, trackedSec: 0 }));
+  const shots: ShotProgress[] = edges.slice(0, -1).map((start, k) => ({
+    start,
+    end: edges[k + 1]!,
+    namedSec: 0,
+    trackedSec: 0,
+    busiest: null as ShotProgress["busiest"],
+  }));
   const hide = new Set(hidden);
   const byId = new Map(tracks.map((t) => [t.trackId, t]));
   for (const t of tracks) {
@@ -64,6 +113,10 @@ export function namingProgress(
     });
     players.set(l.playerId, p);
   }
+  const named = new Map<number, [number, number][]>();
+  for (const l of labels) named.set(l.trackId, [...(named.get(l.trackId) ?? []), [l.startT, l.endT]]);
+  const gaps = tracks.filter((t) => !hide.has(t.trackId)).flatMap((t) => uncovered(t.firstT, t.lastT, named.get(t.trackId) ?? []));
+  for (const s of shots) s.busiest = busiestMoment(gaps, Math.min(s.start + INTO_SHOT_SEC, s.end), s.end);
   return {
     shots,
     players: [...players]

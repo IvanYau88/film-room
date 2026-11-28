@@ -14,5 +14,10 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   const [tracks, labels] = await Promise.all([repo.getTrackEnds(run.id), repo.listTrackLabels(run.id)]);
   const p = namingProgress(tracks, labels, run.hiddenTracks, run.sceneCuts, run.trackedSpan);
   const offset = run.youtubeOffsetSec;
-  return NextResponse.json({ ...p, shots: p.shots.map((s) => ({ ...s, start: s.start + offset, end: s.end + offset })) });
+  return NextResponse.json({ ...p, shots: p.shots.map((s) => ({
+      ...s,
+      start: s.start + offset,
+      end: s.end + offset,
+      busiest: s.busiest && { ...s.busiest, t: s.busiest.t + offset },
+    })), });
 });
