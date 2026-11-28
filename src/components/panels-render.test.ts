@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { resolveThrows } from "@/tracking/throws";
 import { lineGrid, shotResult, type NamedMetrics } from "@/tracking/workload";
 import { ThrowsPanel } from "./throws-panel";
+import { CutsPanel, cutSummary } from "./cuts-panel";
 import { FindRow } from "./find-all";
 import { TrackIdentify } from "./track-identify";
 import { LinesTable, WorkloadPanel } from "./workload-panel";
@@ -164,5 +165,18 @@ describe("Find all rows", () => {
     expect(row(true)).toContain(">Barr<");
     expect(row(true)).toContain("Yes to here (3)");
     expect(row(false)).not.toContain("Yes to here");
+  });
+});
+
+describe("cuts panel", () => {
+  it("sums a cut up in km/h, metres and room made", () => {
+    const c = { trackId: 1, startT: 0, peakT: 1, endT: 2, peakSpeedMs: 7, distanceM: 12.4, from: [0, 0], to: [12, 0], separationStartM: 1.2, separationEndM: 6.5 } as never;
+    expect(cutSummary(c)).toBe("25 km/h, 12 m, got 5.3 m from the nearest defender");
+    expect(cutSummary({ ...(c as object), separationEndM: null } as never)).toBe("25 km/h, 12 m");
+  });
+
+  it("asks for a shot before looking", () => {
+    const html = renderToStaticMarkup(createElement(CutsPanel, { filmId: "f", shot: null, names: new Map(), onGo: noop, onDraft: async () => {} }));
+    expect(html).toContain("Play a shot to look for cuts");
   });
 });
