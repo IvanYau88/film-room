@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { api } from "@/lib/api";
-import { contentRect, frameAt } from "@/tracking/overlay";
+import { PlaybackClock } from "@/lib/playback-clock";
+import { boxesAt, contentRect, frameAt } from "@/tracking/overlay";
 import { discAt, type Throw } from "@/tracking/throws";
 import type { OverlayBox, OverlayFrame, TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
+import type { PlayerHandle } from "./youtube-player";
 
-/** Frames are fetched in windows of this many seconds around the paused position. */
+/** Frames are fetched in windows of this many seconds; while playing, the next one is fetched ahead. */
 const WINDOW_SEC = 6;
 
 interface Props {
@@ -15,8 +17,10 @@ interface Props {
   run: TrackingRunInfo;
   roster: Player[];
   nowSec: number;
-  /** Boxes are drawn only while paused: the player reports its time four times a second. */
+  /** Paused: clickable boxes. Playing: boxes and names drawn on a canvas, read off `player` every frame. */
   paused: boolean;
+  /** The player, read every animation frame while playing (its own time reports come four times a second). */
+  player?: RefObject<PlayerHandle | null>;
   selectedTrack: number | null;
   /** A track "Find all" is asking about: picked out with the player's name as a question. */
   spotlight?: { trackId: number; name: string } | null;
@@ -27,13 +31,17 @@ interface Props {
   onSelect: (box: OverlayBox, t: number) => void;
 }
 
-/** Tracked boxes over the paused video; clicking one asks who it is (coach-only). */
+/**
+ * Tracked boxes over the video (coach-only). Paused, each box is a button: clicking one asks who it is.
+ * Playing, the boxes and names follow the players on a canvas.
+ */
 export function TrackingOverlay({
   filmId,
   run,
   roster,
   nowSec,
   paused,
+  player,
   selectedTrack,
   spotlight = null,
   version,
@@ -49,25 +57,33 @@ export function TrackingOverlay({
   const windows = cache.key === cacheKey ? cache.windows : null;
 
   const windowStart = Math.floor(nowSec / WINDOW_SEC) * WINDOW_SEC;
+  // Playing without a player to read cannot draw, so it loads nothing.
+  const live = !paused && player !== undefined;
   useEffect(() => {
-    const id = `${cacheKey}@${windowStart}`;
-    if (!paused || windows?.has(windowStart) || loading.current.has(id)) return;
-    loading.current.add(id);
-    const from = windowStart - 1;
-    const to = windowStart + WINDOW_SEC + 1;
-    api<{ frames: OverlayFrame[] }>(`/api/films/${filmId}/tracking/frames?from=${from}&to=${to}`)
-      .then(({ frames }) => {
-        setError(null);
-        setCache((c) => ({
-          key: cacheKey,
-          windows: new Map(c.key === cacheKey ? c.windows : []).set(windowStart, frames),
-        }));
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load tracking"))
-      .finally(() => loading.current.delete(id));
-  }, [paused, windowStart, windows, filmId, cacheKey]);
+    if (!paused && !live) return;
+    // Playing: this window and the next, so boxes are there when playback crosses into it.
+    for (const start of live ? [windowStart, windowStart + WINDOW_SEC] : [windowStart]) {
+      const id = `${cacheKey}@${start}`;
+      if (windows?.has(start) || loading.current.has(id)) continue;
+      loading.current.add(id);
+      api<{ frames: OverlayFrame[] }>(`/api/films/${filmId}/tracking/frames?from=${start - 1}&to=${start + WINDOW_SEC + 1}`)
+        .then(({ frames }) => {
+          setError(null);
+          setCache((c) => ({
+            key: cacheKey,
+            windows: new Map(c.key === cacheKey ? c.windows : []).set(start, frames),
+          }));
+        })
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load tracking"))
+        .finally(() => loading.current.delete(id));
+    }
+  }, [paused, live, windowStart, windows, filmId, cacheKey]);
 
-  if (!paused) return null;
+  if (!paused) {
+    return live && windows ? (
+      <LiveBoxes player={player} windows={windows} names={names} rect={contentRect(run.width, run.height)} maxGapSec={0.75 / run.processFps + 0.05} throws={throws} />
+    ) : null;
+  }
   const frame = frameAt(windows?.get(windowStart) ?? [], nowSec, 0.75 / run.processFps + 0.05);
   const rect = contentRect(run.width, run.height);
   const disc = discAt(throws, nowSec);
@@ -159,6 +175,124 @@ export function TrackingOverlay({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+const NAMED = "#7c9cff";
+const GUESS = "#ffb547";
+
+/**
+ * Boxes and names while the video plays, on a canvas over the picture. Every animation frame it reads the
+ * player through a `PlaybackClock` and slides each box between the tracker's frames (`boxesAt`). Not clickable:
+ * pause to name someone.
+ */
+function LiveBoxes({
+  player,
+  windows,
+  names,
+  rect,
+  maxGapSec,
+  throws,
+}: {
+  player: RefObject<PlayerHandle | null>;
+  windows: Map<number, OverlayFrame[]>;
+  names: Map<string, string>;
+  rect: { x: number; y: number; w: number; h: number };
+  maxGapSec: number;
+  throws: Throw[];
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const latest = useRef({ windows, names, throws });
+  useEffect(() => {
+    latest.current = { windows, names, throws };
+  }, [windows, names, throws]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const host = hostRef.current;
+    if (!canvas || !host) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const clock = new PlaybackClock();
+    let size = { w: 0, h: 0, dpr: 1 };
+    let raf = 0;
+    const resize = () => {
+      const r = host.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      size = { w: r.width, h: r.height, dpr };
+      canvas.width = Math.round(r.width * dpr);
+      canvas.height = Math.round(r.height * dpr);
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(host);
+
+    const tick = (ms: number) => {
+      raf = requestAnimationFrame(tick);
+      const p = player.current;
+      if (!p) return;
+      clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
+      const t = clock.timeAt(ms);
+      const { windows: all, names: who, throws: flights } = latest.current;
+      const frames = all.get(Math.floor(t / WINDOW_SEC) * WINDOW_SEC) ?? [];
+      const frame = boxesAt(frames, t, maxGapSec);
+      ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+      ctx.clearRect(0, 0, size.w, size.h);
+      const W = size.w * rect.w;
+      const H = size.h * rect.h;
+      const X0 = size.w * rect.x;
+      const Y0 = size.h * rect.y;
+      ctx.font = "600 11px ui-sans-serif, system-ui, sans-serif";
+      ctx.textBaseline = "bottom";
+      for (const b of frame?.boxes ?? []) {
+        const [x, y, w, h] = b.box;
+        const name = b.playerId ? who.get(b.playerId) : undefined;
+        const guess = !name && b.suggestion ? who.get(b.suggestion.playerId) : undefined;
+        const px = X0 + x * W;
+        const py = Y0 + y * H;
+        ctx.globalAlpha = b.interp ? 0.6 : 1;
+        ctx.lineWidth = 2;
+        ctx.setLineDash(name || !guess ? [] : [4, 3]);
+        ctx.strokeStyle = name ? NAMED : guess ? GUESS : "rgba(255,255,255,0.8)";
+        ctx.strokeRect(px, py, w * W, h * H);
+        const label = name ?? (guess ? `${guess}?` : null);
+        if (label) {
+          const tw = ctx.measureText(label).width + 6;
+          const lx = Math.min(Math.max(px + (w * W) / 2 - tw / 2, 0), size.w - tw);
+          ctx.setLineDash([]);
+          ctx.fillStyle = name ? NAMED : GUESS;
+          ctx.fillRect(lx, py - 16, tw, 15);
+          ctx.fillStyle = "#0b1020";
+          ctx.fillText(label, lx + 3, py - 2);
+        }
+      }
+      ctx.globalAlpha = 1;
+      const disc = discAt(flights, t);
+      if (disc) {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = "rgba(255,214,10,0.8)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        disc.trail.forEach(([dx, dy], k) => (k ? ctx.lineTo(X0 + dx * W, Y0 + dy * H) : ctx.moveTo(X0 + dx * W, Y0 + dy * H)));
+        ctx.stroke();
+        ctx.fillStyle = "#ffd60a";
+        ctx.beginPath();
+        ctx.arc(X0 + disc.xy[0] * W, Y0 + disc.xy[1] * H, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+    };
+  }, [player, rect.x, rect.y, rect.w, rect.h, maxGapSec]);
+
+  return (
+    <div ref={hostRef} className="pointer-events-none absolute inset-0" aria-hidden>
+      <canvas ref={canvasRef} className="size-full" />
     </div>
   );
 }

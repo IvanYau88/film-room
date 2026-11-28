@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOverlayFrames, contentRect, frameAt } from "./overlay";
+import { boxesAt, buildOverlayFrames, contentRect, frameAt } from "./overlay";
 
 describe("buildOverlayFrames", () => {
   it("moves frames to YouTube time and attaches labels, suggestions and team estimates", () => {
@@ -59,5 +59,34 @@ describe("contentRect", () => {
     const wide = contentRect(2400, 1000);
     expect(wide.w).toBe(1);
     expect(wide.y).toBeGreaterThan(0);
+  });
+});
+
+describe("boxesAt", () => {
+  const box = (trackId: number, x: number) => ({
+    trackId,
+    box: [x, 0.5, 0.02, 0.05] as [number, number, number, number],
+    interp: false,
+    playerId: null,
+    suggestion: null,
+    team: null,
+  });
+  const frames = [
+    { t: 10, boxes: [box(1, 0.1), box(2, 0.5)] },
+    { t: 10.2, boxes: [box(1, 0.2), box(3, 0.9)] },
+  ];
+
+  it("slides each box between the frames around t", () => {
+    const f = boxesAt(frames, 10.05, 0.2)!;
+    expect(f.boxes.map((b) => b.trackId)).toEqual([1, 2]);
+    expect(f.boxes[0]!.box[0]).toBeCloseTo(0.125);
+    // Past halfway, track 2 has ended and track 3 has started.
+    expect(boxesAt(frames, 10.15, 0.2)!.boxes.map((b) => b.trackId)).toEqual([1, 3]);
+  });
+
+  it("holds the nearest frame at the edges and gives nothing in a gap", () => {
+    expect(boxesAt(frames, 10.3, 0.2)!.boxes.map((b) => b.box[0])).toEqual([0.2, 0.9]);
+    expect(boxesAt(frames, 11, 0.2)).toBeNull();
+    expect(boxesAt([], 10, 0.2)).toBeNull();
   });
 });

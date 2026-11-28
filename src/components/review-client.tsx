@@ -551,6 +551,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                   roster={roster}
                   nowSec={nowSec}
                   paused={!playing}
+                  player={playerRef}
                   selectedTrack={picked?.box.trackId ?? null}
                   spotlight={finding && shownTrack !== null ? { trackId: shownTrack, name: names.get(finding) ?? "Them" } : null}
                   version={labelVersion}
