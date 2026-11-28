@@ -199,18 +199,12 @@ def cmd_agent(args: argparse.Namespace) -> int:
     cookies = Path(args.cookies).expanduser() if args.cookies else None
     if cookies and not cookies.is_file():
         raise CliError(f"no such cookies file: {cookies}")
-    video = Path(args.video).expanduser().resolve() if args.video else None
-    if video and not video.is_file():
-        raise CliError(f"no such video file: {video}")
-    if video and not args.once:
-        raise CliError("--video works one request: add --once")
     settings = Settings.from_env()
     agent = Agent(
         settings,
         SiteClient(validate_site_url(site), token),
         poll_sec=args.poll_sec,
         cookies_file=cookies,
-        video_file=video,
     )
     log.info("tracker %s helper (data in %s)", __version__, settings.data_dir)
     agent.run(once=args.once)
@@ -562,10 +556,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--poll-sec", type=float, default=20.0, help="seconds between asks for work (default 20)")
     p.add_argument("--cookies", help="a cookies.txt, for YouTube downloads that ask you to sign in")
     p.add_argument("--once", action="store_true", help="work one request, then exit")
-    p.add_argument(
-        "--video",
-        help="track this file instead of downloading the film (the YouTube video itself); with --once",
-    )
     p.set_defaults(func=cmd_agent)
 
     p = client_cmd("submit", "submit a video for tracking")

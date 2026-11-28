@@ -11,9 +11,6 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Rented machines (Vast's images) start inside their own Python environment. `uv pip` installs into an active
-# one before the project's .venv, so setup put CUDA torch there and the tracker kept the CPU build.
-unset VIRTUAL_ENV CONDA_PREFIX
 uv="$here/uv.sh"
 
 if [[ "${1:-}" == "setup-trt" ]]; then

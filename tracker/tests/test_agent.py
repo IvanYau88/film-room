@@ -313,26 +313,6 @@ def handle(agent: Agent) -> None:
         agent.service.stop()
 
 
-def test_a_video_on_this_machine_is_tracked_instead_of_downloaded_and_kept(
-    tmp_path: Path, synthetic_video: Path, fake_site: tuple[FakeSite, str]
-) -> None:
-    site, url = fake_site
-    site.queue.append(CLAIM)
-    mine = tmp_path / "1111.mp4"
-    shutil.copy(synthetic_video, mine)
-
-    def no_download(*args: Any) -> Path:
-        raise AssertionError("must not download")
-
-    agent, _ = make_agent(
-        tmp_path, url, downloader=no_download, video_file=mine, sleep=lambda s: __import__("time").sleep(0.05)
-    )
-    agent.run(once=True)
-    assert not site.json_bodies("/fail")
-    assert site.paths("POST")[-1] == "/api/tracker-helper/requests/req-1/upload/up-1"
-    assert mine.exists()
-
-
 def test_a_failed_download_is_reported_with_its_reason(
     tmp_path: Path, fake_site: tuple[FakeSite, str]
 ) -> None:
