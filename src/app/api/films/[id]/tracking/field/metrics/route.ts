@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
+import { detectCuts, possessionFromFlights } from "@/tracking/cuts";
 import { fieldMetrics, type Team } from "@/tracking/field-metrics";
+import { matchups, namer } from "@/tracking/matchups";
 import { loadFieldWindow, windowField } from "@/tracking/field-load";
 import { requireCoach } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
@@ -12,7 +14,8 @@ const MAX_WINDOW_SEC = 300;
 
 /**
  * Field numbers between ?from and ?to (YouTube seconds): distance and top speed per track, and per team its
- * spacing, space control and open space. Estimates: they rest on the team colours and the field mapping.
+ * spacing, space control and open space; who was on whom (`matchups.ts`); and each named player's cuts
+ * (`cuts.ts`). Estimates: they rest on the team colours and the field mapping.
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
@@ -29,22 +32,39 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const offset = run.youtubeOffsetSec;
   const fromT = toFileTime(from, offset);
   const toT = toFileTime(to, offset);
-  const [window, tracks, labels] = await Promise.all([
+  const [window, tracks, labels, disc] = await Promise.all([
     loadFieldWindow(repo, run, fromT, toT),
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),
+    repo.getDiscFlights(run.id),
   ]);
   const teams = new Map<number, Team | null>(tracks.map((t) => [t.trackId, t.team === "A" || t.team === "B" ? t.team : null]));
   const field = windowField(window);
+  const hidden = new Set(run.hiddenTracks);
   const metrics = fieldMetrics({
     frames: window.frames,
     mappings: window.mappings,
     field,
     teams,
-    hidden: new Set(run.hiddenTracks),
+    hidden,
     frameSize: { width: run.width, height: run.height },
   });
+  const nameAt = namer(labels);
+  const cuts = new Map<string, number>();
+  for (const c of detectCuts({
+    frames: window.frames,
+    mappings: window.mappings,
+    field,
+    teams,
+    hidden,
+    possession: possessionFromFlights(disc.flights, disc.picks),
+  })) {
+    const playerId = nameAt(c.trackId, c.peakT);
+    if (playerId) cuts.set(playerId, (cuts.get(playerId) ?? 0) + 1);
+  }
   return NextResponse.json({
+    matchups: matchups(metrics.samples, nameAt),
+    cuts: [...cuts].map(([playerId, n]) => ({ playerId, n })),
     field: field.id,
     ...metrics,
     players: metrics.players.map((p) => ({ ...p, playerId: namedOver(labels, p.trackId, fromT, toT) })),

@@ -1,4 +1,6 @@
-import type { PlayerMetrics } from "./field-metrics";
+import type { PlayerMetrics, Team, TeamMetrics } from "./field-metrics";
+import { addMatchups, type Matchup } from "./matchups";
+import type { Throw } from "./throws";
 
 /**
  * Workload by shot: the film's drone shots (the stretches between scene cuts, which in practice film are
@@ -64,16 +66,48 @@ export interface ShotResult {
   mappedShare: number;
   /** Per named player. Unnamed tracks are left out: their numbers belong to nobody yet. */
   players: Map<string, ShotWork>;
+  /** Who was on whom in the shot (`matchups.ts`). */
+  matchups: Matchup[];
+  /** Cuts per named player in the shot. */
+  cuts: Map<string, number>;
+  /** Per team: spacing, space control and open space, averaged over the shot's mapped time. */
+  teams: Record<Team, TeamMetrics>;
+}
+
+/** What the metrics route returns for one part of a shot. */
+export interface ShotPart {
+  mappedShare: number;
+  seconds: number;
+  players: NamedMetrics[];
+  matchups?: Matchup[];
+  cuts?: { playerId: string; n: number }[];
+  teams?: Record<Team, TeamMetrics>;
+}
+
+/** Mean of the parts' values, weighted by their mapped seconds, skipping parts without one. */
+function weighted(parts: readonly ShotPart[], pick: (p: ShotPart) => number | null | undefined): number | null {
+  let sum = 0;
+  let weight = 0;
+  for (const p of parts) {
+    const v = pick(p);
+    const w = p.mappedShare * p.seconds;
+    if (v === null || v === undefined || w <= 0) continue;
+    sum += v * w;
+    weight += w;
+  }
+  return weight > 0 ? sum / weight : null;
 }
 
 /** One shot's numbers per named player, from the metrics of its parts (a player's tracks add up). */
-export function shotResult(shot: Shot, parts: { mappedShare: number; seconds: number; players: NamedMetrics[] }[]): ShotResult {
+export function shotResult(shot: Shot, parts: ShotPart[]): ShotResult {
   const players = new Map<string, ShotWork>();
+  const cuts = new Map<string, number>();
   let mapped = 0;
   let seconds = 0;
   for (const part of parts) {
     mapped += part.mappedShare * part.seconds;
     seconds += part.seconds;
+    for (const c of part.cuts ?? []) cuts.set(c.playerId, (cuts.get(c.playerId) ?? 0) + c.n);
     for (const p of part.players) {
       if (!p.playerId) continue;
       const w = players.get(p.playerId) ?? { distanceM: 0, topSpeedMs: null, fastRuns: 0, mappedSec: 0 };
@@ -84,7 +118,19 @@ export function shotResult(shot: Shot, parts: { mappedShare: number; seconds: nu
       players.set(p.playerId, w);
     }
   }
-  return { shot, mappedShare: seconds ? mapped / seconds : 0, players };
+  const team = (t: Team): TeamMetrics => ({
+    spacingM2: weighted(parts, (p) => p.teams?.[t].spacingM2),
+    controlShare: weighted(parts, (p) => p.teams?.[t].controlShare),
+    openSpaceM: weighted(parts, (p) => p.teams?.[t].openSpaceM),
+  });
+  return {
+    shot,
+    mappedShare: seconds ? mapped / seconds : 0,
+    players,
+    matchups: addMatchups(parts.map((p) => p.matchups ?? [])),
+    cuts,
+    teams: { A: team("A"), B: team("B") },
+  };
 }
 
 /**
@@ -106,6 +152,8 @@ export interface PlayerWorkload {
   perPointM: number;
   topSpeedMs: number | null;
   fastRuns: number;
+  /** Cuts in the counted shots (`cuts.ts`). */
+  cuts: number;
 }
 
 /** Totals per named player over the shots the coach counts as points, most points then most distance first. */
@@ -115,8 +163,9 @@ export function workload(results: readonly ShotResult[], counted: ReadonlySet<nu
     if (!counted.has(r.shot.n)) continue;
     for (const [playerId, w] of r.players) {
       if (!played(w, r.shot)) continue;
-      const t = totals.get(playerId) ?? { playerId, points: 0, distanceM: 0, perPointM: 0, topSpeedMs: null, fastRuns: 0 };
+      const t = totals.get(playerId) ?? { playerId, points: 0, distanceM: 0, perPointM: 0, topSpeedMs: null, fastRuns: 0, cuts: 0 };
       t.points += 1;
+      t.cuts += r.cuts.get(playerId) ?? 0;
       t.distanceM += w.distanceM;
       t.fastRuns += w.fastRuns;
       if (w.topSpeedMs !== null && (t.topSpeedMs === null || w.topSpeedMs > t.topSpeedMs)) t.topSpeedMs = w.topSpeedMs;
@@ -151,4 +200,69 @@ export function lineGrid(results: readonly ShotResult[], counted: ReadonlySet<nu
   });
   rows.sort((a, b) => b.points - a.points || a.playerId.localeCompare(b.playerId));
   return { shots: used.map((r) => r.shot), rows };
+}
+
+/** A player's matchups over the counted shots, most time first, keeping those of at least MIN_MATCHUP_SEC. */
+export const MIN_MATCHUP_SEC = 5;
+
+export function matchupsOver(results: readonly ShotResult[], counted: ReadonlySet<number>): Map<string, Matchup[]> {
+  const all = addMatchups(results.filter((r) => counted.has(r.shot.n)).map((r) => r.matchups));
+  const out = new Map<string, Matchup[]>();
+  for (const m of all) {
+    if (m.sec < MIN_MATCHUP_SEC) continue;
+    out.set(m.playerId, [...(out.get(m.playerId) ?? []), m]);
+  }
+  return out;
+}
+
+export interface ThrowStats {
+  playerId: string;
+  /** Throws they made. */
+  thrown: number;
+  /** Of those, caught by a named player (the coach's pick, or the tracker's guess, which is often a defender). */
+  completed: number;
+  /** Of those, the coach marked incomplete. */
+  incomplete: number;
+  /** Throws they caught. */
+  caught: number;
+}
+
+/**
+ * Throws and catches per named player, over throws released in the counted shots. Receivers the coach did not
+ * set are the tracker's guess, so `completed` and `caught` lean on the coach having checked them.
+ */
+export function throwStats(throws: readonly Throw[], shots: readonly Shot[], counted: ReadonlySet<number>): Map<string, ThrowStats> {
+  const inCounted = (t: number) => shots.some((s) => counted.has(s.n) && s.start <= t && t < s.end);
+  const out = new Map<string, ThrowStats>();
+  const row = (playerId: string) => out.get(playerId) ?? { playerId, thrown: 0, completed: 0, incomplete: 0, caught: 0 };
+  for (const t of throws) {
+    if (!inCounted(t.releaseSec ?? t.startSec)) continue;
+    const thrower = t.thrower.playerId;
+    const receiver = t.incomplete ? null : t.receiver.playerId;
+    if (thrower) {
+      const r = row(thrower);
+      r.thrown += 1;
+      if (t.incomplete) r.incomplete += 1;
+      else if (receiver && receiver !== thrower) r.completed += 1;
+      out.set(thrower, r);
+    }
+    if (receiver && receiver !== thrower) {
+      const r = row(receiver);
+      r.caught += 1;
+      out.set(receiver, r);
+    }
+  }
+  return out;
+}
+
+export interface ShotTeams {
+  shot: Shot;
+  teams: Record<Team, TeamMetrics>;
+}
+
+/** Each counted, mapped shot's team numbers, in film order. */
+export function teamsByShot(results: readonly ShotResult[], counted: ReadonlySet<number>): ShotTeams[] {
+  return results
+    .filter((r) => counted.has(r.shot.n) && r.mappedShare >= 0.5)
+    .map((r) => ({ shot: r.shot, teams: r.teams }));
 }

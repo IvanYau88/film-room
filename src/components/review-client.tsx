@@ -801,6 +801,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             anchored={field.anchors.length > 0}
             anchorTimes={field.anchors.map((a) => a.t + tracking.run!.youtubeOffsetSec)}
             sections={sections}
+            throws={throws?.throws ?? []}
             onGo={(t) => playerRef.current?.pauseAt(t)}
           />
         )}
