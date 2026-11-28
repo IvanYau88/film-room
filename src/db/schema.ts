@@ -64,6 +64,28 @@ export const filmSections = pgTable(
   (t) => [index("film_sections_film_idx").on(t.filmId, t.startSec)],
 ).enableRLS();
 
+/**
+ * Frames the coach checked for training the person detector: every person in the frame boxed, the tracker's
+ * misses added and its false boxes removed. In YouTube time (`t`, the tracking frame's time), so they belong to
+ * the film's video and outlive any one tracking run. Boxes are [x, y, w, h], normalized 0 to 1.
+ */
+export const detectorChecks = pgTable(
+  "detector_checks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    filmId: uuid("film_id")
+      .notNull()
+      .references(() => films.id, { onDelete: "cascade" }),
+    t: doublePrecision("t").notNull(),
+    boxes: jsonb("boxes").$type<[number, number, number, number][]>().notNull(),
+    /** How many of the boxes the coach added (the tracker missed them) and removed (not a person). */
+    added: integer("added").notNull().default(0),
+    removed: integer("removed").notNull().default(0),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("detector_checks_film_t_idx").on(t.filmId, t.t)],
+).enableRLS();
+
 export const clips = pgTable(
   "clips",
   {

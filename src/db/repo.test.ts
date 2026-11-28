@@ -309,4 +309,20 @@ describe("practice sections", () => {
     await repo.deleteFilm(film.id);
     expect(await repo.listSections(film.id)).toEqual([]);
   });
+
+  it("keeps one check per frame, replacing it when checked again, and drops checks with the film", async () => {
+    const film = await repo.createFilm({ title: "Checks", youtubeId: "dQw4w9WgXcQ", filmedOn: "2026-11-11" });
+    const box: [number, number, number, number] = [0.1, 0.2, 0.02, 0.05];
+    await repo.saveDetectorCheck(film.id, { t: 30.5, boxes: [box], added: 1, removed: 0 });
+    await repo.saveDetectorCheck(film.id, { t: 12, boxes: [], added: 0, removed: 2 });
+    const again = await repo.saveDetectorCheck(film.id, { t: 30.5, boxes: [box, box], added: 2, removed: 1 });
+    expect(again.map((c) => [c.t, c.boxes.length, c.added, c.removed])).toEqual([
+      [12, 0, 0, 2],
+      [30.5, 2, 2, 1],
+    ]);
+    expect(await repo.deleteDetectorCheck(film.id, again[0]!.id)).toBe(true);
+    expect(await repo.deleteDetectorCheck(film.id, again[0]!.id)).toBe(false);
+    await repo.deleteFilm(film.id);
+    expect(await repo.listDetectorChecks(film.id)).toEqual([]);
+  });
 });

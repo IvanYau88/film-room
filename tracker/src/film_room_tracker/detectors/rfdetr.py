@@ -40,6 +40,26 @@ _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 # The pretrained checkpoints use COCO's 91-slot category layout, where slot 1 is "person".
 _PERSON_SLOT = 1
+#: Written beside fine-tuned weights by `tracker finetune` (`finetune.py`): class count, person slot.
+FINETUNE_META = "finetune.json"
+
+
+def finetune_meta(models_dir: Path) -> dict[str, Any] | None:
+    """What `tracker finetune` recorded about the weights in models_dir, or None for the pretrained ones."""
+    path = models_dir / FINETUNE_META
+    if not path.is_file():
+        return None
+    import json
+
+    meta = json.loads(path.read_text())
+    if not isinstance(meta.get("num_classes"), int) or not isinstance(meta.get("person_slot"), int):
+        raise ValueError(f"{path} does not say num_classes and person_slot")
+    return meta
+
+
+def person_slot(models_dir: Path) -> int:
+    meta = finetune_meta(models_dir)
+    return _PERSON_SLOT if meta is None else int(meta["person_slot"])
 
 
 def check_variant(variant: str) -> str:
@@ -83,6 +103,16 @@ def _load_torch_model(variant: str, models_dir: Path) -> tuple[Any, Path]:
     logging.getLogger("rf-detr").setLevel(logging.ERROR)
     cls = getattr(rfdetr, _CLASS_NAMES[check_variant(variant)])
     weights = models_dir / f"rf-detr-{variant}.pth"
+    meta = finetune_meta(models_dir)
+    if meta is not None:
+        # Fine-tuned weights (`tracker finetune`): never downloaded, and their head has their own classes.
+        if meta.get("variant") != variant:
+            raise ValueError(
+                f"the fine-tuned weights in {models_dir} are RF-DETR {meta.get('variant')}, not {variant}"
+            )
+        if not weights.is_file():
+            raise FileNotFoundError(f"no fine-tuned weights at {weights}")
+        return cls(pretrain_weights=str(weights), num_classes=int(meta["num_classes"])), weights
     if not weights.is_file():
         log.info("downloading RF-DETR %s weights into %s", variant, models_dir)
     model = cls(pretrain_weights=str(weights))
@@ -95,10 +125,12 @@ def _normalize_batch(tiles: list[np.ndarray]) -> np.ndarray:
     return np.ascontiguousarray(batch.transpose(0, 3, 1, 2))
 
 
-def _decode(dets: np.ndarray, logits: np.ndarray, input_px: int, threshold: float) -> list[TileDetections]:
+def _decode(
+    dets: np.ndarray, logits: np.ndarray, input_px: int, threshold: float, slot: int = _PERSON_SLOT
+) -> list[TileDetections]:
     """Person boxes from raw outputs: dets (B, Q, 4) normalized cxcywh, logits (B, Q, C)."""
     out: list[TileDetections] = []
-    scores = 1.0 / (1.0 + np.exp(-logits[:, :, _PERSON_SLOT]))
+    scores = 1.0 / (1.0 + np.exp(-logits[:, :, slot]))
     for b in range(dets.shape[0]):
         keep = scores[b] >= threshold
         cxcywh = dets[b][keep] * input_px
@@ -132,6 +164,7 @@ class RfDetrTorchDetector:
         if precision == "fp16" and not device.startswith("cuda"):
             raise ValueError("FP16 needs a GPU; use fp32 on CPU")
         model, weights = _load_torch_model(variant, models_dir)
+        self._slot = person_slot(models_dir)
         self._torch = torch
         self._device = torch.device(device)
         # RF-DETR's own wrapper keeps the nn.Module here; we call it directly to get raw outputs.
@@ -170,7 +203,7 @@ class RfDetrTorchDetector:
                     res = self._module(x)
                 dets = res["pred_boxes"].float().cpu().numpy()
                 logits = res["pred_logits"].float().cpu().numpy()
-            out.extend(_decode(dets, logits, self.info.input_px, threshold))
+            out.extend(_decode(dets, logits, self.info.input_px, threshold, self._slot))
         return out
 
     def close(self) -> None:
@@ -305,6 +338,7 @@ class RfDetrOnnxDetector:
             batched[provider] = 16
         self.batch_size = batch_size or batched.get(provider, 1)
         trt = provider == "TensorrtExecutionProvider"
+        self._slot = person_slot(models_dir)
         self.info = DetectorInfo(
             name="rf-detr",
             variant=variant,
@@ -323,7 +357,7 @@ class RfDetrOnnxDetector:
         for start in range(0, len(tiles), self.batch_size):
             batch = _normalize_batch(tiles[start : start + self.batch_size])
             dets, logits = self._session.run(None, {self._input_name: batch})[:2]
-            out.extend(_decode(dets, logits, self.info.input_px, threshold))
+            out.extend(_decode(dets, logits, self.info.input_px, threshold, self._slot))
         return out
 
     def close(self) -> None:

@@ -29,6 +29,8 @@ import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
+import { CheckOverlay, DetectorTrainingPanel, draftResult, startCheck, type CheckDraft } from "./check-frame";
+import type { DetectorCheck } from "@/tracking/detector-checks";
 import type { Section } from "@/lib/sections";
 import { shotsOf } from "@/tracking/workload";
 import { shotIndexAt, shotStarts } from "@/tracking/shots";
@@ -189,6 +191,33 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     run(async () => {
       const r = await api<{ sections: Section[] }>(`/api/films/${film.id}/sections`, { method: "PUT", body: { sections: next } });
       setSections(r.sections);
+    });
+
+  // Frames checked for training the person detector (`check-frame.tsx`), and the frame being checked.
+  const [checks, setChecks] = useState<DetectorCheck[]>([]);
+  const [checkDraft, setCheckDraft] = useState<CheckDraft | null>(null);
+  const hasRun = Boolean(initialTracking?.run);
+  useEffect(() => {
+    if (!hasRun) return;
+    let cancelled = false;
+    api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks`)
+      .then((r) => !cancelled && setChecks(r.checks))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [film.id, hasRun]);
+  const saveCheck = () =>
+    run(async () => {
+      if (!checkDraft) return;
+      const r = await api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks`, { method: "PUT", body: draftResult(checkDraft) });
+      setChecks(r.checks);
+      setCheckDraft(null);
+    });
+  const deleteCheck = (c: DetectorCheck) =>
+    run(async () => {
+      const r = await api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks?id=${c.id}`, { method: "DELETE" });
+      setChecks(r.checks);
     });
 
   const replace = (clip: Clip) => setClips((cs) => cs.map((c) => (c.id === clip.id ? clip : c)));
@@ -671,7 +700,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                 setPlaying(isPlaying);
               }}
             >
-              {tracking?.run && field && !drawing && (
+              {tracking?.run && checkDraft && (
+                <CheckOverlay run={tracking.run} draft={checkDraft} onChange={setCheckDraft} />
+              )}
+              {tracking?.run && field && !drawing && !checkDraft && (
                 <FieldOverlay
                   filmId={film.id}
                   run={tracking.run}
@@ -684,7 +716,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                   onClick={placeMark}
                 />
               )}
-              {tracking?.run && showTracking && !drawing && !anchorDraft && (
+              {tracking?.run && showTracking && !drawing && !anchorDraft && !checkDraft && (
                 <TrackingOverlay
                   filmId={film.id}
                   run={tracking.run}
@@ -906,6 +938,30 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                 setPicked(null);
                 setLabelVersion((v) => v + 1);
               }}
+            />
+          )}
+
+          {tracking?.run && (
+            <DetectorTrainingPanel
+              filmId={film.id}
+              checks={checks}
+              draft={checkDraft}
+              paused={!playing}
+              busy={busy}
+              onCheck={() =>
+                run(async () => {
+                  const t = getTime();
+                  const near = checks.find((c) => Math.abs(c.t - t) < 0.1);
+                  const draft = await startCheck(film.id, tracking.run!, t, near);
+                  if (!draft) throw new Error("No tracking frame here to check");
+                  playerRef.current?.pauseAt(draft.t);
+                  setCheckDraft(draft);
+                })
+              }
+              onSave={() => void saveCheck()}
+              onCancel={() => setCheckDraft(null)}
+              onDelete={(c) => void deleteCheck(c)}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
             />
           )}
         </div>

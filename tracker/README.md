@@ -459,6 +459,21 @@ Measured on an Intel Windows laptop (10 frames of the 10/26 practice, 1080p, 28 
 
 The Intel GPU halves detection time. Its FP32 and FP16 rows gave identical boxes and speed, so the GPU probably computes in FP16 either way; treat its precision label as unverified.
 
+### Fine-tuning the detector
+
+The pretrained RF-DETR has never seen night drone footage of ultimate. It can learn from frames the coach checked in the app: on the review screen, Name tab, **Train the detector**, pause on a frame, **Check this frame**, drag a box around anyone without one, click boxes that are not people, **Frame checked**. About 100 frames spread over different shots, lights and distances is a useful first set. **Download labels** gives the file `tracker finetune` reads.
+
+On a machine with an NVIDIA GPU (after `scripts/cuda.sh setup`):
+
+```bash
+tracker/scripts/cuda.sh finetune film.webm detector-labels-<youtube id>.json -o ~/film-room-detector --epochs 30
+```
+
+Use the video the film was tracked from (the labels carry its size and are on its clock). Each checked frame is cut into the tiles the tracker detects on, every 5th frame is held out, RF-DETR is trained from the pretrained weights (`finetune.py`, `rfdetr`'s own trainer), and both detectors are scored on the held-out frames: the share of people found and the share of boxes that are people, at IoU 0.5. The output folder holds the new `rf-detr-<variant>.pth`, `finetune.json` (one class, the person in slot 0, and where it came from) and `eval.json`.
+
+Track with it only if it scored better: `TRACKER_DETECTOR_DIR=~/film-room-detector` (the ONNX and TensorRT caches for it are kept in that folder too). Checked frames from more films and more nights make it better; a few dozen frames from one shot mostly teach it that shot.
+The fine-tuned weights come from Apache-2.0 RF-DETR weights and the coach's own labels, so they can be used like the pretrained ones.
+
 ## Sharing the GPU with Ollama
 
 Ollama and the tracker share the same 16 GB GPU.

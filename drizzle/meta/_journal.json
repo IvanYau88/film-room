@@ -127,6 +127,13 @@
       "when": 1795841946840,
       "tag": "0017_film_sections",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795854517129,
+      "tag": "0018_detector_checks",
+      "breakpoints": true
     }
   ]
 }

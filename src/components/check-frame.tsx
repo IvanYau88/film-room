@@ -1,0 +1,204 @@
+"use client";
+
+import { useState } from "react";
+import { api } from "@/lib/api";
+import { formatTime } from "@/lib/clip-range";
+import { boxFromCorners, type CheckBox, type DetectorCheck } from "@/tracking/detector-checks";
+import { contentRect, frameAt } from "@/tracking/overlay";
+import type { OverlayFrame, TrackingRunInfo } from "@/tracking/types";
+import { btn, btnPrimary } from "./ui";
+
+/** A frame being checked: the tracker's boxes (each kept or removed) and the boxes the coach added. */
+export interface CheckDraft {
+  t: number;
+  tracker: { box: CheckBox; removed: boolean }[];
+  added: CheckBox[];
+}
+
+/** Load the tracking frame nearest t (YouTube time), every person in it, as a draft to check. */
+export async function startCheck(filmId: string, run: TrackingRunInfo, t: number, existing?: DetectorCheck): Promise<CheckDraft | null> {
+  const { frames } = await api<{ frames: OverlayFrame[] }>(`/api/films/${filmId}/tracking/frames?from=${t - 0.5}&to=${t + 0.5}&all=1`);
+  const frame = frameAt(frames, t, 0.75 / run.processFps + 0.05);
+  if (!frame) return null;
+  const tracker = frame.boxes.map((b) => ({ box: b.box as CheckBox, removed: false }));
+  if (!existing) return { t: frame.t, tracker, added: [] };
+  // Checking again: the saved boxes the tracker also has stay kept, the rest of the tracker's are removed, and
+  // saved boxes the tracker does not have were added.
+  const same = (a: CheckBox, b: CheckBox) => a.every((v, k) => Math.abs(v - b[k]!) < 1e-3);
+  return {
+    t: frame.t,
+    tracker: tracker.map((x) => ({ ...x, removed: !existing.boxes.some((b) => same(b, x.box)) })),
+    added: existing.boxes.filter((b) => !tracker.some((x) => same(b, x.box))),
+  };
+}
+
+/** What a draft saves: every person's box, and how many were added and removed. */
+export function draftResult(d: CheckDraft): Omit<DetectorCheck, "id"> {
+  const kept = d.tracker.filter((x) => !x.removed).map((x) => x.box);
+  return { t: d.t, boxes: [...kept, ...d.added], added: d.added.length, removed: d.tracker.length - kept.length };
+}
+
+/**
+ * The frame being checked, over the paused video: click a box that is not a person to remove it (click again to
+ * keep it), drag around a person the tracker missed to add them, click an added box to take it away.
+ */
+export function CheckOverlay({
+  run,
+  draft,
+  onChange,
+}: {
+  run: TrackingRunInfo;
+  draft: CheckDraft;
+  onChange: (d: CheckDraft) => void;
+}) {
+  const rect = contentRect(run.width, run.height);
+  const [drag, setDrag] = useState<{ from: [number, number]; to: [number, number] } | null>(null);
+  const at = (e: React.PointerEvent<HTMLDivElement>): [number, number] => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  };
+  const style = (b: CheckBox) => ({ left: `${b[0] * 100}%`, top: `${b[1] * 100}%`, width: `${b[2] * 100}%`, height: `${b[3] * 100}%` });
+  const preview = drag ? boxFromCorners(drag.from, drag.to) : null;
+
+  return (
+    <div className="absolute inset-0 z-10" aria-label="Checking this frame">
+      <div
+        className="absolute cursor-crosshair touch-none"
+        style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` }}
+        onPointerDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const p = at(e);
+          setDrag({ from: p, to: p });
+        }}
+        onPointerMove={(e) => drag && setDrag({ ...drag, to: at(e) })}
+        onPointerUp={() => {
+          const box = preview;
+          setDrag(null);
+          if (box) onChange({ ...draft, added: [...draft.added, box] });
+        }}
+      >
+        {draft.tracker.map((x, k) => (
+          <button
+            key={`t${k}`}
+            type="button"
+            aria-label={x.removed ? "Removed box: keep it after all" : "Not a person: remove this box"}
+            aria-pressed={x.removed}
+            className={`absolute rounded-[2px] border-2 ${x.removed ? "border-dashed border-negative bg-negative/20" : "border-white/90"}`}
+            style={{ ...style(x.box), minWidth: 10, minHeight: 14 }}
+            onClick={() => onChange({ ...draft, tracker: draft.tracker.map((y, j) => (j === k ? { ...y, removed: !y.removed } : y)) })}
+          />
+        ))}
+        {draft.added.map((b, k) => (
+          <button
+            key={`a${k}`}
+            type="button"
+            aria-label="Added person: remove"
+            className="absolute rounded-[2px] border-2 border-positive bg-positive/15"
+            style={style(b)}
+            onClick={() => onChange({ ...draft, added: draft.added.filter((_, j) => j !== k) })}
+          />
+        ))}
+        {preview && <span className="pointer-events-none absolute border-2 border-dashed border-positive" style={style(preview)} />}
+      </div>
+      <p className="pointer-events-none absolute left-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-white">
+        Drag around anyone without a box. Click a box that is not a person.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Training the person detector: the frames checked so far, and the buttons to check this frame and to download
+ * the labels for `tracker finetune` (tracker README, "Fine-tuning the detector").
+ */
+export function DetectorTrainingPanel({
+  filmId,
+  checks,
+  draft,
+  paused,
+  busy,
+  onCheck,
+  onSave,
+  onCancel,
+  onDelete,
+  onGo,
+}: {
+  filmId: string;
+  checks: DetectorCheck[];
+  draft: CheckDraft | null;
+  paused: boolean;
+  busy: boolean;
+  onCheck: () => void;
+  onSave: () => void;
+  onCancel: () => void;
+  onDelete: (c: DetectorCheck) => void;
+  onGo: (t: number) => void;
+}) {
+  const added = checks.reduce((s, c) => s + c.added, 0);
+  const removed = checks.reduce((s, c) => s + c.removed, 0);
+  const people = draft ? draftResult(draft) : null;
+  return (
+    <details className="glass rounded-xl p-3 text-sm">
+      <summary className="cursor-pointer font-semibold text-ink">
+        Train the detector{" "}
+        <span className="font-normal text-soft">
+          ({checks.length} frame{checks.length === 1 ? "" : "s"} checked)
+        </span>
+      </summary>
+      <div className="mt-2 space-y-2">
+        <p className="text-xs text-soft">
+          Pause on a frame and check it: box anyone the tracker missed, remove boxes that are not people (bags, cones,
+          shadows). People off the field count too. About 100 frames from different shots, lights and distances make a
+          useful set; spread them out rather than checking frames a second apart.
+        </p>
+        {draft && people ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              {formatTime(draft.t)}: {people.boxes.length} people ({people.added} added, {people.removed} removed)
+            </span>
+            <button type="button" className={btnPrimary} disabled={busy} onClick={onSave}>
+              Frame checked
+            </button>
+            <button type="button" className={btn} onClick={onCancel}>
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={btnPrimary} disabled={busy || !paused} onClick={onCheck} title={paused ? undefined : "Pause first"}>
+              Check this frame
+            </button>
+            {checks.length > 0 && (
+              <a className={btn} href={`/api/films/${filmId}/tracking/checks/export`} download>
+                Download labels
+              </a>
+            )}
+          </div>
+        )}
+        {checks.length > 0 && (
+          <>
+            <p className="text-xs text-soft">
+              So far {added} missed {added === 1 ? "person" : "people"} added and {removed} false {removed === 1 ? "box" : "boxes"} removed.
+            </p>
+            <ul className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto text-xs" aria-label="Checked frames">
+              {checks.map((c) => (
+                <li key={c.id} className="flex items-center gap-1 rounded-md border border-line px-1.5 py-1">
+                  <button type="button" className="tnum font-mono text-accent underline" onClick={() => onGo(c.t)}>
+                    {formatTime(c.t)}
+                  </button>
+                  <span className="text-soft">
+                    +{c.added} −{c.removed}
+                  </span>
+                  <button type="button" className="text-soft hover:text-negative" aria-label={`Remove the check at ${formatTime(c.t)}`} onClick={() => onDelete(c)}>
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </details>
+  );
+}

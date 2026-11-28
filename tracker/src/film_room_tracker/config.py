@@ -73,6 +73,8 @@ class Settings:
     retention_days: float = 30.0
     max_upload_gb: float = 200.0
     max_usd_per_job: float | None = None
+    # Fine-tuned detector weights (`tracker finetune -o DIR`) to track with instead of the pretrained ones.
+    detector_dir: Path | None = None
     child_exit_grace_sec: float = 10.0
 
     @property
@@ -81,7 +83,7 @@ class Settings:
 
     @property
     def models_dir(self) -> Path:
-        return self.data_dir / "models"
+        return self.detector_dir or self.data_dir / "models"
 
     @property
     def db_path(self) -> Path:
@@ -126,6 +128,9 @@ class Settings:
             retention_days=_float("TRACKER_RETENTION_DAYS", 30.0) or 30.0,
             max_upload_gb=_float("TRACKER_MAX_UPLOAD_GB", 200.0) or 200.0,
             max_usd_per_job=_float("TRACKER_MAX_USD_PER_JOB", None),
+            detector_dir=Path(env["TRACKER_DETECTOR_DIR"]).expanduser()
+            if env.get("TRACKER_DETECTOR_DIR")
+            else None,
         )
 
     def check_media_path(self, path: Path) -> Path:
