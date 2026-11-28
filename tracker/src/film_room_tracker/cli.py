@@ -349,7 +349,7 @@ def cmd_finetune(args: argparse.Namespace) -> int:
     missing = [m for m in ("pytorch_lightning", "albumentations") if importlib.util.find_spec(m) is None]
     if missing:
         raise CliError(
-            f"training needs {', '.join(missing)}: run scripts/cuda.sh train-setup (after setup), then try again"
+            f"training needs {', '.join(missing)}: run scripts/cuda.sh train-setup (after setup) first"
         )
     settings = Settings.from_env()
     profile = load_profile(args.profile or settings.profile, settings.profiles_dir).with_overrides(
