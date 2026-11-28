@@ -136,7 +136,7 @@ The next deploy applies it.
 ## Deploy to Vercel
 
 The app deploys as a standard Next.js project.
-No `vercel.json` is needed: Vercel detects Next.js, uses the `vercel-build` script from `package.json` as the build command, and the two routes that call the LLM set their own `maxDuration` (60 seconds) in their route files.
+`vercel.json` only turns off Vercel's own Git deployments (see [Deploying from GitHub Actions](#deploying-from-github-actions)); otherwise Vercel detects Next.js, uses the `vercel-build` script from `package.json` as the build command, and the two routes that call the LLM set their own `maxDuration` (60 seconds) in their route files.
 
 1. Set up the Supabase database as described above and keep the pooled `DATABASE_URL`.
 2. Push this repository to GitHub (or GitLab or Bitbucket).
@@ -186,8 +186,10 @@ One-time setup, in this order:
 2. In GitHub, **Settings, Secrets and variables, Actions**: add a repository secret named `VERCEL_TOKEN` with that token.
 3. Merge the workflow to `main`.
    Its first run is the deployment of that merge: check **Actions** for a green run.
-4. In Vercel, **Settings, Git**: set **Create deployments** to disabled, so a push no longer starts a second, blocked deployment.
-   Do this only after step 3 has worked.
+
+`vercel.json` sets `git.deploymentEnabled` to `false`, so a push or pull request no longer starts Vercel's own Git deployment.
+Those were blocked for collaborators and showed a red X on every pull request; deployments made through the API, like the workflow's, are not affected.
+The workflow is now the only way `main` goes live, so if `VERCEL_TOKEN` expires or is revoked, nothing deploys until it is replaced.
 
 The team and project ids in the workflow are not secrets.
 Change them there if the project moves.
