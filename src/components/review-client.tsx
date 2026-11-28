@@ -25,6 +25,7 @@ import { TrackingPanel, type TrackingState } from "./tracking-panel";
 import { useClipStrokes } from "./use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
 import { NamingProgressPanel } from "./naming-progress";
+import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { shotsOf } from "@/tracking/workload";
 import { shotIndexAt, shotStarts } from "@/tracking/shots";
 import type { Throw } from "@/tracking/throws";
@@ -418,6 +419,25 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     setComposer({ start: range.start, end: range.end });
   }, [markStart, getTime, durationSec]);
 
+  // The drone shot being watched, for the cuts panel.
+  const currentShot = useMemo(() => {
+    if (!shots.length || !shotRunInfo) return null;
+    const k = shotIndexAt(shots, nowSec);
+    const end = shots[k + 1] ?? shotRunInfo.trackedSpan[1] + shotRunInfo.youtubeOffsetSec;
+    return { start: shots[k]!, end };
+  }, [shots, nowSec, shotRunInfo]);
+
+  /** A cut drafted as a pending clip for the player who made it. */
+  const draftCut = useCallback(
+    async (d: CutDraft) => {
+      const { clip } = await api<{ clip: Clip }>(`/api/films/${film.id}/clips`, {
+        body: { startSec: d.startSec, endSec: d.endSec, tag: "coaching", note: d.note, status: "pending", playerIds: d.playerIds },
+      });
+      setClips((cs) => [...cs, clip]);
+    },
+    [film.id],
+  );
+
   /** Pause a few seconds into the previous or next drone shot, past the cut. */
   const jumpShot = useCallback(
     (step: 1 | -1) => {
@@ -668,6 +688,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               setFinding(null);
               setShownTrack(null);
             }}
+          />
+        )}
+
+        {tracking?.run && (
+          <CutsPanel
+            filmId={film.id}
+            shot={currentShot}
+            names={names}
+            onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
+            onDraft={draftCut}
           />
         )}
 
