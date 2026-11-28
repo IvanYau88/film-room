@@ -339,10 +339,18 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_finetune(args: argparse.Namespace) -> int:
+    import importlib.util
+
     from film_room_tracker.devices import open_detector
     from film_room_tracker.finetune import FinetuneError, finetune, format_report, rfdetr_trainer
     from film_room_tracker.profiles import load_profile
 
+    # Checked before minutes of reading frames: RF-DETR's trainer is an optional install.
+    missing = [m for m in ("pytorch_lightning", "albumentations") if importlib.util.find_spec(m) is None]
+    if missing:
+        raise CliError(
+            f"training needs {', '.join(missing)}: run scripts/cuda.sh train-setup (after setup), then try again"
+        )
     settings = Settings.from_env()
     profile = load_profile(args.profile or settings.profile, settings.profiles_dir).with_overrides(
         _parse_overrides(args.overrides)

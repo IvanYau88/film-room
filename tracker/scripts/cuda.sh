@@ -2,6 +2,7 @@
 # Linux with an NVIDIA GPU (for example a rented A10): the locked environment, with the CPU PyTorch
 # wheels that uv.lock pins on Linux swapped for CUDA builds.
 #   tracker/scripts/cuda.sh setup        # once, and again after anything runs `uv sync`
+#   tracker/scripts/cuda.sh train-setup  # after setup, only to run `tracker finetune`
 #   tracker/scripts/cuda.sh setup-trt    # optional, after setup: TensorRT for --device tensorrt
 #   tracker/scripts/cuda.sh doctor       # any tracker command, run without re-syncing
 # TORCH_CUDA picks the wheel variant and must suit the driver (the "CUDA Version" nvidia-smi shows):
@@ -23,6 +24,14 @@ if [[ "${1:-}" == "setup-trt" ]]; then
   "$uv" pip install "onnxruntime-gpu>=1.24" "tensorrt-cu12>=10.9"
   exec "$uv" run --no-sync python -c \
     'import onnxruntime as o; o.preload_dlls(); print("onnxruntime", o.__version__, o.get_available_providers())'
+fi
+
+if [[ "${1:-}" == "train-setup" ]]; then
+  # Optional, for `tracker finetune`: RF-DETR's trainer (PyTorch Lightning) and the image augmentations it uses.
+  # Not in uv.lock, so `setup` (or anything running `uv sync`) removes them again: run this after `setup`.
+  "$uv" pip install "rfdetr[train,loggers]==1.11.2" "albumentations==2.0.8"
+  exec "$uv" run --no-sync python -c \
+    'import pytorch_lightning as pl, albumentations as a, torch; print("lightning", pl.__version__, "albumentations", a.__version__, "cuda", torch.cuda.is_available())'
 fi
 
 if [[ "${1:-}" == "setup" ]]; then

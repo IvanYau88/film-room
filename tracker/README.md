@@ -463,7 +463,7 @@ The Intel GPU halves detection time. Its FP32 and FP16 rows gave identical boxes
 
 The pretrained RF-DETR has never seen night drone footage of ultimate. It can learn from frames the coach checked in the app: on the review screen, Name tab, **Train the detector**, pause on a frame (the panel suggests frames where tracks start, end or flicker mid-shot, spread over shots), **Check this frame**, drag a box around anyone without one, click boxes that are not people (or right-drag over several), Shift+click or Shift+drag anything too far or dark to tell (unsure), **Frame checked**. About 100 frames per night, a few from every shot, is a useful set. **Download labels** gives the file `tracker finetune` reads; it records each frame's shot.
 
-On a machine with an NVIDIA GPU (after `scripts/cuda.sh setup`), with the videos the films were tracked from:
+On a machine with an NVIDIA GPU, after `scripts/cuda.sh setup` and then `scripts/cuda.sh train-setup` (RF-DETR's trainer and Albumentations, which tracking does not need), with the videos the films were tracked from:
 
 ```bash
 tracker/scripts/cuda.sh finetune \
