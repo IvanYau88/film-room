@@ -32,6 +32,25 @@ export async function startCheck(filmId: string, run: TrackingRunInfo, t: number
   };
 }
 
+/**
+ * Removes every box whose centre is inside `area` (tracker boxes are marked removed, added ones dropped). A
+ * right click without a drag is a tiny area: it removes the boxes under the pointer.
+ */
+export function sweepRemove(d: CheckDraft, area: CheckBox): CheckDraft {
+  const click = area[2] < 0.004 && area[3] < 0.004;
+  const inside = (b: CheckBox) => {
+    if (click) return area[0] >= b[0] && area[0] <= b[0] + b[2] && area[1] >= b[1] && area[1] <= b[1] + b[3];
+    const cx = b[0] + b[2] / 2;
+    const cy = b[1] + b[3] / 2;
+    return cx >= area[0] && cx <= area[0] + area[2] && cy >= area[1] && cy <= area[1] + area[3];
+  };
+  return {
+    ...d,
+    tracker: d.tracker.map((x) => (inside(x.box) ? { ...x, removed: true } : x)),
+    added: d.added.filter((b) => !inside(b)),
+  };
+}
+
 /** What a draft saves: every person's box, and how many were added and removed. */
 export function draftResult(d: CheckDraft): Omit<DetectorCheck, "id"> {
   const kept = d.tracker.filter((x) => !x.removed).map((x) => x.box);
@@ -52,30 +71,47 @@ export function CheckOverlay({
   onChange: (d: CheckDraft) => void;
 }) {
   const rect = contentRect(run.width, run.height);
-  const [drag, setDrag] = useState<{ from: [number, number]; to: [number, number] } | null>(null);
+  // Left drag draws a missed person; right drag sweeps an area and removes every box centred in it.
+  const [drag, setDrag] = useState<{ from: [number, number]; to: [number, number]; remove: boolean } | null>(null);
   const at = (e: React.PointerEvent<HTMLDivElement>): [number, number] => {
     const r = e.currentTarget.getBoundingClientRect();
     return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
   };
   const style = (b: CheckBox) => ({ left: `${b[0] * 100}%`, top: `${b[1] * 100}%`, width: `${b[2] * 100}%`, height: `${b[3] * 100}%` });
-  const preview = drag ? boxFromCorners(drag.from, drag.to) : null;
+  const preview = drag ? boxFromCorners(drag.from, drag.to, drag.remove ? 0 : undefined) : null;
 
   return (
     <div className="absolute inset-0 z-10" aria-label="Checking this frame">
       <div
         className="absolute cursor-crosshair touch-none"
         style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` }}
-        onPointerDown={(e) => {
-          if (e.target !== e.currentTarget) return;
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDownCapture={(e) => {
+          // A right press starts a sweep from anywhere, boxes included.
+          if (e.button !== 2) return;
+          e.preventDefault();
+          e.stopPropagation();
           e.currentTarget.setPointerCapture(e.pointerId);
           const p = at(e);
-          setDrag({ from: p, to: p });
+          setDrag({ from: p, to: p, remove: true });
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0 || e.target !== e.currentTarget) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const p = at(e);
+          setDrag({ from: p, to: p, remove: false });
         }}
         onPointerMove={(e) => drag && setDrag({ ...drag, to: at(e) })}
         onPointerUp={() => {
           const box = preview;
+          const sweep = drag?.remove;
           setDrag(null);
-          if (box) onChange({ ...draft, added: [...draft.added, box] });
+          if (!box) return;
+          if (!sweep) {
+            onChange({ ...draft, added: [...draft.added, box] });
+            return;
+          }
+          onChange(sweepRemove(draft, box));
         }}
       >
         {draft.tracker.map((x, k) => (
@@ -99,10 +135,15 @@ export function CheckOverlay({
             onClick={() => onChange({ ...draft, added: draft.added.filter((_, j) => j !== k) })}
           />
         ))}
-        {preview && <span className="pointer-events-none absolute border-2 border-dashed border-positive" style={style(preview)} />}
+        {preview && (
+          <span
+            className={`pointer-events-none absolute border-2 border-dashed ${drag?.remove ? "border-negative bg-negative/10" : "border-positive"}`}
+            style={style(preview)}
+          />
+        )}
       </div>
       <p className="pointer-events-none absolute left-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-white">
-        Drag around anyone without a box. Click a box that is not a person.
+        Drag around anyone without a box. Click a box that is not a person, or right-drag over several to remove them.
       </p>
     </div>
   );
