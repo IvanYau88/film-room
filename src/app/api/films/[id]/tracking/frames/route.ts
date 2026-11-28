@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { suggestLabels } from "@/tracking/links";
-import { learnLooks } from "@/tracking/look-metric";
 import { visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { buildOverlayFrames } from "@/tracking/overlay";
 import { requireCoach } from "@/tracking/server";
+import { cachedSuggestions } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
 /** Longest window one request may ask for, in seconds. */
@@ -32,7 +31,14 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   ]);
   const hidden = run.hiddenTracks;
   const named = visibleLabels(labels, hidden);
-  const learned = learnLooks(visibleTracks(tracks, hidden), named, run.sceneCuts);
-  const suggestions = suggestLabels(learned.tracks, named, run.sceneCuts, run.width / run.height, learned.params, rejected);
+  const suggestions = cachedSuggestions({
+    runId: run.id,
+    tracks: visibleTracks(tracks, hidden),
+    labels: named,
+    hidden,
+    rejected,
+    sceneCuts: run.sceneCuts,
+    aspect: run.width / run.height,
+  });
   return NextResponse.json({ frames: buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, hidden) });
 });
