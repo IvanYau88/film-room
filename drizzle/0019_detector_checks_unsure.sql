@@ -1,0 +1,1 @@
+ALTER TABLE "detector_checks" ADD COLUMN "unsure" jsonb DEFAULT '[]'::jsonb NOT NULL;

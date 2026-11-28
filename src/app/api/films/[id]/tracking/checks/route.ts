@@ -8,6 +8,7 @@ const unit = z.number().min(0).max(1);
 const putSchema = z.object({
   t: z.number().min(0).max(60 * 60 * 24),
   boxes: z.array(z.tuple([unit, unit, unit, unit])).max(300),
+  unsure: z.array(z.tuple([unit, unit, unit, unit])).max(300).default([]),
   added: z.int().min(0).max(300),
   removed: z.int().min(0).max(300),
 });
