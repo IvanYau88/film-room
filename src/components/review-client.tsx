@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
 import { completeMark, formatTime } from "@/lib/clip-range";
@@ -52,12 +52,46 @@ const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.loc
 /** Seconds into a shot to pause at: past the cut, where the drone has settled and tracks have started. */
 const SHOT_SETTLE_SEC = 3;
 
+const THEATER_KEY = "film-room:theater";
+const theaterListeners = new Set<() => void>();
+let theaterFallback = true;
+
+/** Theater mode on unless this browser turned it off; storage can be blocked, then it lasts until reload. */
+function readTheater(): boolean {
+  try {
+    const saved = window.localStorage.getItem(THEATER_KEY);
+    return saved === null ? theaterFallback : saved === "1";
+  } catch {
+    return theaterFallback;
+  }
+}
+
+function writeTheater(on: boolean) {
+  theaterFallback = on;
+  try {
+    window.localStorage.setItem(THEATER_KEY, on ? "1" : "0");
+  } catch {
+    // Blocked: the fallback holds it.
+  }
+  theaterListeners.forEach((l) => l());
+}
+
+function subscribeTheater(listener: () => void) {
+  theaterListeners.add(listener);
+  return () => {
+    theaterListeners.delete(listener);
+  };
+}
+
 export function ReviewClient({ film: initialFilm, initialClips, roster, speech, tracking: initialTracking }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [film, setFilm] = useState(initialFilm);
   const [clips, setClips] = useState(initialClips);
   const [nowSec, setNowSec] = useState(0);
   const [playing, setPlaying] = useState(false);
+  // Theater: the video spans the window (up to the window's height), clips and panels below it. Remembered per browser.
+  const theater = useSyncExternalStore(subscribeTheater, readTheater, () => true);
+  const toggleTheater = useCallback(() => writeTheater(!readTheater()), []);
   const [tracking, setTracking] = useState(initialTracking);
   const [showTracking, setShowTracking] = useState(true);
   const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
@@ -485,6 +519,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       else if (e.key === "e" || e.key === "E") markOut();
       else if (e.key === "m" || e.key === "M") toggleVoice();
       else if (e.key === "d" || e.key === "D") toggleDrawing();
+      else if (e.key === "t" || e.key === "T") toggleTheater();
       else if ((e.key === "[" || e.key === "]") && shots.length > 1) jumpShot(e.key === "]" ? 1 : -1);
       else if (e.key === " " && !el.closest("button, a")) {
         e.preventDefault();
@@ -496,7 +531,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [markIn, markOut, toggleVoice, toggleDrawing, getTime, shots, jumpShot]);
+  }, [markIn, markOut, toggleVoice, toggleDrawing, getTime, shots, jumpShot, toggleTheater]);
 
   const onReady = useCallback(
     (duration: number) => {
@@ -514,14 +549,22 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   const rangeLabel = (r: { start: number; end: number }) => `${formatTime(r.start)} - ${formatTime(r.end)}`;
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_28rem]">
+    <div className={theater ? "grid gap-4" : "grid gap-4 lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_28rem]"}>
       <div className="min-w-0 space-y-4">
         <FilmHeader film={film} onChange={setFilm} />
 
         <div className="sticky top-0 z-20 -mx-4 space-y-2 sticky-bar px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0">
           {/* Pinned, the video stays at most half the window tall, so the naming panel and clips below it
               still scroll into view on a short window. */}
-          <div className="mx-auto max-w-[calc(50vh*16/9)] lg:max-w-none">
+          <div
+            className={
+              theater
+                ? // Out of the page column to (nearly) the window's width, on black like YouTube's theater mode.
+                  "mx-auto max-w-[calc(50vh*16/9)] lg:mx-[calc(50%-50vw+0.5rem)] lg:max-w-none lg:rounded-xl lg:bg-black"
+                : "mx-auto max-w-[calc(50vh*16/9)] lg:max-w-none"
+            }
+          >
+            <div className={theater ? "lg:mx-auto lg:max-w-[calc((100dvh-10rem)*16/9)]" : undefined}>
             <YouTubePlayer
               ref={playerRef}
               videoId={film.youtubeId}
@@ -567,6 +610,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               />
             </YouTubePlayer>
           </div>
+          </div>
           <Timeline
             durationSec={durationSec}
             nowSec={nowSec}
@@ -602,6 +646,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               <PenIcon className="size-4" />
               Draw
               <kbd className={`hidden rounded border px-1 font-mono text-xs sm:inline ${drawing ? "border-accent-ink/40" : "border-line text-soft"}`}>D</kbd>
+            </button>
+            <button
+              type="button"
+              className={theater ? btnPrimary : btn}
+              aria-pressed={theater}
+              onClick={toggleTheater}
+              title="Theater mode: a bigger video, with the panels below it (T)"
+            >
+              Theater
+              <kbd className="hidden rounded border border-line px-1 font-mono text-xs sm:inline">T</kbd>
             </button>
             {shots.length > 1 && (
               <span className="flex items-center gap-1">
@@ -828,13 +882,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
         <details className="hidden text-sm text-soft lg:block">
           <summary className="cursor-pointer font-medium text-ink">Keyboard shortcuts</summary>
           <p className="mt-1">
-            S mark start, E mark end and add a clip, M toggle voice, D draw on the clip (Ctrl+Z undoes a drawing), Space
+            S mark start, E mark end and add a clip, M toggle voice, D draw on the clip (Ctrl+Z undoes a drawing), T theater mode, Space
             play or pause, Left and Right skip 5 seconds.
           </p>
         </details>
       </div>
 
-      <aside aria-label="Clips" className="min-w-0 space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:pr-1">
+      <aside
+        aria-label="Clips"
+        className={theater ? "min-w-0 space-y-4" : "min-w-0 space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:pr-1"}
+      >
         {error && (
           <p role="alert" className="rounded-lg bg-negative-bg p-2.5 text-sm text-negative">
             {error}
