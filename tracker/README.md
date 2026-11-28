@@ -556,6 +556,12 @@ Nothing beat the defaults, so they stay. Twelve seconds of one practice is a sma
 
 A hand-labelled test clip (for HOTA, IDF1 and ID-switch counts with `trackers eval`) is the next step for tuning beyond this.
 
+### Crossings
+
+When one player passes in front of another the tracker can hand each ID to the other player, and a name given before the crossing carries on to the wrong person.
+After stitching, `crossings.py` finds every pair of tracks whose boxes overlapped (30% of the smaller box, 0.2 s or more) and came apart, and compares how each looked over the 3 s before and after (the appearance samples already taken, no second pass over the video). If each looks more like the other's earlier self (the swapped pairing at least 25% closer), both tracks are cut at the end of the crossing, and the app suggests names for the new pieces. Cutting is safe whichever way the truth goes; swapping the tails back is left to the coach (Swap here, and the app's Crossings list).
+`[postprocess] split_crossings = false` turns it off; the header's `stats.crossing_splits` counts the cuts. It needs `[appearance]`.
+
 ### Known weaknesses on this footage
 
 - **Hard cuts.** The file joins several drone flights. At a cut every track ends and new IDs start, so the coach labels players again in each flight.

@@ -75,6 +75,9 @@ class PostprocessSection(_Strict):
     stitch_max_dist_box_h: float = Field(default=1.5, ge=0)
     interpolate_max_gap_sec: float = Field(default=1.0, ge=0)
     min_track_sec: float = Field(default=1.0, ge=0)
+    # Cut both tracks where two players crossed and each then looks like the other (`crossings.py`).
+    # Needs [appearance]; off, a swapped identity carries the coach's name onto the wrong player.
+    split_crossings: bool = True
 
 
 class ScenesSection(_Strict):

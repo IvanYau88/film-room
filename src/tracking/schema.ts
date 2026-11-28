@@ -279,6 +279,7 @@ export const statsSchema = z.object({
   detections: nonNegativeInt.describe("Boxes after tiling merge and filters, before tracking"),
   raw_tracks: nonNegativeInt,
   stitched_joins: nonNegativeInt,
+  crossing_splits: nonNegativeInt.optional().describe("Crossings where two tracks looked swapped and both were cut"),
   dropped_short_tracks: nonNegativeInt,
   interpolated_boxes: nonNegativeInt,
 });

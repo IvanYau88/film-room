@@ -23,6 +23,7 @@ from film_room_tracker import (
     __version__,
     appearance,
     camera,
+    crossings,
     detcache,
     disc,
     field_filter,
@@ -454,6 +455,10 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             scene_cuts=tuple(scene_cuts),
         ),
     )
+    swap_cuts = 0
+    if pp.split_crossings and profile.appearance.enabled:
+        tracks, swap_cuts = crossings.split_swaps(tracks)
+        log.info("crossings: %d where two players looked swapped, both tracks cut", swap_cuts)
     tracks, dropped = postprocess.drop_short(tracks, pp.min_track_sec)
     field_doc: dict[str, Any] | None = None
     if field_params is not None:
@@ -528,6 +533,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         "detections": detections_total,
         "raw_tracks": raw_count,
         "stitched_joins": joins,
+        "crossing_splits": swap_cuts,
         "dropped_short_tracks": dropped,
         "interpolated_boxes": interpolated,
     }

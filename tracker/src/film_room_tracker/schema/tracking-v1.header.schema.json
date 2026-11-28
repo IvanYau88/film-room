@@ -794,6 +794,12 @@
           "minimum": 0,
           "maximum": 9007199254740991
         },
+        "crossing_splits": {
+          "description": "Crossings where two tracks looked swapped and both were cut",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
         "dropped_short_tracks": {
           "type": "integer",
           "minimum": 0,
