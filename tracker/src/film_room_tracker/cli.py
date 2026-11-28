@@ -389,6 +389,52 @@ def cmd_finetune(args: argparse.Namespace) -> int:
     return 0
 
 
+#: What `tracker detscore` compares when no --variant is given: the profile as it is, players drawn larger
+#: on the tiles (more tiles, slower), and the aspect filter loosened for people sitting or bending.
+DETSCORE_VARIANTS: list[tuple[str, dict[str, Any]]] = [
+    ("current", {}),
+    ("tiles-96px", {"tiling.target_player_px": 96}),
+    ("tiles-128px", {"tiling.target_player_px": 128, "tiling.max_scale": 3.5}),
+    ("loose-aspect", {"filters.min_aspect": 0.3}),
+]
+
+
+def cmd_detscore(args: argparse.Namespace) -> int:
+    from film_room_tracker.devices import open_detector
+    from film_room_tracker.finetune import FinetuneError, detscore, format_detscore
+    from film_room_tracker.profiles import load_profile
+
+    settings = Settings.from_env()
+    profile = load_profile(args.profile or settings.profile, settings.profiles_dir)
+    variant = args.variant_model or settings.variant
+    models_dir = Path(args.models_dir).expanduser() if args.models_dir else settings.models_dir
+    variants = (
+        [(name, _parse_overrides(sets.split(","))) for name, sets in args.variant]
+        if args.variant
+        else DETSCORE_VARIANTS
+    )
+
+    def opened() -> Any:
+        return open_detector(args.device, "rfdetr", variant, args.precision, models_dir).detector
+
+    probe = opened()
+    tile_px = probe.info.input_px
+    probe.close()
+    try:
+        report = detscore(
+            [(Path(v), Path(lab)) for v, lab in args.film],
+            profile,
+            variants,
+            tile_px,
+            opened,
+            Path(args.output),
+        )
+    except FinetuneError as e:
+        raise CliError(str(e)) from e
+    print(format_detscore(report))
+    return 0
+
+
 def cmd_bench(args: argparse.Namespace) -> int:
     from film_room_tracker.bench import format_table, run_bench
     from film_room_tracker.gpu import GpuGate, LeaseFile, OllamaClient
@@ -694,6 +740,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile")
     p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
     p.set_defaults(func=cmd_finetune)
+
+    p = sub.add_parser(
+        "detscore",
+        help="score the detector on frames checked in the app, under profile variants, with its misses",
+    )
+    p.add_argument("--film", nargs=2, action="append", required=True, metavar=("VIDEO", "LABELS"))
+    p.add_argument(
+        "--variant",
+        nargs=2,
+        action="append",
+        metavar=("NAME", "KEY=VALUE,..."),
+        help="a profile variant to score, e.g. big tiling.target_player_px=96 (default: a set of tile sizes)",
+    )
+    p.add_argument(
+        "-o", "--output", required=True, help="folder for detscore.json and the missed-people sheets"
+    )
+    p.add_argument(
+        "--models-dir", help="detector weights to score (default: the pretrained or TRACKER_DETECTOR_DIR)"
+    )
+    p.add_argument("--device", default="auto")
+    p.add_argument("--precision", default="auto", choices=["auto", "fp16", "fp32"])
+    p.add_argument("--model-variant", dest="variant_model", choices=["nano", "small", "medium", "large"])
+    p.add_argument("--profile")
+    p.set_defaults(func=cmd_detscore)
 
     p = sub.add_parser("track", help="run the pipeline in this process (no service) and write the result")
     p.add_argument("file")

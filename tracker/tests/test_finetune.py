@@ -236,3 +236,51 @@ def test_labels_carry_unsure_boxes(tmp_path: Path, synthetic_video: Path) -> Non
     path.write_text(json.dumps(doc))
     [f] = load_labels(path, info)
     assert f.unsure.shape == (1, 4) and f.boxes.shape == (0, 4)
+
+
+def test_people_too_short_to_track_are_not_scored() -> None:
+    from film_room_tracker.finetune import scored_truth
+
+    f = LabelledFrame(
+        1.0, np.array([[0, 0, 10, 40], [50, 0, 55, 8]], dtype=np.float32), unsure=np.zeros((0, 4), np.float32)
+    )
+    truth, ignored = scored_truth(f, BoxFilter(12.0, 300.0, 0.6, 6.0, None))
+    assert truth.tolist() == [[0, 0, 10, 40]]
+    assert ignored.tolist() == [[50, 0, 55, 8]]
+
+
+def test_detscore_scores_variants_and_draws_the_misses(
+    tmp_path: Path, synthetic_video: Path, fake_profile: FootageProfile
+) -> None:
+    from film_room_tracker.finetune import detscore, format_detscore
+
+    info = video.probe(synthetic_video)
+    times = [0.5, 1.0, 1.5]
+    images = read_frames(synthetic_video, times)
+    grid = tiling.make_grid(
+        info.width, info.height, fake_profile.tile_scale(info.height), 64, fake_profile.tiling.overlap
+    )
+    min_h, max_h = fake_profile.box_height_range(info.height)
+    box_filter = BoxFilter(
+        min_h, max_h, fake_profile.filters.min_aspect, fake_profile.filters.max_aspect, None
+    )
+    found = [(t, detect_frame(FakeDetector(), images[t], grid, fake_profile, box_filter)[0]) for t in times]
+    # One extra person nobody can find, so there is a miss to draw.
+    extra = np.array([[2, 2, 2 + min_h, 2 + 3 * min_h]], dtype=np.float32)
+    truth = [(t, np.concatenate([b, extra])) for t, b in found]
+    labels = labels_for(tmp_path / "l.json", truth, (info.width, info.height))
+    report = detscore(
+        [(synthetic_video, labels)],
+        fake_profile,
+        [("current", {}), ("bigger", {"tiling.target_player_px": 48})],
+        64,
+        FakeDetector,
+        tmp_path / "out",
+    )
+    current = report["variants"]["current"]
+    assert current["people"] == sum(len(b) for _, b in truth)
+    assert current["recall"] < 1.0
+    assert sum(current["missed_by_height"].values()) == 3
+    assert (tmp_path / "out" / "missed-current.jpg").is_file()
+    assert (tmp_path / "out" / "missed-bigger.jpg").is_file()
+    assert "current" in format_detscore(report) and "bigger" in format_detscore(report)
