@@ -589,7 +589,7 @@ export function createRepo(db: Db) {
     async getDiscFlights(runId: string): Promise<{
       flights: TrackingDiscFlight[];
       drafted: number[];
-      picks: Record<string, number>;
+      picks: Record<string, number | { playerId: string }>;
       receiverPicks: Record<string, string | null>;
     }> {
       const [row] = await db
@@ -625,8 +625,11 @@ export function createRepo(db: Db) {
       });
     },
 
-    /** The thrower the coach chose for a flight from its candidates; null goes back to the tracker's own pick. */
-    async setThrowerPick(runId: string, flightId: number, trackId: number | null): Promise<void> {
+    /**
+     * The thrower the coach chose for a flight: a candidate track, a roster player, or null to go back to the
+     * tracker's own pick.
+     */
+    async setThrowerPick(runId: string, flightId: number, trackId: number | { playerId: string } | null): Promise<void> {
       await db.transaction(async (tx) => {
         const [row] = await tx
           .select({ picks: trackingRuns.throwerPicks })

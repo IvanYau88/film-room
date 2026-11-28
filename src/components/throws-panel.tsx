@@ -14,8 +14,8 @@ interface Props {
   onGo: (t: Throw) => void;
   onPlay: (t: Throw) => void;
   onDraft: () => void;
-  /** Use another of the tracker's candidates as the thrower. */
-  onPickThrower: (t: Throw, trackId: number) => void;
+  /** Use another of the tracker's candidates, or a roster player, as the thrower; null goes back to the tracker's. */
+  onPickThrower: (t: Throw, pick: number | { playerId: string } | null) => void;
   /** Set who caught it from the roster, "incomplete", or null to go back to the tracker's guess. */
   onPickReceiver: (t: Throw, receiver: { playerId: string } | "incomplete" | null) => void;
 }
@@ -74,6 +74,25 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                 <button type="button" className={`${btn} min-h-9`} onClick={() => onGo(t)}>
                   Name
                 </button>
+              )}
+              {status !== "drafted" && (
+                <label className="flex items-center gap-1 text-xs text-soft">
+                  <span>Thrown by</span>
+                  <select
+                    className="min-h-9 field w-auto px-2 text-base sm:text-sm"
+                    disabled={busy}
+                    // A roster pick has no track; a candidate pick shows under "Or was it".
+                    value={t.throwerPicked && t.thrower.trackId === null ? (t.thrower.playerId ?? "") : ""}
+                    onChange={(e) => onPickThrower(t, e.target.value === "" ? null : { playerId: e.target.value })}
+                  >
+                    <option value="">Tracker&apos;s pick</option>
+                    {roster.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
               {status !== "drafted" && (
                 <label className="flex items-center gap-1 text-xs text-soft">

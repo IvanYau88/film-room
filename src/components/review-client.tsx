@@ -449,11 +449,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       setNotice({ text: res.clips.length ? `Drafted ${res.clips.length} throw clip${res.clips.length === 1 ? "" : "s"} for review.` : "No new throws to draft." });
     });
 
-  const pickThrower = (t: Throw, trackId: number) =>
+  const pickThrower = (t: Throw, pick: number | { playerId: string } | null) =>
     run(async () => {
       const res = await api<{ throws: Throw[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`, {
         method: "PUT",
-        body: { flightId: t.flightId, trackId },
+        body: typeof pick === "object" && pick !== null ? { flightId: t.flightId, thrower: pick } : { flightId: t.flightId, trackId: pick },
       });
       setThrowData((d) => (d ? { ...d, ...res } : d));
     });

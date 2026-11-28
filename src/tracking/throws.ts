@@ -77,7 +77,7 @@ export function resolveThrows(
   flights: TrackingDiscFlight[],
   offsetSec: number,
   labels: TrackLabel[],
-  picks: Readonly<Record<string, number>> = {},
+  picks: Readonly<Record<string, ThrowerPick>> = {},
   hidden: readonly number[] = [],
   receiverPicks: Readonly<Record<string, string | null>> = {},
 ): Throw[] {
@@ -107,9 +107,10 @@ export function resolveThrows(
         playerId: player(c.track_id, throwT),
       }));
       const pick = picks[String(f.flight_id)];
-      const picked = pick !== undefined && candidates.some((c) => c.trackId === pick);
+      const rosterPick = typeof pick === "object" ? pick.playerId : null;
+      const picked = typeof pick === "number" && candidates.some((c) => c.trackId === pick);
       const trackerPick = f.thrower_track_id !== null && notPlayers.has(f.thrower_track_id) ? null : f.thrower_track_id;
-      const throwerTrack = picked ? pick! : trackerPick;
+      const throwerTrack = rosterPick ? null : picked ? (pick as number) : trackerPick;
       const receiverTrack = f.receiver_track_id !== null && notPlayers.has(f.receiver_track_id) ? null : f.receiver_track_id;
       return {
         flightId: f.flight_id,
@@ -119,10 +120,10 @@ export function resolveThrows(
         points: f.points.map((p) => ({ t: p.t + offsetSec, xy: p.xy, interp: p.interp === true })),
         thrower: {
           trackId: throwerTrack,
-          playerId: throwerTrack === null ? null : player(throwerTrack, throwT),
+          playerId: rosterPick ?? (throwerTrack === null ? null : player(throwerTrack, throwT)),
         },
         throwerCandidates: candidates,
-        throwerPicked: picked,
+        throwerPicked: picked || rosterPick !== null,
         ...receiverEnd(f.flight_id, receiverTrack, f.last_t),
         nextThrower: null as string | null,
       };
@@ -139,6 +140,12 @@ export function resolveThrows(
 export function throwerAlternatives(t: Throw): ThrowCandidate[] {
   return t.throwerCandidates.filter((c) => c.trackId !== t.thrower.trackId);
 }
+
+/**
+ * The thrower the coach set for a flight: a track from its candidates, or a player from the roster when the
+ * tracker never offered the real thrower.
+ */
+export type ThrowerPick = number | { playerId: string };
 
 /** Context kept around a throw when it becomes a clip: the set-up before the release and the catch. */
 export const THROW_LEAD_SEC = 2;

@@ -208,11 +208,13 @@ const HELD_AFTER_CATCH_SEC = 4;
  */
 export function possessionFromFlights(
   flights: readonly { flight_id: number; first_t: number; last_t: number; thrower_track_id: number | null; receiver_track_id: number | null; release?: { t: number } }[],
-  picks: Readonly<Record<string, number>> = {},
+  picks: Readonly<Record<string, number | { playerId: string }>> = {},
 ): Possession[] {
   const out: Possession[] = [];
   for (const f of flights) {
-    const thrower = picks[String(f.flight_id)] ?? f.thrower_track_id;
+    // A thrower set from the roster has no track here: nobody is credited with the disc before that release.
+    const pick = picks[String(f.flight_id)];
+    const thrower = typeof pick === "object" ? null : (pick ?? f.thrower_track_id);
     const release = f.release?.t ?? f.first_t;
     if (thrower) out.push({ trackId: thrower, fromT: release - HELD_BEFORE_RELEASE_SEC, toT: release });
     if (f.receiver_track_id) out.push({ trackId: f.receiver_track_id, fromT: f.last_t, toT: f.last_t + HELD_AFTER_CATCH_SEC });

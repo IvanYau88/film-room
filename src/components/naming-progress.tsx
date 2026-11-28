@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
-import { SECTION_LABELS, sectionOver, type Section } from "@/lib/sections";
+import { SECTION_KINDS, SECTION_LABELS, sectionOver, type Section, type SectionKind } from "@/lib/sections";
 import type { Player } from "@/lib/types";
 import { INTO_SHOT_SEC, MIN_SHOT_SEC, nextShotToName, type NamingProgress } from "@/tracking/progress";
 import { btnPrimary } from "./ui";
@@ -28,6 +28,7 @@ const minutes = (sec: number) => `${(sec / 60).toFixed(1)} min`;
 export function NamingProgressPanel({ filmId, roster, version, sections = [], onGo }: Props) {
   const [data, setData] = useState<NamingProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [only_, setOnly] = useState<SectionKind | "all" | null>(null);
   const names = new Map(roster.map((p) => [p.id, p.name]));
 
   useEffect(() => {
@@ -48,7 +49,10 @@ export function NamingProgressPanel({ filmId, roster, version, sections = [], on
     );
   }
   if (!data) return null;
-  const next = nextShotToName(data.shots);
+  // Which section "Next to name" picks from: the coach's choice, else scrim when the film has a scrim section.
+  const kinds = SECTION_KINDS.filter((k) => sections.some((s) => s.kind === k));
+  const only = only_ !== null && (only_ === "all" || kinds.includes(only_)) ? only_ : kinds.includes("scrim") ? "scrim" : "all";
+  const next = nextShotToName(data.shots, 0.8, (s) => only === "all" || sectionOver(sections, s.start, s.end)?.kind === only);
   const unnamed = roster.filter((p) => !data.players.some((x) => x.playerId === p.id));
 
   return (
@@ -75,7 +79,27 @@ export function NamingProgressPanel({ filmId, roster, version, sections = [], on
               );
             })()
           ) : (
-            <span className="text-soft">No shot of {MIN_SHOT_SEC} s or more is left to name.</span>
+            <span className="text-soft">
+              No shot of {MIN_SHOT_SEC} s or more {only === "all" ? "" : `in ${SECTION_LABELS[only]} `}is left to name.
+            </span>
+          )}
+          {kinds.length > 0 && (
+            <label className="flex items-center gap-1 text-xs text-soft">
+              in
+              <select
+                className="rounded-md border border-line bg-surface-2 px-1 py-0.5 text-ink"
+                value={only}
+                onChange={(e) => setOnly(e.target.value as SectionKind | "all")}
+                aria-label="Section to name"
+              >
+                <option value="all">the whole film</option>
+                {kinds.map((k) => (
+                  <option key={k} value={k}>
+                    {SECTION_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           <span className="text-xs text-soft">
             Tracked time counts everyone the tracker kept, so a shot rarely reaches 100%.

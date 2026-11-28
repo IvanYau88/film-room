@@ -169,8 +169,11 @@ export const trackingRuns = pgTable("tracking_runs", {
   header: jsonb("header").$type<Record<string, unknown>>().notNull(),
   /** Disc flights already drafted as clips, so a dismissed draft is not drafted again. */
   draftedFlights: jsonb("drafted_flights").$type<number[]>().notNull().default([]),
-  /** Throwers the coach chose from a flight's candidates, flight id -> track id. Never set by the worker. */
-  throwerPicks: jsonb("thrower_picks").$type<Record<string, number>>().notNull().default({}),
+  /**
+   * Throwers the coach set, flight id -> a track from the flight's candidates, or { playerId } from the roster
+   * when the tracker never offered the real thrower. Never set by the worker.
+   */
+  throwerPicks: jsonb("thrower_picks").$type<Record<string, number | { playerId: string }>>().notNull().default({}),
   /**
    * Receivers the coach set, flight id -> player id, or null for "incomplete" (nobody caught it). Picked from the
    * roster, not from tracks: the tracker's receiver is the box nearest where it lost the disc, often a defender.

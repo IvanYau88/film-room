@@ -130,12 +130,19 @@ export function namingProgress(
 /** Shots shorter than this are usually a drone turning between points: not worth naming. */
 export const MIN_SHOT_SEC = 15;
 
-/** The shot with the most tracked time still unnamed (index), or null when every shot is mostly named. */
-export function nextShotToName(shots: readonly ShotProgress[], doneShare = 0.8): number | null {
+/**
+ * The shot with the most tracked time still unnamed (index), or null when every shot is mostly named. `include`
+ * limits it to some shots (a practice section).
+ */
+export function nextShotToName(
+  shots: readonly ShotProgress[],
+  doneShare = 0.8,
+  include: (s: ShotProgress) => boolean = () => true,
+): number | null {
   let best: number | null = null;
   let most = 0;
   shots.forEach((s, k) => {
-    if (s.end - s.start < MIN_SHOT_SEC || s.trackedSec <= 0) return;
+    if (s.end - s.start < MIN_SHOT_SEC || s.trackedSec <= 0 || !include(s)) return;
     if (s.namedSec >= doneShare * s.trackedSec) return;
     const left = s.trackedSec - s.namedSec;
     if (left > most) {

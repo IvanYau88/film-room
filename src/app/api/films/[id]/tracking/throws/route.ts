@@ -54,14 +54,19 @@ const pickSchema = z.union([
   }),
   z.object({
     flightId: z.int().min(1),
+    /** A player on the roster, when the real thrower is not among the candidates. */
+    thrower: z.object({ playerId: z.string().min(1) }),
+  }),
+  z.object({
+    flightId: z.int().min(1),
     /** A player on the roster, "incomplete" when nobody caught it, or null to go back to the tracker's guess. */
     receiver: z.union([z.object({ playerId: z.string().min(1) }), z.literal("incomplete"), z.null()]),
   }),
 ]);
 
 /**
- * Choose who threw a flight from the tracker's candidates (never applied by the tracker itself), or set who
- * caught it from the roster.
+ * Choose who threw a flight from the tracker's candidates or the roster (never applied by the tracker itself),
+ * or set who caught it from the roster.
  */
 export const PUT = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
@@ -77,6 +82,9 @@ export const PUT = route(async (req: Request, { params }: Ctx) => {
       throw new HttpError(400, "That player is not on the roster");
     }
     await repo.setReceiverPick(run.id, body.flightId, r === null ? undefined : r === "incomplete" ? null : r.playerId);
+  } else if ("thrower" in body) {
+    if (!(await repo.listPlayers()).some((p) => p.id === body.thrower.playerId)) throw new HttpError(400, "That player is not on the roster");
+    await repo.setThrowerPick(run.id, body.flightId, { playerId: body.thrower.playerId });
   } else {
     if (body.trackId !== null && !target.throwerCandidates.some((c) => c.trackId === body.trackId)) {
       throw new HttpError(400, `Track ${body.trackId} is not one of this throw's thrower candidates`);
