@@ -28,6 +28,7 @@ import { NamingProgressPanel } from "./naming-progress";
 import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
+import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
 import type { Section } from "@/lib/sections";
 import { shotsOf } from "@/tracking/workload";
 import { shotIndexAt, shotStarts } from "@/tracking/shots";
@@ -93,6 +94,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   // Theater: the video spans the window (up to the window's height), clips and panels below it. Remembered per browser.
   const theater = useSyncExternalStore(subscribeTheater, readTheater, () => true);
   const toggleTheater = useCallback(() => writeTheater(!readTheater()), []);
+  const [tabChoice, setTab] = useState<ReviewTab | null>(null);
+  // A tab's panels open when it is shown: in a tab they no longer need folding away.
+
   const [tracking, setTracking] = useState(initialTracking);
   const [showTracking, setShowTracking] = useState(true);
   const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
@@ -549,6 +553,98 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
 
   const rangeLabel = (r: { start: number; end: number }) => `${formatTime(r.start)} - ${formatTime(r.end)}`;
 
+  const tabList: TabInfo[] = [
+    ...(theater ? [{ key: "clips" as const, label: "Clips", badge: pending.length ? `${pending.length} to review` : String(accepted.length) }] : []),
+    ...(tracking ? [{ key: "name" as const, label: "Name" }] : []),
+    ...(tracking?.run ? [{ key: "throws" as const, label: "Throws", badge: throws?.throws.length ? String(throws.throws.length) : undefined }] : []),
+    ...(tracking?.run && field ? [{ key: "stats" as const, label: "Stats" }, { key: "field" as const, label: "Field" }] : []),
+    { key: "practice" as const, label: "Practice" },
+    ];
+  // The tab the coach chose, while it is offered; else Clips beside a theater-sized video, else naming.
+  const tab: ReviewTab = tabList.some((t) => t.key === tabChoice) ? tabChoice! : tabList[0]!.key;
+  // A tab's panels open when it is shown: inside a tab there is no need to fold them away.
+  useEffect(() => {
+    document.querySelectorAll<HTMLDetailsElement>(`[data-tab="${tab}"] > details`).forEach((d) => {
+      d.open = true;
+    });
+  }, [tab]);
+
+  const composerPane = composer ? (
+    <section aria-label="New clip" className="glass glass-accent rounded-xl p-3">
+            <h2 className="mb-2 text-base font-semibold">New clip {rangeLabel(composer)}</h2>
+            <ClipEditor
+              initial={{ startSec: composer.start, endSec: composer.end, tag: "coaching", note: "", coachNote: "", playerIds: [] }}
+              roster={roster}
+              getTime={getTime}
+              saveLabel="Add clip"
+              busy={busy}
+              onSave={createClip}
+              onCancel={() => {
+                setComposer(null);
+                setMarkStart(null);
+              }}
+            />
+          </section>
+  ) : null;
+
+  const clipsPane = (
+    <>
+
+
+        {pending.length > 0 && (
+          <section aria-label="Drafts to review">
+            <h2 className="mb-2 text-base font-semibold">
+              Review drafts <span className="font-normal text-soft">({pending.length})</span>
+            </h2>
+            <ul className="space-y-2">
+              {pending.map((c) => (
+                <ClipCard
+                  key={c.id}
+                  clip={c}
+                  roster={roster}
+                  active={c.id === activeId}
+                  busy={busy}
+                  getTime={getTime}
+                  onPlay={playClip}
+                  onAccept={acceptClip}
+                  onSave={saveClip}
+                  onDelete={deleteClip}
+                />
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section aria-label="Saved clips">
+          <h2 className="mb-2 text-base font-semibold">
+            Clips <span className="font-normal text-soft">({accepted.length})</span>
+          </h2>
+          {accepted.length === 0 ? (
+            <p className="empty rounded-xl p-4 text-sm text-soft">
+              No clips yet. Press S at the start of a play and E at the end, or turn on voice tagging and talk about what you see.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {accepted.map((c) => (
+                <ClipCard
+                  key={c.id}
+                  clip={c}
+                  roster={roster}
+                  active={c.id === activeId}
+                  busy={busy}
+                  getTime={getTime}
+                  onPlay={playClip}
+                  onSave={saveClip}
+                  onDelete={deleteClip}
+                  onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+    </>
+  );
+
   return (
     <div className={theater ? "grid gap-4" : "grid gap-4 lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_28rem]"}>
       <div className="min-w-0 space-y-4">
@@ -767,212 +863,158 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
           />
         )}
 
-        <SectionsPanel
-          sections={sections}
-          nowSec={nowSec}
-          durationSec={film.durationSec ?? null}
-          busy={busy}
-          onSave={saveSections}
-          onGo={(t) => playerRef.current?.pauseAt(t)}
-        />
-
-        {tracking?.run && (
-          <CutsPanel
-            filmId={film.id}
-            shot={currentShot}
-            names={names}
-            onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
-            onDraft={draftCut}
-          />
-        )}
-
-        {tracking?.run && (
-          <CrossingsPanel filmId={film.id} shot={currentShot} names={names} onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))} />
-        )}
-
-        {tracking?.run && (
-          <NamingProgressPanel
-            filmId={film.id}
-            roster={roster}
-            version={labelVersion}
-            sections={sections}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-          />
-        )}
-
-        {tracking && (
-          <TrackingPanel
-            filmId={film.id}
-            state={tracking}
-            show={showTracking}
-            onShow={setShowTracking}
-            onChange={(next) => {
-              setTracking(next);
-              // A "Track this film" request moving along changes neither the run nor its names.
-              if (next.run === tracking?.run) return;
-              setPicked(null);
-              setLabelVersion((v) => v + 1);
-            }}
-          />
-        )}
-
-        {throws && throws.throws.length > 0 && (
-          <ThrowsPanel
-            throws={throws.throws}
-            drafted={throws.drafted}
-            roster={roster}
-            busy={busy}
-            onGo={goToThrow}
-            onPickThrower={pickThrower}
-            onPickReceiver={pickReceiver}
-            onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
-            onDraft={draftThrows}
-          />
-        )}
-
-        {tracking?.run && field && (
-          <FieldPanel
-            filmId={film.id}
-            info={field}
-            roster={roster}
-            nowSec={nowSec}
-            range={activeClip ? { start: activeClip.startSec, end: activeClip.endSec } : null}
-            draft={anchorDraft}
-            showLines={showFieldLines}
-            onShowLines={setShowFieldLines}
-            onDraft={(d) => {
-              if (d && !anchorDraft) playerRef.current?.pauseAt(d.t);
-              setAnchorDraft(d);
-            }}
-            onAnchors={(anchors) => {
-              setFieldData((f) => (f && fieldKey ? { key: fieldKey, info: { ...f.info, anchors } } : f));
-              setFieldVersion((v) => v + 1);
-            }}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-          />
-        )}
-
-        {tracking?.run && field && (
-          <WorkloadPanel
-            key={tracking.run.id}
-            filmId={film.id}
-            shots={shotsOf(tracking.run.sceneCuts, tracking.run.trackedSpan, tracking.run.youtubeOffsetSec)}
-            roster={roster}
-            anchored={field.anchors.length > 0}
-            anchorTimes={field.anchors.map((a) => a.t + tracking.run!.youtubeOffsetSec)}
-            sections={sections}
-            throws={throws?.throws ?? []}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-          />
-        )}
-
-        <VoicePanel
-          status={voice.status}
-          error={voice.error}
-          interim={voice.interim}
-          loadPercent={voice.loadPercent}
-          processing={voice.processing}
-          heard={voice.heard}
-          activity={activity}
-          roster={roster}
-          provider={voice.provider}
-          providers={providers}
-          unsupported={voice.unsupported}
-          onSelectProvider={voice.selectProvider}
-          onToggle={toggleVoice}
-          onSendText={voice.sendText}
-          onDismissError={voice.clearError}
-        />
-
-        <details className="hidden text-sm text-soft lg:block">
-          <summary className="cursor-pointer font-medium text-ink">Keyboard shortcuts</summary>
-          <p className="mt-1">
-            S mark start, E mark end and add a clip, M toggle voice, D draw on the clip (Ctrl+Z undoes a drawing), T theater mode, Space
-            play or pause, Left and Right skip 5 seconds.
-          </p>
-        </details>
-      </div>
-
-      <aside
-        aria-label="Clips"
-        className={theater ? "min-w-0 space-y-4" : "min-w-0 space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:pr-1"}
-      >
         {error && (
           <p role="alert" className="rounded-lg bg-negative-bg p-2.5 text-sm text-negative">
             {error}
           </p>
         )}
 
-        {composer && (
-          <section aria-label="New clip" className="glass glass-accent rounded-xl p-3">
-            <h2 className="mb-2 text-base font-semibold">New clip {rangeLabel(composer)}</h2>
-            <ClipEditor
-              initial={{ startSec: composer.start, endSec: composer.end, tag: "coaching", note: "", coachNote: "", playerIds: [] }}
+        {composer && composerPane}
+
+        <ReviewTabs tabs={tabList} tab={tab} onTab={setTab} />
+        <div hidden={tab !== "clips"} data-tab="clips" role="tabpanel" className="space-y-4">
+          {theater && clipsPane}
+        </div>
+        <div hidden={tab !== "name"} data-tab="name" role="tabpanel" className="space-y-4">
+          {tracking?.run && (
+            <NamingProgressPanel
+              filmId={film.id}
               roster={roster}
-              getTime={getTime}
-              saveLabel="Add clip"
-              busy={busy}
-              onSave={createClip}
-              onCancel={() => {
-                setComposer(null);
-                setMarkStart(null);
+              version={labelVersion}
+              sections={sections}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+            />
+          )}
+
+          {tracking?.run && (
+            <CrossingsPanel filmId={film.id} shot={currentShot} names={names} onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))} />
+          )}
+
+          {tracking && (
+            <TrackingPanel
+              filmId={film.id}
+              state={tracking}
+              show={showTracking}
+              onShow={setShowTracking}
+              onChange={(next) => {
+                setTracking(next);
+                // A "Track this film" request moving along changes neither the run nor its names.
+                if (next.run === tracking?.run) return;
+                setPicked(null);
+                setLabelVersion((v) => v + 1);
               }}
             />
-          </section>
-        )}
-
-        {pending.length > 0 && (
-          <section aria-label="Drafts to review">
-            <h2 className="mb-2 text-base font-semibold">
-              Review drafts <span className="font-normal text-soft">({pending.length})</span>
-            </h2>
-            <ul className="space-y-2">
-              {pending.map((c) => (
-                <ClipCard
-                  key={c.id}
-                  clip={c}
-                  roster={roster}
-                  active={c.id === activeId}
-                  busy={busy}
-                  getTime={getTime}
-                  onPlay={playClip}
-                  onAccept={acceptClip}
-                  onSave={saveClip}
-                  onDelete={deleteClip}
-                />
-              ))}
-            </ul>
-          </section>
-        )}
-
-        <section aria-label="Saved clips">
-          <h2 className="mb-2 text-base font-semibold">
-            Clips <span className="font-normal text-soft">({accepted.length})</span>
-          </h2>
-          {accepted.length === 0 ? (
-            <p className="empty rounded-xl p-4 text-sm text-soft">
-              No clips yet. Press S at the start of a play and E at the end, or turn on voice tagging and talk about what you see.
-            </p>
-          ) : (
-            <ul className="space-y-2">
-              {accepted.map((c) => (
-                <ClipCard
-                  key={c.id}
-                  clip={c}
-                  roster={roster}
-                  active={c.id === activeId}
-                  busy={busy}
-                  getTime={getTime}
-                  onPlay={playClip}
-                  onSave={saveClip}
-                  onDelete={deleteClip}
-                  onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
-                />
-              ))}
-            </ul>
           )}
-        </section>
+        </div>
+        <div hidden={tab !== "throws"} data-tab="throws" role="tabpanel" className="space-y-4">
+          {throws && throws.throws.length > 0 && (
+            <ThrowsPanel
+              throws={throws.throws}
+              drafted={throws.drafted}
+              roster={roster}
+              busy={busy}
+              onGo={goToThrow}
+              onPickThrower={pickThrower}
+              onPickReceiver={pickReceiver}
+              onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
+              onDraft={draftThrows}
+            />
+          )}
+
+          {tracking?.run && (
+            <CutsPanel
+              filmId={film.id}
+              shot={currentShot}
+              names={names}
+              onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
+              onDraft={draftCut}
+            />
+          )}
+        </div>
+        <div hidden={tab !== "stats"} data-tab="stats" role="tabpanel" className="space-y-4">
+          {tracking?.run && field && (
+            <WorkloadPanel
+              key={tracking.run.id}
+              filmId={film.id}
+              shots={shotsOf(tracking.run.sceneCuts, tracking.run.trackedSpan, tracking.run.youtubeOffsetSec)}
+              roster={roster}
+              anchored={field.anchors.length > 0}
+              anchorTimes={field.anchors.map((a) => a.t + tracking.run!.youtubeOffsetSec)}
+              sections={sections}
+              throws={throws?.throws ?? []}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+            />
+          )}
+        </div>
+        <div hidden={tab !== "field"} data-tab="field" role="tabpanel" className="space-y-4">
+          {tracking?.run && field && (
+            <FieldPanel
+              filmId={film.id}
+              info={field}
+              roster={roster}
+              nowSec={nowSec}
+              range={activeClip ? { start: activeClip.startSec, end: activeClip.endSec } : null}
+              draft={anchorDraft}
+              showLines={showFieldLines}
+              onShowLines={setShowFieldLines}
+              onDraft={(d) => {
+                if (d && !anchorDraft) playerRef.current?.pauseAt(d.t);
+                setAnchorDraft(d);
+              }}
+              onAnchors={(anchors) => {
+                setFieldData((f) => (f && fieldKey ? { key: fieldKey, info: { ...f.info, anchors } } : f));
+                setFieldVersion((v) => v + 1);
+              }}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+            />
+          )}
+        </div>
+        <div hidden={tab !== "practice"} data-tab="practice" role="tabpanel" className="space-y-4">
+          <SectionsPanel
+            sections={sections}
+            nowSec={nowSec}
+            durationSec={film.durationSec ?? null}
+            busy={busy}
+            onSave={saveSections}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
+          />
+
+          <VoicePanel
+            status={voice.status}
+            error={voice.error}
+            interim={voice.interim}
+            loadPercent={voice.loadPercent}
+            processing={voice.processing}
+            heard={voice.heard}
+            activity={activity}
+            roster={roster}
+            provider={voice.provider}
+            providers={providers}
+            unsupported={voice.unsupported}
+            onSelectProvider={voice.selectProvider}
+            onToggle={toggleVoice}
+            onSendText={voice.sendText}
+            onDismissError={voice.clearError}
+          />
+
+          <details className="hidden text-sm text-soft lg:block">
+            <summary className="cursor-pointer font-medium text-ink">Keyboard shortcuts</summary>
+            <p className="mt-1">
+              S mark start, E mark end and add a clip, M toggle voice, D draw on the clip (Ctrl+Z undoes a drawing), T theater mode, Space
+              play or pause, Left and Right skip 5 seconds.
+            </p>
+          </details>
+        </div>
+      </div>
+
+      {!theater && (
+      <aside
+        aria-label="Clips"
+        className="min-w-0 space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:pr-1"
+      >
+        {clipsPane}
       </aside>
+      )}
     </div>
   );
 }
