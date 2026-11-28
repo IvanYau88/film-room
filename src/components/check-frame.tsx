@@ -268,7 +268,8 @@ export function DetectorTrainingPanel({
       <div className="mt-2 space-y-2">
         <p className="text-xs text-soft">
           Pause on a frame and check it: box anyone the tracker missed, remove boxes that are not people (bags, cones,
-          shadows). People off the field count too. If you cannot tell whether a far speck is a person, mark it unsure
+          shadows). Box everyone on or next to your field, the bench and sideline too; Shift+drag far background people
+          (other fields, the stands) as unsure, so the score is about the people the tracker needs. If you cannot tell whether a far speck is a person, mark it unsure
           (Shift+click, or Shift+drag) instead of guessing; training skips it. A Shift+drag over background people is
           drawn again on your next check in the same shot; click it away if it no longer fits. About 100 frames per night, from different shots, lights and
           distances, make a useful set; a few frames from every shot beat many from one. Checked frames from several

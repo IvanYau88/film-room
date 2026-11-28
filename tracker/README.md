@@ -463,7 +463,7 @@ The Intel GPU halves detection time. Its FP32 and FP16 rows gave identical boxes
 
 The pretrained RF-DETR has never seen night drone footage of ultimate. It can learn from frames the coach checked in the app: on the review screen, Name tab, **Train the detector**, pause on a frame (the panel suggests frames where tracks start, end or flicker mid-shot, spread over shots), **Check this frame**, drag a box around anyone without one, click boxes that are not people (or right-drag over several), Shift+click or Shift+drag anything too far or dark to tell (unsure), **Frame checked**. About 100 frames per night, a few from every shot, is a useful set. **Download labels** gives the file `tracker finetune` reads; it records each frame's shot.
 
-On a machine with an NVIDIA GPU (after `scripts/cuda.sh setup`), with the videos the films were tracked from:
+On a machine with an NVIDIA GPU, after `scripts/cuda.sh setup` and then `scripts/cuda.sh train-setup` (RF-DETR's trainer and Albumentations, which tracking does not need), with the videos the films were tracked from:
 
 ```bash
 tracker/scripts/cuda.sh finetune \
@@ -481,7 +481,11 @@ What it does (`finetune.py`):
 - **Uses a small-data recipe:** RF-DETR's trainer from the pretrained weights, lr 5e-5 for the head and the encoder, an effective batch of 16, up to 80 epochs with early stopping (patience 15, ignoring the first 5), drop path 0.1, no expanded scale jitter, and photometric augmentation for stadium light and night video (brightness, contrast, gamma, noise, slight motion blur, recompression). `--epochs` and `--lr` change it.
 - **Scores both detectors on the test night** at the same false boxes per frame (the old detector's at the profile threshold, matched on the held-out shots): share of people found, by player height (under 32, 32-48, 48-64, over 64 px), and a 95% interval for the gain from resampling shots.
 
-The output folder holds the new `rf-detr-<variant>.pth`, `finetune.json` (one class, the person in slot 0, the suggested threshold, where it came from) and `eval.json`. Track with it only when the interval is above zero on a night it never saw: `TRACKER_DETECTOR_DIR=~/film-room-detector` with `--set detector.conf_threshold=<the suggested one>` (the ONNX and TensorRT caches for it are kept in that folder too). The fine-tuned weights come from Apache-2.0 RF-DETR weights and the coach's own labels, so they can be used like the pretrained ones.
+The output folder holds the new `rf-detr-<variant>.pth`, `finetune.json` (one class, the person in slot 0, the suggested threshold, where it came from) and `eval.json`. People shorter than the tracker's size filter keeps (`[filters] min_height_factor` of the smallest expected player) are not scored: the tracker drops them whatever the detector finds. Label consistently across nights: box everyone on or next to the field (bench included) and mark far background people (other fields) unsure, or a night full of tiny background people swamps the score.
+
+`tracker detscore --film VIDEO LABELS -o DIR` scores a detector (the pretrained one, or `--models-dir`) on checked frames without training, under profile variants: by default the current settings, players drawn at 96 and 128 px on the tiles, and a looser aspect filter for sitting people (`--variant NAME key=value,...` for others). It prints recall by player height and false boxes per frame for each, and writes `missed-<variant>.jpg`, a sheet of the people each one missed, one row per height, to see whether misses are far players, the bench or something else before training at all.
+
+Track with it only when the interval is above zero on a night it never saw: `TRACKER_DETECTOR_DIR=~/film-room-detector` with `--set detector.conf_threshold=<the suggested one>` (the ONNX and TensorRT caches for it are kept in that folder too). The fine-tuned weights come from Apache-2.0 RF-DETR weights and the coach's own labels, so they can be used like the pretrained ones.
 
 ## Sharing the GPU with Ollama
 

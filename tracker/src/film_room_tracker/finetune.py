@@ -439,6 +439,14 @@ def bootstrap_recall_gain(
     return round(float(lo), 4), round(float(hi), 4)
 
 
+def scored_truth(f: LabelledFrame, box_filter: BoxFilter) -> tuple[np.ndarray, np.ndarray]:
+    """The people a detector is scored on, and the boxes it is not scored on: people shorter than the
+    tracker's size filter keeps (it drops them whatever the detector finds) join the unsure ones."""
+    h = f.boxes[:, 3] - f.boxes[:, 1] if len(f.boxes) else np.zeros(0)
+    small = h < box_filter.min_h
+    return f.boxes[~small], np.concatenate([f.unsure, f.boxes[small]]) if small.any() else f.unsure
+
+
 def run_detector(
     detector: Detector,
     frames: list[LabelledFrame],
@@ -452,7 +460,8 @@ def run_detector(
         boxes, scores = detect_frame(
             detector, images[(f.film, f.t)], grids[f.film], profile, filters[f.film], threshold=SCORE_FLOOR
         )
-        out.append(Scored((f.film, f.shot), boxes, scores, f.boxes, f.unsure))
+        truth, ignored = scored_truth(f, filters[f.film])
+        out.append(Scored((f.film, f.shot), boxes, scores, truth, ignored))
     return out
 
 
@@ -578,7 +587,8 @@ def finetune(
         "test_kind": plan.test_kind,
         "test_frames": len(plan.test),
         "test_shots": len({s.shot for s in old_test}),
-        "people": sum(len(f.boxes) for f in plan.test),
+        "people": sum(len(s.truth) for s in old_test),
+        "too_small_to_score": sum(len(f.boxes) for f in plan.test) - sum(len(s.truth) for s in old_test),
         **compare(old_valid, new_valid, old_test, new_test, profile),
     }
     meta["suggested_conf_threshold"] = report["finetuned_at_same_false_boxes"]["threshold"]
@@ -598,7 +608,7 @@ def format_report(report: dict[str, Any]) -> str:
     heights = old["recall_by_height_px"]
     lines = [
         f"scored on {report['test_frames']} frames from {report['test_shots']} shots of {where}, "
-        f"{report['people']} people",
+        f"{report['people']} people (not scored: {report.get('too_small_to_score', 0)} too short to track)",
         f"  pretrained  found {old['recall']:.1%} of people, {old['false_per_frame']} false per frame",
         f"  fine-tuned  found {same['recall']:.1%} of people, {same['false_per_frame']} false per frame",
         f"  fine-tuned at the same false boxes: {matched['recall']:.1%} "
@@ -620,4 +630,114 @@ def format_report(report: dict[str, Any]) -> str:
         lines.append("better on these shots; confirm on another night (--test) before using it")
     else:
         lines.append("keep the pretrained detector: the gain is not clear yet")
+    return "\n".join(lines)
+
+
+# -- scoring a detector without training: `tracker detscore` --------------------------------------------
+
+
+def missed_sheet(
+    frames: list[LabelledFrame],
+    scored: list[Scored],
+    images: Images,
+    th: float,
+    path: Path,
+    per_bin: int = 24,
+    crop_heights: float = 3.0,
+) -> dict[str, int]:
+    """A contact sheet of people the detector missed, by height bin (rows), each crop centred on the person
+    with the missed box drawn in red: to see what the misses are (far players, the bench, sitting people)."""
+    _, _, _, masks = at_threshold(scored, th)
+    edges = (0.0, *HEIGHT_BINS, float("inf"))
+    names = ("<32", "32-48", "48-64", ">64")
+    cell = 96
+    rows: list[np.ndarray] = []
+    counts: dict[str, int] = {}
+    for name, lo, hi in zip(names, edges[:-1], edges[1:], strict=True):
+        crops = []
+        total = 0
+        for f, s, mask in zip(frames, scored, masks, strict=True):
+            for box, hit in zip(s.truth, mask, strict=True):
+                h = float(box[3] - box[1])
+                if hit or not lo <= h < hi:
+                    continue
+                total += 1
+                if len(crops) >= per_bin:
+                    continue
+                img = images[(f.film, f.t)]
+                half = max(h * crop_heights / 2, 16)
+                cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+                x0, y0 = int(max(0, cx - half)), int(max(0, cy - half))
+                x1, y1 = int(min(img.shape[1], cx + half)), int(min(img.shape[0], cy + half))
+                crop = cv2.cvtColor(np.ascontiguousarray(img[y0:y1, x0:x1]), cv2.COLOR_RGB2BGR)
+                cv2.rectangle(
+                    crop,
+                    (int(box[0] - x0), int(box[1] - y0)),
+                    (int(box[2] - x0), int(box[3] - y0)),
+                    (0, 0, 255),
+                    1,
+                )
+                crops.append(cv2.resize(crop, (cell, cell), interpolation=cv2.INTER_NEAREST))
+        counts[name] = total
+        label = np.zeros((cell, 120, 3), dtype=np.uint8)
+        cv2.putText(label, f"{name} px", (4, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+        cv2.putText(label, f"{total} missed", (4, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
+        cells = crops + [np.zeros((cell, cell, 3), dtype=np.uint8)] * (per_bin - len(crops))
+        rows.append(np.concatenate([label, *cells], axis=1))
+    cv2.imwrite(str(path), np.concatenate(rows, axis=0))
+    return counts
+
+
+def detscore(
+    films: Sequence[tuple[Path, Path]],
+    profile: FootageProfile,
+    variants: Sequence[tuple[str, dict[str, Any]]],
+    tile_px: int,
+    open_detector: Callable[[], Detector],
+    out_dir: Path,
+) -> dict[str, Any]:
+    """Score one detector on checked frames under several profile variants (a larger tile scale, say), with
+    a contact sheet of the misses for each. No training: tells whether a setting helps before any is done."""
+    loaded = [load_film(v, lab, k) for k, (v, lab) in enumerate(films)]
+    frames = [f for film in loaded for f in film.frames]
+    images: Images = {(film.frames[0].film, t): rgb for film in loaded for t, rgb in film.images.items()}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    det = open_detector()
+    report: dict[str, Any] = {"frames": len(frames), "variants": {}}
+    try:
+        for name, overrides in variants:
+            p = profile.with_overrides(overrides)
+            grids: dict[int, tiling.TileGrid] = {}
+            filters: dict[int, BoxFilter] = {}
+            for film in loaded:
+                k, h = film.frames[0].film, film.info.height
+                grids[k] = tiling.make_grid(film.info.width, h, p.tile_scale(h), tile_px, p.tiling.overlap)
+                lo, hi = p.box_height_range(h)
+                filters[k] = BoxFilter(lo, hi, p.filters.min_aspect, p.filters.max_aspect, None)
+            scored = run_detector(det, frames, images, grids, p, filters)
+            th = p.detector.conf_threshold
+            row = summary(scored, th)
+            k0 = loaded[0].frames[0].film
+            row["tiles_per_frame"] = len(grids[k0].tiles)
+            row["scale"] = p.tile_scale(loaded[0].info.height)
+            row["people"] = sum(len(s.truth) for s in scored)
+            row["missed_by_height"] = missed_sheet(frames, scored, images, th, out_dir / f"missed-{name}.jpg")
+            report["variants"][name] = row
+            log.info("%s: %s", name, row)
+    finally:
+        det.close()
+    (out_dir / "detscore.json").write_text(json.dumps(report, indent=2))
+    return report
+
+
+def format_detscore(report: dict[str, Any]) -> str:
+    lines = [f"{report['frames']} checked frames"]
+    for name, r in report["variants"].items():
+        heights = ", ".join(f"{k} {v:.0%}" for k, v in r["recall_by_height_px"].items() if v is not None)
+        lines.append(
+            f"  {name:<14} scale {r['scale']}, {r['tiles_per_frame']} tiles/frame: "
+            f"found {r['recall']:.1%} of {r['people']} people, {r['false_per_frame']} false per frame; "
+            f"by height {heights}"
+        )
+    lines.append("missed people: missed-<variant>.jpg in the output folder, one row per height")
     return "\n".join(lines)
