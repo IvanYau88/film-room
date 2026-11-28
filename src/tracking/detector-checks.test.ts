@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftResult } from "@/components/check-frame";
+import { draftResult, sweepRemove } from "@/components/check-frame";
 import { boxFromCorners, suggestCheckFrames, trainingLabels, type SuggestTrack } from "./detector-checks";
 
 describe("detector checks", () => {
@@ -13,6 +13,19 @@ describe("detector checks", () => {
     const b = (x: number): [number, number, number, number] => [x, 0.5, 0.02, 0.05];
     const r = draftResult({ t: 10, tracker: [{ box: b(0.1), removed: false }, { box: b(0.2), removed: true }], added: [b(0.3)] });
     expect(r).toEqual({ t: 10, boxes: [b(0.1), b(0.3)], added: 1, removed: 1 });
+  });
+
+  it("a right-drag sweep removes every box centred in it", () => {
+    const b = (x: number): [number, number, number, number] => [x, 0.5, 0.02, 0.05];
+    const d = sweepRemove(
+      { t: 1, tracker: [{ box: b(0.1), removed: false }, { box: b(0.5), removed: false }], added: [b(0.12), b(0.6)] },
+      [0.05, 0.4, 0.1, 0.3],
+    );
+    expect(d.tracker.map((x) => x.removed)).toEqual([true, false]);
+    expect(d.added).toEqual([b(0.6)]);
+    // A right click on a box removes just that box.
+    const one = sweepRemove({ t: 1, tracker: [{ box: b(0.5), removed: false }], added: [] }, [0.51, 0.52, 0, 0]);
+    expect(one.tracker[0]!.removed).toBe(true);
   });
 
   it("writes the labels on the tracked video's clock", () => {
