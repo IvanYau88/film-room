@@ -338,6 +338,50 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_finetune(args: argparse.Namespace) -> int:
+    from film_room_tracker.devices import open_detector
+    from film_room_tracker.finetune import FinetuneError, finetune, format_report, rfdetr_trainer
+    from film_room_tracker.profiles import load_profile
+
+    settings = Settings.from_env()
+    profile = load_profile(args.profile or settings.profile, settings.profiles_dir).with_overrides(
+        _parse_overrides(args.overrides)
+    )
+    variant = args.variant or settings.variant
+    # Always from the pretrained weights: fine-tuning a fine-tuned detector again drifts.
+    base = settings.data_dir / "models"
+
+    def opened(models_dir: Path) -> Any:
+        return open_detector(args.device, "rfdetr", variant, args.precision, models_dir).detector
+
+    probe = opened(base)
+    tile_px = probe.info.input_px
+    probe.close()
+    options: dict[str, Any] = {
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "device": args.train_device,
+    }
+    try:
+        report = finetune(
+            Path(args.video),
+            Path(args.labels),
+            Path(args.output),
+            profile,
+            variant,
+            tile_px,
+            rfdetr_trainer(variant, base),
+            opened,
+            base,
+            holdout_every=args.holdout_every,
+            train_options=options,
+        )
+    except FinetuneError as e:
+        raise CliError(str(e)) from e
+    print(format_report(report))
+    return 0
+
+
 def cmd_bench(args: argparse.Namespace) -> int:
     from film_room_tracker.bench import format_table, run_bench
     from film_room_tracker.gpu import GpuGate, LeaseFile, OllamaClient
@@ -614,6 +658,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
     p.add_argument("-o", "--output", help="also write the report as JSON")
     p.set_defaults(func=cmd_bench)
+
+    p = sub.add_parser(
+        "finetune",
+        help="fine-tune the person detector on frames checked in the app; score it against the old one",
+    )
+    p.add_argument("video", help="the video the film was tracked from")
+    p.add_argument("labels", help="the labels file from the app (Train the detector, Download labels)")
+    p.add_argument("-o", "--output", required=True, help="folder for the new weights (TRACKER_DETECTOR_DIR)")
+    p.add_argument("--epochs", type=int, default=30)
+    p.add_argument("--batch-size", default=4, type=lambda v: v if v == "auto" else int(v))
+    p.add_argument(
+        "--holdout-every", type=int, default=5, help="score on every Nth checked frame (default 5)"
+    )
+    p.add_argument("--train-device", default="cuda", help="where to train (default cuda)")
+    p.add_argument("--device", default="auto", help="where to score both detectors (default auto)")
+    p.add_argument("--precision", default="auto", choices=["auto", "fp16", "fp32"])
+    p.add_argument("--variant", choices=["nano", "small", "medium", "large"])
+    p.add_argument("--profile")
+    p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
+    p.set_defaults(func=cmd_finetune)
 
     p = sub.add_parser("track", help="run the pipeline in this process (no service) and write the result")
     p.add_argument("file")

@@ -24,6 +24,7 @@ import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
 import type { FieldAnchor } from "@/tracking/field";
 import type { TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
+import type { DetectorCheck } from "@/tracking/detector-checks";
 import { HELPER_ONLINE_SEC, MAX_REQUEST_TEXT, REQUEST_STALE_SEC } from "@/tracking/requests";
 import {
   HELPER_STAGES,
@@ -42,6 +43,7 @@ import {
   clipStrokes,
   fieldAnchors,
   filmSections,
+  detectorChecks,
   films,
   playerSummaries,
   players,
@@ -954,6 +956,29 @@ export function createRepo(db: Db) {
     async listSections(filmId: string): Promise<Section[]> {
       const rows = await db.select().from(filmSections).where(eq(filmSections.filmId, filmId)).orderBy(asc(filmSections.startSec));
       return rows.map(({ startSec, endSec, kind }) => ({ startSec, endSec, kind }));
+    },
+
+    async listDetectorChecks(filmId: string): Promise<DetectorCheck[]> {
+      const rows = await db.select().from(detectorChecks).where(eq(detectorChecks.filmId, filmId)).orderBy(asc(detectorChecks.t));
+      return rows.map(({ id, t, boxes, added, removed }) => ({ id, t, boxes, added, removed }));
+    },
+
+    /** Save the coach's check of the frame at t (YouTube time), replacing an earlier check of it. */
+    async saveDetectorCheck(filmId: string, check: Omit<DetectorCheck, "id">): Promise<DetectorCheck[]> {
+      const { t, boxes, added, removed } = check;
+      await db
+        .insert(detectorChecks)
+        .values({ filmId, t, boxes, added, removed })
+        .onConflictDoUpdate({ target: [detectorChecks.filmId, detectorChecks.t], set: { boxes, added, removed, checkedAt: new Date() } });
+      return repo.listDetectorChecks(filmId);
+    },
+
+    async deleteDetectorCheck(filmId: string, id: string): Promise<boolean> {
+      const gone = await db
+        .delete(detectorChecks)
+        .where(and(eq(detectorChecks.filmId, filmId), eq(detectorChecks.id, id)))
+        .returning({ id: detectorChecks.id });
+      return gone.length > 0;
     },
 
     /** Replace a film's practice sections. */

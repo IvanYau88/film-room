@@ -40,5 +40,9 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     sceneCuts: run.sceneCuts,
     aspect: run.width / run.height,
   });
-  return NextResponse.json({ frames: buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, hidden) });
+  // ?all=1 keeps people the coach or the tracker hid (bench, sideline): for checking frames, every person counts.
+  const all = url.searchParams.get("all") === "1";
+  return NextResponse.json({
+    frames: buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden),
+  });
 });
