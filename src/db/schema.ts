@@ -78,6 +78,8 @@ export const detectorChecks = pgTable(
       .references(() => films.id, { onDelete: "cascade" }),
     t: doublePrecision("t").notNull(),
     boxes: jsonb("boxes").$type<[number, number, number, number][]>().notNull(),
+    /** Boxes the coach could not tell were people (too far, too dark): training learns nothing there. */
+    unsure: jsonb("unsure").$type<[number, number, number, number][]>().notNull().default([]),
     /** How many of the boxes the coach added (the tracker missed them) and removed (not a person). */
     added: integer("added").notNull().default(0),
     removed: integer("removed").notNull().default(0),

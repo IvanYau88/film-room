@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftResult, sweepRemove } from "@/components/check-frame";
+import { clickBox, draftResult, sweepRemove } from "@/components/check-frame";
 import { boxFromCorners, suggestCheckFrames, trainingLabels, type SuggestTrack } from "./detector-checks";
 
 describe("detector checks", () => {
@@ -11,8 +11,25 @@ describe("detector checks", () => {
 
   it("saves the kept and added boxes, counting both", () => {
     const b = (x: number): [number, number, number, number] => [x, 0.5, 0.02, 0.05];
-    const r = draftResult({ t: 10, tracker: [{ box: b(0.1), removed: false }, { box: b(0.2), removed: true }], added: [b(0.3)] });
-    expect(r).toEqual({ t: 10, boxes: [b(0.1), b(0.3)], added: 1, removed: 1 });
+    const r = draftResult({
+      t: 10,
+      tracker: [
+        { box: b(0.1), removed: false },
+        { box: b(0.2), removed: true },
+        { box: b(0.4), removed: false, unsure: true },
+      ],
+      added: [b(0.3)],
+      unsure: [b(0.9)],
+    });
+    expect(r).toEqual({ t: 10, boxes: [b(0.1), b(0.3)], unsure: [b(0.4), b(0.9)], added: 1, removed: 1 });
+  });
+
+  it("a click toggles not a person, a Shift+click unsure, never both", () => {
+    const x = { removed: false };
+    expect(clickBox(x, false)).toEqual({ removed: true, unsure: false });
+    expect(clickBox(x, true)).toEqual({ removed: false, unsure: true });
+    expect(clickBox({ removed: true }, true)).toEqual({ removed: false, unsure: true });
+    expect(clickBox({ removed: false, unsure: true }, false)).toEqual({ removed: true, unsure: false });
   });
 
   it("a right-drag sweep removes every box centred in it", () => {
@@ -33,8 +50,8 @@ describe("detector checks", () => {
       "abc",
       { width: 1920, height: 1080, durationSec: 100 },
       [
-        { id: "1", t: 12.5, boxes: [], added: 0, removed: 0 },
-        { id: "2", t: 52, boxes: [], added: 0, removed: 0 },
+        { id: "1", t: 12.5, boxes: [], unsure: [[0.1, 0.1, 0.01, 0.02]], added: 0, removed: 0 },
+        { id: "2", t: 52, boxes: [], unsure: [], added: 0, removed: 0 },
       ],
       2,
       [30, 45],
@@ -44,8 +61,8 @@ describe("detector checks", () => {
       version: 1,
       youtubeId: "abc",
       frames: [
-        { t: 10.5, shot: 0, boxes: [] },
-        { t: 50, shot: 2, boxes: [] },
+        { t: 10.5, shot: 0, boxes: [], unsure: [[0.1, 0.1, 0.01, 0.02]] },
+        { t: 50, shot: 2, boxes: [], unsure: [] },
       ],
     });
   });

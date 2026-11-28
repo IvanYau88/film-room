@@ -10,6 +10,8 @@ export interface DetectorCheck {
   /** YouTube time of the tracking frame that was checked. */
   t: number;
   boxes: CheckBox[];
+  /** Boxes the coach could not tell were people: neither taught as a person nor as background. */
+  unsure: CheckBox[];
   added: number;
   removed: number;
 }
@@ -33,7 +35,7 @@ export interface TrainingLabels {
   /** The video these frames are from, as the current tracking knows it, to check the right file is used. */
   video: { width: number; height: number; durationSec: number | null };
   /** `shot`: which drone shot the frame is in (scene cuts before it), so the tracker holds out whole shots. */
-  frames: { t: number; shot: number; boxes: CheckBox[] }[];
+  frames: { t: number; shot: number; boxes: CheckBox[]; unsure: CheckBox[] }[];
 }
 
 export function trainingLabels(
@@ -50,7 +52,7 @@ export function trainingLabels(
     video,
     frames: checks.map((c) => {
       const t = Math.round((c.t - offsetSec) * 1e4) / 1e4;
-      return { t, shot: sceneCuts.filter((cut) => cut <= t).length, boxes: c.boxes };
+      return { t, shot: sceneCuts.filter((cut) => cut <= t).length, boxes: c.boxes, unsure: c.unsure };
     }),
   };
 }

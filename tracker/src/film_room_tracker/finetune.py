@@ -88,12 +88,18 @@ class FinetuneError(ValueError):
     """The labels or the video cannot be used."""
 
 
+_NO_BOXES = np.zeros((0, 4), dtype=np.float32)
+
+
 @dataclass(frozen=True)
 class LabelledFrame:
     t: float
     boxes: np.ndarray  # (N, 4) xyxy in source pixels
     shot: int = 0
     film: int = 0
+    #: Boxes the coach could not tell were people: their tiles are left out of training, and a detection on
+    #: one counts neither as a find nor as a false box.
+    unsure: np.ndarray = field(default_factory=lambda: _NO_BOXES)
 
 
 @dataclass(frozen=True)
@@ -121,11 +127,18 @@ def load_labels(path: Path, info: video.VideoInfo, film: int = 0) -> list[Labell
             f"{info.width}x{info.height}: use the video the film was tracked from"
         )
     scale = np.array([info.width, info.height, info.width, info.height], dtype=np.float32)
+
+    def xyxy(boxes: object) -> np.ndarray:
+        b = np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
+        return np.concatenate([b[:, :2], b[:, :2] + b[:, 2:]], axis=1) * scale
+
     frames = []
     for f in doc.get("frames") or []:
-        b = np.asarray(f["boxes"], dtype=np.float32).reshape(-1, 4)
-        xyxy = np.concatenate([b[:, :2], b[:, :2] + b[:, 2:]], axis=1) * scale
-        frames.append(LabelledFrame(float(f["t"]), xyxy, int(f.get("shot", 0)), film))
+        frames.append(
+            LabelledFrame(
+                float(f["t"]), xyxy(f["boxes"]), int(f.get("shot", 0)), film, xyxy(f.get("unsure") or [])
+            )
+        )
     if not frames:
         raise FinetuneError(f"{path.name} has no checked frames")
     return sorted(frames, key=lambda f: f.t)
@@ -200,7 +213,9 @@ def plan_splits(train_films: Sequence[Film], test_film: Film | None) -> Plan:
     return Plan(train, valid, test, kind)
 
 
-def tile_boxes(boxes: np.ndarray, grid: tiling.TileGrid, tile: tiling.Tile) -> np.ndarray:
+def tile_boxes(
+    boxes: np.ndarray, grid: tiling.TileGrid, tile: tiling.Tile, min_inside: float = MIN_INSIDE
+) -> np.ndarray:
     """The boxes (source xyxy) that belong in a tile, in tile pixels, clipped to it."""
     if not len(boxes):
         return np.zeros((0, 4), dtype=np.float32)
@@ -208,7 +223,7 @@ def tile_boxes(boxes: np.ndarray, grid: tiling.TileGrid, tile: tiling.Tile) -> n
     clipped = s.clip(0, grid.tile_px)
     area = (s[:, 2] - s[:, 0]) * (s[:, 3] - s[:, 1])
     inside = (clipped[:, 2] - clipped[:, 0]).clip(0) * (clipped[:, 3] - clipped[:, 1]).clip(0)
-    keep = (area > 0) & (inside >= MIN_INSIDE * area)
+    keep = (area > 0) & (inside >= min_inside * area)
     return clipped[keep]
 
 
@@ -231,6 +246,9 @@ def write_split(
         grid = grids[f.film]
         tiles = tiling.cut_tiles(tiling.resize_frame(images[(f.film, f.t)], grid), grid)
         for k, (tile, pixels) in enumerate(zip(grid.tiles, tiles, strict=True)):
+            # A tile with an unsure box in it would teach either answer; it is left out.
+            if len(tile_boxes(f.unsure, grid, tile, min_inside=0.25)):
+                continue
             boxes = tile_boxes(f.boxes, grid, tile)
             if not len(boxes):
                 empty += 1
@@ -317,6 +335,22 @@ class Scored:
     boxes: np.ndarray
     scores: np.ndarray
     truth: np.ndarray
+    unsure: np.ndarray = field(default_factory=lambda: _NO_BOXES)
+
+
+def off_unsure(boxes: np.ndarray, unsure: np.ndarray) -> np.ndarray:
+    """Which found boxes are not on an unsure box (their centre outside every unsure box)."""
+    if not len(unsure) or not len(boxes):
+        return np.ones(len(boxes), dtype=bool)
+    cx = (boxes[:, 0] + boxes[:, 2]) / 2
+    cy = (boxes[:, 1] + boxes[:, 3]) / 2
+    on = (
+        (cx[:, None] >= unsure[None, :, 0])
+        & (cx[:, None] <= unsure[None, :, 2])
+        & (cy[:, None] >= unsure[None, :, 1])
+        & (cy[:, None] <= unsure[None, :, 3])
+    )
+    return ~on.any(axis=1)
 
 
 def at_threshold(frames: list[Scored], th: float) -> tuple[int, int, int, list[np.ndarray]]:
@@ -324,7 +358,7 @@ def at_threshold(frames: list[Scored], th: float) -> tuple[int, int, int, list[n
     hits = fp = people = 0
     masks = []
     for s in frames:
-        keep = s.scores >= th
+        keep = (s.scores >= th) & off_unsure(s.boxes, s.unsure)
         mask = match(s.boxes[keep], s.truth)
         hits += int(mask.sum())
         fp += int(keep.sum() - mask.sum())
@@ -418,7 +452,7 @@ def run_detector(
         boxes, scores = detect_frame(
             detector, images[(f.film, f.t)], grids[f.film], profile, filters[f.film], threshold=SCORE_FLOOR
         )
-        out.append(Scored((f.film, f.shot), boxes, scores, f.boxes))
+        out.append(Scored((f.film, f.shot), boxes, scores, f.boxes, f.unsure))
     return out
 
 

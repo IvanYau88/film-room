@@ -960,16 +960,19 @@ export function createRepo(db: Db) {
 
     async listDetectorChecks(filmId: string): Promise<DetectorCheck[]> {
       const rows = await db.select().from(detectorChecks).where(eq(detectorChecks.filmId, filmId)).orderBy(asc(detectorChecks.t));
-      return rows.map(({ id, t, boxes, added, removed }) => ({ id, t, boxes, added, removed }));
+      return rows.map(({ id, t, boxes, unsure, added, removed }) => ({ id, t, boxes, unsure, added, removed }));
     },
 
     /** Save the coach's check of the frame at t (YouTube time), replacing an earlier check of it. */
     async saveDetectorCheck(filmId: string, check: Omit<DetectorCheck, "id">): Promise<DetectorCheck[]> {
-      const { t, boxes, added, removed } = check;
+      const { t, boxes, unsure, added, removed } = check;
       await db
         .insert(detectorChecks)
-        .values({ filmId, t, boxes, added, removed })
-        .onConflictDoUpdate({ target: [detectorChecks.filmId, detectorChecks.t], set: { boxes, added, removed, checkedAt: new Date() } });
+        .values({ filmId, t, boxes, unsure, added, removed })
+        .onConflictDoUpdate({
+          target: [detectorChecks.filmId, detectorChecks.t],
+          set: { boxes, unsure, added, removed, checkedAt: new Date() },
+        });
       return repo.listDetectorChecks(filmId);
     },
 

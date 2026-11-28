@@ -461,7 +461,7 @@ The Intel GPU halves detection time. Its FP32 and FP16 rows gave identical boxes
 
 ### Fine-tuning the detector
 
-The pretrained RF-DETR has never seen night drone footage of ultimate. It can learn from frames the coach checked in the app: on the review screen, Name tab, **Train the detector**, pause on a frame (the panel suggests frames where tracks start, end or flicker mid-shot, spread over shots), **Check this frame**, drag a box around anyone without one, click boxes that are not people, **Frame checked**. About 100 frames per night, a few from every shot, is a useful set. **Download labels** gives the file `tracker finetune` reads; it records each frame's shot.
+The pretrained RF-DETR has never seen night drone footage of ultimate. It can learn from frames the coach checked in the app: on the review screen, Name tab, **Train the detector**, pause on a frame (the panel suggests frames where tracks start, end or flicker mid-shot, spread over shots), **Check this frame**, drag a box around anyone without one, click boxes that are not people (or right-drag over several), Shift+click or Shift+drag anything too far or dark to tell (unsure), **Frame checked**. About 100 frames per night, a few from every shot, is a useful set. **Download labels** gives the file `tracker finetune` reads; it records each frame's shot.
 
 On a machine with an NVIDIA GPU (after `scripts/cuda.sh setup`), with the videos the films were tracked from:
 
@@ -477,6 +477,7 @@ What it does (`finetune.py`):
 
 - **Splits so the score means something.** Frames a second apart in one shot are near copies, so testing on shots the model trained on flatters it. The `--test` night (or, without it, the last `--film` when there are two or more) is never trained on. Training picks its best epoch, and the new detector's threshold is set, on whole shots held out of the training nights, never on the test frames. With a single night, whole shots are held out for the test and the report says the score is optimistic.
 - **Trains on the tracker's own tiles,** at the profile's scale, keeping one in four tiles with nobody in them.
+- **Learns nothing from unsure boxes:** a tile with one in it is left out of training, and a detection on one counts neither as a find nor as a false box.
 - **Uses a small-data recipe:** RF-DETR's trainer from the pretrained weights, lr 5e-5 for the head and the encoder, an effective batch of 16, up to 80 epochs with early stopping (patience 15, ignoring the first 5), drop path 0.1, no expanded scale jitter, and photometric augmentation for stadium light and night video (brightness, contrast, gamma, noise, slight motion blur, recompression). `--epochs` and `--lr` change it.
 - **Scores both detectors on the test night** at the same false boxes per frame (the old detector's at the profile threshold, matched on the held-out shots): share of people found, by player height (under 32, 32-48, 48-64, over 64 px), and a 95% interval for the gain from resampling shots.
 

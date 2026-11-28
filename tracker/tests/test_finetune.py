@@ -203,3 +203,36 @@ def test_fine_tuned_weights_say_where_the_person_is(tmp_path: Path, monkeypatch:
     assert Settings.from_env().models_dir == tmp_path / "data" / "models"
     monkeypatch.setenv("TRACKER_DETECTOR_DIR", str(tmp_path))
     assert Settings.from_env().models_dir == tmp_path
+
+
+def test_unsure_boxes_are_neither_finds_nor_false_boxes(tmp_path: Path) -> None:
+    from film_room_tracker.finetune import write_split
+
+    truth = np.array([[0, 0, 10, 40]], dtype=np.float32)
+    unsure = np.array([[100, 0, 110, 40]], dtype=np.float32)
+    found = np.array([[0, 0, 10, 40], [101, 1, 109, 39]], dtype=np.float32)
+    s = Scored((0, 0), found, np.array([0.9, 0.9]), truth, unsure)
+    # The box on the unsure speck is not a false box.
+    assert summary([s], 0.5)["false_per_frame"] == 0.0
+    assert summary([Scored((0, 0), found, np.array([0.9, 0.9]), truth)], 0.5)["false_per_frame"] == 1.0
+
+    # The tile holding the unsure box is left out of training.
+    grid = tiling.make_grid(200, 100, 1.0, 100, 0.0)
+    frame = LabelledFrame(1.0, truth, unsure=unsure)
+    image = np.zeros((100, 200, 3), dtype=np.uint8)
+    stats = write_split(tmp_path / "train", [frame], {(0, 1.0): image}, {0: grid}, keep_empty_every=1)
+    assert stats == {"frames": 1, "tiles": 1, "boxes": 1}
+
+
+def test_labels_carry_unsure_boxes(tmp_path: Path, synthetic_video: Path) -> None:
+    info = video.probe(synthetic_video)
+    path = tmp_path / "l.json"
+    doc = {
+        "format": "film-room-detector-labels",
+        "version": 1,
+        "video": {"width": info.width, "height": info.height},
+        "frames": [{"t": 1.0, "shot": 0, "boxes": [], "unsure": [[0.5, 0.5, 0.1, 0.2]]}],
+    }
+    path.write_text(json.dumps(doc))
+    [f] = load_labels(path, info)
+    assert f.unsure.shape == (1, 4) and f.boxes.shape == (0, 4)

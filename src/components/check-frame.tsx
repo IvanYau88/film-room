@@ -8,11 +8,15 @@ import { contentRect, frameAt } from "@/tracking/overlay";
 import type { OverlayFrame, TrackingRunInfo } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
 
-/** A frame being checked: the tracker's boxes (each kept or removed) and the boxes the coach added. */
+/**
+ * A frame being checked: the tracker's boxes (each kept, removed, or unsure), the boxes the coach added, and the
+ * areas the coach drew as unsure (someone too far or dark to tell).
+ */
 export interface CheckDraft {
   t: number;
-  tracker: { box: CheckBox; removed: boolean }[];
+  tracker: { box: CheckBox; removed: boolean; unsure?: boolean }[];
   added: CheckBox[];
+  unsure?: CheckBox[];
 }
 
 /** Load the tracking frame nearest t (YouTube time), every person in it, as a draft to check. */
@@ -21,14 +25,19 @@ export async function startCheck(filmId: string, run: TrackingRunInfo, t: number
   const frame = frameAt(frames, t, 0.75 / run.processFps + 0.05);
   if (!frame) return null;
   const tracker = frame.boxes.map((b) => ({ box: b.box as CheckBox, removed: false }));
-  if (!existing) return { t: frame.t, tracker, added: [] };
-  // Checking again: the saved boxes the tracker also has stay kept, the rest of the tracker's are removed, and
-  // saved boxes the tracker does not have were added.
+  if (!existing) return { t: frame.t, tracker, added: [], unsure: [] };
+  // Checking again: the saved boxes the tracker also has stay kept (or unsure), the rest of the tracker's are
+  // removed, and saved boxes the tracker does not have were added (or drawn as unsure).
   const same = (a: CheckBox, b: CheckBox) => a.every((v, k) => Math.abs(v - b[k]!) < 1e-3);
+  const unsure = existing.unsure ?? [];
   return {
     t: frame.t,
-    tracker: tracker.map((x) => ({ ...x, removed: !existing.boxes.some((b) => same(b, x.box)) })),
+    tracker: tracker.map((x) => {
+      const isUnsure = unsure.some((b) => same(b, x.box));
+      return { ...x, unsure: isUnsure, removed: !isUnsure && !existing.boxes.some((b) => same(b, x.box)) };
+    }),
     added: existing.boxes.filter((b) => !tracker.some((x) => same(b, x.box))),
+    unsure: unsure.filter((b) => !tracker.some((x) => same(b, x.box))),
   };
 }
 
@@ -46,20 +55,35 @@ export function sweepRemove(d: CheckDraft, area: CheckBox): CheckDraft {
   };
   return {
     ...d,
-    tracker: d.tracker.map((x) => (inside(x.box) ? { ...x, removed: true } : x)),
+    tracker: d.tracker.map((x) => (inside(x.box) ? { ...x, removed: true, unsure: false } : x)),
     added: d.added.filter((b) => !inside(b)),
+    unsure: (d.unsure ?? []).filter((b) => !inside(b)),
   };
 }
 
-/** What a draft saves: every person's box, and how many were added and removed. */
+/** A tracker box clicked: a click toggles "not a person", a Shift+click toggles "unsure"; the two exclude each other. */
+export function clickBox<T extends { removed: boolean; unsure?: boolean }>(x: T, shift: boolean): T {
+  if (shift) return { ...x, removed: false, unsure: !x.unsure };
+  return { ...x, removed: !x.removed, unsure: false };
+}
+
+/** What a draft saves: every person's box, the unsure ones, and how many were added and removed. */
 export function draftResult(d: CheckDraft): Omit<DetectorCheck, "id"> {
-  const kept = d.tracker.filter((x) => !x.removed).map((x) => x.box);
-  return { t: d.t, boxes: [...kept, ...d.added], added: d.added.length, removed: d.tracker.length - kept.length };
+  const kept = d.tracker.filter((x) => !x.removed && !x.unsure).map((x) => x.box);
+  const unsure = [...d.tracker.filter((x) => x.unsure).map((x) => x.box), ...(d.unsure ?? [])];
+  return {
+    t: d.t,
+    boxes: [...kept, ...d.added],
+    unsure,
+    added: d.added.length,
+    removed: d.tracker.filter((x) => x.removed).length,
+  };
 }
 
 /**
  * The frame being checked, over the paused video: click a box that is not a person to remove it (click again to
- * keep it), drag around a person the tracker missed to add them, click an added box to take it away.
+ * keep it), drag around a person the tracker missed to add them, click an added box to take it away. Shift marks
+ * what cannot be told: Shift+click a box, or Shift+drag around a speck, and training skips it.
  */
 export function CheckOverlay({
   run,
@@ -71,8 +95,11 @@ export function CheckOverlay({
   onChange: (d: CheckDraft) => void;
 }) {
   const rect = contentRect(run.width, run.height);
-  // Left drag draws a missed person; right drag sweeps an area and removes every box centred in it.
-  const [drag, setDrag] = useState<{ from: [number, number]; to: [number, number]; remove: boolean } | null>(null);
+  // Left drag draws a missed person (with Shift, an unsure one); right drag sweeps an area and removes every box
+  // centred in it.
+  const [drag, setDrag] = useState<{ from: [number, number]; to: [number, number]; remove: boolean; unsure: boolean } | null>(
+    null,
+  );
   const at = (e: React.PointerEvent<HTMLDivElement>): [number, number] => {
     const r = e.currentTarget.getBoundingClientRect();
     return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
@@ -93,36 +120,43 @@ export function CheckOverlay({
           e.stopPropagation();
           e.currentTarget.setPointerCapture(e.pointerId);
           const p = at(e);
-          setDrag({ from: p, to: p, remove: true });
+          setDrag({ from: p, to: p, remove: true, unsure: false });
         }}
         onPointerDown={(e) => {
           if (e.button !== 0 || e.target !== e.currentTarget) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           const p = at(e);
-          setDrag({ from: p, to: p, remove: false });
+          setDrag({ from: p, to: p, remove: false, unsure: e.shiftKey });
         }}
         onPointerMove={(e) => drag && setDrag({ ...drag, to: at(e) })}
         onPointerUp={() => {
           const box = preview;
           const sweep = drag?.remove;
+          const unsure = drag?.unsure;
           setDrag(null);
           if (!box) return;
-          if (!sweep) {
-            onChange({ ...draft, added: [...draft.added, box] });
-            return;
-          }
-          onChange(sweepRemove(draft, box));
+          if (sweep) onChange(sweepRemove(draft, box));
+          else if (unsure) onChange({ ...draft, unsure: [...(draft.unsure ?? []), box] });
+          else onChange({ ...draft, added: [...draft.added, box] });
         }}
       >
         {draft.tracker.map((x, k) => (
           <button
             key={`t${k}`}
             type="button"
-            aria-label={x.removed ? "Removed box: keep it after all" : "Not a person: remove this box"}
+            aria-label={
+              x.unsure ? "Unsure: Shift+click to undo" : x.removed ? "Removed box: keep it after all" : "Not a person: remove this box"
+            }
             aria-pressed={x.removed}
-            className={`absolute rounded-[2px] border-2 ${x.removed ? "border-dashed border-negative bg-negative/20" : "border-white/90"}`}
+            className={`absolute rounded-[2px] border-2 ${
+              x.unsure
+                ? "border-dotted border-amber-400 bg-amber-400/20"
+                : x.removed
+                  ? "border-dashed border-negative bg-negative/20"
+                  : "border-white/90"
+            }`}
             style={{ ...style(x.box), minWidth: 10, minHeight: 14 }}
-            onClick={() => onChange({ ...draft, tracker: draft.tracker.map((y, j) => (j === k ? { ...y, removed: !y.removed } : y)) })}
+            onClick={(e) => onChange({ ...draft, tracker: draft.tracker.map((y, j) => (j === k ? clickBox(y, e.shiftKey) : y)) })}
           />
         ))}
         {draft.added.map((b, k) => (
@@ -135,15 +169,28 @@ export function CheckOverlay({
             onClick={() => onChange({ ...draft, added: draft.added.filter((_, j) => j !== k) })}
           />
         ))}
+        {(draft.unsure ?? []).map((b, k) => (
+          <button
+            key={`u${k}`}
+            type="button"
+            aria-label="Unsure area: remove"
+            className="absolute rounded-[2px] border-2 border-dotted border-amber-400 bg-amber-400/20"
+            style={style(b)}
+            onClick={() => onChange({ ...draft, unsure: (draft.unsure ?? []).filter((_, j) => j !== k) })}
+          />
+        ))}
         {preview && (
           <span
-            className={`pointer-events-none absolute border-2 border-dashed ${drag?.remove ? "border-negative bg-negative/10" : "border-positive"}`}
+            className={`pointer-events-none absolute border-2 border-dashed ${
+              drag?.remove ? "border-negative bg-negative/10" : drag?.unsure ? "border-amber-400" : "border-positive"
+            }`}
             style={style(preview)}
           />
         )}
       </div>
       <p className="pointer-events-none absolute left-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-white">
-        Drag around anyone without a box. Click a box that is not a person, or right-drag over several to remove them.
+        Drag around anyone without a box. Click a box that is not a person, or right-drag over several. Can&apos;t tell?
+        Shift+click it, or Shift+drag around it.
       </p>
     </div>
   );
@@ -201,14 +248,16 @@ export function DetectorTrainingPanel({
       <div className="mt-2 space-y-2">
         <p className="text-xs text-soft">
           Pause on a frame and check it: box anyone the tracker missed, remove boxes that are not people (bags, cones,
-          shadows). People off the field count too. About 100 frames per night, from different shots, lights and
+          shadows). People off the field count too. If you cannot tell whether a far speck is a person, mark it unsure
+          (Shift+click, or Shift+drag) instead of guessing; training skips it. About 100 frames per night, from different shots, lights and
           distances, make a useful set; a few frames from every shot beat many from one. Checked frames from several
           nights let the new detector be tested on a night it never saw.
         </p>
         {draft && people ? (
           <div className="flex flex-wrap items-center gap-2">
             <span>
-              {formatTime(draft.t)}: {people.boxes.length} people ({people.added} added, {people.removed} removed)
+              {formatTime(draft.t)}: {people.boxes.length} people ({people.added} added, {people.removed} removed
+              {people.unsure.length ? `, ${people.unsure.length} unsure` : ""})
             </span>
             <button type="button" className={btnPrimary} disabled={busy} onClick={onSave}>
               Frame checked
