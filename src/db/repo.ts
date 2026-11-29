@@ -650,6 +650,11 @@ export function createRepo(db: Db) {
 
     /** Mark a track "Not a player" (or restore it); returns the run's hidden track ids. */
     async setTrackHidden(runId: string, trackId: number, hidden: boolean): Promise<number[]> {
+      return this.setTracksHidden(runId, [trackId], hidden);
+    },
+
+    /** Mark several tracks "Not a player" at once (or restore them); returns the run's hidden track ids. */
+    async setTracksHidden(runId: string, trackIds: number[], hidden: boolean): Promise<number[]> {
       return db.transaction(async (tx) => {
         const [row] = await tx
           .select({ hidden: trackingRuns.hiddenTracks })
@@ -658,8 +663,10 @@ export function createRepo(db: Db) {
           .for("update");
         if (!row) return [];
         const next = new Set(row.hidden);
-        if (hidden) next.add(trackId);
-        else next.delete(trackId);
+        for (const trackId of trackIds) {
+          if (hidden) next.add(trackId);
+          else next.delete(trackId);
+        }
         const sorted = [...next].sort((a, b) => a - b);
         await tx.update(trackingRuns).set({ hiddenTracks: sorted }).where(eq(trackingRuns.id, runId));
         return sorted;

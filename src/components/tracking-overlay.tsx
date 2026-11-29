@@ -29,6 +29,21 @@ interface Props {
   /** Disc flights, drawn as a dot with a short trail while the disc is in the air. */
   throws?: Throw[];
   onSelect: (box: OverlayBox, t: number) => void;
+  /**
+   * "Hide area": the unnamed people whose box centre is inside the area the coach dragged over (far background,
+   * a crowd off the field), to mark them all "Not a player".
+   */
+  onHideArea?: (boxes: OverlayBox[]) => void;
+}
+
+/** Unnamed boxes whose centre is inside the area [x1, y1, x2, y2] (fractions of the picture). */
+export function boxesInArea(boxes: OverlayBox[], area: [number, number, number, number]): OverlayBox[] {
+  const [x1, y1, x2, y2] = area;
+  return boxes.filter((b) => {
+    const cx = b.box[0] + b.box[2] / 2;
+    const cy = b.box[1] + b.box[3] / 2;
+    return !b.playerId && cx >= Math.min(x1, x2) && cx <= Math.max(x1, x2) && cy >= Math.min(y1, y2) && cy <= Math.max(y1, y2);
+  });
 }
 
 /**
@@ -47,7 +62,11 @@ export function TrackingOverlay({
   version,
   throws = [],
   onSelect,
+  onHideArea,
 }: Props) {
+  // "Hide area" mode: the next drag over the picture picks the people to hide.
+  const [hiding, setHiding] = useState(false);
+  const [drag, setDrag] = useState<{ from: [number, number]; to: [number, number] } | null>(null);
   // Cached windows belong to one set of labels and one offset; a change starts a fresh cache.
   const cacheKey = `${run.id}:${run.youtubeOffsetSec}:${version}`;
   const [cache, setCache] = useState<{ key: string; windows: Map<number, OverlayFrame[]> }>({ key: "", windows: new Map() });
@@ -99,9 +118,24 @@ export function TrackingOverlay({
         frame.boxes.length > 0 &&
         selectedTrack === null && (
           <p className="absolute left-2 top-2 z-10 rounded bg-black/60 px-2 py-1 text-xs text-white">
-            Click a player to name them
+            {hiding ? "Drag over the people to hide (Esc to cancel)" : "Click a player to name them"}
           </p>
         )
+      )}
+      {onHideArea && frame && frame.boxes.some((b) => !b.playerId) && (
+        <button
+          type="button"
+          className={`pointer-events-auto absolute left-2 top-9 z-10 rounded px-2 py-1 text-xs font-medium ${
+            hiding ? "bg-negative text-white" : "bg-black/60 text-white hover:bg-black/80"
+          }`}
+          title="Drag over far-off people (another field, the stands) to mark them all Not a player"
+          onClick={() => {
+            setHiding((h) => !h);
+            setDrag(null);
+          }}
+        >
+          {hiding ? "Cancel" : "Hide area"}
+        </button>
       )}
       <div
         className="absolute"
@@ -125,6 +159,49 @@ export function TrackingOverlay({
             style={{ left: `${disc.xy[0] * 100}%`, top: `${disc.xy[1] * 100}%` }}
             aria-hidden
           />
+        )}
+        {hiding && frame && (
+          <div
+            className="pointer-events-auto absolute inset-0 z-[5] cursor-crosshair"
+            tabIndex={-1}
+            ref={(el) => el?.focus()}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setHiding(false);
+                setDrag(null);
+              }
+            }}
+            onPointerDown={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              const p: [number, number] = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setDrag({ from: p, to: p });
+            }}
+            onPointerMove={(e) => {
+              if (!drag) return;
+              const r = e.currentTarget.getBoundingClientRect();
+              setDrag({ ...drag, to: [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height] });
+            }}
+            onPointerUp={() => {
+              if (!drag) return;
+              const picked = boxesInArea(frame.boxes, [drag.from[0], drag.from[1], drag.to[0], drag.to[1]]);
+              setDrag(null);
+              setHiding(false);
+              if (picked.length > 0) onHideArea?.(picked);
+            }}
+          >
+            {drag && (
+              <div
+                className="absolute border-2 border-negative bg-negative/15"
+                style={{
+                  left: `${Math.min(drag.from[0], drag.to[0]) * 100}%`,
+                  top: `${Math.min(drag.from[1], drag.to[1]) * 100}%`,
+                  width: `${Math.abs(drag.to[0] - drag.from[0]) * 100}%`,
+                  height: `${Math.abs(drag.to[1] - drag.from[1]) * 100}%`,
+                }}
+              />
+            )}
+          </div>
         )}
         {frame?.boxes.map((b) => {
           const [x, y, w, h] = b.box;
