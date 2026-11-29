@@ -40,6 +40,8 @@ const bodySchema = z.union([
   }),
   /** Restore every track the tracker tagged as off the field at once. */
   z.object({ restoreOffField: z.literal(true) }),
+  /** Several tracks at once: everyone in an area the coach dragged over (far background, a crowd). */
+  z.object({ trackIds: z.array(z.int().min(1)).min(1).max(500), hidden: z.boolean() }),
 ]);
 
 /**
@@ -55,9 +57,10 @@ export const PUT = route(async (req: Request, { params }: Ctx) => {
     const ids = await repo.restoreOffFieldTracks(run.id);
     return NextResponse.json({ hiddenTracks: ids, hidden: await hiddenTracks(id) });
   }
-  if (!(await repo.getTrackEnds(run.id)).some((t) => t.trackId === body.trackId)) {
-    throw new HttpError(404, `Track ${body.trackId} is not in this film's tracking`);
-  }
-  const ids = await repo.setTrackHidden(run.id, body.trackId, body.hidden);
+  const known = new Set((await repo.getTrackEnds(run.id)).map((t) => t.trackId));
+  const wanted = "trackIds" in body ? [...new Set(body.trackIds)] : [body.trackId];
+  const missing = wanted.find((t) => !known.has(t));
+  if (missing !== undefined) throw new HttpError(404, `Track ${missing} is not in this film's tracking`);
+  const ids = await repo.setTracksHidden(run.id, wanted, body.hidden);
   return NextResponse.json({ hiddenTracks: ids, hidden: await hiddenTracks(id) });
 });

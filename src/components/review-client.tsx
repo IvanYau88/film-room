@@ -405,6 +405,24 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     });
   };
 
+  // "Hide area": everyone unnamed in the dragged area is "Not a player" at once (far background, another field).
+  const hideArea = (boxes: OverlayBox[]) => {
+    if (!tracking?.run) return;
+    const trackIds = boxes.map((b) => b.trackId);
+    void run(async () => {
+      const res = await api<{ hiddenTracks: number[] }>(`/api/films/${film.id}/tracking/hidden`, {
+        method: "PUT",
+        body: { trackIds, hidden: true },
+      });
+      setPicked(null);
+      setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: res.hiddenTracks } } : t));
+      setLabelVersion((v) => v + 1);
+      setNotice({
+        text: `Hid ${trackIds.length} ${trackIds.length === 1 ? "person" : "people"} as not players (whole tracks). Restore any from "Show hidden" in Player tracking.`,
+      });
+    });
+  };
+
   // Throws depend on the run, its offset and the names given so far; a change of any refetches them.
   const coachRun = tracking?.run ?? null;
   const throwsKey = coachRun && coachRun.throwCount > 0 ? `${coachRun.id}:${coachRun.youtubeOffsetSec}:${labelVersion}` : null;
@@ -729,6 +747,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
                   version={labelVersion}
                   throws={throws?.throws ?? []}
                   onSelect={onPickBox}
+                  onHideArea={hideArea}
                 />
               )}
               <StrokeLayer
