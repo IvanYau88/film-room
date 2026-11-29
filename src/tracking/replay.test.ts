@@ -47,12 +47,12 @@ describe("replayNaming", () => {
   });
 
   it("leaves hidden tracks and tracks the coach never named out of the count", () => {
-    const r = replayNaming(tracks, labels, [], ASPECT, DEFAULT_LINKS, new Set([3]));
+    const r = replayNaming(tracks, labels, [], ASPECT, DEFAULT_LINKS, { hidden: new Set([3]) });
     expect(r.named).toBe(5);
   });
 
   it("stops at the deadline", () => {
-    const r = replayNaming(tracks, labels, [15], ASPECT, DEFAULT_LINKS, new Set(), Date.now() - 1);
+    const r = replayNaming(tracks, labels, [15], ASPECT, DEFAULT_LINKS, { deadline: Date.now() - 1 });
     expect(r).toMatchObject({ shotsDone: 0, shots: 2, named: 0 });
   });
 });

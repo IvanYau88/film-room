@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { DEFAULT_LINKS, type LinkParams } from "@/tracking/links";
-import { replayNaming } from "@/tracking/replay";
+import { replayNaming, type ReplayPick } from "@/tracking/replay";
 import { requireCoach } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
@@ -11,12 +11,16 @@ const BUDGET_MS = 240_000;
 
 /**
  * Replay the coach's names with the suggestions (`replay.ts`): clicks and wrong suggestions, for the current
- * link settings or `?variant={"elsePrior":0.2}` on top of them. Read-only, for tuning.
+ * link settings or `?variant={"elsePrior":0.2}` on top of them, with the simulated coach naming by hand
+ * `?pick=longest|busiest|reach`. Read-only, for tuning.
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
-  const raw = new URL(req.url).searchParams.get("variant");
+  const search = new URL(req.url).searchParams;
+  const raw = search.get("variant");
+  const pick = (search.get("pick") ?? "busiest") as ReplayPick;
+  if (!["longest", "busiest", "reach"].includes(pick)) throw new HttpError(400, "pick must be longest, busiest or reach");
   let variant: Partial<LinkParams> = {};
   if (raw) {
     try {
@@ -38,8 +42,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     run.sceneCuts,
     run.width / run.height,
     { ...DEFAULT_LINKS, ...variant },
-    new Set(run.hiddenTracks),
-    started + BUDGET_MS,
+    { hidden: new Set(run.hiddenTracks), deadline: started + BUDGET_MS, pick },
   );
-  return NextResponse.json({ ...result, variant, seconds: (Date.now() - started) / 1000 });
+  return NextResponse.json({ ...result, variant, pick, seconds: (Date.now() - started) / 1000 });
 });

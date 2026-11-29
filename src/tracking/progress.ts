@@ -1,7 +1,8 @@
 /**
  * How much of a film the coach has named: per shot, the seconds of named player against the seconds of
  * tracked (not hidden) people, and per player, the seconds named and in how many shots. Drives the naming
- * progress panel and its "Next to name", which pauses where a shot has the most people still unnamed.
+ * progress panel and its "Next to name", which pauses where a shot has the most people still unnamed, or,
+ * given each unnamed track's reach (`reach.ts`), where naming the people on screen would name the most film.
  */
 import type { TrackEnds, TrackLabel } from "./labels";
 
@@ -13,7 +14,10 @@ export interface ShotProgress {
   namedSec: number;
   /** Seconds of visible track, summed over tracks: what could be named. */
   trackedSec: number;
-  /** The moment in the shot with the most visible people still unnamed (file time), and how many; null when none. */
+  /**
+   * The moment in the shot with the most visible people still unnamed (file time), or with the most reach when
+   * it was given, and how many are unnamed there; null when none.
+   */
   busiest: { t: number; unnamed: number } | null;
 }
 
@@ -47,26 +51,35 @@ function uncovered(from: number, to: number, ranges: readonly (readonly [number,
   return out;
 }
 
+/** An unnamed stretch of a track, [from, to], and what naming it is worth (1 a person, or its reach). */
+export type Gap = readonly [number, number, number?];
+
 /**
- * The time in [start, end] where the most unnamed stretches overlap. Ties go to the earliest; the time is a little
- * into the busiest stretch so a paused frame shows its boxes.
+ * The time in [start, end] where the unnamed stretches on screen are worth the most (by default, the most of
+ * them). Ties go to the earliest; the time is a little into that stretch so a paused frame shows its boxes.
  */
-function busiestMoment(gaps: readonly (readonly [number, number])[], start: number, end: number): { t: number; unnamed: number } | null {
-  const events: [number, number][] = [];
-  for (const [a, b] of gaps) {
+export function busiestMoment(gaps: readonly Gap[], start: number, end: number): { t: number; unnamed: number } | null {
+  const events: [number, number, number][] = [];
+  for (const [a, b, w = 1] of gaps) {
     const from = Math.max(a, start);
     const to = Math.min(b, end);
     if (to <= from) continue;
-    events.push([from, 1], [to, -1]);
+    events.push([from, 1, w], [to, -1, -w]);
   }
   // Ends before starts at the same time, so touching stretches do not count as overlapping.
   events.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   let count = 0;
+  let worth = 0;
+  let bestWorth = -Infinity;
   let best: { t: number; unnamed: number } | null = null;
-  events.forEach(([t, d], k) => {
+  events.forEach(([t, d, w], k) => {
     count += d;
+    worth += w;
     const next = events[k + 1]?.[0] ?? t;
-    if (d > 0 && next > t && (!best || count > best.unnamed)) best = { t: t + Math.min(1, (next - t) / 2), unnamed: count };
+    if (d > 0 && next > t && worth > bestWorth + 1e-9) {
+      bestWorth = worth;
+      best = { t: t + Math.min(1, (next - t) / 2), unnamed: count };
+    }
   });
   return best;
 }
@@ -80,6 +93,8 @@ export function namingProgress(
   hidden: readonly number[],
   sceneCuts: readonly number[],
   span: readonly [number, number],
+  /** Seconds a name on each wholly unnamed track would cover (`chainReach`); without it, every person counts 1. */
+  reach?: ReadonlyMap<number, number>,
 ): NamingProgress {
   const edges = [span[0], ...sceneCuts.filter((c) => c > span[0] && c < span[1]), span[1]];
   const shots: ShotProgress[] = edges.slice(0, -1).map((start, k) => ({
@@ -115,7 +130,15 @@ export function namingProgress(
   }
   const named = new Map<number, [number, number][]>();
   for (const l of labels) named.set(l.trackId, [...(named.get(l.trackId) ?? []), [l.startT, l.endT]]);
-  const gaps = tracks.filter((t) => !hide.has(t.trackId)).flatMap((t) => uncovered(t.firstT, t.lastT, named.get(t.trackId) ?? []));
+  const gaps: Gap[] = tracks
+    .filter((t) => !hide.has(t.trackId))
+    .flatMap((t) =>
+      uncovered(t.firstT, t.lastT, named.get(t.trackId) ?? []).map(([a, b]): Gap => {
+        if (!reach) return [a, b];
+        const whole = !named.has(t.trackId);
+        return [a, b, whole ? (reach.get(t.trackId) ?? b - a) : b - a];
+      }),
+    );
   for (const s of shots) s.busiest = busiestMoment(gaps, Math.min(s.start + INTO_SHOT_SEC, s.end), s.end);
   return {
     shots,
