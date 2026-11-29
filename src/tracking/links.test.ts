@@ -6,6 +6,8 @@ import {
   edgeOf,
   linkContext,
   linkLogLikelihood,
+  linkParamsFor,
+  REID_LOOKS,
   shortlist,
   lookDistance,
   lookLogRatio,
@@ -519,5 +521,13 @@ describe("break suggestions with the drone's motion", () => {
     expect(steady).toBeGreaterThan(inFrame + 2);
     // Another shot: the motion between them is unknown, so the frame is used.
     expect(linkLogLikelihood(a, { ...b, firstShot: 1 }, 16 / 9)).toBeCloseTo(inFrame, 9);
+  });
+});
+
+describe("linkParamsFor", () => {
+  it("uses the reid look numbers for runs read with reid-cnn, the colour ones otherwise", () => {
+    expect(linkParamsFor("reid-cnn").lookSame).toEqual(REID_LOOKS.lookSame);
+    expect(linkParamsFor("region-lab-lda")).toBe(DEFAULT_LINKS);
+    expect(linkParamsFor(null)).toBe(DEFAULT_LINKS);
   });
 });

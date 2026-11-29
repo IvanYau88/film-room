@@ -4,7 +4,7 @@
  * the same names, so the last few results are kept per server instance, keyed by everything they depend on.
  */
 import type { Suggestion, TrackEnds, TrackLabel } from "./labels";
-import { linkContext, suggestLabels, type LinkContext } from "./links";
+import { DEFAULT_LINKS, linkContext, suggestLabels, type LinkContext, type LinkParams } from "./links";
 import { learnLooks } from "./look-metric";
 
 const KEEP = 4;
@@ -18,13 +18,15 @@ export interface SuggestInput {
   rejected: Map<string, Set<number>>;
   sceneCuts: number[];
   aspect: number;
+  /** The run's link numbers (`linkParamsFor`); DEFAULT_LINKS when left out. */
+  params?: LinkParams;
 }
 
 /** What the suggestions depend on that the coach can change: names, hidden tracks and "Not them" answers. */
-export function suggestKey({ runId, labels, hidden, rejected }: SuggestInput): string {
+export function suggestKey({ runId, labels, hidden, rejected, params }: SuggestInput): string {
   const names = labels.map((l) => `${l.trackId}:${l.playerId}:${l.startT}:${l.endT}`).sort();
   const no = [...rejected].map(([p, ts]) => `${p}:${[...ts].sort((a, b) => a - b).join(",")}`).sort();
-  return `${runId}|${names.join(";")}|${[...hidden].sort((a, b) => a - b).join(",")}|${no.join(";")}`;
+  return `${runId}|${params?.lookSame.mean ?? ""}|${names.join(";")}|${[...hidden].sort((a, b) => a - b).join(",")}|${no.join(";")}`;
 }
 
 /** Suggestions for the visible tracks (`tracks` and `labels` already without hidden ones), from the cache if unchanged. */
@@ -45,7 +47,7 @@ export function cachedLinks(input: SuggestInput): { suggestions: Map<number, Sug
     cache.set(key, hit);
     return hit;
   }
-  const learned = learnLooks(input.tracks, input.labels, input.sceneCuts);
+  const learned = learnLooks(input.tracks, input.labels, input.sceneCuts, input.params ?? DEFAULT_LINKS);
   const suggestions = suggestLabels(learned.tracks, input.labels, input.sceneCuts, input.aspect, learned.params, input.rejected);
   const ctx = linkContext(learned.tracks, input.labels, input.sceneCuts, input.aspect, learned.params, input.rejected);
   const out = { suggestions, ctx };

@@ -177,6 +177,24 @@ export const DEFAULT_LINKS: LinkParams = {
   busyWindowSec: 3,
 };
 
+/**
+ * Looks learned from the coach's names (`reid-cnn`, `tracker reid`) are unit vectors, so their distances are on
+ * another scale than the colour vector's: these replace the look numbers of DEFAULT_LINKS for them. Fitted on
+ * held-out shots of the 11-11 practice: a track's first half against its second (same player) and named tracks
+ * on screen together (different players).
+ */
+export const REID_LOOKS: Pick<LinkParams, "lookSame" | "lookDiff" | "endLookMaxDistance"> = {
+  // 241 track halves and 1,584 co-visible pairs, model trained on the earlier shots and 11-9.
+  lookSame: { mean: -0.76, sd: 0.43 },
+  lookDiff: { mean: -0.12, sd: 0.24 },
+  endLookMaxDistance: 1,
+};
+
+/** The link numbers for a run, by the appearance method its tracks were read with (`pipeline.appearance`). */
+export function linkParamsFor(appearanceMethod: string | null | undefined): LinkParams {
+  return appearanceMethod === "reid-cnn" ? { ...DEFAULT_LINKS, ...REID_LOOKS } : DEFAULT_LINKS;
+}
+
 /** Frame edges a box can touch. */
 export type Edge = "left" | "right" | "top" | "bottom";
 

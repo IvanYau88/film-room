@@ -31,6 +31,8 @@ export interface TrackingRunInfo {
   discTracked: boolean;
   /** The run recorded camera motion, so a field anchor carries through a moving shot (`field.ts`). */
   cameraMotion: boolean;
+  /** How the run's tracks were read for looks (`pipeline.appearance.method`), or null when they were not. */
+  appearanceMethod: string | null;
   importedAt: string;
   /**
    * Only on the answer to an import that replaced another tracking of the film: the coach's names moved over

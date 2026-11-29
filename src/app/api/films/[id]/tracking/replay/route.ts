@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { DEFAULT_LINKS, type LinkParams } from "@/tracking/links";
+import { DEFAULT_LINKS, linkParamsFor, type LinkParams } from "@/tracking/links";
 import { replayNaming, type ReplayPick } from "@/tracking/replay";
 import { requireCoach } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../_lib";
@@ -41,7 +41,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     labels,
     run.sceneCuts,
     run.width / run.height,
-    { ...DEFAULT_LINKS, ...variant },
+    { ...linkParamsFor(run.appearanceMethod), ...variant },
     { hidden: new Set(run.hiddenTracks), deadline: started + BUDGET_MS, pick },
   );
   return NextResponse.json({ ...result, variant, pick, seconds: (Date.now() - started) / 1000 });

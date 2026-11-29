@@ -4,7 +4,7 @@ import { getRepo } from "@/db";
 import type { Repo } from "@/db/repo";
 import { findPlayer } from "@/tracking/find";
 import { visibleLabels, visibleTracks } from "@/tracking/hidden";
-import { overlap } from "@/tracking/links";
+import { linkParamsFor, overlap } from "@/tracking/links";
 import { learnLooks } from "@/tracking/look-metric";
 import { requireCoach } from "@/tracking/server";
 import type { FindList } from "@/tracking/types";
@@ -29,7 +29,7 @@ async function listFor(repo: Repo, filmId: string, playerId: string): Promise<Fi
   const tracks = visibleTracks(allTracks, run.hiddenTracks);
   const labels = visibleLabels(allLabels, run.hiddenTracks);
   // Looks are compared the way the coach's names on this film say works best (`look-metric.ts`).
-  const learned = learnLooks(tracks, labels, run.sceneCuts);
+  const learned = learnLooks(tracks, labels, run.sceneCuts, linkParamsFor(run.appearanceMethod));
   const found = findPlayer(playerId, learned.tracks, labels, run.sceneCuts, run.width / run.height, rejected, learned.params);
   const offset = run.youtubeOffsetSec;
   return {

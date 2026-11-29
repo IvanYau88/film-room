@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
-import { DEFAULT_LINKS, type LinkParams } from "../src/tracking/links";
+import { linkParamsFor, type LinkParams } from "../src/tracking/links";
 import { replayNaming, type ReplayPick } from "../src/tracking/replay";
 
 // Replay the names in a naming export (GET /api/films/<id>/tracking/naming-export) with no database:
 //   npx tsx scripts/replay-file.ts export.json [--pick busiest] [--variant JSON]...
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { variant: { type: "string", multiple: true }, pick: { type: "string" } },
+  options: { variant: { type: "string", multiple: true }, pick: { type: "string" }, "from-shot": { type: "string" } },
 });
 const file = positionals[0];
 if (!file) {
@@ -22,12 +22,14 @@ const doc = JSON.parse(readFileSync(file, "utf8")) as {
   hidden: number[];
   tracks: TrackEnds[];
   labels: TrackLabel[];
+  appearanceMethod?: string | null;
 };
+const base = linkParamsFor(doc.appearanceMethod);
 const pick = (values.pick ?? "busiest") as ReplayPick;
-const variants: [string, LinkParams][] = [["current", DEFAULT_LINKS]];
-for (const v of values.variant ?? []) variants.push([v, { ...DEFAULT_LINKS, ...(JSON.parse(v) as Partial<LinkParams>) }]);
+const variants: [string, LinkParams][] = [["current", base]];
+for (const v of values.variant ?? []) variants.push([v, { ...base, ...(JSON.parse(v) as Partial<LinkParams>) }]);
 for (const [name, params] of variants) {
   const started = Date.now();
-  const r = replayNaming(doc.tracks, doc.labels, doc.sceneCuts, doc.width / doc.height, params, { hidden: new Set(doc.hidden), pick });
+  const r = replayNaming(doc.tracks, doc.labels, doc.sceneCuts, doc.width / doc.height, params, { hidden: new Set(doc.hidden), pick, fromShot: Number(values["from-shot"] ?? 0) });
   console.log(name, `${((Date.now() - started) / 1000).toFixed(1)} s`, JSON.stringify(r));
 }

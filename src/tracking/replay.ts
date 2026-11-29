@@ -32,6 +32,11 @@ export interface ReplayOptions {
   /** Stop after the shot that passes this time (Date.now()), for a request with a time limit. */
   deadline?: number;
   pick?: ReplayPick;
+  /**
+   * Shots before this one are named for free and not counted: to test a model trained on the earlier shots
+   * (looks learned from names) on the later ones only.
+   */
+  fromShot?: number;
 }
 
 export interface ReplayResult {
@@ -87,7 +92,7 @@ export function replayNaming(
   sceneCuts: number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { hidden = new Set(), deadline = Infinity, pick = "longest" }: ReplayOptions = {},
+  { hidden = new Set(), deadline = Infinity, pick = "longest", fromShot = 0 }: ReplayOptions = {},
 ): ReplayResult {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   const truth = new Map<number, string>();
@@ -139,6 +144,11 @@ export function replayNaming(
     if (Date.now() > deadline) break;
     const inShot = byShot.get(shot)!;
     const shotStart = shot === 0 ? -Infinity : cuts[shot - 1]!;
+    if (shot < fromShot) {
+      for (const t of inShot) if (truth.has(t.trackId)) name(t);
+      seen.push(...inShot.filter((t) => truth.has(t.trackId)));
+      continue;
+    }
     const todo = new Set(inShot.filter((t) => truth.has(t.trackId)).map((t) => t.trackId));
     result.named += todo.size;
     if (todo.size) result.namedShots++;

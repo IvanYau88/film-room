@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { visibleLabels, visibleTracks } from "@/tracking/hidden";
-import { shortlist } from "@/tracking/links";
+import { linkParamsFor, shortlist } from "@/tracking/links";
 import { requireCoach } from "@/tracking/server";
 import { cachedLinks } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
@@ -32,6 +32,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     rejected,
     sceneCuts: run.sceneCuts,
     aspect: run.width / run.height,
+    params: linkParamsFor(run.appearanceMethod),
   });
   const track = ctx.byId.get(trackId);
   return NextResponse.json({ players: track ? shortlist(ctx, track) : [] });

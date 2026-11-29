@@ -680,6 +680,11 @@
               "description": "Time the run spent reading appearance",
               "type": "number",
               "minimum": 0
+            },
+            "model": {
+              "description": "\"reid-cnn\": a short id of the trained model file",
+              "type": "string",
+              "maxLength": 64
             }
           },
           "required": [

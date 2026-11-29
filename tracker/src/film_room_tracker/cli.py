@@ -595,6 +595,51 @@ def cmd_looks(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reid_train(args: argparse.Namespace) -> int:
+    from film_room_tracker import reid
+
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        print(
+            "reid-train needs PyTorch: set the tracker up with scripts/windows.sh or scripts/cuda.sh",
+            file=sys.stderr,
+        )
+        return 2
+    films = [(Path(r), Path(v), Path(n)) for r, v, n in args.film]
+    report = reid.train(
+        films,
+        Path(args.output),
+        epochs=args.epochs,
+        on_epoch=lambda e, loss: log.info("epoch %d: loss %.3f", e + 1, loss),
+    )
+    print(json.dumps(report))
+    return 0
+
+
+def cmd_reid(args: argparse.Namespace) -> int:
+    from film_room_tracker import reid
+
+    try:
+        embedder, model_id = reid.load_embedder(Path(args.model))
+    except ImportError:
+        print(
+            "reid needs PyTorch: set the tracker up with scripts/windows.sh or scripts/cuda.sh",
+            file=sys.stderr,
+        )
+        return 2
+    src = Path(args.result)
+    out = Path(args.output) if args.output else src
+    header = reid.embed(src, Path(args.video), embedder, out, model_id=model_id)
+    looked = sum(1 for t in header["tracks"] if t.get("appearance"))
+    print(
+        json.dumps(
+            {"output": str(out), "tracks": len(header["tracks"]), "with_looks": looked, "model": model_id}
+        )
+    )
+    return 0
+
+
 def cmd_throws(args: argparse.Namespace) -> int:
     from film_room_tracker.rethrow import add_throws
 
@@ -805,6 +850,32 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video", required=True, help="the video file the result was tracked from")
     p.add_argument("-o", "--output", help="write here instead of over the result directory")
     p.set_defaults(func=cmd_looks)
+
+    p = sub.add_parser(
+        "reid-train",
+        help="learn how your players look from the names given in the app (naming export); CPU is enough",
+    )
+    p.add_argument(
+        "--film",
+        nargs=3,
+        action="append",
+        required=True,
+        metavar=("RESULT", "VIDEO", "NAMES"),
+        help="a tracked film: result directory, its video file, and the app's naming export (JSON); repeat",
+    )
+    p.add_argument("-o", "--output", required=True, help="model file to write, e.g. reid.pt")
+    p.add_argument("--epochs", type=int, default=10)
+    p.set_defaults(func=cmd_reid_train)
+
+    p = sub.add_parser(
+        "reid",
+        help="give every track of a result its look from a reid-train model (replaces the colour looks)",
+    )
+    p.add_argument("result", help="result directory (header.json and chunks/)")
+    p.add_argument("--video", required=True, help="the video file the result was tracked from")
+    p.add_argument("--model", required=True, help="model file from reid-train")
+    p.add_argument("-o", "--output", help="write here instead of over the result directory")
+    p.set_defaults(func=cmd_reid)
 
     p = sub.add_parser(
         "throws",

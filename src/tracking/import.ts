@@ -6,6 +6,8 @@ import type { Box, TrackEnds } from "./labels";
 import { trailingVelocity } from "./links";
 import {
   APPEARANCE_METHOD,
+  REID_METHOD,
+  REID_VERSION,
   APPEARANCE_VERSION,
   parseTrackingChunk,
   parseTrackingHeader,
@@ -63,7 +65,9 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   const header: TrackingHeader = parseTrackingHeader(await source.header());
   const team = new Map(header.tracks.map((t) => [t.track_id, t.team?.label ?? null]));
   const method = header.pipeline.appearance;
-  const known = method?.method === APPEARANCE_METHOD && method.version === APPEARANCE_VERSION;
+  const known =
+    (method?.method === APPEARANCE_METHOD && method.version === APPEARANCE_VERSION) ||
+    (method?.method === REID_METHOD && method.version === REID_VERSION);
   const looks = new Map(known ? header.tracks.map((t) => [t.track_id, t.appearance ?? null]) : []);
   const offField = new Map(header.tracks.flatMap((t) => (t.off_field ? [[t.track_id, t.off_field.reason] as const] : [])));
   const thumbs: PreparedRun["thumbs"] = [];
