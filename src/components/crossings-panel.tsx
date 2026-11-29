@@ -28,6 +28,7 @@ const MAX_WINDOW_SEC = 300;
 export function CrossingsPanel({ filmId, shot, names, onGo, onSwap }: Props) {
   const [swaps, setSwaps] = useState<{ checked: boolean; swaps: LikelySwap[] } | null>(null);
   const [swapDone, setSwapDone] = useState<Set<string>>(new Set());
+  const [swapped, setSwapped] = useState<string | null>(null);
   const loadSwaps = async () => {
     setBusy(true);
     setError(null);
@@ -82,6 +83,11 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap }: Props) {
             &ldquo;Looks learned from names&rdquo;).
           </p>
         )}
+        {swapped && (
+          <p className="text-positive" role="status">
+            {swapped}
+          </p>
+        )}
         {swaps?.checked && swapRows.length === 0 && <p className="text-soft">No likely swaps left.</p>}
         {swapRows.length > 0 && (
           <ul className="space-y-1.5" aria-label="Likely swaps">
@@ -103,8 +109,14 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap }: Props) {
                     title="From just after the crossing, each track gets the other's name"
                     onClick={() => {
                       setBusy(true);
+                      setSwapped(null);
                       void onSwap(s)
-                        .then(() => setSwapDone((d) => new Set(d).add(swapKey(s))))
+                        .then(() => {
+                          setSwapDone((d) => new Set(d).add(swapKey(s)));
+                          setSwapped(`Swapped ${who(s.playerB, s.a)} and ${who(s.playerA, s.b)} from ${formatTime(s.checkT)}.`);
+                          // Show the result: paused just after the crossing, where the names changed.
+                          onGo(s.checkT + 0.5);
+                        })
                         .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not swap the names"))
                         .finally(() => setBusy(false));
                     }}
