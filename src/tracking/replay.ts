@@ -10,8 +10,9 @@
  *   "busiest", every unnamed person at the moment with the most of them (the app's "Next to name");
  *   "reach", every unnamed person at the moment whose names would carry furthest (`reach.ts`).
  *
- * Accepting a whole round at once is a little kinder than one click at a time, and a track's name is the
- * one at its start, so tracks that swap players inside count as their first player. Tracks the coach never
+ * Accepting a whole round at once is a little kinder than one click at a time. A track is judged by the name
+ * at its start, and naming it gives it all the coach's names for it (a swap inside it costs no extra click,
+ * also a little kind). Tracks the coach never
  * named, and hidden ones, are only context. Use it to compare link settings on the same film, not as an
  * absolute.
  */
@@ -113,8 +114,11 @@ export function replayNaming(
   const rejected = new Map<string, Set<number>>();
   // Earlier shots' named tracks; their unnamed ones cannot continue into a later shot and only cost time.
   const seen: TrackEnds[] = [];
-  const name = (t: TrackEnds, playerId: string) =>
-    labels.push({ id: `r${t.trackId}`, trackId: t.trackId, playerId, startT: t.firstT, endT: t.lastT });
+  // Naming a track gives it the coach's names as they are, time ranges included: a track the coach named only
+  // until a swap stays unnamed after it, so the player it lost is not busy there.
+  const finalByTrack = new Map<number, TrackLabel[]>();
+  for (const l of finalLabels) finalByTrack.set(l.trackId, [...(finalByTrack.get(l.trackId) ?? []), l]);
+  const name = (t: TrackEnds) => labels.push(...(finalByTrack.get(t.trackId) ?? []));
 
   for (const shot of [...byShot.keys()].sort((a, b) => a - b)) {
     if (Date.now() > deadline) break;
@@ -148,7 +152,7 @@ export function replayNaming(
           result.clicks++;
           const t = learnedById.get(id)!;
           if (s.playerId === want || s.alternative?.playerId === want) {
-            name(t, want);
+            name(t);
             todo.delete(id);
             result.accepted++;
             if (firsts.has(id)) result.firstAccepted++;
@@ -173,7 +177,7 @@ export function replayNaming(
           const before = labels.filter((l) => l.playerId === player && l.startT < t.firstT && l.startT >= shotStart);
           if (before.length) result.byHandGaps[gapBin(t.firstT - Math.max(...before.map((l) => l.endT)))]++;
         }
-        name(t, player);
+        name(t);
         todo.delete(t.trackId);
         result.byHand++;
         result.clicks += BY_HAND_CLICKS;
