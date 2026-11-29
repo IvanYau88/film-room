@@ -1,0 +1,45 @@
+import { NextResponse } from "next/server";
+import { getRepo } from "@/db";
+import { DEFAULT_LINKS, type LinkParams } from "@/tracking/links";
+import { replayNaming } from "@/tracking/replay";
+import { requireCoach } from "@/tracking/server";
+import { HttpError, route, type Ctx } from "../../../../_lib";
+
+export const maxDuration = 300;
+/** Leave the response time to spare under maxDuration. */
+const BUDGET_MS = 240_000;
+
+/**
+ * Replay the coach's names with the suggestions (`replay.ts`): clicks and wrong suggestions, for the current
+ * link settings or `?variant={"elsePrior":0.2}` on top of them. Read-only, for tuning.
+ */
+export const GET = route(async (req: Request, { params }: Ctx) => {
+  await requireCoach();
+  const { id } = await params;
+  const raw = new URL(req.url).searchParams.get("variant");
+  let variant: Partial<LinkParams> = {};
+  if (raw) {
+    try {
+      variant = JSON.parse(raw) as Partial<LinkParams>;
+    } catch {
+      throw new HttpError(400, "variant must be JSON");
+    }
+    if (typeof variant !== "object" || variant === null || Array.isArray(variant)) throw new HttpError(400, "variant must be an object");
+    for (const k of Object.keys(variant)) if (!(k in DEFAULT_LINKS)) throw new HttpError(400, `unknown setting ${k}`);
+  }
+  const repo = await getRepo();
+  const run = await repo.getTrackingRun(id);
+  if (!run) throw new HttpError(404, "This film has no tracking");
+  const [labels, tracks] = await Promise.all([repo.listTrackLabels(run.id), repo.getTrackEnds(run.id)]);
+  const started = Date.now();
+  const result = replayNaming(
+    tracks,
+    labels,
+    run.sceneCuts,
+    run.width / run.height,
+    { ...DEFAULT_LINKS, ...variant },
+    new Set(run.hiddenTracks),
+    started + BUDGET_MS,
+  );
+  return NextResponse.json({ ...result, variant, seconds: (Date.now() - started) / 1000 });
+});

@@ -37,7 +37,7 @@ describe("replayNaming", () => {
 
   it("names the first track of each player by hand and accepts the breaks", () => {
     const r = replayNaming(tracks, labels, [], ASPECT);
-    expect(r).toMatchObject({ named: 6, byHand: 2, accepted: 4, wrong: 0 });
+    expect(r).toMatchObject({ named: 6, byHand: 2, accepted: 4, wrong: 0, shotsDone: 1, shots: 1 });
     expect(r.clicks).toBe(2 * 2 + 4);
   });
 
@@ -49,5 +49,10 @@ describe("replayNaming", () => {
   it("leaves hidden tracks and tracks the coach never named out of the count", () => {
     const r = replayNaming(tracks, labels, [], ASPECT, DEFAULT_LINKS, new Set([3]));
     expect(r.named).toBe(5);
+  });
+
+  it("stops at the deadline", () => {
+    const r = replayNaming(tracks, labels, [15], ASPECT, DEFAULT_LINKS, new Set(), Date.now() - 1);
+    expect(r).toMatchObject({ shotsDone: 0, shots: 2, named: 0 });
   });
 });

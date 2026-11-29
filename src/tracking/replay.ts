@@ -29,6 +29,9 @@ export interface ReplayResult {
   /** Suggestions whose name (both names, for a choice) was wrong. */
   wrong: number;
   clicks: number;
+  /** Shots replayed; fewer than `shots` when the time ran out. */
+  shotsDone: number;
+  shots: number;
 }
 
 const BY_HAND_CLICKS = 2;
@@ -42,6 +45,8 @@ export function replayNaming(
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
   hidden: ReadonlySet<number> = new Set(),
+  /** Stop after the shot that passes this time (Date.now()), for a request with a time limit. */
+  deadline = Infinity,
 ): ReplayResult {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   const truth = new Map<number, string>();
@@ -61,20 +66,31 @@ export function replayNaming(
     byShot.set(s, [...(byShot.get(s) ?? []), t]);
   }
 
-  const result: ReplayResult = { named: truth.size, accepted: 0, acceptedSecond: 0, byHand: 0, wrong: 0, clicks: 0 };
+  const result: ReplayResult = {
+    named: 0,
+    accepted: 0,
+    acceptedSecond: 0,
+    byHand: 0,
+    wrong: 0,
+    clicks: 0,
+    shotsDone: 0,
+    shots: byShot.size,
+  };
   const labels: TrackLabel[] = [];
   const rejected = new Map<string, Set<number>>();
+  // Earlier shots' named tracks; their unnamed ones cannot continue into a later shot and only cost time.
   const seen: TrackEnds[] = [];
   const name = (t: TrackEnds, playerId: string) =>
     labels.push({ id: `r${t.trackId}`, trackId: t.trackId, playerId, startT: t.firstT, endT: t.lastT });
 
   for (const shot of [...byShot.keys()].sort((a, b) => a - b)) {
+    if (Date.now() > deadline) break;
     const inShot = byShot.get(shot)!;
-    seen.push(...inShot);
     const todo = new Set(inShot.filter((t) => truth.has(t.trackId)).map((t) => t.trackId));
-    const learned = learnLooks(seen, labels, cuts, params);
+    result.named += todo.size;
+    const learned = learnLooks([...seen, ...inShot], labels, cuts, params);
     const learnedById = new Map(learned.tracks.map((t) => [t.trackId, t]));
-    const pool = seen.map((t) => learnedById.get(t.trackId) ?? t);
+    const pool = learned.tracks;
     for (let round = 0; todo.size > 0; round++) {
       let right = 0;
       if (round < MAX_ROUNDS) {
@@ -110,6 +126,8 @@ export function replayNaming(
       result.byHand++;
       result.clicks += BY_HAND_CLICKS;
     }
+    seen.push(...inShot.filter((t) => truth.has(t.trackId)));
+    result.shotsDone++;
   }
   return result;
 }
