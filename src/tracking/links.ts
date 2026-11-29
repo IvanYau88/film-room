@@ -174,7 +174,10 @@ export const DEFAULT_LINKS: LinkParams = {
   // tracks named by hand with these, 222 without.
   swapPrior: 0.5,
   busySlackSec: 0.5,
-  busyWindowSec: 3,
+  // A player named anywhere along a track is busy for all of it: suggestions and "Find all" name whole tracks,
+  // and a whole-track name that runs into the player's other name puts them in two places (a 3 s window here
+  // let "Find all" offer such tracks, and accepting them failed).
+  busyWindowSec: Infinity,
 };
 
 /** Frame edges a box can touch. */

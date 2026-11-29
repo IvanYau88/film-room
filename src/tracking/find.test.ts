@@ -41,6 +41,13 @@ describe("findPlayer", () => {
   const find = (extra: TrackLabel[] = [], rejected = new Map<string, Set<number>>()) =>
     findPlayer("josh", tracks, [...labels, ...extra], [50, 150, 250], ASPECT, rejected);
 
+  it("leaves out a track that runs into another of the player's names, even late in the track", () => {
+    // Josh is named on a track from 120 s; track 10 (100 to 130 s) could only be him for its first 20 s.
+    const joshLater = track(20, 120, 140, 0.9, JOSH);
+    const { candidates } = findPlayer("josh", [...tracks, joshLater], [...labels, label(joshLater, "josh")], [50, 150, 250], ASPECT);
+    expect(candidates.map((c) => c.trackId)).not.toContain(10);
+  });
+
   it("lists the tracks across the film that look like the player, most likely first", () => {
     const { candidates, noLook } = find();
     expect(noLook).toBe(false);
