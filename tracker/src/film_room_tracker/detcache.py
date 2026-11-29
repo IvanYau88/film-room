@@ -6,9 +6,11 @@ everything else), while the tracker, the clean-up and the off-field rules are wh
 later run of the same video, window, frame rate and tiling gets them back in the same order instead of
 running the detector. A replay that asks for different tiles stops with an error rather than guess.
 
-A recording of every frame (`tracker.detect_every = 1`) also replays with a larger `detect_every`: the
-frames that are not detected skip their recorded answer. Record at 30 fps once, and both 30 fps and,
-with `detect_every = 2`, 15 fps tracking replay from it.
+A recording keeps each answer's source frame index, so a replay finds the answer for the frame it is on:
+a recording of every frame (`tracker.detect_every = 1`) also replays with a larger `detect_every`, and over
+any part of the recorded window (`--start`/`--end`). Record at 30 fps once, and both 30 fps and, with
+`detect_every = 2`, 15 fps tracking of any stretch replay from it. Recordings made before indices were kept
+are taken to start at frame 0.
 
 For experiments only: the result says the detector was a replay, and the app treats it like any run.
 """
@@ -41,9 +43,16 @@ class RecordingDetector:
         self.shapes: list[list[tuple[int, int]]] = []
         #: How the run sampled frames (`stride`, `detect_every`), set by the pipeline, kept for the replay.
         self.meta: dict[str, Any] = {}
+        self.indices: list[int] = []
+        self._next_index = -1
+
+    def at_frame(self, index: int) -> None:
+        """The source frame the next `detect` is for."""
+        self._next_index = index
 
     def detect(self, tiles: list[np.ndarray], threshold: float) -> list[TileDetections]:
         out = self.inner.detect(tiles, threshold)
+        self.indices.append(self._next_index)
         self.calls.append([(d.xyxy.copy(), d.conf.copy()) for d in out])
         self.shapes.append([t.shape[:2] for t in tiles])
         return out
@@ -59,6 +68,7 @@ class RecordingDetector:
             "calls": self.calls,
             "shapes": self.shapes,
             "meta": self.meta,
+            "indices": self.indices,
         }
         with gzip.open(self.path, "wb") as f:
             pickle.dump(doc, f)
@@ -78,26 +88,32 @@ class ReplayDetector:
         self.shapes: list[list[tuple[int, int]]] = doc["shapes"]
         #: Empty for recordings made before it was kept.
         self.meta: dict[str, Any] = doc.get("meta", {})
+        indices = [i for i in doc.get("indices", []) if i >= 0]
+        self.positions = {i: k for k, i in enumerate(indices)} if len(indices) == len(self.calls) else {}
         self.k = 0
 
-    def skip(self) -> None:
-        """A frame this replay does not detect, that the recording did: pass over its answer."""
-        self.k += 1
+    def at_frame(self, index: int) -> None:
+        """Answer the next `detect` with the recording's answer for source frame `index`."""
+        if self.positions:
+            k = self.positions.get(index)
+            if k is None:
+                raise RuntimeError(f"frame {index} is not in the recording: replay inside its window")
+            self.k = k
+        elif self.meta.get("detect_every", 1) == 1 and self.meta.get("stride"):
+            self.k = index // int(self.meta["stride"])  # older recordings: every frame from frame 0
 
-    def skips_for(self, stride: int, detect_every: int) -> bool:
-        """Whether frames not detected must `skip`; raises when the recording cannot serve these settings."""
+    def check_settings(self, stride: int, detect_every: int) -> None:
+        """Raises when the recording cannot serve these frame settings."""
         if not self.meta:
-            return False
+            return
         if self.meta.get("stride") != stride:
             raise RuntimeError(
                 f"the recording was made with frame stride {self.meta.get('stride')}, not {stride}: "
                 "replay at the same tracker.process_fps"
             )
         recorded = self.meta.get("detect_every", 1)
-        if recorded == detect_every:
-            return False
-        if recorded == 1:
-            return True
+        if recorded in (1, detect_every):
+            return
         raise RuntimeError(
             f"the recording detected every {recorded} frames: replay with detect_every {recorded}, "
             "or record with detect_every 1"
@@ -164,6 +180,11 @@ class CheckpointDetector:
             self.out = path.open("r+b")
             self.out.truncate(good)  # drop a record cut short by the stop
             self.out.seek(good)
+
+    def at_frame(self, index: int) -> None:
+        inner = getattr(self.inner, "at_frame", None)
+        if inner is not None:
+            inner(index)
 
     @property
     def resumed_calls(self) -> int:

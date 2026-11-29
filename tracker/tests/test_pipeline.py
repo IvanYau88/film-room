@@ -329,6 +329,14 @@ def test_a_recording_of_every_frame_replays_with_detect_every(
     strip = lambda h: [{k: v for k, v in t.items() if k != "appearance"} for t in h["tracks"]]  # noqa: E731
     assert strip(again.header) == strip(direct.header)
 
+    # Any stretch of the recorded window replays from it.
+    window = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path, start_sec=1.0), tmp_path / "w")
+    monkeypatch.delenv(detcache.REPLAY_ENV)
+    direct_spec = _spec(synthetic_video, fake_profile, tmp_path, start_sec=1.0)
+    window_direct = run_pipeline(direct_spec, tmp_path / "wd")
+    assert window.header["tracks"] and strip(window.header) == strip(window_direct.header)
+    monkeypatch.setenv(detcache.REPLAY_ENV, str(rec))
+
     # Another frame rate cannot be replayed from it.
     slower = fake_profile.with_overrides({"tracker.process_fps": fake_profile.tracker.process_fps / 2})
     with pytest.raises(RuntimeError, match="stride"):
