@@ -391,7 +391,9 @@ def _unit(v: np.ndarray) -> np.ndarray:
 
 
 def _rounded(v: np.ndarray) -> list[float]:
-    return [round(float(x), 3) for x in v]
+    # Two decimals of a unit vector move a distance by well under 0.05; three would put a long film's
+    # header.json over the 4 MB the app takes in one upload request.
+    return [round(float(x), 2) for x in v]
 
 
 def embed(
@@ -434,6 +436,9 @@ def embed(
         vectors = np.stack([v for _, v in got])
         look: dict[str, Any] = {"vector": _rounded(_unit(vectors.mean(0))), "samples": len(got)}
         t0, t1 = got[0][0], got[-1][0]
+        if t1 - t0 <= 2 * EDGE_SEC + 1:
+            track["appearance"] = look  # short: its start and end look like the whole of it
+            continue
         for key, pick in (
             ("first", [v for t, v in got if t <= t0 + EDGE_SEC]),
             ("last", [v for t, v in got if t >= t1 - EDGE_SEC]),

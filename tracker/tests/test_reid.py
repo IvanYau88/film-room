@@ -55,7 +55,7 @@ def test_embed_writes_unit_looks_and_keeps_tracks_boxes_and_thumbnails(
     assert looked
     for t in looked:
         v = np.array(t["appearance"]["vector"])
-        assert len(v) == reid.DIMS and abs(np.linalg.norm(v) - 1) < 0.01
+        assert len(v) == reid.DIMS and abs(np.linalg.norm(v) - 1) < 0.05
     assert [t["track_id"] for t in header["tracks"]] == [t["track_id"] for t in before["tracks"]]
     assert result_frames(tmp_path / "new") == result_frames(out)
     thumbs = lambda d: sorted(th["track_id"] for c in _chunks(d) for th in c.get("thumbs", []))  # noqa: E731
