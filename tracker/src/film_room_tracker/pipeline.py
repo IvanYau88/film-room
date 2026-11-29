@@ -339,9 +339,9 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         loop_start = time.monotonic()
         detect_every = profile.tracker.detect_every
         since_detect = detect_every  # the first frame is always detected
-        replay_skips = isinstance(detector, detcache.ReplayDetector) and detector.skips_for(
-            stride, detect_every
-        )
+        if isinstance(detector, detcache.ReplayDetector):
+            detector.check_settings(stride, detect_every)
+        at_frame = getattr(detector, "at_frame", None)
         last_xyxy = np.zeros((0, 4), dtype=np.float32)
         looks_on = profile.appearance.enabled
         looks_sec = 0.0
@@ -363,6 +363,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                 detect = item.cut or since_detect >= detect_every
                 since_detect = 1 if detect else since_detect + 1
                 if detect:
+                    if at_frame is not None:
+                        at_frame(frame.index)
                     per_tile = detector.detect(item.tiles, profile.detector.conf_threshold)
                     xyxy, conf = tiling.merge_tile_detections(
                         grid, [(d.xyxy, d.conf) for d in per_tile], profile.tiling.merge_iou
@@ -370,8 +372,6 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                     xyxy, conf = box_filter.apply(xyxy, conf)
                     detections_total += len(conf)
                     last_xyxy = xyxy
-                elif replay_skips:
-                    detector.skip()
                 if item.cut:
                     log.info("scene cut at t=%.2fs: tracking starts over", frame.t)
                     scene_cuts.append(frame.t)
