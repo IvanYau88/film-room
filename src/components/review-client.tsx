@@ -869,6 +869,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
         {picked && (
           <TrackIdentify
             key={`${picked.box.trackId}-${picked.atSec}`}
+            filmId={film.id}
             box={picked.box}
             atSec={picked.atSec}
             roster={roster}

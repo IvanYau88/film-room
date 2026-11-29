@@ -4,11 +4,11 @@
  * the same names, so the last few results are kept per server instance, keyed by everything they depend on.
  */
 import type { Suggestion, TrackEnds, TrackLabel } from "./labels";
-import { suggestLabels } from "./links";
+import { linkContext, suggestLabels, type LinkContext } from "./links";
 import { learnLooks } from "./look-metric";
 
 const KEEP = 4;
-const cache = new Map<string, Map<number, Suggestion>>();
+const cache = new Map<string, { suggestions: Map<number, Suggestion>; ctx: LinkContext }>();
 
 export interface SuggestInput {
   runId: string;
@@ -29,6 +29,14 @@ export function suggestKey({ runId, labels, hidden, rejected }: SuggestInput): s
 
 /** Suggestions for the visible tracks (`tracks` and `labels` already without hidden ones), from the cache if unchanged. */
 export function cachedSuggestions(input: SuggestInput): Map<number, Suggestion> {
+  return cachedLinks(input).suggestions;
+}
+
+/**
+ * The suggestions and the link context they came from (looks learned from the coach's names), for the
+ * picker's shortlist (`shortlist`), from the cache if unchanged.
+ */
+export function cachedLinks(input: SuggestInput): { suggestions: Map<number, Suggestion>; ctx: LinkContext } {
   const key = suggestKey(input);
   const hit = cache.get(key);
   if (hit) {
@@ -38,7 +46,9 @@ export function cachedSuggestions(input: SuggestInput): Map<number, Suggestion> 
     return hit;
   }
   const learned = learnLooks(input.tracks, input.labels, input.sceneCuts);
-  const out = suggestLabels(learned.tracks, input.labels, input.sceneCuts, input.aspect, learned.params, input.rejected);
+  const suggestions = suggestLabels(learned.tracks, input.labels, input.sceneCuts, input.aspect, learned.params, input.rejected);
+  const ctx = linkContext(learned.tracks, input.labels, input.sceneCuts, input.aspect, learned.params, input.rejected);
+  const out = { suggestions, ctx };
   cache.set(key, out);
   while (cache.size > KEEP) cache.delete(cache.keys().next().value!);
   return out;

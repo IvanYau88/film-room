@@ -6,6 +6,7 @@ import {
   edgeOf,
   linkContext,
   linkLogLikelihood,
+  shortlist,
   lookDistance,
   lookLogRatio,
   medianLook,
@@ -367,6 +368,26 @@ describe("looks", () => {
     const labels = [label(1, "josh", 0, 10)];
     const rejected = new Map([["josh", new Set([3])]]);
     expect(suggestLabels([josh, back], labels, [], ASPECT, DEFAULT_LINKS, rejected).has(3)).toBe(false);
+  });
+
+  it("ranks the likeliest players for the picker, leaving out players on screen elsewhere", () => {
+    const a = withLook(ended(1, 10, 0.2, 0.5), JOSH);
+    const busyOne = track({ trackId: 2, firstT: 0, lastT: 400, first: box(0.8, 0.5), last: box(0.8, 0.5) });
+    const other = withLook(ended(3, 10, 0.5, 0.2), [9, 9, 9, 9]);
+    const later = withLook(started(4, 300, 0.6, 0.6), nearJosh);
+    const labels = [label(1, "josh", 0, 10), label(2, "sam", 0, 400), label(3, "max", 0, 10)];
+    const ctx = linkContext([a, busyOne, other, later], labels, [], ASPECT);
+    expect(shortlist(ctx, later)).toEqual(["josh", "max"]);
+  });
+
+  it("offers a player whose name ended at a swap for the track that starts right after", () => {
+    // Josh's name ends part way through track 1 (the tracker swapped someone in); track 2 starts then.
+    const swapped = withLook(track({ trackId: 1, firstT: 0, lastT: 30, first: box(0.3, 0.5), last: box(0.7, 0.5) }), JOSH);
+    const next = withLook(started(2, 12.2, 0.32, 0.5), JOSH);
+    const labels = [label(1, "josh", 0, 12)];
+    const off = linkContext([swapped, next], labels, [], ASPECT, { ...DEFAULT_LINKS, swapPrior: 0 });
+    expect(shortlist(off, next)).toEqual([]);
+    expect(shortlist(linkContext([swapped, next], labels, [], ASPECT), next)).toEqual(["josh"]);
   });
 
   it("carries Not them to where the rejected track went", () => {

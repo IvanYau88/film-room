@@ -107,6 +107,7 @@ describe("naming panel and workload shots", () => {
   it("lists recently named players first, with a name filter and Swap here on a named track", () => {
     const html = renderToStaticMarkup(
       createElement(TrackIdentify, {
+        filmId: "f1",
         box: { trackId: 7, box: [0, 0, 0.1, 0.1], playerId: "a" } as never,
         atSec: 65,
         roster,
