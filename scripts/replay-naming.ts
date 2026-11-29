@@ -29,7 +29,7 @@ try {
   console.log("variant                         named  accepted  2nd  by hand  wrong  clicks  clicks/track");
   for (const [name, params] of variants) {
     const started = Date.now();
-    const r = replayNaming(tracks, labels, run.sceneCuts, run.width / run.height, params, hidden);
+    const r = replayNaming(tracks, labels, run.sceneCuts, run.width / run.height, params, { hidden, pick: "busiest" });
     const row = [r.named, r.accepted, r.acceptedSecond, r.byHand, r.wrong, r.clicks].map((n, i) => String(n).padStart([5, 8, 3, 7, 5, 6][i]!));
     const per = r.named ? (r.clicks / r.named).toFixed(2) : "-";
     console.log(`${name.slice(0, 30).padEnd(30)}  ${row.join("  ")}  ${per.padStart(12)}  (${((Date.now() - started) / 1000).toFixed(0)} s)`);

@@ -5,8 +5,10 @@
  *
  * - each round, every suggestion on a track the coach named is answered: the right name (alone or as one of
  *   the two offered) is one click, a wrong one is a "Not them" click and is remembered as a rejection;
- * - when a round brings no right suggestion, the coach names the longest unnamed track by hand (two clicks:
- *   the track, then the name), and the suggestions are worked out again.
+ * - when a round brings no right suggestion, the coach names by hand (two clicks a track: the track, then the
+ *   name), and the suggestions are worked out again. `pick` says what: "longest", the longest unnamed track;
+ *   "busiest", every unnamed person at the moment with the most of them (the app's "Next to name");
+ *   "reach", every unnamed person at the moment whose names would carry furthest (`reach.ts`).
  *
  * Accepting a whole round at once is a little kinder than one click at a time, and a track's name is the
  * one at its start, so tracks that swap players inside count as their first player. Tracks the coach never
@@ -16,6 +18,17 @@
 import { labelAt, type TrackEnds, type TrackLabel } from "./labels";
 import { DEFAULT_LINKS, suggestLabels, type LinkParams } from "./links";
 import { learnLooks } from "./look-metric";
+import { busiestMoment, type Gap } from "./progress";
+import { chainReach } from "./reach";
+
+export type ReplayPick = "longest" | "busiest" | "reach";
+
+export interface ReplayOptions {
+  hidden?: ReadonlySet<number>;
+  /** Stop after the shot that passes this time (Date.now()), for a request with a time limit. */
+  deadline?: number;
+  pick?: ReplayPick;
+}
 
 export interface ReplayResult {
   /** Tracks the coach named (the answer key). */
@@ -29,6 +42,9 @@ export interface ReplayResult {
   /** Suggestions whose name (both names, for a choice) was wrong. */
   wrong: number;
   clicks: number;
+  /** Shots replayed; fewer than `shots` when the time ran out. */
+  shotsDone: number;
+  shots: number;
 }
 
 const BY_HAND_CLICKS = 2;
@@ -41,7 +57,7 @@ export function replayNaming(
   sceneCuts: number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  hidden: ReadonlySet<number> = new Set(),
+  { hidden = new Set(), deadline = Infinity, pick = "longest" }: ReplayOptions = {},
 ): ReplayResult {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   const truth = new Map<number, string>();
@@ -61,20 +77,31 @@ export function replayNaming(
     byShot.set(s, [...(byShot.get(s) ?? []), t]);
   }
 
-  const result: ReplayResult = { named: truth.size, accepted: 0, acceptedSecond: 0, byHand: 0, wrong: 0, clicks: 0 };
+  const result: ReplayResult = {
+    named: 0,
+    accepted: 0,
+    acceptedSecond: 0,
+    byHand: 0,
+    wrong: 0,
+    clicks: 0,
+    shotsDone: 0,
+    shots: byShot.size,
+  };
   const labels: TrackLabel[] = [];
   const rejected = new Map<string, Set<number>>();
+  // Earlier shots' named tracks; their unnamed ones cannot continue into a later shot and only cost time.
   const seen: TrackEnds[] = [];
   const name = (t: TrackEnds, playerId: string) =>
     labels.push({ id: `r${t.trackId}`, trackId: t.trackId, playerId, startT: t.firstT, endT: t.lastT });
 
   for (const shot of [...byShot.keys()].sort((a, b) => a - b)) {
+    if (Date.now() > deadline) break;
     const inShot = byShot.get(shot)!;
-    seen.push(...inShot);
     const todo = new Set(inShot.filter((t) => truth.has(t.trackId)).map((t) => t.trackId));
-    const learned = learnLooks(seen, labels, cuts, params);
+    result.named += todo.size;
+    const learned = learnLooks([...seen, ...inShot], labels, cuts, params);
     const learnedById = new Map(learned.tracks.map((t) => [t.trackId, t]));
-    const pool = seen.map((t) => learnedById.get(t.trackId) ?? t);
+    const pool = learned.tracks;
     for (let round = 0; todo.size > 0; round++) {
       let right = 0;
       if (round < MAX_ROUNDS) {
@@ -103,13 +130,27 @@ export function replayNaming(
         }
       }
       if (right > 0 || todo.size === 0) continue;
-      // Nothing right to accept: name the longest unnamed track by hand.
-      const longest = [...todo].map((id) => learnedById.get(id)!).sort((a, b) => b.lastT - b.firstT - (a.lastT - a.firstT))[0]!;
-      name(longest, truth.get(longest.trackId)!);
-      todo.delete(longest.trackId);
-      result.byHand++;
-      result.clicks += BY_HAND_CLICKS;
+      // Nothing right to accept: name by hand.
+      for (const t of byHand(pick, [...todo].map((id) => learnedById.get(id)!), cuts, aspect, learned.params)) {
+        name(t, truth.get(t.trackId)!);
+        todo.delete(t.trackId);
+        result.byHand++;
+        result.clicks += BY_HAND_CLICKS;
+      }
     }
+    seen.push(...inShot.filter((t) => truth.has(t.trackId)));
+    result.shotsDone++;
   }
   return result;
+}
+
+/** The tracks the simulated coach names by hand, from the unnamed ones of a shot (at least one). */
+function byHand(pick: ReplayPick, unnamed: TrackEnds[], cuts: number[], aspect: number, params: LinkParams): TrackEnds[] {
+  const longest = () => [unnamed.reduce((a, b) => (b.lastT - b.firstT > a.lastT - a.firstT ? b : a))];
+  if (pick === "longest") return longest();
+  const reach = pick === "reach" ? chainReach(unnamed, cuts, aspect, params) : null;
+  const gaps: Gap[] = unnamed.map((t) => [t.firstT, t.lastT, reach?.get(t.trackId) ?? 1]);
+  const at = busiestMoment(gaps, -Infinity, Infinity);
+  const here = at ? unnamed.filter((t) => t.firstT <= at.t && at.t <= t.lastT) : [];
+  return here.length ? here : longest();
 }
