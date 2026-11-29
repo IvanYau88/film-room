@@ -17,6 +17,7 @@
     "tracking:schema": "tsx scripts/export-tracking-schema.ts",
     "tracking:import": "tsx scripts/import-tracking.ts",
     "tracking:score": "tsx scripts/score-tracking.ts",
+    "tracking:replay": "tsx scripts/replay-naming.ts",
     "tracker:lint": "tracker/scripts/uv.sh run --frozen ruff check && tracker/scripts/uv.sh run --frozen ruff format --check",
     "tracker:test": "tracker/scripts/uv.sh run --frozen pytest -q"
   },
