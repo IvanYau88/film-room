@@ -21,6 +21,9 @@ import { learnLooks } from "./look-metric";
 import { busiestMoment, type Gap } from "./progress";
 import { chainReach } from "./reach";
 
+export type GapBin = "overlap" | "0-1" | "1-3" | "3-8" | "8+";
+const gapBin = (gap: number): GapBin => (gap < 0 ? "overlap" : gap < 1 ? "0-1" : gap < 3 ? "1-3" : gap < 8 ? "3-8" : "8+");
+
 export type ReplayPick = "longest" | "busiest" | "reach";
 
 export interface ReplayOptions {
@@ -49,6 +52,12 @@ export interface ReplayResult {
   firstInShot: number;
   /** ...of which accepted from a suggestion. */
   firstAccepted: number;
+  /**
+   * Tracks after a break inside the shot that were named by hand, by the time from the end of the player's
+   * latest named track to their start: "overlap" when that track is still on screen (the tracker followed the
+   * player twice, or swapped), else seconds.
+   */
+  byHandGaps: Record<GapBin, number>;
   /** Shots with at least one named track. */
   namedShots: number;
   /** Shots replayed; fewer than `shots` when the time ran out. */
@@ -95,6 +104,7 @@ export function replayNaming(
     clicks: 0,
     firstInShot: 0,
     firstAccepted: 0,
+    byHandGaps: { overlap: 0, "0-1": 0, "1-3": 0, "3-8": 0, "8+": 0 },
     namedShots: 0,
     shotsDone: 0,
     shots: byShot.size,
@@ -109,6 +119,7 @@ export function replayNaming(
   for (const shot of [...byShot.keys()].sort((a, b) => a - b)) {
     if (Date.now() > deadline) break;
     const inShot = byShot.get(shot)!;
+    const shotStart = shot === 0 ? -Infinity : cuts[shot - 1]!;
     const todo = new Set(inShot.filter((t) => truth.has(t.trackId)).map((t) => t.trackId));
     result.named += todo.size;
     if (todo.size) result.namedShots++;
@@ -157,7 +168,12 @@ export function replayNaming(
       if (right > 0 || todo.size === 0) continue;
       // Nothing right to accept: name by hand.
       for (const t of byHand(pick, [...todo].map((id) => learnedById.get(id)!), cuts, aspect, learned.params)) {
-        name(t, truth.get(t.trackId)!);
+        const player = truth.get(t.trackId)!;
+        if (!firsts.has(t.trackId)) {
+          const before = labels.filter((l) => l.playerId === player && l.startT < t.firstT && l.startT >= shotStart);
+          if (before.length) result.byHandGaps[gapBin(t.firstT - Math.max(...before.map((l) => l.endT)))]++;
+        }
+        name(t, player);
         todo.delete(t.trackId);
         result.byHand++;
         result.clicks += BY_HAND_CLICKS;
