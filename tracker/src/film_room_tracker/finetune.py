@@ -288,14 +288,47 @@ def iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return tiling.iou_matrix(a, b) if len(a) and len(b) else np.zeros((len(a), len(b)), dtype=np.float32)
 
 
+#: Below this height (source px) a few pixels between the coach's box and the detector's sink IoU, so a box
+#: also counts when it overlaps by SMALL_IOU, or sits on the person (centre inside, height within 2x).
+SMALL_PX = 48.0
+SMALL_IOU = 0.3
+
+
+def pair_ok(found: np.ndarray, truth: np.ndarray, m: np.ndarray, match_iou: float = MATCH_IOU) -> np.ndarray:
+    """Which (found, true) pairs count as the same person: IoU at least match_iou, or, for small people,
+    IoU at least SMALL_IOU or the found box centred on the person at a similar height."""
+    ok = m >= match_iou
+    if not len(found) or not len(truth):
+        return ok
+    th = truth[:, 3] - truth[:, 1]
+    small = th < SMALL_PX
+    if not small.any():
+        return ok
+    cx = (found[:, 0] + found[:, 2]) / 2
+    cy = (found[:, 1] + found[:, 3]) / 2
+    fh = found[:, 3] - found[:, 1]
+    inside = (
+        (cx[:, None] >= truth[None, :, 0])
+        & (cx[:, None] <= truth[None, :, 2])
+        & (cy[:, None] >= truth[None, :, 1])
+        & (cy[:, None] <= truth[None, :, 3])
+    )
+    ratio = fh[:, None] / np.maximum(th[None, :], 1e-6)
+    near = (m >= SMALL_IOU) | (inside & (ratio >= 0.5) & (ratio <= 2.0))
+    return ok | (near & small[None, :])
+
+
 def match(found: np.ndarray, truth: np.ndarray, match_iou: float = MATCH_IOU) -> np.ndarray:
-    """For each true box, whether a found box matched it; best overlaps first, each box used once."""
+    """For each true box, whether a found box matched it (`pair_ok`); best overlaps first, each box once."""
     m = iou(found, truth)
+    ok = pair_ok(found, truth, m, match_iou)
     hit = np.zeros(len(truth), dtype=bool)
     used: set[int] = set()
-    for flat in np.argsort(-m, axis=None):
+    # Pairs that count, most overlap first; a centred small box with little overlap still gets its turn.
+    order = np.argsort(-(m + ok), axis=None)
+    for flat in order:
         i, j = np.unravel_index(flat, m.shape)
-        if m[i, j] < match_iou:
+        if not ok[i, j]:
             break
         if i in used or hit[j]:
             continue

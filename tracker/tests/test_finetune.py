@@ -284,3 +284,25 @@ def test_detscore_scores_variants_and_draws_the_misses(
     assert (tmp_path / "out" / "missed-current.jpg").is_file()
     assert (tmp_path / "out" / "missed-bigger.jpg").is_file()
     assert "current" in format_detscore(report) and "bigger" in format_detscore(report)
+
+
+def test_small_people_match_with_a_little_overlap_or_a_centred_box() -> None:
+    from film_room_tracker.finetune import match
+
+    small = np.array([[100, 100, 108, 120]], dtype=np.float32)  # 20 px tall
+    shifted = np.array(
+        [[103, 104, 111, 124]], dtype=np.float32
+    )  # IoU about 0.4: a small person still matches
+    assert match(shifted, small).tolist() == [True]
+    big = np.array([[100, 100, 130, 180]], dtype=np.float32)  # 80 px tall
+    big_shifted = np.array([[112, 116, 142, 196]], dtype=np.float32)  # IoU about 0.4: a big one does not
+    assert match(big_shifted, big).tolist() == [False]
+    # Centred on the person at a similar height, with little overlap (a loose box).
+    loose = np.array([[96, 98, 112, 126]], dtype=np.float32)
+    assert match(loose, small).tolist() == [True]
+    # Centred but far too big: not the same person.
+    huge = np.array([[80, 80, 128, 150]], dtype=np.float32)
+    assert match(huge, small).tolist() == [False]
+    # One box, two small people: only one is matched.
+    two = np.array([[100, 100, 108, 120], [101, 101, 109, 121]], dtype=np.float32)
+    assert match(small, two).sum() == 1
