@@ -37,7 +37,7 @@ describe("replayNaming", () => {
 
   it("names the first track of each player by hand and accepts the breaks", () => {
     const r = replayNaming(tracks, labels, [], ASPECT);
-    expect(r).toMatchObject({ named: 6, byHand: 2, accepted: 4, wrong: 0, shotsDone: 1, shots: 1 });
+    expect(r).toMatchObject({ named: 6, byHand: 2, accepted: 4, wrong: 0, shotsDone: 1, shots: 1, firstInShot: 2, firstAccepted: 0 });
     expect(r.clicks).toBe(2 * 2 + 4);
   });
 
