@@ -42,6 +42,15 @@ export interface ReplayResult {
   /** Suggestions whose name (both names, for a choice) was wrong. */
   wrong: number;
   clicks: number;
+  /**
+   * Tracks that are a player's first named track in their shot: nothing in the shot leads to them, so only
+   * the look (from other shots) can suggest them. The rest follow a break inside the shot.
+   */
+  firstInShot: number;
+  /** ...of which accepted from a suggestion. */
+  firstAccepted: number;
+  /** Shots with at least one named track. */
+  namedShots: number;
   /** Shots replayed; fewer than `shots` when the time ran out. */
   shotsDone: number;
   shots: number;
@@ -84,6 +93,9 @@ export function replayNaming(
     byHand: 0,
     wrong: 0,
     clicks: 0,
+    firstInShot: 0,
+    firstAccepted: 0,
+    namedShots: 0,
     shotsDone: 0,
     shots: byShot.size,
   };
@@ -99,6 +111,18 @@ export function replayNaming(
     const inShot = byShot.get(shot)!;
     const todo = new Set(inShot.filter((t) => truth.has(t.trackId)).map((t) => t.trackId));
     result.named += todo.size;
+    if (todo.size) result.namedShots++;
+    // Each player's earliest named track in the shot.
+    const firsts = new Set<number>();
+    const earliest = new Map<string, TrackEnds>();
+    for (const t of inShot) {
+      const p = truth.get(t.trackId);
+      if (!p) continue;
+      const e = earliest.get(p);
+      if (!e || t.firstT < e.firstT) earliest.set(p, t);
+    }
+    for (const t of earliest.values()) firsts.add(t.trackId);
+    result.firstInShot += firsts.size;
     const learned = learnLooks([...seen, ...inShot], labels, cuts, params);
     const learnedById = new Map(learned.tracks.map((t) => [t.trackId, t]));
     const pool = learned.tracks;
@@ -116,6 +140,7 @@ export function replayNaming(
             name(t, want);
             todo.delete(id);
             result.accepted++;
+            if (firsts.has(id)) result.firstAccepted++;
             if (s.playerId !== want) result.acceptedSecond++;
             right++;
           } else {
