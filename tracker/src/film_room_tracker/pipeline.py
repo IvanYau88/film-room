@@ -223,9 +223,9 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         )
         record = os.environ.get(detcache.RECORD_ENV)
         if record:
-            opened = dataclasses.replace(
-                opened, detector=detcache.RecordingDetector(opened.detector, Path(record))
-            )
+            recorder = detcache.RecordingDetector(opened.detector, Path(record))
+            recorder.meta = {"stride": stride, "detect_every": profile.tracker.detect_every}
+            opened = dataclasses.replace(opened, detector=recorder)
         if spec.checkpoint:
             fingerprint = {
                 "video_sha256": sha,
@@ -296,6 +296,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             high_conf_det_threshold=profile.tracker.high_conf_det_threshold,
             minimum_consecutive_frames=profile.tracker.minimum_consecutive_frames,
             min_match_iou=profile.tracker.min_match_iou,
+            match_box_scale=profile.tracker.match_box_scale,
             cmc=profile.tracker.cmc,
         )
         tracker = build_tracker(tparams)
@@ -338,6 +339,9 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         loop_start = time.monotonic()
         detect_every = profile.tracker.detect_every
         since_detect = detect_every  # the first frame is always detected
+        replay_skips = isinstance(detector, detcache.ReplayDetector) and detector.skips_for(
+            stride, detect_every
+        )
         last_xyxy = np.zeros((0, 4), dtype=np.float32)
         looks_on = profile.appearance.enabled
         looks_sec = 0.0
@@ -366,6 +370,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                     xyxy, conf = box_filter.apply(xyxy, conf)
                     detections_total += len(conf)
                     last_xyxy = xyxy
+                elif replay_skips:
+                    detector.skip()
                 if item.cut:
                     log.info("scene cut at t=%.2fs: tracking starts over", frame.t)
                     scene_cuts.append(frame.t)

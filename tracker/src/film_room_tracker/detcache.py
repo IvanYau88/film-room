@@ -6,6 +6,10 @@ everything else), while the tracker, the clean-up and the off-field rules are wh
 later run of the same video, window, frame rate and tiling gets them back in the same order instead of
 running the detector. A replay that asks for different tiles stops with an error rather than guess.
 
+A recording of every frame (`tracker.detect_every = 1`) also replays with a larger `detect_every`: the
+frames that are not detected skip their recorded answer. Record at 30 fps once, and both 30 fps and,
+with `detect_every = 2`, 15 fps tracking replay from it.
+
 For experiments only: the result says the detector was a replay, and the app treats it like any run.
 """
 
@@ -35,6 +39,8 @@ class RecordingDetector:
         self.info = inner.info
         self.calls: list[list[tuple[np.ndarray, np.ndarray]]] = []
         self.shapes: list[list[tuple[int, int]]] = []
+        #: How the run sampled frames (`stride`, `detect_every`), set by the pipeline, kept for the replay.
+        self.meta: dict[str, Any] = {}
 
     def detect(self, tiles: list[np.ndarray], threshold: float) -> list[TileDetections]:
         out = self.inner.detect(tiles, threshold)
@@ -52,6 +58,7 @@ class RecordingDetector:
             "info": dataclasses.asdict(self.info),
             "calls": self.calls,
             "shapes": self.shapes,
+            "meta": self.meta,
         }
         with gzip.open(self.path, "wb") as f:
             pickle.dump(doc, f)
@@ -69,7 +76,32 @@ class ReplayDetector:
         self.info = DetectorInfo(**info)
         self.calls: list[list[tuple[np.ndarray, np.ndarray]]] = doc["calls"]
         self.shapes: list[list[tuple[int, int]]] = doc["shapes"]
+        #: Empty for recordings made before it was kept.
+        self.meta: dict[str, Any] = doc.get("meta", {})
         self.k = 0
+
+    def skip(self) -> None:
+        """A frame this replay does not detect, that the recording did: pass over its answer."""
+        self.k += 1
+
+    def skips_for(self, stride: int, detect_every: int) -> bool:
+        """Whether frames not detected must `skip`; raises when the recording cannot serve these settings."""
+        if not self.meta:
+            return False
+        if self.meta.get("stride") != stride:
+            raise RuntimeError(
+                f"the recording was made with frame stride {self.meta.get('stride')}, not {stride}: "
+                "replay at the same tracker.process_fps"
+            )
+        recorded = self.meta.get("detect_every", 1)
+        if recorded == detect_every:
+            return False
+        if recorded == 1:
+            return True
+        raise RuntimeError(
+            f"the recording detected every {recorded} frames: replay with detect_every {recorded}, "
+            "or record with detect_every 1"
+        )
 
     def detect(self, tiles: list[np.ndarray], threshold: float) -> list[TileDetections]:
         if self.k >= len(self.calls):

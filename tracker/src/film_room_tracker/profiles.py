@@ -63,6 +63,10 @@ class TrackerSection(_Strict):
     high_conf_det_threshold: float = Field(default=0.45, gt=0, lt=1)
     minimum_consecutive_frames: int = Field(default=2, ge=1)
     min_match_iou: float | None = Field(default=None, gt=0, lt=1)
+    # Grow every box by this factor (width and height, about its centre) before matching it to tracks, as
+    # in buffered IoU (C-BIoU): a small player who moves most of their width between processed frames still
+    # overlaps their track. The result keeps the real boxes. 1 is off.
+    match_box_scale: float = Field(default=1.0, ge=1, le=2)
     cmc: bool = True
     # Find players on every Nth processed frame only; the boxes between are filled in from the track
     # (postprocess.interpolate). The disc finder and the camera motion still read every processed frame,

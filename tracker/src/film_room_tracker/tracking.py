@@ -46,6 +46,17 @@ class TrackerParams:
     # Smallest overlap that lets a detection continue a track (first association step).
     # None keeps each tracker's own default: 0.2 (IoU x confidence) for BoT-SORT, 0.1 IoU for ByteTrack.
     min_match_iou: float | None = None
+    # Boxes are grown by this factor about their centre for matching only (`TrackerSection.match_box_scale`).
+    match_box_scale: float = 1.0
+
+
+def grow_boxes(xyxy: np.ndarray, scale: float) -> np.ndarray:
+    """Boxes grown by `scale` in width and height about their centres."""
+    if scale == 1.0 or not len(xyxy):
+        return xyxy
+    centre = (xyxy[:, :2] + xyxy[:, 2:]) / 2
+    half = (xyxy[:, 2:] - xyxy[:, :2]) * (scale / 2)
+    return np.concatenate([centre - half, centre + half], axis=1).astype(xyxy.dtype)
 
 
 class RoboflowTracker:
@@ -75,6 +86,9 @@ class RoboflowTracker:
         else:
             raise ValueError(f"unknown tracker {params.algo!r} (botsort or bytetrack)")
         self._wants_frame = params.algo == "botsort" and params.cmc
+        self._box_scale = params.match_box_scale
+        if params.match_box_scale != 1.0:
+            extra["match_box_scale"] = params.match_box_scale
         self.info = TrackerInfo(
             name=params.algo,
             package="trackers",
@@ -88,7 +102,7 @@ class RoboflowTracker:
         sv = self._sv
         n = len(xyxy)
         dets = sv.Detections(
-            xyxy=np.asarray(xyxy, dtype=np.float32).reshape(-1, 4),
+            xyxy=grow_boxes(np.asarray(xyxy, dtype=np.float32).reshape(-1, 4), self._box_scale),
             confidence=np.asarray(conf, dtype=np.float32),
             class_id=np.zeros(n, dtype=int),
             data={"det_index": np.arange(n)},
