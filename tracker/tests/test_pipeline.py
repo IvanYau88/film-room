@@ -312,6 +312,29 @@ def test_recorded_detections_replay_to_the_same_tracks(
         run_pipeline(_spec(synthetic_video, other, tmp_path), tmp_path / "c")
 
 
+def test_a_recording_of_every_frame_replays_with_detect_every(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One recording serves several detect_every settings: frames not detected pass over their answer."""
+    from film_room_tracker import detcache
+
+    rec = tmp_path / "dets.pkl.gz"
+    every2 = fake_profile.with_overrides({"tracker.detect_every": 2})
+    direct = run_pipeline(_spec(synthetic_video, every2, tmp_path), tmp_path / "direct")
+    monkeypatch.setenv(detcache.RECORD_ENV, str(rec))
+    run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), tmp_path / "a")
+    monkeypatch.delenv(detcache.RECORD_ENV)
+    monkeypatch.setenv(detcache.REPLAY_ENV, str(rec))
+    again = run_pipeline(_spec(synthetic_video, every2, tmp_path), tmp_path / "b")
+    strip = lambda h: [{k: v for k, v in t.items() if k != "appearance"} for t in h["tracks"]]  # noqa: E731
+    assert strip(again.header) == strip(direct.header)
+
+    # Another frame rate cannot be replayed from it.
+    slower = fake_profile.with_overrides({"tracker.process_fps": fake_profile.tracker.process_fps / 2})
+    with pytest.raises(RuntimeError, match="stride"):
+        run_pipeline(_spec(synthetic_video, slower, tmp_path), tmp_path / "c")
+
+
 def test_a_stopped_run_carries_on_from_its_saved_detections(
     synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
 ) -> None:
