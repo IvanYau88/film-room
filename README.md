@@ -424,6 +424,8 @@ The 11-11 practice's result is under the tracker helper's data folder (`jobs/<jo
 Once the coach has named the players in a stretch of film, those names are the ground truth for who is who, and every place the coach had to step in is a tracking mistake.
 `npm run tracking:score -- --film <film id>` (`src/tracking/score.ts`; `DATABASE_URL`, or the local database with `npm run dev` stopped) reports, per named player, how many tracks carried their name (breaks: the tracker lost them), coverage (the share of the time between their first and last named moment with a named box), and every track carrying two players' names (identity swaps).
 Only named stretches count, so name a whole point, not just the easy parts, before comparing tracker settings by it.
+`npm run tracking:replay -- --film <film id> [--variant '{"elsePrior":0.2}']` (`src/tracking/replay.ts`, read-only) replays the coach's names with the suggestions, shot by shot: how many tracks a simulated coach would have accepted, named by hand or answered "Not them", and the clicks per track, for the current link settings and each variant.
+A "Not them" answer also counts where that track went: a new track that starts where the rejected one broke is weighed as continuing it, not the player.
 
 ### Field mapping
 

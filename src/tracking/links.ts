@@ -423,7 +423,7 @@ export function queryFor(ctx: LinkContext, b: TrackEnds, focus?: string): Query 
     }
   }
   if (options.length === 0) return null;
-  const nearFrom = options.filter((o) => !o.far).map((o) => ctx.byId.get(o.fromTrackId)!);
+  const nearFrom = options.filter((o) => !o.far).map((o) => ({ playerId: o.playerId, track: ctx.byId.get(o.fromTrackId)! }));
   const elseLogWeight = logSumExp(Math.log(params.elsePrior) + elseLike, ...unnamedContinuations(ctx, b, nearFrom));
   const best = Math.max(elseLogWeight, ...options.map((o) => o.logWeight));
   let far = 0;
@@ -447,10 +447,15 @@ function endsOnSomeoneElse(a: TrackEnds, playerLook: number[] | undefined, param
 
 /**
  * Log weights of `b` continuing each unnamed track that ended shortly before it, in the same shot, and that
- * was on screen together with one of the named tracks `b` might continue: so certainly someone else. (An
- * unnamed track that only started after the named player vanished may be that player.)
+ * is certainly not one of the players `b` might continue: it was on screen together with their named
+ * track, or the coach said it is not them ("Not them" carries to where that track went). An unnamed track
+ * that only started after the named player vanished, with no answer from the coach, may be that player.
  */
-function unnamedContinuations(ctx: LinkContext, b: TrackEnds, nearFrom: TrackEnds[]): number[] {
+function unnamedContinuations(
+  ctx: LinkContext,
+  b: TrackEnds,
+  nearFrom: { playerId: string; track: TrackEnds }[],
+): number[] {
   const { params, aspect, unnamedEnds } = ctx;
   if (nearFrom.length === 0) return [];
   const from = b.firstT - params.maxGapSec;
@@ -465,7 +470,8 @@ function unnamedContinuations(ctx: LinkContext, b: TrackEnds, nearFrom: TrackEnd
   const out: number[] = [];
   for (let i = lo; i < unnamedEnds.length && unnamedEnds[i]!.lastT < b.firstT; i++) {
     const a = unnamedEnds[i]!;
-    if (a.trackId === b.trackId || !nearFrom.some((n) => overlap(n, a))) continue;
+    if (a.trackId === b.trackId) continue;
+    if (!nearFrom.some((n) => overlap(n.track, a) || ctx.rejected.get(n.playerId)?.has(a.trackId))) continue;
     if (ctx.sceneCuts.some((c) => a.lastT < c && c <= b.firstT)) continue;
     const d = lookDistance(a.look, b.look);
     out.push(

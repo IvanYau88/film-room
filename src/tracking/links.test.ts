@@ -369,6 +369,20 @@ describe("looks", () => {
     expect(suggestLabels([josh, back], labels, [], ASPECT, DEFAULT_LINKS, rejected).has(3)).toBe(false);
   });
 
+  it("carries Not them to where the rejected track went", () => {
+    // Josh's track ends; a track the coach said is not Josh starts there and breaks again on the same spot.
+    const josh = ended(1, 10, 0.5, 0.5);
+    const notJosh = track({ trackId: 2, firstT: 10.5, lastT: 13, first: box(0.5, 0.5), last: box(0.5, 0.5), vel: [0, 0] });
+    const next = started(3, 13.3, 0.5, 0.5);
+    const labels = [label(1, "josh", 0, 10)];
+    const without = suggestLabels([josh, notJosh, next], labels, [], ASPECT);
+    expect(without.get(3)?.playerId).toBe("josh");
+    const rejected = new Map([["josh", new Set([2])]]);
+    const s = suggestLabels([josh, notJosh, next], labels, [], ASPECT, DEFAULT_LINKS, rejected);
+    expect(s.has(2)).toBe(false);
+    expect(s.has(3)).toBe(false);
+  });
+
   it("is unsure when an unnamed player on screen with the named one broke on the same spot", () => {
     // Josh and someone nobody named stand together, both tracks break, one new track starts there.
     const josh = ended(1, 10, 0.3, 0.5);
