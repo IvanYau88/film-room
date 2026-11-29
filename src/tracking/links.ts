@@ -102,6 +102,35 @@ export interface LinkParams {
    * shortly before: in a stack, an unnamed player's track breaks on the same spot as the named one's.
    */
   unnamedPrior: number;
+  /**
+   * A named player last named within this many seconds before a track starts (in any shot) is likely still on
+   * the field: when motion cannot link them (another shot, or long gone from the frame), they weigh
+   * recentPrior instead of farPrior.
+   */
+  recentSec: number;
+  recentPrior: number;
+  /**
+   * How often a player's track carries their usual team (the tracker's shirt-colour guess, A or B); against
+   * 0.5 for anyone else. A track whose team differs from the player's is evidence against them. 0.5 is off.
+   */
+  teamAgree: number;
+  /**
+   * After a swap: a player whose name the coach ended part way through a track ("Swap here") is somewhere
+   * nearby when a new track starts within swapSec of it, in the same shot. The track's box at that moment is
+   * not known here, so position says nothing: the player weighs swapPrior, and the look decides. 0 is off.
+   */
+  swapSec: number;
+  swapPrior: number;
+  /**
+   * A name that overlaps a new track by at most this long at its start does not make the player busy there:
+   * a name ended a moment late (where the coach clicked) or a box the tracker kept a beat after a swap.
+   */
+  busySlackSec: number;
+  /**
+   * A player named elsewhere only this long after a new track starts is not busy for it: the suggestion is
+   * for the track's start, and a long track often swaps to someone else later (then named "From here on").
+   */
+  busyWindowSec: number;
 }
 
 export const DEFAULT_LINKS: LinkParams = {
@@ -137,6 +166,15 @@ export const DEFAULT_LINKS: LinkParams = {
   // 10-26 practice, clean drill shot: flags 6% of genuine track ends, catches 87% of ends that are someone else.
   endLookMaxDistance: 5,
   unnamedPrior: 0.5,
+  recentSec: 0,
+  recentPrior: 0.01,
+  teamAgree: 0.5,
+  swapSec: 2,
+  // 11-11 and 11-9 naming replays: the coach's own pick list held the player within three for 234 of 362
+  // tracks named by hand with these, 222 without.
+  swapPrior: 0.5,
+  busySlackSec: 0.5,
+  busyWindowSec: 3,
 };
 
 /** Frame edges a box can touch. */
@@ -327,6 +365,8 @@ export interface LinkContext {
   byId: Map<number, TrackEnds>;
   /** Tracks with no name at their end, by when they ended. */
   unnamedEnds: TrackEnds[];
+  /** Each named player's usual team (most of their named tracks), when the tracker read one. */
+  playerTeams: Map<string, "A" | "B">;
 }
 
 export function linkContext(
@@ -363,6 +403,17 @@ export function linkContext(
   const unnamedEnds = tracks.filter((t) => !labelAt(labels, t.trackId, t.lastT)).sort((x, y) => x.lastT - y.lastT);
   const playerLabels = new Map<string, TrackLabel[]>();
   for (const l of labels) playerLabels.set(l.playerId, [...(playerLabels.get(l.playerId) ?? []), l]);
+  const playerTeams = new Map<string, "A" | "B">();
+  for (const [playerId, ls] of playerLabels) {
+    let a = 0;
+    let b = 0;
+    for (const l of ls) {
+      const team = byId.get(l.trackId)?.team;
+      if (team === "A") a++;
+      else if (team === "B") b++;
+    }
+    if (a !== b) playerTeams.set(playerId, a > b ? "A" : "B");
+  }
   return {
     tracks,
     labels,
@@ -375,12 +426,52 @@ export function linkContext(
     playerLabels,
     byId,
     unnamedEnds,
+    playerTeams,
   };
+}
+
+/** Log weight of the track's team (the tracker's guess) for the player's usual team; 0 when either is unknown. */
+function teamLogRatio(ctx: LinkContext, playerId: string, b: TrackEnds): number {
+  const agree = ctx.params.teamAgree;
+  const want = ctx.playerTeams.get(playerId);
+  if (agree === 0.5 || !want || (b.team !== "A" && b.team !== "B")) return 0;
+  return b.team === want ? Math.log(agree / 0.5) : Math.log((1 - agree) / 0.5);
+}
+
+/** Was the player named shortly before `b` starts (so likely still on the field)? */
+function recentlyNamed(ctx: LinkContext, playerId: string, b: TrackEnds): boolean {
+  const { recentSec } = ctx.params;
+  if (recentSec <= 0) return false;
+  return (ctx.playerLabels.get(playerId) ?? []).some((l) => l.endT <= b.firstT && b.firstT - l.endT <= recentSec);
 }
 
 /** Is the player named on some other track while `b` is on screen? */
 const busyDuring = (ctx: LinkContext, playerId: string, b: TrackEnds) =>
-  (ctx.playerLabels.get(playerId) ?? []).some((l) => l.trackId !== b.trackId && l.startT <= b.lastT && b.firstT <= l.endT);
+  (ctx.playerLabels.get(playerId) ?? []).some(
+    (l) =>
+      l.trackId !== b.trackId &&
+      l.startT <= Math.min(b.lastT, b.firstT + ctx.params.busyWindowSec) &&
+      b.firstT + ctx.params.busySlackSec <= l.endT,
+  );
+
+/**
+ * The player's name that ended part way through a track (a swap) within swapSec before `b` starts, in the
+ * same shot, if that is the last place they were named.
+ */
+function swappedOff(ctx: LinkContext, playerId: string, b: TrackEnds, after: number): TrackLabel | null {
+  const { swapSec, swapPrior, busySlackSec } = ctx.params;
+  if (swapPrior <= 0) return null;
+  let found: TrackLabel | null = null;
+  for (const l of ctx.playerLabels.get(playerId) ?? []) {
+    if (l.trackId === b.trackId || l.endT <= after) continue;
+    if (l.endT > b.firstT + busySlackSec || b.firstT - l.endT > swapSec) continue;
+    const t = ctx.byId.get(l.trackId);
+    if (!t || l.endT >= t.lastT - 0.2) continue; // ended with its track: an ordinary break
+    if (ctx.sceneCuts.some((c) => l.endT < c && c <= b.firstT)) continue;
+    if (!found || l.endT > found.endT) found = l;
+  }
+  return found;
+}
 
 /**
  * The named players an unlabelled track `b` might be, each weighed against "someone else". Players busy
@@ -388,40 +479,9 @@ const busyDuring = (ctx: LinkContext, playerId: string, b: TrackEnds) =>
  * options however unlikely (for "Find all"), unless it is not a candidate at all.
  */
 export function queryFor(ctx: LinkContext, b: TrackEnds, focus?: string): Query | null {
-  const { params, aspect } = ctx;
-  const elseLike = elseLogLikelihood(b, aspect, params);
-  const options: LinkOption[] = [];
-  const named = new Set([...ctx.playersTracks.keys(), ...ctx.playerLooks.keys()]);
-  for (const playerId of named) {
-    if (ctx.rejected.get(playerId)?.has(b.trackId)) continue;
-    if (busyDuring(ctx, playerId, b)) continue;
-    const look = ctx.playerLooks.get(playerId);
-    const distance = lookDistance(b.look, look);
-    const lookLog = distance === null ? 0 : lookLogRatio(distance, params);
-    // The player's most recent named track that ended before this one starts.
-    let a: TrackEnds | undefined;
-    for (const t of ctx.playersTracks.get(playerId) ?? []) if (t.trackId !== b.trackId && t.lastT < b.firstT) a = t;
-    const near =
-      a !== undefined &&
-      b.firstT - a.lastT <= params.maxGapSec &&
-      !ctx.sceneCuts.some((c) => a.lastT < c && c <= b.firstT) &&
-      !endsOnSomeoneElse(a, look, params);
-    if (near) {
-      options.push({
-        playerId,
-        far: false,
-        fromTrackId: a!.trackId,
-        logWeight: linkLogLikelihood(a!, b, aspect, params) + lookLog,
-      });
-    } else if (distance !== null) {
-      options.push({
-        playerId,
-        far: true,
-        fromTrackId: closestNamedTrack(ctx, playerId, b) ?? a?.trackId ?? 0,
-        logWeight: Math.log(params.farPrior) + elseLike + lookLog,
-      });
-    }
-  }
+  const { params } = ctx;
+  const elseLike = elseLogLikelihood(b, ctx.aspect, params);
+  const options = candidates(ctx, b, elseLike);
   if (options.length === 0) return null;
   const nearFrom = options.filter((o) => !o.far).map((o) => ({ playerId: o.playerId, track: ctx.byId.get(o.fromTrackId)! }));
   const elseLogWeight = logSumExp(Math.log(params.elsePrior) + elseLike, ...unnamedContinuations(ctx, b, nearFrom));
@@ -437,6 +497,63 @@ export function queryFor(ctx: LinkContext, b: TrackEnds, focus?: string): Query 
     });
   if (kept.length === 0) return null;
   return { track: b, options: kept, elseLogWeight };
+}
+
+/**
+ * The named players most likely to be `b`, best first, however unsure: for the "Who is this?" picker, where
+ * choosing among three is quicker than finding a name in the roster. Same weights as the suggestions, with
+ * players busy elsewhere at the time, or rejected for the track, left out.
+ */
+export function shortlist(ctx: LinkContext, b: TrackEnds, n = 3): string[] {
+  return candidates(ctx, b, elseLogLikelihood(b, ctx.aspect, ctx.params))
+    .sort((x, y) => y.logWeight - x.logWeight)
+    .slice(0, n)
+    .map((o) => o.playerId);
+}
+
+/** Every named player `b` might be, unpruned: not rejected for it, not busy elsewhere while it is on screen. */
+function candidates(ctx: LinkContext, b: TrackEnds, elseLike: number): LinkOption[] {
+  const { params, aspect } = ctx;
+  const options: LinkOption[] = [];
+  for (const playerId of ctx.playerLabels.keys()) {
+    if (ctx.rejected.get(playerId)?.has(b.trackId)) continue;
+    if (busyDuring(ctx, playerId, b)) continue;
+    const look = ctx.playerLooks.get(playerId);
+    const distance = lookDistance(b.look, look);
+    const lookLog = (distance === null ? 0 : lookLogRatio(distance, params)) + teamLogRatio(ctx, playerId, b);
+    // The player's most recent named track that ended before this one starts.
+    let a: TrackEnds | undefined;
+    for (const t of ctx.playersTracks.get(playerId) ?? []) if (t.trackId !== b.trackId && t.lastT < b.firstT) a = t;
+    const near =
+      a !== undefined &&
+      b.firstT - a.lastT <= params.maxGapSec &&
+      !ctx.sceneCuts.some((c) => a.lastT < c && c <= b.firstT) &&
+      !endsOnSomeoneElse(a, look, params);
+    const swapped = swappedOff(ctx, playerId, b, a?.lastT ?? -Infinity);
+    if (swapped) {
+      options.push({
+        playerId,
+        far: false,
+        fromTrackId: swapped.trackId,
+        logWeight: Math.log(params.swapPrior) + elseLike + lookLog,
+      });
+    } else if (near) {
+      options.push({
+        playerId,
+        far: false,
+        fromTrackId: a!.trackId,
+        logWeight: linkLogLikelihood(a!, b, aspect, params) + lookLog,
+      });
+    } else if (distance !== null) {
+      options.push({
+        playerId,
+        far: true,
+        fromTrackId: closestNamedTrack(ctx, playerId, b) ?? a?.trackId ?? 0,
+        logWeight: Math.log(recentlyNamed(ctx, playerId, b) ? params.recentPrior : params.farPrior) + elseLike + lookLog,
+      });
+    }
+  }
+  return options;
 }
 
 /** The named track's last seconds do not look like its player: the tracker swapped someone in. */

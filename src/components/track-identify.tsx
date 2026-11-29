@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
 import type { SuggestionOption } from "@/tracking/labels";
@@ -10,6 +11,7 @@ import { btn, btnDanger, btnPrimary } from "./ui";
 export type LabelScope = "track" | "from";
 
 interface Props {
+  filmId: string;
   box: OverlayBox;
   atSec: number;
   roster: Player[];
@@ -27,7 +29,7 @@ interface Props {
 }
 
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onCancel }: Props) {
+export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onCancel }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -38,10 +40,25 @@ export function TrackIdentify({ box, atSec, roster, recent = [], clip, busy, onA
     .map((o) => ({ ...o, name: names.get(o.playerId)! }));
   const assign = (id: string | null) => onAssign(id, scope, Boolean(clip) && addToClip && id !== null);
   const [filter, setFilter] = useState("");
+  // Unnamed with no sure name: the three likeliest players, to pick from in one click.
+  const [likely, setLikely] = useState<string[]>([]);
+  const wantsLikely = !current && options.length < 2;
+  useEffect(() => {
+    if (!wantsLikely) return;
+    let live = true;
+    api<{ players: string[] }>(`/api/films/${filmId}/tracking/likely?track=${box.trackId}`)
+      .then(({ players }) => live && setLikely(players))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [filmId, box.trackId, wantsLikely]);
+  const shortlisted = likely.filter((id) => names.has(id) && !options.some((o) => o.playerId === id));
   const [swapping, setSwapping] = useState(false);
   const filterRef = useRef<HTMLInputElement>(null);
-  // Recently named players first, then the rest in roster order; typing narrows the list.
-  const rank = new Map(recent.map((id, i) => [id, i]));
+  // The likeliest players first, then recently named ones, then the rest in roster order; typing narrows the
+  // list, and Enter picks the first.
+  const rank = new Map([...likely, ...recent.filter((id) => !likely.includes(id))].map((id, i) => [id, i]));
   const ordered = [...roster].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
   const wanted = filter.trim().toLowerCase();
   const shown = wanted ? ordered.filter((p) => p.name.toLowerCase().includes(wanted)) : ordered;
@@ -82,6 +99,17 @@ export function TrackIdentify({ box, atSec, roster, recent = [], clip, busy, onA
             >
               {options.length > 1 ? o.name : `Yes, it's ${o.name}`}
               <span className="font-normal opacity-80">(continues track {o.fromTrackId})</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {shortlisted.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Likely players">
+          <span className="text-sm font-medium text-soft">{options.length ? "Or" : "Likely"}:</span>
+          {shortlisted.map((id) => (
+            <button key={id} type="button" className={`${btn} w-full sm:w-auto`} disabled={busy} onClick={() => assign(id)}>
+              {names.get(id)}
             </button>
           ))}
         </div>

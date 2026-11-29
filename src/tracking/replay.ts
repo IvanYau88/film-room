@@ -17,7 +17,7 @@
  * absolute.
  */
 import { labelAt, type TrackEnds, type TrackLabel } from "./labels";
-import { DEFAULT_LINKS, suggestLabels, type LinkParams } from "./links";
+import { DEFAULT_LINKS, linkContext, shortlist, suggestLabels, type LinkParams } from "./links";
 import { learnLooks } from "./look-metric";
 import { busiestMoment, type Gap } from "./progress";
 import { chainReach } from "./reach";
@@ -59,6 +59,17 @@ export interface ReplayResult {
    * player twice, or swapped), else seconds.
    */
   byHandGaps: Record<GapBin, number>;
+  /**
+   * Tracks the coach never named that got a suggestion at some point (a bench player, a fragment): noise the
+   * coach can ignore, but more of it hides the suggestions that matter.
+   */
+  suggestedUnnamed: number;
+  /**
+   * Tracks named by hand whose player was first, or among the first three, of the picker's shortlist
+   * (`shortlist`) when the coach opened it: one click on a shortlisted name instead of finding it in the roster.
+   */
+  byHandTop1: number;
+  byHandTop3: number;
   /** Shots with at least one named track. */
   namedShots: number;
   /** Shots replayed; fewer than `shots` when the time ran out. */
@@ -105,6 +116,9 @@ export function replayNaming(
     clicks: 0,
     firstInShot: 0,
     firstAccepted: 0,
+    suggestedUnnamed: 0,
+    byHandTop1: 0,
+    byHandTop3: 0,
     byHandGaps: { overlap: 0, "0-1": 0, "1-3": 0, "3-8": 0, "8+": 0 },
     namedShots: 0,
     shotsDone: 0,
@@ -120,6 +134,7 @@ export function replayNaming(
   for (const l of finalLabels) finalByTrack.set(l.trackId, [...(finalByTrack.get(l.trackId) ?? []), l]);
   const name = (t: TrackEnds) => labels.push(...(finalByTrack.get(t.trackId) ?? []));
 
+  const noise = new Set<number>();
   for (const shot of [...byShot.keys()].sort((a, b) => a - b)) {
     if (Date.now() > deadline) break;
     const inShot = byShot.get(shot)!;
@@ -145,6 +160,7 @@ export function replayNaming(
       let right = 0;
       if (round < MAX_ROUNDS) {
         const suggestions = suggestLabels(pool, labels, cuts, aspect, learned.params, rejected);
+        for (const t of inShot) if (!truth.has(t.trackId) && suggestions.has(t.trackId)) noise.add(t.trackId);
         for (const id of todo) {
           const s = suggestions.get(id);
           if (!s) continue;
@@ -173,6 +189,10 @@ export function replayNaming(
       // Nothing right to accept: name by hand.
       for (const t of byHand(pick, [...todo].map((id) => learnedById.get(id)!), cuts, aspect, learned.params)) {
         const player = truth.get(t.trackId)!;
+        // The coach names them one at a time, so each name rules that player out for the next.
+        const listed = shortlist(linkContext(pool, labels, cuts, aspect, learned.params, rejected), t).indexOf(player);
+        if (listed === 0) result.byHandTop1++;
+        if (listed >= 0) result.byHandTop3++;
         if (!firsts.has(t.trackId)) {
           const before = labels.filter((l) => l.playerId === player && l.startT < t.firstT && l.startT >= shotStart);
           if (before.length) result.byHandGaps[gapBin(t.firstT - Math.max(...before.map((l) => l.endT)))]++;
@@ -186,6 +206,7 @@ export function replayNaming(
     seen.push(...inShot.filter((t) => truth.has(t.trackId)));
     result.shotsDone++;
   }
+  result.suggestedUnnamed = noise.size;
   return result;
 }
 
