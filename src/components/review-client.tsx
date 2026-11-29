@@ -406,15 +406,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     });
   };
 
-  // A likely swap: from just after the crossing, each track gets the other's name (or loses it, if the other had none).
-  const swapNames = async (s: LikelySwap) => {
+  // A likely swap: each track gets the other's name (or loses it, if the other had none), from just after the
+  // crossing ("after": the names before it were right) or up to it ("before": the names after it were right).
+  const swapNames = async (s: LikelySwap, side: "after" | "before") => {
     for (const [trackId, playerId] of [
       [s.a, s.playerB],
       [s.b, s.playerA],
     ] as const) {
       await api(`/api/films/${film.id}/tracking/labels`, {
         method: "PUT",
-        body: { trackId, playerId, scope: "from", atSec: s.checkT },
+        body: { trackId, playerId, scope: side === "after" ? "from" : "until", atSec: s.checkT },
       });
     }
     setLabelVersion((v) => v + 1);

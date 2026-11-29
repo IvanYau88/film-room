@@ -13,8 +13,8 @@ interface Props {
   shot: { start: number; end: number } | null;
   names: ReadonlyMap<string, string>;
   onGo: (t: number) => void;
-  /** Swap the two tracks' names from the swap's check time on. */
-  onSwap: (s: LikelySwap) => Promise<void>;
+  /** Swap the two tracks' names after the crossing (the earlier names were right) or before it. */
+  onSwap: (s: LikelySwap, side: "after" | "before") => Promise<void>;
 }
 
 /** The server reads at most this much at once (`.../tracking/crossings`). */
@@ -71,8 +71,8 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap }: Props) {
       <summary className="cursor-pointer font-semibold text-ink">Crossings</summary>
       <div className="mt-2 space-y-2">
         <p className="text-xs text-soft">
-          Where two players overlapped, names can swap. Check pauses once they are apart: if the names are on the wrong
-          players, click one of the boxes and use Swap here.
+          Where two players overlapped, names can swap. Check pauses once they are apart. Likely swaps: if the names are
+          wrong after the crossing, Swap after; if they are wrong before it, Swap before.
         </p>
         <button type="button" className={btn} disabled={busy} onClick={() => void loadSwaps()}>
           Likely swaps in the film
@@ -102,27 +102,36 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap }: Props) {
                   <button type="button" className={btn} onClick={() => onGo(s.checkT)} title="Pause just after they come apart">
                     Check
                   </button>
-                  <button
-                    type="button"
-                    className={btn}
-                    disabled={busy}
-                    title="From just after the crossing, each track gets the other's name"
-                    onClick={() => {
-                      setBusy(true);
-                      setSwapped(null);
-                      void onSwap(s)
-                        .then(() => {
-                          setSwapDone((d) => new Set(d).add(swapKey(s)));
-                          setSwapped(`Swapped ${who(s.playerB, s.a)} and ${who(s.playerA, s.b)} from ${formatTime(s.checkT)}.`);
-                          // Show the result: paused just after the crossing, where the names changed.
-                          onGo(s.checkT + 0.5);
-                        })
-                        .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not swap the names"))
-                        .finally(() => setBusy(false));
-                    }}
-                  >
-                    Swap names
-                  </button>
+                  {(["after", "before"] as const).map((side) => (
+                    <button
+                      key={side}
+                      type="button"
+                      className={btn}
+                      disabled={busy}
+                      title={
+                        side === "after"
+                          ? "The names were right before the crossing: swap them from just after it"
+                          : "The names are right after the crossing: swap them before it"
+                      }
+                      onClick={() => {
+                        setBusy(true);
+                        setSwapped(null);
+                        void onSwap(s, side)
+                          .then(() => {
+                            setSwapDone((d) => new Set(d).add(swapKey(s)));
+                            setSwapped(
+                              `Swapped ${who(s.playerA, s.a)} and ${who(s.playerB, s.b)} ${side} ${formatTime(s.checkT)}.`,
+                            );
+                            // Show the result where the names changed.
+                            onGo(side === "after" ? s.checkT + 0.5 : Math.max(0, s.startT - 1));
+                          })
+                          .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not swap the names"))
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      Swap {side}
+                    </button>
+                  ))}
                   <button type="button" className={btn} onClick={() => setSwapDone((d) => new Set(d).add(swapKey(s)))}>
                     Looks right
                   </button>
