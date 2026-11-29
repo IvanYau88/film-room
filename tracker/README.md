@@ -394,6 +394,24 @@ Known weaknesses:
 - A shirt can look different under other lights or another drone height, so a player named in one shot may match their other shots only weakly at first; the app lists those as "less likely" until the coach confirms one.
 - The projection was fitted on one practice; other footage, kits or lighting may want a refit (the fit script's method is in `appearance_lda.json`'s `about`).
 
+### Looks learned from names
+
+`tracker reid-train` learns how this team's players look from the names the coach gave in the app, and `tracker reid` writes every track's look from it into a result (method `reid-cnn`, 64 numbers per track, same `vector`/`first`/`last` fields), replacing the colour looks; boxes, ids and thumbnails stay as they were (`src/film_room_tracker/reid.py`). Both need PyTorch (`scripts/windows.sh` or `scripts/cuda.sh` setup) and run on a CPU:
+
+```bash
+# NAMES.json: the film's naming export (/api/films/<film id>/tracking/naming-export, signed in as the coach)
+tracker reid-train --film RESULT_DIR VIDEO NAMES.json [--film ...] -o reid.pt   # about 10 min for 14,000 crops
+tracker reid RESULT_DIR --video VIDEO --model reid.pt                            # about 5 min for a 28-minute film
+```
+
+Then upload the result again: it is the same tracking, so the coach's names stay as they are. The app picks the link numbers for `reid-cnn` (`REID_LOOKS` in `src/tracking/links.ts`).
+
+What it bought on the 11-11 practice, trained on its first 13 shots and 11-9 and tested on the 14 shots after:
+- Ranking players by look alone for a player's first track in a shot: right first 76% (63% for the colour look), in the top three 87% (79%).
+- Naming replay of those shots (`scripts/replay-file.ts --from-shot 13`): sure suggestions accepted 52 of 207 tracks (13 with the colour look), 5 wrong (0). With the picker's three likely players, the share named in one click hardly moved (71% against 69%): the shortlist already made up most of the difference.
+
+So it shows far more sure names on the boxes, at a few more wrong ones, for the same clicks. One night of names, one test: worth re-measuring with more named films before relying on it.
+
 ## Devices and speed
 
 Measured with `tracker bench` on the 45 s test clip (1080p, 28 tiles per frame), RF-DETR medium, on the RX 7800 XT under Windows:

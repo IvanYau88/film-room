@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { connectPglite, connectPostgres, migrateAndSeed, type DbHandle } from "../src/db/connect";
 import { createRepo } from "../src/db/repo";
-import { DEFAULT_LINKS, type LinkParams } from "../src/tracking/links";
+import { linkParamsFor, type LinkParams } from "../src/tracking/links";
 import { replayNaming } from "../src/tracking/replay";
 
 // Replay the coach's names on a film with the suggestions (src/tracking/replay.ts): clicks and wrong
@@ -24,8 +24,9 @@ try {
   if (!run) throw new Error(`Film ${values.film} has no tracking`);
   const [labels, tracks] = await Promise.all([repo.listTrackLabels(run.id), repo.getTrackEnds(run.id)]);
   const hidden = new Set(run.hiddenTracks);
-  const variants: [string, LinkParams][] = [["current", DEFAULT_LINKS]];
-  for (const v of values.variant ?? []) variants.push([v, { ...DEFAULT_LINKS, ...(JSON.parse(v) as Partial<LinkParams>) }]);
+  const base = linkParamsFor(run.appearanceMethod);
+  const variants: [string, LinkParams][] = [["current", base]];
+  for (const v of values.variant ?? []) variants.push([v, { ...base, ...(JSON.parse(v) as Partial<LinkParams>) }]);
   console.log("variant                         named  accepted  2nd  by hand  wrong  clicks  clicks/track");
   for (const [name, params] of variants) {
     const started = Date.now();

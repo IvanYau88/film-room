@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { visibleLabels, visibleTracks } from "@/tracking/hidden";
+import { linkParamsFor } from "@/tracking/links";
 import { buildOverlayFrames } from "@/tracking/overlay";
 import { requireCoach } from "@/tracking/server";
 import { cachedSuggestions } from "@/tracking/suggest-cache";
@@ -39,6 +40,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     rejected,
     sceneCuts: run.sceneCuts,
     aspect: run.width / run.height,
+    params: linkParamsFor(run.appearanceMethod),
   });
   // ?all=1 keeps people the coach or the tracker hid (bench, sideline): for checking frames, every person counts.
   const all = url.searchParams.get("all") === "1";

@@ -106,6 +106,8 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   throwCount: discFlights(r.header).length,
   discTracked: r.header.disc !== undefined,
   cameraMotion: (r.header.pipeline as Record<string, unknown> | undefined)?.camera_motion !== undefined,
+  appearanceMethod:
+    ((r.header.pipeline as { appearance?: { method?: unknown } } | undefined)?.appearance?.method as string | undefined) ?? null,
   importedAt: r.importedAt.toISOString(),
 });
 

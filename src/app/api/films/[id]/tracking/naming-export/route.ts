@@ -24,6 +24,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
     width: run.width,
     height: run.height,
     sceneCuts: run.sceneCuts,
+    appearanceMethod: run.appearanceMethod,
     hidden: run.hiddenTracks,
     tracks,
     labels,
