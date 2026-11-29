@@ -242,7 +242,6 @@ def train(
     if len(classes) < 2 or len(images) < batch:
         raise ValueError("too few named players to learn from: name at least two players over a few minutes")
     labels = torch.tensor([classes.index(p) for p in owners])
-    x_all = _to_tensor(images)
     net = _net(len(classes))
     steps = max(1, epochs * (len(images) // batch))
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=5e-4)
@@ -253,7 +252,8 @@ def train(
         total = 0.0
         for k in range(0, len(images) - batch + 1, batch):
             idx = order[k : k + batch]
-            x = _augment(x_all[idx], rng)
+            # Bytes made floats a batch at a time: a few films of crops as floats run to gigabytes.
+            x = _augment(_to_tensor(images[idx.numpy()]), rng)
             loss = F.cross_entropy(net(x), labels[idx], label_smoothing=0.1)
             opt.zero_grad()
             loss.backward()
