@@ -33,7 +33,9 @@ describe("replayNaming", () => {
     track(6, 20.5, 30, 0.8, 0.5),
     track(7, 0, 30, 0.5, 0.1),
   ];
-  const labels = [1, 2, 3].map((id) => label(id, "ana", 0, 30)).concat([4, 5, 6].map((id) => label(id, "bo", 0, 30)));
+  const labels = tracks
+    .filter((t) => t.trackId <= 6)
+    .map((t) => label(t.trackId, t.trackId <= 3 ? "ana" : "bo", t.firstT, t.lastT));
 
   it("names the first track of each player by hand and accepts the breaks", () => {
     const r = replayNaming(tracks, labels, [], ASPECT);
