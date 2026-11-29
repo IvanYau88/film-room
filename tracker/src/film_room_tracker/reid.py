@@ -46,6 +46,19 @@ MIN_SAMPLES = 3
 EDGE_SEC = 3.0
 EDGE_MIN_SAMPLES = 2
 
+#: Crossings (`swap_checks`): boxes overlapping by this share of the smaller one, for at least MIN_CROSS_SEC,
+#: apart again after APART_SEC; looks compared over CHECK_SEC before and after, leaving out CHECK_MARGIN_SEC
+#: next to the crossing.
+CROSS_OVERLAP = 0.3
+MIN_CROSS_SEC = 0.2
+APART_SEC = 0.5
+CHECK_SEC = 2.0
+CHECK_MARGIN_SEC = 0.3
+#: Crossings whose swapped pairing fits at most this share of the kept one are written down. On 11-11, at
+#: 0.75 the model flagged 4 of the 5 swaps the coach had fixed, and most of the rest it flagged were swaps
+#: the names had carried on unfixed.
+SWAP_RATIO = 0.75
+
 #: Crops (N, CROP_H, CROP_W, 3) uint8 RGB to vectors (N, DIMS).
 Embedder = Callable[[np.ndarray], np.ndarray]
 
@@ -229,7 +242,6 @@ def train(
     if len(classes) < 2 or len(images) < batch:
         raise ValueError("too few named players to learn from: name at least two players over a few minutes")
     labels = torch.tensor([classes.index(p) for p in owners])
-    x_all = _to_tensor(images)
     net = _net(len(classes))
     steps = max(1, epochs * (len(images) // batch))
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=5e-4)
@@ -240,7 +252,8 @@ def train(
         total = 0.0
         for k in range(0, len(images) - batch + 1, batch):
             idx = order[k : k + batch]
-            x = _augment(x_all[idx], rng)
+            # Bytes made floats a batch at a time: a few films of crops as floats run to gigabytes.
+            x = _augment(_to_tensor(images[idx.numpy()]), rng)
             loss = F.cross_entropy(net(x), labels[idx], label_smoothing=0.1)
             opt.zero_grad()
             loss.backward()
@@ -297,6 +310,78 @@ def load_embedder(model_path: Path) -> tuple[Embedder, str]:
     return embed, digest
 
 
+# ---- crossings: did the tracker swap two players? ----
+
+
+def _share(p: list[float], q: list[float]) -> float:
+    w = min(p[0] + p[2], q[0] + q[2]) - max(p[0], q[0])
+    h = min(p[1] + p[3], q[1] + q[3]) - max(p[1], q[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    smaller = min(p[2] * p[3], q[2] * q[3])
+    return w * h / smaller if smaller > 0 else 0.0
+
+
+def crossings(frames: list[dict[str, Any]]) -> list[tuple[int, int, float, float]]:
+    """(a, b, start_t, end_t) for every pair of tracks whose boxes overlapped a while and came apart."""
+    open_: dict[tuple[int, int], list[float]] = {}
+    done: list[tuple[int, int, float, float]] = []
+    for f in frames:
+        dets = f["dets"]
+        for i in range(len(dets)):
+            for j in range(i + 1, len(dets)):
+                if _share(dets[i]["box"], dets[j]["box"]) < CROSS_OVERLAP:
+                    continue
+                a, b = sorted((dets[i]["track_id"], dets[j]["track_id"]))
+                span = open_.get((a, b))
+                if span and f["t"] - span[1] <= APART_SEC:
+                    span[1] = f["t"]
+                    continue
+                if span:
+                    done.append((a, b, span[0], span[1]))
+                open_[(a, b)] = [f["t"], f["t"]]
+    done += [(a, b, s[0], s[1]) for (a, b), s in open_.items()]
+    return sorted((c for c in done if c[3] - c[2] >= MIN_CROSS_SEC), key=lambda c: c[2])
+
+
+def swap_checks(
+    frames: list[dict[str, Any]],
+    samples: dict[int, list[tuple[float, np.ndarray]]],
+    spans: dict[int, tuple[float, float]],
+) -> list[dict[str, Any]]:
+    """Crossings where each track afterwards looks more like the other one before (`SWAP_RATIO`)."""
+    out: list[dict[str, Any]] = []
+
+    def look(track: int, t0: float, t1: float) -> np.ndarray | None:
+        vs = [v for t, v in samples.get(track, []) if t0 <= t <= t1]
+        return _unit(np.mean(vs, axis=0)) if len(vs) >= 2 else None
+
+    for a, b, start, end in crossings(frames):
+        if any(
+            spans[x][0] > start - CHECK_MARGIN_SEC or spans[x][1] < end + CHECK_MARGIN_SEC for x in (a, b)
+        ):
+            continue  # one of them starts or ends there: a break, not a swap
+        before = [look(x, start - CHECK_SEC, start - CHECK_MARGIN_SEC) for x in (a, b)]
+        after = [look(x, end + CHECK_MARGIN_SEC, end + CHECK_SEC) for x in (a, b)]
+        if any(v is None for v in (*before, *after)):
+            continue
+        ab, bb, aa, ba = before[0], before[1], after[0], after[1]
+        assert ab is not None and bb is not None and aa is not None and ba is not None
+        kept = float(np.linalg.norm(ab - aa) + np.linalg.norm(bb - ba))
+        swapped = float(np.linalg.norm(ab - ba) + np.linalg.norm(bb - aa))
+        if kept > 0 and swapped / kept <= SWAP_RATIO:
+            out.append(
+                {
+                    "a": a,
+                    "b": b,
+                    "start_t": round(start, 3),
+                    "end_t": round(end, 3),
+                    "ratio": round(swapped / kept, 3),
+                }
+            )
+    return out
+
+
 # ---- writing looks into a result ----
 
 
@@ -306,7 +391,9 @@ def _unit(v: np.ndarray) -> np.ndarray:
 
 
 def _rounded(v: np.ndarray) -> list[float]:
-    return [round(float(x), 3) for x in v]
+    # Two decimals of a unit vector move a distance by well under 0.05; three would put a long film's
+    # header.json over the 4 MB the app takes in one upload request.
+    return [round(float(x), 2) for x in v]
 
 
 def embed(
@@ -349,6 +436,9 @@ def embed(
         vectors = np.stack([v for _, v in got])
         look: dict[str, Any] = {"vector": _rounded(_unit(vectors.mean(0))), "samples": len(got)}
         t0, t1 = got[0][0], got[-1][0]
+        if t1 - t0 <= 2 * EDGE_SEC + 1:
+            track["appearance"] = look  # short: its start and end look like the whole of it
+            continue
         for key, pick in (
             ("first", [v for t, v in got if t <= t0 + EDGE_SEC]),
             ("last", [v for t, v in got if t >= t1 - EDGE_SEC]),
@@ -368,6 +458,8 @@ def embed(
     if model_id:
         params["model"] = model_id
     header["pipeline"]["appearance"] = params
+    spans = {t["track_id"]: (t["first_t"], t["last_t"]) for t in header["tracks"]}
+    header["swap_checks"] = swap_checks(frames, samples, spans)
     window = header["pipeline"]["window"]
     base_header = {k: v for k, v in header.items() if k != "chunks"}
     output.write_result(
@@ -378,6 +470,7 @@ def embed(
         chunk_sec=header["chunks"]["window_sec"],
         thumbs=thumbs,
     )
+    log.info("reid: %d crossings look swapped", len(header["swap_checks"]))
     log.info(
         "reid looks: %d of %d tracks in %.1fs",
         sum(1 for t in header["tracks"] if t["appearance"]),

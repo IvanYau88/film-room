@@ -544,6 +544,12 @@ export function createRepo(db: Db) {
       return row ? toRunInfo(row) : null;
     },
 
+    /** The worker's header as stored with the run (`tracking_runs.header`). */
+    async getTrackingHeader(runId: string): Promise<Record<string, unknown>> {
+      const [row] = await db.select({ header: trackingRuns.header }).from(trackingRuns).where(eq(trackingRuns.id, runId));
+      return row?.header ?? {};
+    },
+
     async getTrackEnds(runId: string): Promise<TrackEnds[]> {
       const [row] = await db.select({ tracks: trackingRuns.tracks }).from(trackingRuns).where(eq(trackingRuns.id, runId));
       return row?.tracks ?? [];

@@ -350,6 +350,20 @@ const headerShape = {
     .describe("Times where a new shot starts (the file joins several flights); track IDs never continue across one"),
   tracks: z.array(trackSchema),
   disc: discSchema.optional(),
+  swap_checks: z
+    .array(
+      z.object({
+        a: positiveInt,
+        b: positiveInt,
+        start_t: seconds,
+        end_t: seconds,
+        ratio: z.number().min(0).describe("How much better the swapped pairing fits: under 1 looks swapped"),
+      }),
+    )
+    .optional()
+    .describe(
+      "Crossings where the two tracks look swapped afterwards, by looks learned from names (`tracker reid`): for the coach to check",
+    ),
 };
 
 /** The whole result in one document (`result.json.gz`). */

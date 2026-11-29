@@ -34,6 +34,7 @@ import type { DetectorCheck } from "@/tracking/detector-checks";
 import type { Section } from "@/lib/sections";
 import { shotsOf } from "@/tracking/workload";
 import { shotIndexAt, shotStarts } from "@/tracking/shots";
+import type { LikelySwap } from "@/tracking/swaps";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
@@ -403,6 +404,20 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
       setLabelVersion((v) => v + 1);
       setNotice({ text: `Track ${trackId} is not a player. Restore it from "Show hidden" in Player tracking.` });
     });
+  };
+
+  // A likely swap: from just after the crossing, each track gets the other's name (or loses it, if the other had none).
+  const swapNames = async (s: LikelySwap) => {
+    for (const [trackId, playerId] of [
+      [s.a, s.playerB],
+      [s.b, s.playerA],
+    ] as const) {
+      await api(`/api/films/${film.id}/tracking/labels`, {
+        method: "PUT",
+        body: { trackId, playerId, scope: "from", atSec: s.checkT },
+      });
+    }
+    setLabelVersion((v) => v + 1);
   };
 
   // "Hide area": everyone unnamed in the dragged area is "Not a player" at once (far background, another field).
@@ -942,7 +957,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
           )}
 
           {tracking?.run && (
-            <CrossingsPanel filmId={film.id} shot={currentShot} names={names} onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))} />
+            <CrossingsPanel
+              filmId={film.id}
+              shot={currentShot}
+              names={names}
+              onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
+              onSwap={swapNames}
+            />
           )}
 
           {tracking && (
