@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Crossing } from "@/tracking/crossings";
+import type { LikelySwap } from "@/tracking/swaps";
 import { btn } from "./ui";
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
   shot: { start: number; end: number } | null;
   names: ReadonlyMap<string, string>;
   onGo: (t: number) => void;
+  /** Swap the two tracks' names from the swap's check time on. */
+  onSwap: (s: LikelySwap) => Promise<void>;
 }
 
 /** The server reads at most this much at once (`.../tracking/crossings`). */
@@ -22,7 +25,22 @@ const MAX_WINDOW_SEC = 300;
  * most common place for names to swap. Check pauses just after they come apart; a swap is fixed on the box
  * with "Swap here". "Looks right" only clears the row here.
  */
-export function CrossingsPanel({ filmId, shot, names, onGo }: Props) {
+export function CrossingsPanel({ filmId, shot, names, onGo, onSwap }: Props) {
+  const [swaps, setSwaps] = useState<{ checked: boolean; swaps: LikelySwap[] } | null>(null);
+  const [swapDone, setSwapDone] = useState<Set<string>>(new Set());
+  const loadSwaps = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setSwaps(await api<{ checked: boolean; swaps: LikelySwap[] }>(`/api/films/${filmId}/tracking/swaps`));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load likely swaps");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const swapKey = (s: LikelySwap) => `${s.a}:${s.b}:${s.startT}`;
+  const swapRows = swaps?.swaps.filter((s) => !swapDone.has(swapKey(s))) ?? [];
   const [answer, setAnswer] = useState<{ forShot: number; crossings: Crossing[] } | null>(null);
   const [done, setDone] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -55,6 +73,52 @@ export function CrossingsPanel({ filmId, shot, names, onGo }: Props) {
           Where two players overlapped, names can swap. Check pauses once they are apart: if the names are on the wrong
           players, click one of the boxes and use Swap here.
         </p>
+        <button type="button" className={btn} disabled={busy} onClick={() => void loadSwaps()}>
+          Likely swaps in the film
+        </button>
+        {swaps && !swaps.checked && (
+          <p className="text-soft">
+            Not checked yet: run <code>tracker reid</code> on this film and upload the result again (tracker README,
+            &ldquo;Looks learned from names&rdquo;).
+          </p>
+        )}
+        {swaps?.checked && swapRows.length === 0 && <p className="text-soft">No likely swaps left.</p>}
+        {swapRows.length > 0 && (
+          <ul className="space-y-1.5" aria-label="Likely swaps">
+            {swapRows.map((s) => (
+              <li key={swapKey(s)} className="flex flex-wrap items-center gap-2 rounded-lg border border-coaching/60 p-2">
+                <span className="tnum font-mono text-soft">{formatTime(s.startT)}</span>
+                <span className="font-medium">
+                  {who(s.playerA, s.a)} × {who(s.playerB, s.b)}
+                </span>
+                <span className="text-xs text-soft">{Math.round((1 - s.ratio) * 100)}% sure</span>
+                <span className="ml-auto flex gap-1.5">
+                  <button type="button" className={btn} onClick={() => onGo(s.checkT)} title="Pause just after they come apart">
+                    Check
+                  </button>
+                  <button
+                    type="button"
+                    className={btn}
+                    disabled={busy}
+                    title="From just after the crossing, each track gets the other's name"
+                    onClick={() => {
+                      setBusy(true);
+                      void onSwap(s)
+                        .then(() => setSwapDone((d) => new Set(d).add(swapKey(s))))
+                        .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not swap the names"))
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    Swap names
+                  </button>
+                  <button type="button" className={btn} onClick={() => setSwapDone((d) => new Set(d).add(swapKey(s)))}>
+                    Looks right
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
         <button type="button" className={btn} disabled={busy || !shot} onClick={() => void find()}>
           {shot ? `Find crossings in this shot (${formatTime(shot.start)})` : "Play a shot to look for crossings"}
         </button>

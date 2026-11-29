@@ -1219,6 +1219,46 @@
       "additionalProperties": false,
       "description": "Experimental: the disc in flight, found from motion. Present only when the job enabled it"
     },
+    "swap_checks": {
+      "description": "Crossings where the two tracks look swapped afterwards, by looks learned from names (`tracker reid`): for the coach to check",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "b": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "start_t": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end_t": {
+            "type": "number",
+            "minimum": 0
+          },
+          "ratio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "How much better the swapped pairing fits: under 1 looks swapped"
+          }
+        },
+        "required": [
+          "a",
+          "b",
+          "start_t",
+          "end_t",
+          "ratio"
+        ],
+        "additionalProperties": false
+      }
+    },
     "frames": {
       "type": "array",
       "items": {
