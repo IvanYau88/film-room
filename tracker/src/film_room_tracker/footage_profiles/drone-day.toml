@@ -1,0 +1,92 @@
+# Daylight drone footage (first used for the 11-14 scrim). Copied from drone-night, which was measured on the
+# 10-26 practice; only the ground rule differs. Player sizes and tracker settings are untested in daylight.
+# Every pixel size below is at `reference_height_px` and scales with the real frame height,
+# so the same profile works at any resolution with the same framing.
+name = "drone-day"
+description = "Oblique or overhead daylight drone footage, about 14 players (the night settings, ground rule off)."
+
+[footage]
+# Player height in source pixels at reference_height_px (smallest and largest seen).
+expected_player_px = [25, 75]
+reference_height_px = 1080
+expected_players_on_field = 14
+
+[detector]
+conf_threshold = 0.2
+
+[tiling]
+# Frames are resized so a typical player (geometric mean of expected_player_px) is about
+# target_player_px tall at the detector's input, then cut into overlapping square tiles.
+target_player_px = 64
+min_scale = 0.5
+max_scale = 2.5
+# Overlap must exceed the largest player at model scale so every player is whole in some tile.
+overlap = 0.25
+merge_iou = 0.5
+
+[filters]
+# Keep boxes from expected min x min_height_factor to expected max x max_height_factor tall.
+# Generous at the top: on this footage the drone sometimes flies low and players reach 150 px.
+min_height_factor = 0.5
+max_height_factor = 3.0
+# Height over width. People are taller than wide; long shadows lie flat.
+min_aspect = 0.6
+max_aspect = 6.0
+
+[tracker]
+algo = "botsort"
+process_fps = 15.0
+track_buffer_sec = 2.0
+track_activation_threshold = 0.45
+high_conf_det_threshold = 0.45
+minimum_consecutive_frames = 2
+# Smallest overlap that lets a detection continue a track. BoT-SORT's own default (0.2, IoU x confidence)
+# broke tracks on small, fast players at 15 Hz; 0.1 cut player-sized breaks on the test clip from 17 to 3
+# without visible ID swaps (tracker README, "Choosing defaults").
+min_match_iou = 0.1
+cmc = true
+
+[postprocess]
+stitch_max_gap_sec = 1.5
+# Center distance allowed for stitching, in box heights after projecting the lost track forward.
+stitch_max_dist_box_h = 1.5
+interpolate_max_gap_sec = 1.0
+min_track_sec = 1.0
+
+[scenes]
+# Game files are often several drone flights joined together; tracking starts over at each cut.
+enabled = true
+cut_min_diff = 6.0
+cut_min_ratio = 4.0
+
+[teams]
+enabled = true
+min_samples = 5
+
+[field]
+# Tag people who are not on the field (the bench, the bags, a road far off, a second lit field behind): the track
+# stays in the result with an off_field reason and the app hides it like a "Not a player" mark the coach can
+# undo (tracker README, "Off-field people"). Turn off per job with --set field.enabled=false.
+enabled = true
+# Ground rule: feet on much darker ground than the other people's in at least max_outside_share of their frames.
+# Night only: off here, since in daylight a player's own shadow would tag them.
+ground = false
+min_ground_ratio = 0.6
+max_outside_share = 0.8
+# Stray rule: tiny (median box height at most 0.5 of the others') and far from everyone (2 player heights),
+# however long it lasts (stray_max_sec = 0 puts no limit on that).
+stray_enabled = true
+stray_max_sec = 0
+
+[field.crowd]
+# Crowd rule, fitted on the 10-26 practice only: small or sitting (median height at most 0.6 of the people in
+# the same frames), or at least 6 player heights from the crowd's core and not taller than 1.2 of them.
+enabled = true
+max_height_ratio = 0.6
+far_heights = 6.0
+far_max_height_ratio = 1.2
+
+[disc]
+# Experimental, off by default: the disc in flight, found from motion (tracker README, "Disc tracking").
+# Turn on per job with --set disc.enabled=true. Every setting and its default is in DiscSection (profiles.py).
+enabled = false

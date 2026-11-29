@@ -7,7 +7,7 @@ from film_room_tracker.profiles import list_profiles, load_profile
 
 
 def test_builtin_profiles_load() -> None:
-    assert {"drone-night", "drone-night-4k"} <= set(list_profiles())
+    assert {"drone-night", "drone-night-4k", "drone-day"} <= set(list_profiles())
     profile = load_profile("drone-night")
     assert profile.tracker.algo == "botsort"
     assert profile.footage.expected_players_on_field == 14
@@ -65,3 +65,10 @@ def test_rejects_bad_player_range(tmp_path: Path) -> None:
     )
     with pytest.raises(ValidationError, match="expected_player_px"):
         load_profile(str(bad))
+
+
+def test_day_profile_turns_off_the_ground_rule() -> None:
+    day, night = load_profile("drone-day"), load_profile("drone-night")
+    assert not day.field.ground
+    assert night.field.ground
+    assert day.tracker == night.tracker
