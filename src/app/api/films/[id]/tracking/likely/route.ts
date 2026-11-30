@@ -6,15 +6,23 @@ import { requireCoach } from "@/tracking/server";
 import { cachedLinks } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
+/** Most tracks one request may ask about (?tracks=): everyone on screen in a paused frame. */
+const MAX_TRACKS = 40;
+
 /**
  * The three named players most likely to be track ?track, best first, for the "Who is this?" picker
- * (`shortlist` in `links.ts`): a guess to choose from, never applied.
+ * (`shortlist` in `links.ts`): a guess to choose from, never applied. ?tracks=1,2,3 asks for several at once
+ * (`byTrack`), so the page can load them for everyone on screen when it pauses.
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
-  const trackId = Number(new URL(req.url).searchParams.get("track"));
-  if (!Number.isInteger(trackId)) throw new HttpError(400, "track must be a track id");
+  const url = new URL(req.url);
+  const many = url.searchParams.get("tracks");
+  const trackIds = many !== null ? many.split(",").filter(Boolean).map(Number) : [Number(url.searchParams.get("track"))];
+  if (trackIds.length === 0 || trackIds.length > MAX_TRACKS || !trackIds.every(Number.isInteger)) {
+    throw new HttpError(400, `track must be a track id, or tracks up to ${MAX_TRACKS} of them`);
+  }
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
@@ -34,6 +42,10 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     aspect: run.width / run.height,
     params: linkParamsFor(run.appearanceMethod),
   });
-  const track = ctx.byId.get(trackId);
-  return NextResponse.json({ players: track ? shortlist(ctx, track) : [] });
+  const players = (trackId: number) => {
+    const track = ctx.byId.get(trackId);
+    return track ? shortlist(ctx, track) : [];
+  };
+  if (many !== null) return NextResponse.json({ byTrack: Object.fromEntries(trackIds.map((t) => [t, players(t)])) });
+  return NextResponse.json({ players: players(trackIds[0]!) });
 });

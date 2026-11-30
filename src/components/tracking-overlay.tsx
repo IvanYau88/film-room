@@ -36,6 +36,13 @@ interface Props {
    * YouTube time of the frame, so the server can follow that patch of ground through the rest of the shot.
    */
   onHideArea?: (boxes: OverlayBox[], area: Area, atSec: number) => void;
+  /**
+   * Names just given, shown at once (track id -> player, null for cleared) until the boxes of label
+   * version `untilVersion` arrive from the server.
+   */
+  pending?: { untilVersion: number; names: ReadonlyMap<number, string | null> } | null;
+  /** The boxes of the paused frame, whenever they change: the page loads their "Likely" lists ahead. */
+  onPausedFrame?: (boxes: OverlayBox[]) => void;
 }
 
 /** Unnamed boxes whose centre is inside the area [x1, y1, x2, y2] (fractions of the picture). */
@@ -65,6 +72,8 @@ export function TrackingOverlay({
   throws = [],
   onSelect,
   onHideArea,
+  pending = null,
+  onPausedFrame,
 }: Props) {
   // "Hide area" mode: the next drag over the picture picks the people to hide.
   const [hiding, setHiding] = useState(false);
@@ -76,6 +85,9 @@ export function TrackingOverlay({
   const loading = useRef(new Set<string>());
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
   const windows = cache.key === cacheKey ? cache.windows : null;
+  // While a new set of names loads, the old boxes stay up (with the names just given) instead of vanishing.
+  const shownWindows = windows ?? (cache.key.startsWith(`${run.id}:${run.youtubeOffsetSec}:`) ? cache.windows : null);
+  const applyPending = pending !== null && (version < pending.untilVersion || windows === null);
 
   const windowStart = Math.floor(nowSec / WINDOW_SEC) * WINDOW_SEC;
   // Playing without a player to read cannot draw, so it loads nothing.
@@ -100,12 +112,32 @@ export function TrackingOverlay({
     }
   }, [paused, live, windowStart, windows, filmId, cacheKey]);
 
+  // The paused frame's boxes, for loading their "Likely" lists ahead (fresh boxes only, once per frame).
+  const pausedFrame = paused && windows ? frameAt(windows.get(windowStart) ?? [], nowSec, 0.75 / run.processFps + 0.05) : null;
+  const reportedRef = useRef<string>("");
+  useEffect(() => {
+    if (!pausedFrame || !onPausedFrame) return;
+    const k = `${cacheKey}@${pausedFrame.t}`;
+    if (reportedRef.current === k) return;
+    reportedRef.current = k;
+    onPausedFrame(pausedFrame.boxes);
+  }, [pausedFrame, onPausedFrame, cacheKey]);
+
   if (!paused) {
     return live && windows ? (
       <LiveBoxes player={player} windows={windows} names={names} rect={contentRect(run.width, run.height)} maxGapSec={0.75 / run.processFps + 0.05} throws={throws} />
     ) : null;
   }
-  const frame = frameAt(windows?.get(windowStart) ?? [], nowSec, 0.75 / run.processFps + 0.05);
+  const raw = frameAt(shownWindows?.get(windowStart) ?? [], nowSec, 0.75 / run.processFps + 0.05);
+  const frame =
+    raw && applyPending
+      ? {
+          ...raw,
+          boxes: raw.boxes.map((b) =>
+            pending.names.has(b.trackId) ? { ...b, playerId: pending.names.get(b.trackId) ?? null, suggestion: null } : b,
+          ),
+        }
+      : raw;
   const rect = contentRect(run.width, run.height);
   const disc = discAt(throws, nowSec);
 
