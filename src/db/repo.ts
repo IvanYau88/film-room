@@ -24,6 +24,7 @@ import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
 import type { FieldAnchor } from "@/tracking/field";
 import type { TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
+import type { RunSummary } from "@/tracking/types";
 import type { DetectorCheck } from "@/tracking/detector-checks";
 import { HELPER_ONLINE_SEC, MAX_REQUEST_TEXT, REQUEST_STALE_SEC } from "@/tracking/requests";
 import {
@@ -87,7 +88,47 @@ const THUMB_INSERT_BATCH = 200;
 /** A browser upload not finished within this long is discarded when the next one starts. */
 const UPLOAD_TTL_HOURS = 24;
 
-const toRunInfo = (r: RunRow): TrackingRunInfo => ({
+/** What the run's info needs from `tracks` and `header`, stored as `tracking_runs.summary`. */
+export function runSummary(tracks: TrackEnds[], header: Record<string, unknown>): RunSummary {
+  let first = Infinity;
+  let last = -Infinity;
+  let offField = 0;
+  for (const t of tracks) {
+    if (t.firstT < first) first = t.firstT;
+    if (t.lastT > last) last = t.lastT;
+    if (t.offField) offField++;
+  }
+  const pipeline = header.pipeline as { camera_motion?: unknown; appearance?: { method?: unknown } } | undefined;
+  return {
+    trackedSpan: tracks.length ? [first, last] : [0, 0],
+    trackCount: tracks.length,
+    offFieldTracks: offField,
+    throwCount: discFlights(header).length,
+    discTracked: header.disc !== undefined,
+    cameraMotion: pipeline?.camera_motion !== undefined,
+    appearanceMethod: (pipeline?.appearance?.method as string | undefined) ?? null,
+  };
+}
+
+/** The run's columns that its info reads: everything but the big `tracks` and `header`. */
+const runInfoColumns = {
+  id: trackingRuns.id,
+  jobId: trackingRuns.jobId,
+  sourceName: trackingRuns.sourceName,
+  youtubeOffsetSec: trackingRuns.youtubeOffsetSec,
+  width: trackingRuns.width,
+  height: trackingRuns.height,
+  processFps: trackingRuns.processFps,
+  durationSec: trackingRuns.durationSec,
+  sceneCuts: trackingRuns.sceneCuts,
+  hiddenTracks: trackingRuns.hiddenTracks,
+  opponentTracks: trackingRuns.opponentTracks,
+  summary: trackingRuns.summary,
+  importedAt: trackingRuns.importedAt,
+};
+type RunInfoRow = Pick<RunRow, keyof typeof runInfoColumns>;
+
+const toRunInfo = (r: RunInfoRow, summary: RunSummary): TrackingRunInfo => ({
   id: r.id,
   jobId: r.jobId,
   sourceName: r.sourceName,
@@ -97,20 +138,33 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
   processFps: r.processFps,
   durationSec: r.durationSec,
   sceneCuts: r.sceneCuts,
-  trackedSpan: r.tracks.length
-    ? [Math.min(...r.tracks.map((t) => t.firstT)), Math.max(...r.tracks.map((t) => t.lastT))]
-    : [0, 0],
   hiddenTracks: r.hiddenTracks,
   opponentTracks: r.opponentTracks,
-  trackCount: r.tracks.length,
-  offFieldTracks: r.tracks.filter((t) => t.offField).length,
-  throwCount: discFlights(r.header).length,
-  discTracked: r.header.disc !== undefined,
-  cameraMotion: (r.header.pipeline as Record<string, unknown> | undefined)?.camera_motion !== undefined,
-  appearanceMethod:
-    ((r.header.pipeline as { appearance?: { method?: unknown } } | undefined)?.appearance?.method as string | undefined) ?? null,
+  ...summary,
   importedAt: r.importedAt.toISOString(),
 });
+
+/**
+ * A run's `tracks` and `header` never change after import (a new upload is a new row), so a warm server keeps
+ * the last few instead of reading megabytes of JSON on every request.
+ */
+const RUN_CACHE_SIZE = 10;
+const tracksCache = new Map<string, Promise<TrackEnds[]>>();
+const headerCache = new Map<string, Promise<Record<string, unknown>>>();
+
+function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key);
+  if (hit) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  const value = load();
+  cache.set(key, value);
+  value.catch(() => cache.delete(key));
+  while (cache.size > RUN_CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  return value;
+}
 
 const toRequestInfo = (r: RequestRow): TrackingRequestInfo => ({
   id: r.id,
@@ -164,7 +218,11 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
         nameChecks: moved.nameChecks,
       }
     : {};
-  const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields, ...kept, ...hidden }).returning();
+  const summary = runSummary(fields.tracks, fields.header);
+  const [row] = await tx
+    .insert(trackingRuns)
+    .values({ filmId, ...fields, ...kept, ...hidden, summary })
+    .returning(runInfoColumns);
   if (moved?.labels.length) {
     await tx.insert(trackLabels).values(moved.labels.map((l) => ({ runId: row!.id, ...l })));
   }
@@ -197,7 +255,7 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
       })),
     );
   }
-  const info = toRunInfo(row!);
+  const info = toRunInfo(row!, summary);
   return moved ? { ...info, carriedNames: { carried: moved.labels.length, unmatched: moved.unmatched } } : info;
 }
 
@@ -323,6 +381,17 @@ const toClip = (r: ClipRow, playerIds: string[]): Clip => ({
 });
 
 export function createRepo(db: Db) {
+  /** Work out and store the summary of a run imported before `tracking_runs.summary` existed. */
+  async function fillSummary(runId: string): Promise<RunSummary> {
+    const [row] = await db
+      .select({ tracks: trackingRuns.tracks, header: trackingRuns.header })
+      .from(trackingRuns)
+      .where(eq(trackingRuns.id, runId));
+    const summary = runSummary(row?.tracks ?? [], row?.header ?? {});
+    await db.update(trackingRuns).set({ summary }).where(eq(trackingRuns.id, runId));
+    return summary;
+  }
+
   async function withPlayers(rows: ClipRow[]): Promise<Clip[]> {
     if (rows.length === 0) return [];
     const links = await db
@@ -560,19 +629,23 @@ export function createRepo(db: Db) {
     },
 
     async getTrackingRun(filmId: string): Promise<TrackingRunInfo | null> {
-      const [row] = await db.select().from(trackingRuns).where(eq(trackingRuns.filmId, filmId));
-      return row ? toRunInfo(row) : null;
+      const [row] = await db.select(runInfoColumns).from(trackingRuns).where(eq(trackingRuns.filmId, filmId));
+      return row ? toRunInfo(row, row.summary ?? (await fillSummary(row.id))) : null;
     },
 
     /** The worker's header as stored with the run (`tracking_runs.header`). */
     async getTrackingHeader(runId: string): Promise<Record<string, unknown>> {
-      const [row] = await db.select({ header: trackingRuns.header }).from(trackingRuns).where(eq(trackingRuns.id, runId));
-      return row?.header ?? {};
+      return cached(headerCache, runId, async () => {
+        const [row] = await db.select({ header: trackingRuns.header }).from(trackingRuns).where(eq(trackingRuns.id, runId));
+        return row?.header ?? {};
+      });
     },
 
     async getTrackEnds(runId: string): Promise<TrackEnds[]> {
-      const [row] = await db.select({ tracks: trackingRuns.tracks }).from(trackingRuns).where(eq(trackingRuns.id, runId));
-      return row?.tracks ?? [];
+      return cached(tracksCache, runId, async () => {
+        const [row] = await db.select({ tracks: trackingRuns.tracks }).from(trackingRuns).where(eq(trackingRuns.id, runId));
+        return row?.tracks ?? [];
+      });
     },
 
     /** A track's thumbnail strip (JPEG), if the worker sent one. */
@@ -798,8 +871,8 @@ export function createRepo(db: Db) {
         .update(trackingRuns)
         .set({ youtubeOffsetSec })
         .where(eq(trackingRuns.filmId, filmId))
-        .returning();
-      return row ? toRunInfo(row) : null;
+        .returning(runInfoColumns);
+      return row ? toRunInfo(row, row.summary ?? (await fillSummary(row.id))) : null;
     },
 
     /** Remove a film's run, and its finished "Track this film" request with it. */

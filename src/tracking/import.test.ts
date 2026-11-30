@@ -228,6 +228,18 @@ describe("tracking storage", () => {
     expect(await repo.getTrackingRun(film.id)).toBeNull();
   });
 
+  it("works out the run's summary for a run stored before summaries, once", async () => {
+    const film = await repo.createFilm({ title: "Old run", youtubeId: "oldrun00000", filmedOn: "2026-10-26" });
+    const run = await repo.saveTrackingRun(film.id, await prepareRun(source()));
+    await handle.db.execute(sql`update tracking_runs set summary = null where id = ${run.id}`);
+    expect(await repo.getTrackingRun(film.id)).toEqual(run);
+    const stored = (await handle.db.execute(sql`select summary from tracking_runs where id = ${run.id}`)) as unknown as {
+      rows: Array<{ summary: { trackCount: number } }>;
+    };
+    expect(stored.rows[0]!.summary.trackCount).toBe(run.trackCount);
+    await repo.deleteFilm(film.id);
+  });
+
   it("hides tracks as not a player, restores them, and moves the marks to another tracking of the film", async () => {
     const film = await repo.createFilm({ title: "Hidden", youtubeId: "hidden00000", filmedOn: "2026-10-26" });
     const run = await repo.saveTrackingRun(film.id, await prepareRun(source()));

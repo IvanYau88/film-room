@@ -1,7 +1,7 @@
 import { hiddenSet } from "./hidden";
-import { labelAt, type Suggestion, type TrackEnds, type TrackLabel } from "./labels";
+import { labelAt, type Box, type Suggestion, type TrackEnds, type TrackLabel } from "./labels";
 import type { TrackingFrame } from "./schema";
-import type { OverlayFrame } from "./types";
+import type { OverlayBox, OverlayFrame } from "./types";
 
 /** Frames for the overlay: YouTube time, each box with its label or a suggested name, and opponents marked. */
 export function buildOverlayFrames(
@@ -85,4 +85,66 @@ export function boxesAt(frames: readonly OverlayFrame[], t: number, maxGapSec: n
   const seen = new Set(before.boxes.map((b) => b.trackId));
   for (const n of after.boxes) if (!seen.has(n.trackId) && k >= 0.5) boxes.push(n);
   return { t, boxes: boxes.filter((b): b is NonNullable<typeof b> => b !== null) };
+}
+
+/**
+ * Overlay frames as sent over the wire: what is the same for a track on every frame (team, opponent,
+ * suggested name) is sent once, player ids once each, and each box as a short array. A 30 s window of a
+ * busy film is a few hundred kB this way instead of well over 1 MB. `unpackOverlayFrames` restores it.
+ */
+export interface PackedOverlay {
+  /** Player ids, referred to by index from the boxes. */
+  players: string[];
+  /** Per track: team, opponent, suggestion. */
+  tracks: Record<string, [OverlayBox["team"], boolean, Suggestion | null]>;
+  /** Each frame: t and its boxes as [trackId, x, y, w, h, interp (0/1), player index or -1]. */
+  frames: [number, [number, number, number, number, number, number, number][]][];
+}
+
+/** Boxes are fractions of the frame: 4 decimals is a fifth of a pixel at 1080p. */
+const round4 = (v: number) => Math.round(v * 1e4) / 1e4;
+
+export function packOverlayFrames(frames: readonly OverlayFrame[]): PackedOverlay {
+  const players: string[] = [];
+  const playerIndex = new Map<string, number>();
+  const tracks: PackedOverlay["tracks"] = {};
+  const out: PackedOverlay["frames"] = frames.map((f) => [
+    f.t,
+    f.boxes.map((b) => {
+      // The suggestion is null on boxes that carry a name, so keep the first non-null one for the track.
+      const known = tracks[b.trackId];
+      if (!known) tracks[b.trackId] = [b.team, b.opponent, b.suggestion];
+      else if (!known[2] && b.suggestion) known[2] = b.suggestion;
+      let p = -1;
+      if (b.playerId) {
+        p = playerIndex.get(b.playerId) ?? players.length;
+        if (p === players.length) {
+          players.push(b.playerId);
+          playerIndex.set(b.playerId, p);
+        }
+      }
+      const [x, y, w, h] = b.box;
+      return [b.trackId, round4(x), round4(y), round4(w), round4(h), b.interp ? 1 : 0, p];
+    }),
+  ]);
+  return { players, tracks, frames: out };
+}
+
+export function unpackOverlayFrames(packed: PackedOverlay): OverlayFrame[] {
+  return packed.frames.map(([t, boxes]) => ({
+    t,
+    boxes: boxes.map(([trackId, x, y, w, h, interp, p]) => {
+      const [team, opponent, suggestion] = packed.tracks[trackId] ?? [null, false, null];
+      const playerId = p >= 0 ? (packed.players[p] ?? null) : null;
+      return {
+        trackId,
+        box: [x, y, w, h] as Box,
+        interp: interp === 1,
+        playerId,
+        suggestion: playerId || opponent ? null : suggestion,
+        team,
+        opponent,
+      };
+    }),
+  }));
 }

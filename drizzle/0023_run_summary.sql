@@ -1,0 +1,1 @@
+ALTER TABLE "tracking_runs" ADD COLUMN "summary" jsonb;

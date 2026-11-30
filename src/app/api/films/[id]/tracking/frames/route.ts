@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
-import { buildOverlayFrames } from "@/tracking/overlay";
+import { buildOverlayFrames, packOverlayFrames } from "@/tracking/overlay";
 import { requireCoach } from "@/tracking/server";
 import { cachedSuggestions } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
@@ -46,7 +46,9 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   });
   // ?all=1 keeps people the coach or the tracker hid (bench, sideline): for checking frames, every person counts.
   const all = url.searchParams.get("all") === "1";
-  return NextResponse.json({
-    frames: buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden, run.opponentTracks),
-  });
+  return NextResponse.json(
+    packOverlayFrames(
+      buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden, run.opponentTracks),
+    ),
+  );
 });
