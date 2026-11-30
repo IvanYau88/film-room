@@ -46,6 +46,8 @@ interface Props {
   onPausedFrame?: (boxes: OverlayBox[]) => void;
   /** The film's YouTube video, for the magnifier over the hovered (or picked) person. */
   videoId?: string;
+  /** A track to follow in its own colour, paused and playing ("Check names": the person in question). */
+  focusTrack?: number | null;
 }
 
 /** Unnamed boxes whose centre is inside the area [x1, y1, x2, y2] (fractions of the picture). */
@@ -78,6 +80,7 @@ export function TrackingOverlay({
   pending = null,
   onPausedFrame,
   videoId,
+  focusTrack = null,
 }: Props) {
   // "Hide area" mode: the next drag over the picture picks the people to hide.
   const [hiding, setHiding] = useState(false);
@@ -144,7 +147,15 @@ export function TrackingOverlay({
 
   if (!paused) {
     return live && windows ? (
-      <LiveBoxes player={player} windows={windows} names={names} rect={contentRect(run.width, run.height)} maxGapSec={0.75 / run.processFps + 0.05} throws={throws} />
+      <LiveBoxes
+        player={player}
+        windows={windows}
+        names={names}
+        rect={contentRect(run.width, run.height)}
+        maxGapSec={0.75 / run.processFps + 0.05}
+        throws={throws}
+        focusTrack={focusTrack}
+      />
     ) : null;
   }
   const raw = frameAt(shownWindows?.get(windowStart) ?? [], nowSec, 0.75 / run.processFps + 0.05);
@@ -273,7 +284,10 @@ export function TrackingOverlay({
           const guess = asked ?? (!name && b.suggestion ? names.get(b.suggestion.playerId) : undefined);
           const other = !asked && guess && b.suggestion?.alternative ? names.get(b.suggestion.alternative.playerId) : undefined;
           const selected = b.trackId === selectedTrack || asked !== undefined;
-          const tone = name
+          const focused = b.trackId === focusTrack;
+          const tone = focused
+            ? "border-[3px] border-fuchsia-400 bg-fuchsia-400/15"
+            : name
             ? "border-accent bg-accent/10"
             : guess
               ? "border-dashed border-coaching"
@@ -309,7 +323,7 @@ export function TrackingOverlay({
               {label && (
                 <span
                   className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${
-                    name ? "bg-accent text-accent-ink" : "bg-coaching text-black"
+                    focused ? "bg-fuchsia-400 text-black" : name ? "bg-accent text-accent-ink" : "bg-coaching text-black"
                   }`}
                 >
                   {label}
@@ -325,6 +339,8 @@ export function TrackingOverlay({
 
 const NAMED = "#7c9cff";
 const GUESS = "#ffb547";
+/** The person in question ("Check names"): a colour no other box uses. */
+const FOCUS = "#e879f9";
 
 /**
  * Boxes and names while the video plays, on a canvas over the picture. Every animation frame it reads the
@@ -338,6 +354,7 @@ function LiveBoxes({
   rect,
   maxGapSec,
   throws,
+  focusTrack = null,
 }: {
   player: RefObject<PlayerHandle | null>;
   windows: Map<number, OverlayFrame[]>;
@@ -345,13 +362,14 @@ function LiveBoxes({
   rect: { x: number; y: number; w: number; h: number };
   maxGapSec: number;
   throws: Throw[];
+  focusTrack?: number | null;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ windows, names, throws });
+  const latest = useRef({ windows, names, throws, focusTrack });
   useEffect(() => {
-    latest.current = { windows, names, throws };
-  }, [windows, names, throws]);
+    latest.current = { windows, names, throws, focusTrack };
+  }, [windows, names, throws, focusTrack]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -399,14 +417,17 @@ function LiveBoxes({
         ctx.globalAlpha = b.interp ? 0.6 : 1;
         ctx.lineWidth = 2;
         ctx.setLineDash(name || !guess ? [] : [4, 3]);
-        ctx.strokeStyle = name ? NAMED : guess ? GUESS : b.opponent ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.8)";
+        const focused = b.trackId === latest.current.focusTrack;
+        ctx.strokeStyle = focused ? FOCUS : name ? NAMED : guess ? GUESS : b.opponent ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.8)";
+        ctx.lineWidth = focused ? 3 : 2;
+        if (focused) ctx.setLineDash([]);
         ctx.strokeRect(px, py, w * W, h * H);
         const label = name ?? (guess ? `${guess}?` : null);
         if (label) {
           const tw = ctx.measureText(label).width + 6;
           const lx = Math.min(Math.max(px + (w * W) / 2 - tw / 2, 0), size.w - tw);
           ctx.setLineDash([]);
-          ctx.fillStyle = name ? NAMED : GUESS;
+          ctx.fillStyle = focused ? FOCUS : name ? NAMED : GUESS;
           ctx.fillRect(lx, py - 16, tw, 15);
           ctx.fillStyle = "#0b1020";
           ctx.fillText(label, lx + 3, py - 2);
