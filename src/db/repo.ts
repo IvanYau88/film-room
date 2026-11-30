@@ -198,6 +198,11 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
   const rejections = carry ? await tx.select().from(trackRejections).where(eq(trackRejections.runId, carry.id)) : [];
   // Another tracking of the same film: names, "Not them" answers "Not a player" and opponent marks follow the boxes.
   const moved = old && !carry ? await moveCoachWork(tx, old, run) : null;
+  // Field anchors are in file time and map the picture, not the boxes: they stay valid for any tracking of
+  // the same video (a new upload of looks, or a re-track with other settings).
+  const anchors = old && videoSha(old.header) && videoSha(old.header) === videoSha(run.header)
+    ? await tx.select().from(fieldAnchors).where(eq(fieldAnchors.runId, old.id))
+    : [];
   await tx.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId));
   const { chunks, thumbs, ...fields } = run;
   const kept = carry
@@ -225,6 +230,22 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
     .returning(runInfoColumns);
   if (moved?.labels.length) {
     await tx.insert(trackLabels).values(moved.labels.map((l) => ({ runId: row!.id, ...l })));
+  }
+  if (anchors.length) {
+    await tx.insert(fieldAnchors).values(
+      anchors.map((a) => ({
+        runId: row!.id,
+        t: a.t,
+        field: a.field,
+        points: a.points,
+        size: a.size,
+        traces: a.traces,
+        homography: a.homography,
+        proposed: a.proposed,
+        match: a.match,
+        createdAt: a.createdAt,
+      })),
+    );
   }
   if (moved?.rejections.length) {
     await tx.insert(trackRejections).values(moved.rejections.map((r) => ({ runId: row!.id, ...r })));
@@ -263,6 +284,9 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
  * The coach's names, answers and hidden marks on the film's earlier tracking, moved to the new one by where
  * the boxes overlap (`carryNames`). Read before the old run is deleted.
  */
+const videoSha = (header: Record<string, unknown>): string | undefined =>
+  (header.video as { sha256?: string } | undefined)?.sha256;
+
 async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run: PreparedRun) {
   const [labels, rejections] = await Promise.all([
     tx.select().from(trackLabels).where(eq(trackLabels.runId, old.id)),

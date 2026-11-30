@@ -112,6 +112,26 @@ describe("venue matching", () => {
     expect(wrong.status).toBe(422);
   });
 
+  it("keeps anchors and proposals when the same video is uploaded again, and drops them for another", async () => {
+    const run = (await repo.getTrackingRun(filmId))!;
+    await repo.addFieldAnchor(run.id, { t: 3, field: "wfdf", points: [], size: null, traces: null, homography: TOP_DOWN });
+    await proposalsRoute.POST(req("POST", doc([proposal(4)])), params());
+    const reupload = async (sha: string) => {
+      const header = structuredClone(HEADER);
+      header.chunks.items = header.chunks.items.slice(0, 1);
+      header.video.sha256 = sha;
+      const data = readFileSync(new URL("0000.json.gz", DIR));
+      return repo.saveTrackingRun(filmId, await prepareRun({ header: async () => header, chunk: async () => data }));
+    };
+    const again = await reupload(HEADER.video.sha256);
+    expect((await repo.listFieldAnchors(again.id)).map((a) => [a.t, a.proposed ?? false])).toEqual([
+      [3, false],
+      [4, true],
+    ]);
+    const other = await reupload("f".repeat(64));
+    expect(await repo.listFieldAnchors(other.id)).toEqual([]);
+  });
+
   it("exports an accepted anchor for tracker venue-save, never a proposal", async () => {
     const [a] = await anchorsOf(await proposalsRoute.POST(req("POST", doc([proposal(2)])), params()));
     expect((await venueRoute.GET(req("GET", undefined, `?anchor=${a!.id}`), params())).status).toBe(404);
