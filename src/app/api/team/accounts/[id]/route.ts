@@ -12,6 +12,9 @@ export const PATCH = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const { playerId } = await parseBody(req, linkSchema);
   if (!isUuid(id)) throw new HttpError(404, "Account not found");
+  if (playerId && (await (await getRepo()).getPlayer(playerId))?.team) {
+    throw new HttpError(400, "Only our own players have accounts, not another team's");
+  }
   const account = await (await getRepo()).linkAccount(id, playerId).catch((error: unknown) => {
     if (isPgError(error, "23505", "accounts_player_id_unique")) throw new HttpError(409, "That player is already linked to another account");
     if (isPgError(error, "23503")) throw new HttpError(404, "Player not found");

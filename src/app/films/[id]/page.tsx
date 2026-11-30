@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { coachPage, getViewer } from "@/auth/server";
 import { getRepo } from "@/db";
+import { otherTeams, rosterFor } from "@/lib/teams";
 import { ReviewClient } from "@/components/review-client";
 import { trackingConfig } from "@/tracking/server";
 import { resolveSpeechConfig } from "@/voice/config";
@@ -17,7 +18,9 @@ export default async function FilmPage({ params }: { params: Promise<{ id: strin
   const repo = await getRepo();
   const film = await repo.getFilm(id);
   if (!film) notFound();
-  const [clips, roster] = await Promise.all([repo.listFilmClips(id), repo.listPlayers()]);
+  const [clips, players] = await Promise.all([repo.listFilmClips(id), repo.listPlayers()]);
+  // Only the teams playing in this film are offered for naming.
+  const roster = rosterFor(players, film);
   // Tracking is off by default; with it off the page is exactly as before.
   const config = trackingConfig();
   const tracking = config.enabled
@@ -37,6 +40,7 @@ export default async function FilmPage({ params }: { params: Promise<{ id: strin
       film={film}
       initialClips={clips}
       roster={roster}
+      teams={otherTeams(players)}
       speech={resolveSpeechConfig(process.env)}
       tracking={tracking}
     />

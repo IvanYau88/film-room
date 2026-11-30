@@ -3,6 +3,7 @@ import Link from "next/link";
 import { coachPage } from "@/auth/server";
 import { TeamAccess } from "@/components/team-access";
 import { getRepo } from "@/db";
+import { isOurs } from "@/lib/teams";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Team" };
@@ -10,13 +11,15 @@ export const metadata: Metadata = { title: "Team" };
 export default async function PlayersPage() {
   const coach = await coachPage("/players");
   const repo = await getRepo();
-  const [players, counts, invite, accounts] = await Promise.all([
+  const [allPlayers, counts, invite, accounts] = await Promise.all([
     repo.listPlayers(),
     repo.acceptedClipCounts(),
     repo.getInviteCode(),
     repo.listTeamAccounts(),
   ]);
 
+  // Other teams' players are for naming their film only (Edit roster, "Other teams").
+  const players = allPlayers.filter(isOurs);
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-4 flex items-end justify-between gap-3">

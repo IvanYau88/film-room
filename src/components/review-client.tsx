@@ -45,6 +45,8 @@ interface Props {
   film: Film;
   initialClips: Clip[];
   roster: Player[];
+  /** Other teams on the roster, to pick which teams play in this film. */
+  teams?: string[];
   speech: SpeechConfig;
   /** Present only while tracking is enabled on the server; without it the screen works as before. */
   tracking?: TrackingState;
@@ -88,7 +90,7 @@ function subscribeTheater(listener: () => void) {
   };
 }
 
-export function ReviewClient({ film: initialFilm, initialClips, roster, speech, tracking: initialTracking }: Props) {
+export function ReviewClient({ film: initialFilm, initialClips, roster, teams = [], speech, tracking: initialTracking }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [film, setFilm] = useState(initialFilm);
   const [clips, setClips] = useState(initialClips);
@@ -735,7 +737,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
   return (
     <div className={theater ? "grid gap-4" : "grid gap-4 lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_28rem]"}>
       <div className="min-w-0 space-y-4">
-        <FilmHeader film={film} onChange={setFilm} />
+        <FilmHeader film={film} teams={teams} onChange={setFilm} />
 
         <div className="sticky top-0 z-20 -mx-4 space-y-2 sticky-bar px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0">
           {/* Pinned, the video stays at most half the window tall, so the naming panel and clips below it

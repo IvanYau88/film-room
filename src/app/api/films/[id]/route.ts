@@ -9,6 +9,8 @@ const patchSchema = z
     title: z.string().trim().min(1).max(200),
     filmedOn: z.iso.date(),
     durationSec: z.number().positive().max(60 * 60 * 24),
+    /** The teams playing ("" is ours); empty means our team only. */
+    teams: z.array(z.string().trim().max(60)).max(4),
   })
   .partial();
 

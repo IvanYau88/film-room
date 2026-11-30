@@ -68,7 +68,7 @@ type AccountRow = typeof accounts.$inferSelect;
 type RequestRow = typeof trackingRequests.$inferSelect;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-const toPlayer = (r: PlayerRow): Player => ({ id: r.id, slug: r.slug, name: r.name });
+const toPlayer = (r: PlayerRow): Player => ({ id: r.id, slug: r.slug, name: r.name, ...(r.team ? { team: r.team } : {}) });
 
 /** Everything but the password hash, which only `findAccountForSignIn` and `getPasswordHash` return. */
 const toAccount = (r: AccountRow): Account => ({
@@ -284,6 +284,7 @@ const toFilm = (r: FilmRow): Film => ({
   youtubeId: r.youtubeId,
   filmedOn: r.filmedOn,
   durationSec: r.durationSec,
+  ...(r.teams.length ? { teams: r.teams } : {}),
 });
 
 const toStroke = (r: StrokeRow): Stroke => ({
@@ -370,11 +371,13 @@ export function createRepo(db: Db) {
       return Object.fromEntries(rows.map((r) => [r.playerId, r.n]));
     },
 
-    async createPlayer(name: string): Promise<Player> {
+    /** Add a player to our team, or to another team by name (an opponent the coach names on film). */
+    async createPlayer(name: string, team = ""): Promise<Player> {
       const taken = new Set((await db.select({ slug: players.slug }).from(players)).map((r) => r.slug));
+      const slugBase = team ? `${team} ${name}` : name;
       const [row] = await db
         .insert(players)
-        .values({ name: name.trim(), slug: uniqueSlug(name, taken) })
+        .values({ name: name.trim(), team: team.trim(), slug: uniqueSlug(slugBase, taken) })
         .returning();
       return toPlayer(row!);
     },
@@ -408,7 +411,7 @@ export function createRepo(db: Db) {
 
     async updateFilm(
       id: string,
-      patch: Partial<{ title: string; filmedOn: string; durationSec: number }>,
+      patch: Partial<{ title: string; filmedOn: string; durationSec: number; teams: string[] }>,
     ): Promise<Film | null> {
       if (Object.keys(patch).length === 0) return repo.getFilm(id);
       const [row] = await db.update(films).set(patch).where(eq(films.id, id)).returning();
@@ -1149,6 +1152,11 @@ export function createRepo(db: Db) {
      * account; a roster player already linked to another account is refused by `accounts_player_id_unique`.
      */
     async linkAccount(accountId: string, playerId: string | null): Promise<Account | null> {
+      // Only our own players have accounts: another team's player is never linked.
+      if (playerId) {
+        const [p] = await db.select({ team: players.team }).from(players).where(eq(players.id, playerId));
+        if (p && p.team !== "") return null;
+      }
       const [row] = await db
         .update(accounts)
         .set({ playerId })

@@ -14,6 +14,8 @@ export interface Player {
   id: string;
   slug: string;
   name: string;
+  /** Another team's name, for an opponent; missing for our own players. */
+  team?: string;
 }
 
 /** A team member's sign-in account as the coach sees it on the Team page. */
@@ -32,6 +34,8 @@ export interface Film {
   youtubeId: string;
   filmedOn: string;
   durationSec: number | null;
+  /** The teams playing ("" is ours), when set; missing means our team only. */
+  teams?: string[];
 }
 
 /** A name the agent heard but would not guess; the reviewer picks the player. */

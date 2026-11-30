@@ -45,6 +45,25 @@ describe("roster", () => {
     await expect(repo.createPlayer("josh")).rejects.toThrow();
   });
 
+  it("keeps other teams' players apart: same names allowed, never linked to an account", async () => {
+    const connor = await repo.createPlayer("Josh", "Colorado");
+    expect(connor).toMatchObject({ name: "Josh", team: "Colorado", slug: "colorado-josh" });
+    expect((await repo.getPlayerBySlug("josh"))!.team).toBeUndefined();
+    await expect(repo.createPlayer("JOSH", "Colorado")).rejects.toThrow();
+    const account = (await repo.createAccount({ username: "teamcheck", passwordHash: "hash", role: "player" }))!;
+    expect(await repo.linkAccount(account.id, connor.id)).toBeNull();
+    await repo.removeFromTeam(account.id);
+    expect(await repo.deletePlayer(connor.id)).toBe(true);
+  });
+
+  it("stores the teams playing in a film, none meaning our team only", async () => {
+    const film = await repo.createFilm({ title: "teams", youtubeId: "abcdefghijk", filmedOn: "2026-03-29" });
+    expect(film.teams).toBeUndefined();
+    expect((await repo.updateFilm(film.id, { teams: ["Colorado", "Carleton"] }))!.teams).toEqual(["Colorado", "Carleton"]);
+    expect((await repo.updateFilm(film.id, { teams: [] }))!.teams).toBeUndefined();
+    await repo.deleteFilm(film.id);
+  });
+
   it("renames a player, refusing a name another player has", async () => {
     const ryan = (await repo.getPlayerBySlug("ryan"))!;
     expect(await repo.renamePlayer(ryan.id, " Ryan B ")).toEqual({ ...ryan, name: "Ryan B" });

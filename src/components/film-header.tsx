@@ -3,15 +3,20 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";
+import { filmTeams, OUR_TEAM } from "@/lib/teams";
 import type { Film } from "@/lib/types";
 import { youtubeWatchUrl } from "@/lib/youtube";
 import { btn, btnDanger, btnPrimary, field } from "./ui";
 
-export function FilmHeader({ film, onChange }: { film: Film; onChange: (film: Film) => void }) {
+/** `teams`: the other teams on the roster, offered as teams playing in the film. */
+export function FilmHeader({ film, teams = [], onChange }: { film: Film; teams?: string[]; onChange: (film: Film) => void }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(film.title);
   const [date, setDate] = useState(film.filmedOn);
+  const [playing, setPlaying] = useState<string[]>(filmTeams(film));
+  const toggle = (team: string) =>
+    setPlaying((p) => (p.includes(team) ? p.filter((t) => t !== team) : [...p, team]));
   const [error, setError] = useState<string | null>(null);
 
   async function save() {
@@ -19,10 +24,12 @@ export function FilmHeader({ film, onChange }: { film: Film; onChange: (film: Fi
     try {
       const { film: updated } = await api<{ film: Film }>(`/api/films/${film.id}`, {
         method: "PATCH",
-        body: { title, filmedOn: date },
+        body: { title, filmedOn: date, ...(teams.length ? { teams: playing.length === 1 && playing[0] === OUR_TEAM ? [] : playing } : {}) },
       });
       onChange(updated);
       setEditing(false);
+      // The names offered for naming come from the server, by the teams playing.
+      router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save");
     }
@@ -52,8 +59,19 @@ export function FilmHeader({ film, onChange }: { film: Film; onChange: (film: Fi
           <input className={field} value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Film title" maxLength={200} required />
           <input className={`${field} sm:w-44`} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Film date" required />
         </div>
+        {teams.length > 0 && (
+          <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <legend className="mb-1 text-soft">Teams playing (offered when naming players)</legend>
+            {[OUR_TEAM, ...teams].map((team) => (
+              <label key={team || "ours"} className="inline-flex items-center gap-1.5">
+                <input type="checkbox" checked={playing.includes(team)} onChange={() => toggle(team)} />
+                {team || "Our team"}
+              </label>
+            ))}
+          </fieldset>
+        )}
         <div className="flex gap-2">
-          <button type="submit" className={btnPrimary}>Save</button>
+          <button type="submit" className={btnPrimary} disabled={teams.length > 0 && playing.length === 0}>Save</button>
           <button type="button" className={btn} onClick={() => setEditing(false)}>Cancel</button>
           <button type="button" className={`${btnDanger} ml-auto`} onClick={remove}>Delete film</button>
         </div>
@@ -72,6 +90,7 @@ export function FilmHeader({ film, onChange }: { film: Film; onChange: (film: Fi
           <a className="underline underline-offset-2 hover:text-ink" href={youtubeWatchUrl(film.youtubeId)} target="_blank" rel="noreferrer">
             Open on YouTube
           </a>
+          {film.teams?.length ? ` - ${film.teams.map((t) => t || "Our team").join(" vs ")}` : ""}
         </p>
       </div>
       <button type="button" className={btn} onClick={() => setEditing(true)}>Edit</button>
