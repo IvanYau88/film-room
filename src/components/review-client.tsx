@@ -436,6 +436,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     setLabelVersion((v) => v + 1);
   };
 
+  // A player named on two boxes at once: take the name off the wrong track from that moment on.
+  const clearNameFrom = async (trackId: number, atSec: number) => {
+    await api(`/api/films/${film.id}/tracking/labels`, {
+      method: "PUT",
+      body: { trackId, playerId: null, scope: "from", atSec },
+    });
+    setLabelVersion((v) => v + 1);
+  };
+
   // "Hide area": everyone unnamed in the dragged area is "Not a player" at once (far background, another field).
   const hideArea = (boxes: OverlayBox[]) => {
     if (!tracking?.run) return;
@@ -980,6 +989,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
               names={names}
               onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
               onSwap={swapNames}
+              onClear={clearNameFrom}
             />
           )}
 

@@ -27,6 +27,7 @@ const hiddenRoute = await import("./[id]/tracking/hidden/route");
 const framesRoute = await import("./[id]/tracking/frames/route");
 const opponentsRoute = await import("./[id]/tracking/opponents/route");
 const progressRoute = await import("./[id]/tracking/progress/route");
+const conflictsRoute = await import("./[id]/tracking/conflicts/route");
 
 const SECRET = "test-secret-test-secret-test-secret-0123";
 const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
@@ -157,6 +158,22 @@ describe("tracks marked as the other team", () => {
     expect(((await res.json()) as { opponentTracks: number[] }).opponentTracks).toEqual([2]);
     expect((await putOpponents({ trackIds: [99999], opponent: true })).status).toBe(404);
     expect((await putOpponents({ trackIds: [], opponent: true })).status).toBe(400);
+  });
+});
+
+describe("one player named on two boxes at once", () => {
+  it("is listed in YouTube time, unless one of the tracks is hidden", async () => {
+    const josh = (await repo.getPlayerBySlug("josh"))!.id;
+    await repo.setTrackingOffset(filmId, 100);
+    await repo.setTrackLabel(runId, 1, { startT: 0, endT: 8 }, josh);
+    await repo.setTrackLabel(runId, 2, { startT: 3, endT: 8 }, josh);
+    const list = async () =>
+      ((await (await conflictsRoute.GET(new Request("http://localhost/api/x"), params())).json()) as {
+        conflicts: { playerId: string; older: number; newer: number; startT: number; endT: number }[];
+      }).conflicts;
+    expect(await list()).toEqual([{ playerId: josh, older: 1, newer: 2, startT: 103, endT: 108 }]);
+    await put({ trackId: 2, hidden: true });
+    expect(await list()).toEqual([]);
   });
 });
 

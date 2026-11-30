@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
+import type { NameConflict } from "@/tracking/conflicts";
 import type { Crossing } from "@/tracking/crossings";
 import type { LikelySwap } from "@/tracking/swaps";
 import { btn } from "./ui";
@@ -15,6 +16,8 @@ interface Props {
   onGo: (t: number) => void;
   /** Swap the two tracks' names after the crossing (the earlier names were right) or before it. */
   onSwap: (s: LikelySwap, side: "after" | "before") => Promise<void>;
+  /** Take the player's name off a track from a moment on (YouTube seconds). */
+  onClear: (trackId: number, atSec: number) => Promise<void>;
 }
 
 /** The server reads at most this much at once (`.../tracking/crossings`). */
@@ -25,7 +28,21 @@ const MAX_WINDOW_SEC = 300;
  * most common place for names to swap. Check pauses just after they come apart; a swap is fixed on the box
  * with "Swap here". "Looks right" only clears the row here.
  */
-export function CrossingsPanel({ filmId, shot, names, onGo, onSwap }: Props) {
+export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onClear }: Props) {
+  const [conflicts, setConflicts] = useState<NameConflict[] | null>(null);
+  const [conflictNote, setConflictNote] = useState<string | null>(null);
+  const loadConflicts = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setConflicts((await api<{ conflicts: NameConflict[] }>(`/api/films/${filmId}/tracking/conflicts`)).conflicts);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not look for names on two boxes");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const conflictKey = (c: NameConflict) => `${c.playerId}:${c.older}:${c.newer}`;
   const [swaps, setSwaps] = useState<{ checked: boolean; swaps: LikelySwap[] } | null>(null);
   const [swapDone, setSwapDone] = useState<Set<string>>(new Set());
   const [swapped, setSwapped] = useState<string | null>(null);
@@ -74,6 +91,64 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap }: Props) {
           Where two players overlapped, names can swap. Check pauses once they are apart. Likely swaps: if the names are
           wrong after the crossing, Swap after; if they are wrong before it, Swap before.
         </p>
+        <button type="button" className={btn} disabled={busy} onClick={() => void loadConflicts()}>
+          Same name on two boxes
+        </button>
+        {conflictNote && (
+          <p className="text-positive" role="status">
+            {conflictNote}
+          </p>
+        )}
+        {conflicts && conflicts.length === 0 && <p className="text-soft">No player is named on two boxes at once.</p>}
+        {conflicts && conflicts.length > 0 && (
+          <>
+            <p className="text-xs text-soft">
+              One of the two tracks jumped to someone else, usually the one that was already going. Clear its name from
+              here, then scrub back to where it jumped and use Swap here on it if the name was wrong before this too.
+            </p>
+            <ul className="space-y-1.5" aria-label="Same name on two boxes">
+              {conflicts.map((c) => {
+                const name = names.get(c.playerId) ?? "Unknown";
+                return (
+                  <li key={conflictKey(c)} className="flex flex-wrap items-center gap-2 rounded-lg border border-negative/60 p-2">
+                    <span className="tnum font-mono text-soft">{formatTime(c.startT)}</span>
+                    <span className="font-medium">
+                      {name} on tracks {c.older} and {c.newer}
+                    </span>
+                    <span className="ml-auto flex gap-1.5">
+                      <button type="button" className={btn} onClick={() => onGo(c.startT + 0.3)} title="Pause where both boxes carry the name">
+                        Check
+                      </button>
+                      {[c.older, c.newer].map((trackId) => (
+                        <button
+                          key={trackId}
+                          type="button"
+                          className={btn}
+                          disabled={busy}
+                          title={`Track ${trackId} is not ${name} from ${formatTime(c.startT)} on: clear its name from there`}
+                          onClick={() => {
+                            setBusy(true);
+                            setConflictNote(null);
+                            void onClear(trackId, c.startT)
+                              .then(() => {
+                                setConflicts((list) => list?.filter((x) => conflictKey(x) !== conflictKey(c)) ?? null);
+                                setConflictNote(`Cleared ${name} from track ${trackId} from ${formatTime(c.startT)} on.`);
+                                onGo(c.startT + 0.3);
+                              })
+                              .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not clear the name"))
+                              .finally(() => setBusy(false));
+                          }}
+                        >
+                          Not {name}: {trackId}
+                        </button>
+                      ))}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
         <button type="button" className={btn} disabled={busy} onClick={() => void loadSwaps()}>
           Likely swaps in the film
         </button>
