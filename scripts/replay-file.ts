@@ -8,7 +8,7 @@ import { replayNaming, type ReplayPick } from "../src/tracking/replay";
 //   npx tsx scripts/replay-file.ts export.json [--pick busiest] [--variant JSON]...
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { variant: { type: "string", multiple: true }, pick: { type: "string" }, "from-shot": { type: "string" } },
+  options: { variant: { type: "string", multiple: true }, pick: { type: "string" }, "from-shot": { type: "string" }, cascade: { type: "string" } },
 });
 const file = positionals[0];
 if (!file) {
@@ -30,6 +30,6 @@ const variants: [string, LinkParams][] = [["current", base]];
 for (const v of values.variant ?? []) variants.push([v, { ...base, ...(JSON.parse(v) as Partial<LinkParams>) }]);
 for (const [name, params] of variants) {
   const started = Date.now();
-  const r = replayNaming(doc.tracks, doc.labels, doc.sceneCuts, doc.width / doc.height, params, { hidden: new Set(doc.hidden), pick, fromShot: Number(values["from-shot"] ?? 0) });
+  const r = replayNaming(doc.tracks, doc.labels, doc.sceneCuts, doc.width / doc.height, params, { hidden: new Set(doc.hidden), pick, fromShot: Number(values["from-shot"] ?? 0), cascade: values.cascade ? (JSON.parse(values.cascade) as { minLog: number; minMargin: number }) : undefined });
   console.log(name, `${((Date.now() - started) / 1000).toFixed(1)} s`, JSON.stringify(r));
 }

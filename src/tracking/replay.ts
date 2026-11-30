@@ -17,7 +17,7 @@
  * absolute.
  */
 import { labelAt, type TrackEnds, type TrackLabel } from "./labels";
-import { DEFAULT_LINKS, linkContext, shortlist, suggestLabels, type LinkParams } from "./links";
+import { DEFAULT_LINKS, linkContext, ranked, shortlist, suggestLabels, type LinkParams } from "./links";
 import { learnLooks } from "./look-metric";
 import { busiestMoment, type Gap } from "./progress";
 import { chainReach } from "./reach";
@@ -37,6 +37,12 @@ export interface ReplayOptions {
    * (looks learned from names) on the later ones only.
    */
   fromShot?: number;
+  /**
+   * Sure ones first: before the coach opens a box, the other unnamed people on screen whose best player is
+   * at least `minLog` (log weight over "someone else") and `minMargin` ahead of their second are taken as
+   * that player for now, so they drop out of this box's list; repeated until nothing more is sure.
+   */
+  cascade?: { minLog: number; minMargin: number };
 }
 
 export interface ReplayResult {
@@ -75,6 +81,9 @@ export interface ReplayResult {
    */
   byHandTop1: number;
   byHandTop3: number;
+  /** With `cascade`: people taken as a player for now, and how many of those were that player. */
+  cascadeLocks?: number;
+  cascadeRight?: number;
   /** Shots with at least one named track. */
   namedShots: number;
   /** Shots replayed; fewer than `shots` when the time ran out. */
@@ -92,7 +101,7 @@ export function replayNaming(
   sceneCuts: number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { hidden = new Set(), deadline = Infinity, pick = "longest", fromShot = 0 }: ReplayOptions = {},
+  { hidden = new Set(), deadline = Infinity, pick = "longest", fromShot = 0, cascade }: ReplayOptions = {},
 ): ReplayResult {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   const truth = new Map<number, string>();
@@ -124,6 +133,7 @@ export function replayNaming(
     suggestedUnnamed: 0,
     byHandTop1: 0,
     byHandTop3: 0,
+    ...(cascade ? { cascadeLocks: 0, cascadeRight: 0 } : {}),
     byHandGaps: { overlap: 0, "0-1": 0, "1-3": 0, "3-8": 0, "8+": 0 },
     namedShots: 0,
     shotsDone: 0,
@@ -200,7 +210,15 @@ export function replayNaming(
       for (const t of byHand(pick, [...todo].map((id) => learnedById.get(id)!), cuts, aspect, learned.params)) {
         const player = truth.get(t.trackId)!;
         // The coach names them one at a time, so each name rules that player out for the next.
-        const listed = shortlist(linkContext(pool, labels, cuts, aspect, learned.params, rejected), t).indexOf(player);
+        const tentative = cascade ? sureOnes(pool, labels, cuts, aspect, learned.params, rejected, t, cascade) : [];
+        if (cascade) {
+          for (const l of tentative) {
+            if (!truth.has(l.trackId)) continue; // never named by the coach: cannot be checked
+            result.cascadeLocks!++;
+            if (truth.get(l.trackId) === l.playerId) result.cascadeRight!++;
+          }
+        }
+        const listed = shortlist(linkContext(pool, [...labels, ...tentative], cuts, aspect, learned.params, rejected), t).indexOf(player);
         if (listed === 0) result.byHandTop1++;
         if (listed >= 0) result.byHandTop3++;
         if (!firsts.has(t.trackId)) {
@@ -218,6 +236,39 @@ export function replayNaming(
   }
   result.suggestedUnnamed = noise.size;
   return result;
+}
+
+/**
+ * The other unnamed people on screen with `b` that are sure enough to take as a player for now (whole-track
+ * labels, never shown as names): the surest first, each ruling its player out for the rest.
+ */
+function sureOnes(
+  pool: TrackEnds[],
+  labels: TrackLabel[],
+  cuts: number[],
+  aspect: number,
+  params: LinkParams,
+  rejected: Map<string, Set<number>>,
+  b: TrackEnds,
+  { minLog, minMargin }: { minLog: number; minMargin: number },
+): TrackLabel[] {
+  const named = new Set(labels.map((l) => l.trackId));
+  const others = pool.filter((o) => o.trackId !== b.trackId && !named.has(o.trackId) && o.firstT < b.lastT && b.firstT < o.lastT);
+  const locked: TrackLabel[] = [];
+  for (;;) {
+    const ctx = linkContext(pool, [...labels, ...locked], cuts, aspect, params, rejected);
+    let best: { t: TrackEnds; playerId: string; score: number } | null = null;
+    for (const o of others) {
+      if (locked.some((l) => l.trackId === o.trackId)) continue;
+      const [first, second] = ranked(ctx, o);
+      if (!first || first.logWeight < minLog) continue;
+      const margin = first.logWeight - (second?.logWeight ?? 0);
+      if (margin < minMargin) continue;
+      if (!best || first.logWeight > best.score) best = { t: o, playerId: first.playerId, score: first.logWeight };
+    }
+    if (!best) return locked;
+    locked.push({ id: `sure-${best.t.trackId}`, trackId: best.t.trackId, playerId: best.playerId, startT: best.t.firstT, endT: best.t.lastT });
+  }
 }
 
 /** The tracks the simulated coach names by hand, from the unnamed ones of a shot (at least one). */

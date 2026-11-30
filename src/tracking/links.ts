@@ -525,6 +525,14 @@ export function queryFor(ctx: LinkContext, b: TrackEnds, focus?: string): Query 
  * choosing among three is quicker than finding a name in the roster. Same weights as the suggestions, with
  * players busy elsewhere at the time, or rejected for the track, left out.
  */
+/** Every player `b` might be with how strongly (log weight against "someone else" at 0), likeliest first. */
+export function ranked(ctx: LinkContext, b: TrackEnds): { playerId: string; logWeight: number }[] {
+  const elseLike = elseLogLikelihood(b, ctx.aspect, ctx.params);
+  return candidates(ctx, b, elseLike)
+    .map((o) => ({ playerId: o.playerId, logWeight: o.logWeight - elseLike }))
+    .sort((x, y) => y.logWeight - x.logWeight);
+}
+
 export function shortlist(ctx: LinkContext, b: TrackEnds, n = 3): string[] {
   return candidates(ctx, b, elseLogLikelihood(b, ctx.aspect, ctx.params))
     .sort((x, y) => y.logWeight - x.logWeight)
