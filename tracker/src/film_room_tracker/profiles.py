@@ -82,6 +82,10 @@ class PostprocessSection(_Strict):
     # Cut both tracks where two players crossed and each then looks like the other (`crossings.py`).
     # Needs [appearance]; off, a swapped identity carries the coach's name onto the wrong player.
     split_crossings: bool = True
+    # Cut a track where its shirt switches between the two teams' colours for a second or more on each side
+    # (`shirts.py`): one person does not change shirts, so it is two people. For games in team jerseys; off
+    # by default, since at practice the "teams" are whatever people wear and night lights shift colours.
+    split_shirt_switches: bool = False
 
 
 class ScenesSection(_Strict):

@@ -30,6 +30,7 @@ from film_room_tracker import (
     output,
     postprocess,
     release,
+    shirts,
     teams,
     tiling,
     video,
@@ -410,6 +411,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                             lab = teams.torso_lab(frame.rgb, box)
                             if lab is not None:
                                 tr.colors.append(lab)
+                                tr.color_t.append(frame.t)
                         if looks_on and tr.looks.due(frame.t):
                             looks_t0 = time.perf_counter()
                             tr.looks.add(
@@ -465,6 +467,10 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
     if pp.split_crossings and profile.appearance.enabled:
         tracks, swap_cuts = crossings.split_swaps(tracks)
         log.info("crossings: %d where two players looked swapped, both tracks cut", swap_cuts)
+    shirt_cuts = 0
+    if pp.split_shirt_switches and profile.teams.enabled:
+        tracks, shirt_cuts = shirts.split_shirt_switches(tracks, profile.teams.min_samples)
+        log.info("shirts: %d place(s) where a track's shirt switched between the two teams, cut", shirt_cuts)
     tracks, dropped = postprocess.drop_short(tracks, pp.min_track_sec)
     field_doc: dict[str, Any] | None = None
     if field_params is not None:

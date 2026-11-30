@@ -194,6 +194,10 @@ class Looks:
         if v is None:
             return None
         out: dict[str, object] = {"vector": _rounded(v), "samples": len(self.vectors)}
+        # On a track this short the start and end looks are mostly the whole look again; leaving them out
+        # keeps a big game's header within one upload request (as `reid` does).
+        if self.times and self.times[-1] - self.times[0] <= 2 * EDGE_SEC + 1:
+            return out
         for key, end in (("first", False), ("last", True)):
             edge = self.edge(end)
             if edge is not None:
@@ -219,7 +223,8 @@ class Looks:
 
 
 def _rounded(v: np.ndarray) -> list[float]:
-    return [round(float(x), 3) for x in v]
+    # Two decimals: looks are compared by distances of about 1, and a game's header stays small.
+    return [round(float(x), 2) for x in v]
 
 
 def _thin(crops: list[tuple[float, bytes]]) -> list[tuple[float, bytes]]:
