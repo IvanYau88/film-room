@@ -39,8 +39,9 @@ import type { LikelySwap } from "@/tracking/swaps";
 import type { Area } from "@/tracking/area-hide";
 import { prefetchLikely } from "./likely-cache";
 import { Loupe } from "./loupe";
-import { CheckNames, OddCard, type CheckState } from "./check-names";
+import { currentItem, NamePlayers, QueueCard, type QueueState } from "./name-queue";
 import type { OddName } from "@/tracking/odd-names";
+import type { QueueItem } from "@/tracking/queue";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
@@ -399,18 +400,20 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       findPlayerId: playerId ?? undefined,
     });
     if (playerId) setRecent((r) => [playerId, ...r.filter((x) => x !== playerId)].slice(0, 15));
-    // Checking names: naming the suspect's box from the roster answers it ("someone else"); go to the next one.
-    const suspect = check?.list[check.at];
-    if (suspect && suspect.trackId === box.trackId) {
-      if (playerId) confirmOdd(box.trackId, playerId);
-      nextOdd(playerId !== suspect.playerId);
-    }
+    // "Name players": naming the item's box answers it; once the name is saved, the queue moves on.
+    const item = currentItem(queueRef.current);
+    const answers = item?.trackId === box.trackId ? item : null;
+    if (answers?.kind === "check" && playerId) confirmOdd(box.trackId, playerId);
     void run(async () => {
       try {
         await api(`/api/films/${film.id}/tracking/labels`, {
           method: "PUT",
           body: { trackId: box.trackId, playerId, scope, atSec },
         });
+        if (answers) {
+          const counts = answers.kind === "check" ? { checked: 1 } : { named: playerId ? 1 : 0 };
+          void refreshQueue(counts, playerId && answers.kind === "name" ? box.trackId : undefined);
+        }
         if (addToClip && playerId && activeClip) await addPlayerToClip(activeClip, playerId);
       } catch (e) {
         setNotice(null);
@@ -433,12 +436,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const hideTrack = () => {
     if (!picked || !tracking?.run) return;
     const { trackId } = picked.box;
-    if (check?.list[check.at]?.trackId === trackId) nextOdd(true);
+    const answers = currentItem(queueRef.current)?.trackId === trackId;
     void run(async () => {
       const res = await api<{ hiddenTracks: number[] }>(`/api/films/${film.id}/tracking/hidden`, {
         method: "PUT",
         body: { trackId, hidden: true },
       });
+      if (answers) void refreshQueue({});
       setPicked(null);
       setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: res.hiddenTracks } } : t));
       setLabelVersion((v) => v + 1);
@@ -449,11 +453,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const markOpponent = (opponent: boolean) => {
     if (!picked || !tracking?.run) return;
     const { trackId } = picked.box;
+    const answers = currentItem(queueRef.current)?.trackId === trackId;
     void run(async () => {
       const res = await api<{ opponentTracks: number[] }>(`/api/films/${film.id}/tracking/opponents`, {
         method: "PUT",
         body: { trackIds: [trackId], opponent },
       });
+      if (answers) void refreshQueue({});
       setPicked(null);
       setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: res.opponentTracks } } : t));
       setLabelVersion((v) => v + 1);
@@ -490,9 +496,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     setLabelVersion((v) => v + 1);
   };
 
-  // "Check names": go to a suspect name, pause on it and open its box (the panel shows it magnified).
-  const reviewOdd = (o: OddName) => {
-    const at = Math.min(o.startT + 0.5, (o.startT + o.endT) / 2);
+  // "Name players": go to an item, pause on it and open its box (the panel shows it magnified).
+  const reviewItem = (item: { trackId: number; startT: number; endT: number }) => {
+    const at = Math.min(item.startT + 0.5, (item.startT + item.endT) / 2);
     playerRef.current?.pauseAt(at);
     setShowTracking(true);
     setNotice(null);
@@ -500,7 +506,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       .then(({ frames }) => {
         const near = [...frames].sort((a, b) => Math.abs(a.t - at) - Math.abs(b.t - at));
         for (const f of near) {
-          const box = f.boxes.find((b) => b.trackId === o.trackId);
+          const box = f.boxes.find((b) => b.trackId === item.trackId);
           if (box) {
             setPicked({ box, atSec: f.t });
             setPanelLoupe(true);
@@ -510,55 +516,98 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       })
       .catch(() => {});
   };
-  // "Check names" state: the suspects, which one is shown, how many were changed.
-  const [check, setCheck] = useState<CheckState | null>(null);
-  const [checkBusy, setCheckBusy] = useState(false);
-  const [checkError, setCheckError] = useState<string | null>(null);
-  const startNameCheck = async () => {
-    setCheckBusy(true);
-    setCheckError(null);
+  // "Name players" state: the queue, the item shown, the answers in this sitting.
+  const [queue, setQueue] = useState<QueueState | null>(null);
+  // The queue as of the latest answer: handlers that run after an await read it, not a stale render's.
+  const queueRef = useRef<QueueState | null>(null);
+  const putQueue = (q: QueueState | null) => {
+    queueRef.current = q;
+    setQueue(q);
+  };
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const queueItem = currentItem(queue);
+  /** Fetch the queue again (after an answer changed the names) and show its first item. */
+  const refreshQueue = async (counts: { named?: number; checked?: number }, after?: number, fresh = false) => {
+    const prev = fresh ? null : queueRef.current;
+    if (!fresh && !prev) return;
+    const base: QueueState = prev ?? { items: [], at: 0, remaining: 0, remainingSec: 0, named: 0, checked: 0, skipped: [], loading: true };
+    const counted = { ...base, named: base.named + (counts.named ?? 0), checked: base.checked + (counts.checked ?? 0) };
+    putQueue({ ...counted, loading: true });
+    setQueueError(null);
     try {
-      const { odd } = await api<{ odd: OddName[] }>(`/api/films/${film.id}/tracking/odd-names`);
-      setCheck({ list: odd, at: 0, fixed: 0 });
-      if (odd[0]) reviewOdd(odd[0]);
+      const q = new URLSearchParams();
+      if (after !== undefined) q.set("after", String(after));
+      if (counted.skipped.length) q.set("skip", counted.skipped.slice(-500).join(","));
+      const res = await api<{ items: QueueItem[]; remaining: number; remainingSec: number }>(
+        `/api/films/${film.id}/tracking/queue?${q}`,
+      );
+      // Stopped while it loaded.
+      if (!fresh && !queueRef.current) return;
+      putQueue({ ...counted, items: res.items, at: 0, remaining: res.remaining, remainingSec: res.remainingSec, loading: false });
+      if (res.items[0]) reviewItem(res.items[0]);
+      else setPicked(null);
     } catch (e) {
-      setCheckError(e instanceof Error ? e.message : "Could not load the names to check");
-    } finally {
-      setCheckBusy(false);
+      putQueue({ ...counted, loading: false });
+      setQueueError(e instanceof Error ? e.message : "Could not load who to name next");
     }
   };
-  // Remember an answer, so checking this film again does not ask about it.
+  const startQueue = () => {
+    setQueueBusy(true);
+    void refreshQueue({}, undefined, true).finally(() => setQueueBusy(false));
+  };
+  /** Go to the next item already listed (nothing changed on the server), or fetch more at the end. */
+  const nextItem = (counts: { checked?: number } = {}, skip?: number) => {
+    const q = queueRef.current;
+    if (!q) return;
+    const skipped = skip === undefined ? q.skipped : [...q.skipped, skip];
+    const at = q.at + 1;
+    const next = { ...q, at, skipped, checked: q.checked + (counts.checked ?? 0) };
+    if (q.items[at]) {
+      putQueue(next);
+      reviewItem(q.items[at]);
+    } else {
+      putQueue(next);
+      void refreshQueue({});
+    }
+  };
+  const skipItem = () => {
+    const item = currentItem(queueRef.current);
+    if (item) nextItem({}, item.trackId);
+  };
+  // Remember a "Check names" answer, so the check does not ask about it again.
   const confirmOdd = (trackId: number, playerId: string) => {
     void api(`/api/films/${film.id}/tracking/odd-names`, { body: { trackId, playerId } }).catch(() => {});
   };
-  const confirmAndNext = () => {
-    const o = check?.list[check.at];
-    if (o) confirmOdd(o.trackId, o.playerId);
-    nextOdd();
-  };
-  const nextOdd = (changed = false) => {
-    if (!check) return;
-    const at = check.at + 1;
-    setCheck({ ...check, at, fixed: check.fixed + (changed ? 1 : 0) });
-    const o = check.list[at];
-    if (o) reviewOdd(o);
+  const looksRight = (o: OddName) => {
+    confirmOdd(o.trackId, o.playerId);
+    nextItem({ checked: 1 });
   };
   // Rename (or clear) just the suspect stretch, then the next one.
   const renameOdd = (o: OddName, playerId: string | null) => {
     const [scope, atSec]: ["track" | "from" | "until", number] =
       o.fromTrackStart && o.toTrackEnd ? ["track", o.startT] : o.toTrackEnd ? ["from", o.startT] : ["until", o.endT];
-    setCheckBusy(true);
-    setCheckError(null);
+    setQueueBusy(true);
+    setQueueError(null);
     void api(`/api/films/${film.id}/tracking/labels`, { method: "PUT", body: { trackId: o.trackId, playerId, scope, atSec } })
       .then(() => {
         if (playerId) confirmOdd(o.trackId, playerId);
         setPicked(null);
         setLabelVersion((v) => v + 1);
-        nextOdd(true);
+        return refreshQueue({ checked: 1 });
       })
-      .catch((e: unknown) => setCheckError(e instanceof Error ? e.message : "Could not change the name"))
-      .finally(() => setCheckBusy(false));
+      .catch((e: unknown) => setQueueError(e instanceof Error ? e.message : "Could not change the name"))
+      .finally(() => setQueueBusy(false));
   };
+  // Load the "Likely" lists of the next few people in the queue, so each opens with them.
+  useEffect(() => {
+    if (!queue || queue.loading) return;
+    const ids = queue.items
+      .slice(queue.at, queue.at + 5)
+      .filter((i) => i.kind === "name")
+      .map((i) => i.trackId);
+    if (ids.length) prefetchLikely(film.id, labelVersion, ids);
+  }, [queue, labelVersion, film.id]);
 
   // "Hide area": everyone unnamed in the dragged area is "Not a player" at once (far background, another field).
   const hideArea = (boxes: OverlayBox[], area: Area, atSec: number) => {
@@ -906,7 +955,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   pending={pendingNames}
                   onPausedFrame={preloadLikely}
                   videoId={film.youtubeId}
-                  focusTrack={check?.list[check.at]?.trackId ?? null}
+                  focusTrack={queueItem?.trackId ?? null}
                 />
               )}
               <StrokeLayer
@@ -1046,8 +1095,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
         {/* The picked person magnified from the paused video. Kept loaded while paused, so picking the next
             box only moves the zoom (`Loupe`); hidden when nobody is picked. */}
-        {((panelLoupe && tracking?.run && !playing) || check?.list[check.at]) && (
-          <div className={picked || check?.list[check.at] ? "mb-2 flex flex-wrap items-stretch gap-3" : "hidden"}>
+        {((panelLoupe && tracking?.run && !playing) || queueItem) && (
+          <div className={picked || queueItem ? "mb-2 flex flex-wrap items-stretch gap-3" : "hidden"}>
             {panelLoupe && tracking?.run && !playing && (
               <Loupe
                 videoId={film.youtubeId}
@@ -1056,8 +1105,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 className="relative aspect-video w-full max-w-md rounded-xl border border-line"
               />
             )}
-            {check && (
-              <OddCard state={check} names={names} busy={checkBusy} onNext={confirmAndNext} onRename={renameOdd} onShow={reviewOdd} />
+            {queueItem && (
+              <QueueCard
+                item={queueItem}
+                names={names}
+                busy={queueBusy || busy}
+                onLooksRight={looksRight}
+                onRename={renameOdd}
+                onSkip={skipItem}
+                onShow={() => reviewItem(queueItem)}
+              />
             )}
           </div>
         )}
@@ -1112,6 +1169,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         </div>
         <div hidden={tab !== "name"} data-tab="name" role="tabpanel" className="space-y-4">
           {tracking?.run && (
+            <NamePlayers
+              state={queue}
+              busy={queueBusy}
+              error={queueError}
+              onStart={startQueue}
+              onStop={() => putQueue(null)}
+            />
+          )}
+
+          {tracking?.run && (
             <NamingProgressPanel
               filmId={film.id}
               roster={roster}
@@ -1119,10 +1186,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               sections={sections}
               onGo={(t) => playerRef.current?.pauseAt(t)}
             />
-          )}
-
-          {tracking?.run && (
-            <CheckNames state={check} busy={checkBusy} error={checkError} onStart={() => void startNameCheck()} onStop={() => setCheck(null)} />
           )}
 
           {tracking?.run && (

@@ -46,7 +46,7 @@ interface Props {
   onPausedFrame?: (boxes: OverlayBox[]) => void;
   /** The film's YouTube video, for the magnifier over the hovered (or picked) person. */
   videoId?: string;
-  /** A track to follow in its own colour, paused and playing ("Check names": the person in question). */
+  /** A track to follow in its own colour, paused and playing ("Name players": the person in question). */
   focusTrack?: number | null;
 }
 
@@ -339,7 +339,7 @@ export function TrackingOverlay({
 
 const NAMED = "#7c9cff";
 const GUESS = "#ffb547";
-/** The person in question ("Check names"): a colour no other box uses. */
+/** The person in question ("Name players"): a colour no other box uses. */
 const FOCUS = "#e879f9";
 
 /**
