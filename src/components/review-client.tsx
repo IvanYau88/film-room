@@ -448,6 +448,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     setLabelVersion((v) => v + 1);
   };
 
+  const clearNameScope = async (trackId: number, scope: "track" | "from" | "until", atSec: number) => {
+    await api(`/api/films/${film.id}/tracking/labels`, { method: "PUT", body: { trackId, playerId: null, scope, atSec } });
+    setLabelVersion((v) => v + 1);
+  };
+
   // "Hide area": everyone unnamed in the dragged area is "Not a player" at once (far background, another field).
   const hideArea = (boxes: OverlayBox[], area: Area, atSec: number) => {
     if (!tracking?.run) return;
@@ -993,6 +998,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
               onSwap={swapNames}
               onClear={clearNameFrom}
+              onClearScope={clearNameScope}
             />
           )}
 
