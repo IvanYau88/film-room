@@ -28,7 +28,18 @@ export function loupeCrop(box: Box): { x: number; y: number; size: number } {
  * moment and zoomed in on their box. The video's own pixels cannot be read, so it is shown, not copied.
  * Kept mounted while the video is paused, so moving between boxes only moves the zoom.
  */
-export function Loupe({ videoId, atSec, box }: { videoId: string; atSec: number; box: Box | null }) {
+export function Loupe({
+  videoId,
+  atSec,
+  box,
+  className,
+}: {
+  videoId: string;
+  atSec: number;
+  box: Box | null;
+  /** Where and how big: by default a corner of the video, away from the person. */
+  className?: string;
+}) {
   const player = useRef<PlayerHandle>(null);
   const stage = useRef<HTMLDivElement>(null);
   const shownAt = useRef<number | null>(null);
@@ -58,9 +69,10 @@ export function Loupe({ videoId, atSec, box }: { videoId: string; atSec: number;
 
   return (
     <div
-      className={`pointer-events-none absolute ${right ? "right-2 top-2" : "left-2 top-16"} z-[8] aspect-video w-[38%] overflow-hidden rounded-lg border-2 border-white/80 bg-black shadow-xl transition-opacity ${
-        box ? "opacity-100" : "opacity-0"
-      }`}
+      className={`pointer-events-none overflow-hidden bg-black ${
+        className ??
+        `absolute ${right ? "right-2 top-2" : "left-2 top-16"} z-[8] aspect-video w-[38%] rounded-lg border-2 border-white/80 shadow-xl`
+      } transition-opacity ${box ? "opacity-100" : "opacity-0"}`}
       aria-hidden
     >
       <div

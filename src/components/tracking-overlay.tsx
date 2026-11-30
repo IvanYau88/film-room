@@ -163,7 +163,7 @@ export function TrackingOverlay({
   return (
     <div className="pointer-events-none absolute inset-0" aria-label="Tracked players">
       {videoId && loupeOn && frame && !hiding && (
-        <Loupe videoId={videoId} atSec={nowSec} box={frame.boxes.find((b) => b.trackId === (hovered ?? selectedTrack))?.box ?? null} />
+        <Loupe videoId={videoId} atSec={nowSec} box={frame.boxes.find((b) => b.trackId === hovered)?.box ?? null} />
       )}
       {error ? (
         <p className="absolute left-2 top-2 z-10 rounded bg-black/70 px-2 py-1 text-xs text-white" role="status">

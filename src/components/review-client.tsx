@@ -37,6 +37,7 @@ import { shotIndexAt, shotStarts } from "@/tracking/shots";
 import type { LikelySwap } from "@/tracking/swaps";
 import type { Area } from "@/tracking/area-hide";
 import { prefetchLikely } from "./likely-cache";
+import { Loupe } from "./loupe";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
@@ -96,6 +97,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const playerRef = useRef<PlayerHandle>(null);
   const [film, setFilm] = useState(initialFilm);
   // Names just given, shown before the server's boxes come back (`TrackingOverlay`).
+  // The panel's magnifier is loaded at the first pick and kept while the video stays paused.
+  const [panelLoupe, setPanelLoupe] = useState(false);
   const [pendingNames, setPendingNames] = useState<{ untilVersion: number; names: ReadonlyMap<number, string | null> } | null>(null);
   const [clips, setClips] = useState(initialClips);
   const [nowSec, setNowSec] = useState(0);
@@ -359,6 +362,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     setNotice(null);
     setShownTrack(null);
     setPicked({ box, atSec });
+    setPanelLoupe(true);
   };
 
   const findAll = (playerId: string) => {
@@ -959,8 +963,21 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           />
         )}
 
+        {/* The picked person magnified from the paused video. Kept loaded while paused, so picking the next
+            box only moves the zoom (`Loupe`); hidden when nobody is picked. */}
+        {panelLoupe && tracking?.run && !playing && (
+          <div className={picked ? "mb-2 flex justify-start" : "hidden"}>
+            <Loupe
+              videoId={film.youtubeId}
+              atSec={nowSec}
+              box={picked?.box.box ?? null}
+              className="relative aspect-video w-full max-w-md rounded-xl border border-line"
+            />
+          </div>
+        )}
         {picked && (
           <TrackIdentify
+            livePicture={panelLoupe}
             key={`${picked.box.trackId}-${picked.atSec}`}
             filmId={film.id}
             likelyVersion={labelVersion}
