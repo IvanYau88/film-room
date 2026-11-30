@@ -43,6 +43,12 @@ export interface TrackingRunInfo {
   carriedNames?: { carried: number; unmatched: number };
 }
 
+/** The part of `TrackingRunInfo` read from the run's tracks and header (`tracking_runs.summary`). */
+export type RunSummary = Pick<
+  TrackingRunInfo,
+  "trackedSpan" | "trackCount" | "offFieldTracks" | "throwCount" | "discTracked" | "cameraMotion" | "appearanceMethod"
+>;
+
 /** A track that is hidden, for the Show hidden list. Times are YouTube time. */
 export interface HiddenTrack {
   trackId: number;

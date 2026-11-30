@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { loadOverlayFrames } from "./overlay-frames";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
 import { PlaybackClock } from "@/lib/playback-clock";
@@ -33,7 +33,7 @@ async function loadFrames(filmId: string, from: number, to: number): Promise<Ove
   const out: OverlayFrame[] = [];
   for (let a = from; a < to; a += FETCH_SEC) {
     const b = Math.min(to, a + FETCH_SEC);
-    out.push(...(await api<{ frames: OverlayFrame[] }>(`/api/films/${filmId}/tracking/frames?from=${a}&to=${b}`)).frames);
+    out.push(...(await loadOverlayFrames(`/api/films/${filmId}/tracking/frames?from=${a}&to=${b}`)).frames);
   }
   return out.sort((x, y) => x.t - y.t);
 }

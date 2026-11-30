@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { api } from "@/lib/api";
+import { loadOverlayFrames } from "./overlay-frames";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { boxesAt, contentRect, frameAt } from "@/tracking/overlay";
 import { Loupe } from "./loupe";
@@ -121,7 +121,7 @@ export function TrackingOverlay({
       const id = `${cacheKey}@${start}`;
       if (windows?.has(start) || loading.current.has(id)) continue;
       loading.current.add(id);
-      api<{ frames: OverlayFrame[] }>(`/api/films/${filmId}/tracking/frames?from=${start - 1}&to=${start + WINDOW_SEC + 1}`)
+      loadOverlayFrames(`/api/films/${filmId}/tracking/frames?from=${start - 1}&to=${start + WINDOW_SEC + 1}`)
         .then(({ frames }) => {
           setError(null);
           setCache((c) => ({

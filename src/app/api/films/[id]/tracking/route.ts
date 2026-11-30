@@ -20,8 +20,8 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
   const repo = await filmOr404(id);
-  const run = await repo.getTrackingRun(id);
-  return NextResponse.json({ run, labels: run ? await repo.listTrackLabels(run.id) : [] });
+  // The run's info only: names come with the frames that draw them.
+  return NextResponse.json({ run: await repo.getTrackingRun(id) });
 });
 
 const importSchema = z.object({ jobId: z.string().trim().min(1).max(64) });
@@ -37,7 +37,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const repo = await filmOr404(id);
   try {
     const run = await prepareRun(trackerJobSource(config.trackerUrl, config.trackerToken, jobId));
-    return NextResponse.json({ run: await repo.saveTrackingRun(id, run), labels: [] }, { status: 201 });
+    return NextResponse.json({ run: await repo.saveTrackingRun(id, run) }, { status: 201 });
   } catch (error) {
     if (error instanceof TrackingImportError || error instanceof TrackingSchemaError) {
       throw new HttpError(422, error.message);

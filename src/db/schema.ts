@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { RunSummary } from "@/tracking/types";
 import {
   boolean,
   check,
@@ -227,6 +228,11 @@ export const trackingRuns = pgTable("tracking_runs", {
    * Moved with the coach's other marks on re-import (`insertRun`).
    */
   nameChecks: jsonb("name_checks").$type<{ trackId: number; playerId: string }[]>().notNull().default([]),
+  /**
+   * Numbers read from `tracks` and `header` for the run's info, kept so reading the info never loads those
+   * (megabytes on a long film). Null on runs imported before it existed: filled on first read.
+   */
+  summary: jsonb("summary").$type<RunSummary>(),
   importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 

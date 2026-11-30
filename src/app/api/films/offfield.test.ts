@@ -7,7 +7,8 @@ import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
 import { makeAccount, sessionToken } from "@/test/accounts";
 import { prepareRun } from "@/tracking/import";
-import type { HiddenTrack, OverlayFrame } from "@/tracking/types";
+import type { HiddenTrack } from "@/tracking/types";
+import { unpackOverlayFrames, type PackedOverlay } from "@/tracking/overlay";
 
 /** Tracks the tracker tagged as off the field, as the coach's browser meets them (access: `src/app/access.test.ts`). */
 
@@ -61,11 +62,11 @@ const putOpponents = (body: unknown) =>
   opponentsRoute.PUT(new Request("http://localhost/api/x", { method: "PUT", body: JSON.stringify(body) }), params());
 const overlayBoxes = async () => {
   const res = await framesRoute.GET(new Request("http://localhost/api/x?from=1&to=3"), params());
-  return ((await res.json()) as { frames: OverlayFrame[] }).frames.flatMap((f) => f.boxes);
+  return unpackOverlayFrames((await res.json()) as PackedOverlay).flatMap((f) => f.boxes);
 };
 const overlayTracks = async () => {
   const res = await framesRoute.GET(new Request("http://localhost/api/x?from=1&to=3"), params());
-  const { frames } = (await res.json()) as { frames: OverlayFrame[] };
+  const frames = unpackOverlayFrames((await res.json()) as PackedOverlay);
   return new Set(frames.flatMap((f) => f.boxes.map((b) => b.trackId)));
 };
 

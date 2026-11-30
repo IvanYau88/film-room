@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { loadOverlayFrames } from "./overlay-frames";
 import { formatTime } from "@/lib/clip-range";
 import { boxFromCorners, type CheckBox, type DetectorCheck } from "@/tracking/detector-checks";
 import { contentRect, frameAt } from "@/tracking/overlay";
-import type { OverlayFrame, TrackingRunInfo } from "@/tracking/types";
+import type { TrackingRunInfo } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
 
 /**
@@ -30,7 +31,7 @@ export async function startCheck(
   existing?: DetectorCheck,
   carry?: DetectorCheck,
 ): Promise<CheckDraft | null> {
-  const { frames } = await api<{ frames: OverlayFrame[] }>(`/api/films/${filmId}/tracking/frames?from=${t - 0.5}&to=${t + 0.5}&all=1`);
+  const { frames } = await loadOverlayFrames(`/api/films/${filmId}/tracking/frames?from=${t - 0.5}&to=${t + 0.5}&all=1`);
   const frame = frameAt(frames, t, 0.75 / run.processFps + 0.05);
   if (!frame) return null;
   const tracker = frame.boxes.map((b) => ({ box: b.box as CheckBox, removed: false }));

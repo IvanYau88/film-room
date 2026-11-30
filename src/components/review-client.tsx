@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
+import { loadOverlayFrames } from "./overlay-frames";
 import { completeMark, formatTime } from "@/lib/clip-range";
 import type { Clip, Film, Player } from "@/lib/types";
 import type { PenColor, PenTool, Stroke } from "@/pen/strokes";
@@ -41,7 +42,7 @@ import { Loupe } from "./loupe";
 import { CheckNames, OddCard, type CheckState } from "./check-names";
 import type { OddName } from "@/tracking/odd-names";
 import type { Throw } from "@/tracking/throws";
-import type { OverlayBox, OverlayFrame } from "@/tracking/types";
+import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
 import { MicButton, VoicePanel } from "./voice-panel";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
@@ -495,7 +496,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     playerRef.current?.pauseAt(at);
     setShowTracking(true);
     setNotice(null);
-    void api<{ frames: OverlayFrame[] }>(`/api/films/${film.id}/tracking/frames?from=${at - 0.5}&to=${at + 0.5}`)
+    void loadOverlayFrames(`/api/films/${film.id}/tracking/frames?from=${at - 0.5}&to=${at + 0.5}`)
       .then(({ frames }) => {
         const near = [...frames].sort((a, b) => Math.abs(a.t - at) - Math.abs(b.t - at));
         for (const f of near) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { boxesAt, buildOverlayFrames, contentRect, frameAt } from "./overlay";
+import { boxesAt, buildOverlayFrames, contentRect, frameAt, packOverlayFrames, unpackOverlayFrames } from "./overlay";
+import type { OverlayFrame } from "./types";
 
 describe("buildOverlayFrames", () => {
   it("moves frames to YouTube time and attaches labels, suggestions and team estimates", () => {
@@ -109,5 +110,35 @@ describe("boxesAt", () => {
     expect(boxesAt(frames, 10.3, 0.2)!.boxes.map((b) => b.box[0])).toEqual([0.2, 0.9]);
     expect(boxesAt(frames, 11, 0.2)).toBeNull();
     expect(boxesAt([], 10, 0.2)).toBeNull();
+  });
+});
+
+describe("packOverlayFrames", () => {
+  it("round-trips frames, sending what a track keeps on every frame once", () => {
+    const suggestion = { playerId: "p2", fromTrackId: 4, confidence: 0.8 };
+    const frames: OverlayFrame[] = [
+      {
+        t: 10,
+        boxes: [
+          { trackId: 1, box: [0.1, 0.2, 0.03, 0.06], interp: false, playerId: "p1", suggestion: null, team: "A", opponent: false },
+          { trackId: 2, box: [0.5, 0.5, 0.03, 0.06], interp: true, playerId: null, suggestion, team: "B", opponent: false },
+          { trackId: 3, box: [0.7, 0.5, 0.03, 0.06], interp: false, playerId: null, suggestion: null, team: null, opponent: true },
+        ],
+      },
+      {
+        t: 10.0667,
+        boxes: [
+          { trackId: 1, box: [0.10001, 0.2, 0.03, 0.06], interp: false, playerId: "p1", suggestion: null, team: "A", opponent: false },
+          { trackId: 2, box: [0.5, 0.5, 0.03, 0.06], interp: false, playerId: "p3", suggestion: null, team: "B", opponent: false },
+        ],
+      },
+    ];
+    const packed = packOverlayFrames(frames);
+    expect(packed.players).toEqual(["p1", "p3"]);
+    expect(Object.keys(packed.tracks)).toEqual(["1", "2", "3"]);
+    const back = unpackOverlayFrames(JSON.parse(JSON.stringify(packed)));
+    expect(back[0]).toEqual(frames[0]);
+    expect(back[1]!.boxes[0]!.box[0]).toBe(0.1);
+    expect(back[1]!.boxes[1]).toEqual(frames[1]!.boxes[1]);
   });
 });

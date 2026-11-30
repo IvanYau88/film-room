@@ -16,22 +16,28 @@ export default async function FilmPage({ params }: { params: Promise<{ id: strin
   await coachPage(`/films/${id}`);
   if (!isFilmId(id)) notFound();
   const repo = await getRepo();
-  const film = await repo.getFilm(id);
-  if (!film) notFound();
-  const [clips, players] = await Promise.all([repo.listFilmClips(id), repo.listPlayers()]);
-  // Only the teams playing in this film are offered for naming.
-  const roster = rosterFor(players, film);
   // Tracking is off by default; with it off the page is exactly as before.
   const config = trackingConfig();
-  const tracking = config.enabled
+  const [film, clips, players, trackingData] = await Promise.all([
+    repo.getFilm(id),
+    repo.listFilmClips(id),
+    repo.listPlayers(),
+    config.enabled
+      ? Promise.all([repo.getTrackingRun(id), repo.getTrackingRequest(id), repo.helperOnline()])
+      : Promise.resolve(null),
+  ]);
+  if (!film) notFound();
+  // Only the teams playing in this film are offered for naming.
+  const roster = rosterFor(players, film);
+  const tracking = trackingData
     ? {
         canImport: Boolean(config.trackerUrl && config.trackerToken),
-        run: await repo.getTrackingRun(id),
+        run: trackingData[0],
         helper: {
           enabled: Boolean(config.helperToken),
           problem: config.helperProblem,
-          request: await repo.getTrackingRequest(id),
-          helperOnline: await repo.helperOnline(),
+          request: trackingData[1],
+          helperOnline: trackingData[2],
         },
       }
     : undefined;
