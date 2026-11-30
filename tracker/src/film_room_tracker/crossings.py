@@ -113,7 +113,17 @@ def _split(tr: RawTrack, t: float, new_id: int) -> RawTrack | None:
     tail = [o for o in tr.obs if o.t > t]
     if not head or not tail:
         return None
-    rest = RawTrack(track_id=new_id, obs=tail, colors=list(tr.colors), off_field=tr.off_field)
+    if len(tr.color_t) == len(tr.colors) and tr.color_t:
+        # Torso samples go with their side of the cut.
+        rest_colors = [c for c, s in zip(tr.colors, tr.color_t, strict=True) if s > t]
+        rest_color_t = [s for s in tr.color_t if s > t]
+        tr.colors = [c for c, s in zip(tr.colors, tr.color_t, strict=True) if s <= t]
+        tr.color_t = [s for s in tr.color_t if s <= t]
+    else:
+        rest_colors, rest_color_t = list(tr.colors), []
+    rest = RawTrack(
+        track_id=new_id, obs=tail, colors=rest_colors, color_t=rest_color_t, off_field=tr.off_field
+    )
     keep = [k for k, s in enumerate(tr.looks.times) if s <= t]
     move = [k for k, s in enumerate(tr.looks.times) if s > t]
     rest.looks = Looks(
