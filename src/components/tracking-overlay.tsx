@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { boxesAt, contentRect, frameAt } from "@/tracking/overlay";
+import { Loupe } from "./loupe";
 import { discAt, type Throw } from "@/tracking/throws";
 import type { Area } from "@/tracking/area-hide";
 import type { OverlayBox, OverlayFrame, TrackingRunInfo } from "@/tracking/types";
@@ -43,6 +44,8 @@ interface Props {
   pending?: { untilVersion: number; names: ReadonlyMap<number, string | null> } | null;
   /** The boxes of the paused frame, whenever they change: the page loads their "Likely" lists ahead. */
   onPausedFrame?: (boxes: OverlayBox[]) => void;
+  /** The film's YouTube video, for the magnifier over the hovered (or picked) person. */
+  videoId?: string;
 }
 
 /** Unnamed boxes whose centre is inside the area [x1, y1, x2, y2] (fractions of the picture). */
@@ -74,16 +77,21 @@ export function TrackingOverlay({
   onHideArea,
   pending = null,
   onPausedFrame,
+  videoId,
 }: Props) {
   // "Hide area" mode: the next drag over the picture picks the people to hide.
   const [hiding, setHiding] = useState(false);
   const [drag, setDrag] = useState<{ from: [number, number]; to: [number, number] } | null>(null);
-  // Hovering a box a moment shows a bigger picture of that person (the track's thumbnail strip).
+  // Hovering a box a moment magnifies that person (`Loupe`); the magnifier stays loaded while paused.
   const [hovered, setHovered] = useState<number | null>(null);
+  const [loupeOn, setLoupeOn] = useState(false);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverOn = (trackId: number) => {
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
-    hoverTimer.current = setTimeout(() => setHovered(trackId), 250);
+    hoverTimer.current = setTimeout(() => {
+      setHovered(trackId);
+      setLoupeOn(true);
+    }, 250);
   };
   const hoverOff = () => {
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
@@ -154,6 +162,9 @@ export function TrackingOverlay({
 
   return (
     <div className="pointer-events-none absolute inset-0" aria-label="Tracked players">
+      {videoId && loupeOn && frame && (
+        <Loupe videoId={videoId} atSec={nowSec} box={frame.boxes.find((b) => b.trackId === (hovered ?? selectedTrack))?.box ?? null} />
+      )}
       {error ? (
         <p className="absolute left-2 top-2 z-10 rounded bg-black/70 px-2 py-1 text-xs text-white" role="status">
           {error}
@@ -295,15 +306,6 @@ export function TrackingOverlay({
                 zIndex: selected ? 3 : label ? 2 : 1,
               }}
             >
-              {hovered === b.trackId && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={`/api/films/${filmId}/tracking/thumbs/${b.trackId}?run=${run.id}`}
-                  alt=""
-                  className={`pointer-events-none absolute ${y + h / 2 > 0.5 ? "bottom-full mb-6" : "top-full mt-1"} ${tagAt} z-20 h-28 w-auto max-w-none rounded border border-white/60 shadow-lg`}
-                  onError={(e) => (e.currentTarget.style.display = "none")}
-                />
-              )}
               {label && (
                 <span
                   className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${

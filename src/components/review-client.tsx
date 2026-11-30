@@ -821,6 +821,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   onHideArea={hideArea}
                   pending={pendingNames}
                   onPausedFrame={preloadLikely}
+                  videoId={film.youtubeId}
                 />
               )}
               <StrokeLayer
