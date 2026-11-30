@@ -406,6 +406,21 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
     });
   };
 
+  const markOpponent = (opponent: boolean) => {
+    if (!picked || !tracking?.run) return;
+    const { trackId } = picked.box;
+    void run(async () => {
+      const res = await api<{ opponentTracks: number[] }>(`/api/films/${film.id}/tracking/opponents`, {
+        method: "PUT",
+        body: { trackIds: [trackId], opponent },
+      });
+      setPicked(null);
+      setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: res.opponentTracks } } : t));
+      setLabelVersion((v) => v + 1);
+      setNotice({ text: opponent ? `Track ${trackId} is an opponent.` : `Track ${trackId} is no longer marked as an opponent.` });
+    });
+  };
+
   // A likely swap: each track gets the other's name (or loses it, if the other had none), from just after the
   // crossing ("after": the names before it were right) or up to it ("before": the names after it were right).
   const swapNames = async (s: LikelySwap, side: "after" | "before") => {
@@ -914,6 +929,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, speech, 
             onAssign={assignTrack}
             onFindAll={findAll}
             onHide={hideTrack}
+            onOpponent={markOpponent}
             onCancel={() => setPicked(null)}
           />
         )}

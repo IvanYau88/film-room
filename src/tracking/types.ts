@@ -25,6 +25,8 @@ export interface TrackingRunInfo {
    * and the coach has not restored them. Never drawn, never used by suggestions, throws or Follow.
    */
   hiddenTracks: number[];
+  /** Tracks marked as the other team: shown, never offered a name (`opponentTracks` in the schema). */
+  opponentTracks: number[];
   /** Disc flights the tracker found (0 when the job did not look for the disc). */
   throwCount: number;
   /** The job looked for the disc (its result has a disc section), whether or not it found any flights. */
@@ -60,6 +62,8 @@ export interface OverlayBox {
   /** Suggested player when the track is unlabelled and looks like a broken labelled one. */
   suggestion: Suggestion | null;
   team: TrackEnds["team"];
+  /** Marked as the other team: never offered a name. */
+  opponent: boolean;
 }
 
 export interface OverlayFrame {

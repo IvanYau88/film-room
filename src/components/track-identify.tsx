@@ -25,11 +25,13 @@ interface Props {
   onFindAll: (playerId: string) => void;
   /** "Not a player": hide the whole track. */
   onHide: () => void;
+  /** Mark the whole track as the other team, or take the mark off. */
+  onOpponent: (opponent: boolean) => void;
   onCancel: () => void;
 }
 
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onCancel }: Props) {
+export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -42,7 +44,7 @@ export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, b
   const [filter, setFilter] = useState("");
   // Unnamed with no sure name: the three likeliest players, to pick from in one click.
   const [likely, setLikely] = useState<string[]>([]);
-  const wantsLikely = !current && options.length < 2;
+  const wantsLikely = !current && !box.opponent && options.length < 2;
   useEffect(() => {
     if (!wantsLikely) return;
     let live = true;
@@ -76,15 +78,24 @@ export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, b
     <section aria-label="Who is this?" className="glass glass-accent rounded-xl p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
-          {current ? `Track ${box.trackId}: ${current}` : "Who is this?"}{" "}
+          {current ? `Track ${box.trackId}: ${current}` : box.opponent ? `Track ${box.trackId}: opponent` : "Who is this?"}{" "}
           <span className="font-normal text-soft">
-            {current ? "" : `Track ${box.trackId}, `}at {formatTime(atSec)}
+            {current || box.opponent ? "" : `Track ${box.trackId}, `}at {formatTime(atSec)}
           </span>
         </h2>
         <button type="button" className="text-sm font-medium text-soft hover:text-ink" onClick={onCancel}>
           Close
         </button>
       </div>
+
+      {box.opponent && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <span className="text-sm text-soft">Marked as the other team for the whole track, so it is never offered a name.</span>
+          <button type="button" className={btn} disabled={busy} onClick={() => onOpponent(false)}>
+            Not an opponent
+          </button>
+        </div>
+      )}
 
       {options.length > 0 && !current && (
         <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Suggested names">
@@ -195,6 +206,17 @@ export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, b
               Clear name
             </button>
           </>
+        )}
+        {!current && !box.opponent && (
+          <button
+            type="button"
+            className={btn}
+            disabled={busy}
+            title="The other team in a game: keep this whole track on screen and in the field numbers, but never suggest a name for it"
+            onClick={() => onOpponent(true)}
+          >
+            Opponent
+          </button>
         )}
         <button
           type="button"

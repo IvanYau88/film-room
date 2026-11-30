@@ -17,7 +17,7 @@ import type { OverlayFrame } from "./types";
 
 const frame = (t: number, boxes: Array<[string | null, Box]>): OverlayFrame => ({
   t,
-  boxes: boxes.map(([playerId, box], i) => ({ trackId: i + 1, box, interp: false, playerId, suggestion: null, team: null })),
+  boxes: boxes.map(([playerId, box], i) => ({ trackId: i + 1, box, interp: false, playerId, suggestion: null, team: null, opponent: false })),
 });
 
 describe("boxOnPath over pathOf", () => {

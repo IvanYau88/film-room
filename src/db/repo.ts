@@ -101,6 +101,7 @@ const toRunInfo = (r: RunRow): TrackingRunInfo => ({
     ? [Math.min(...r.tracks.map((t) => t.firstT)), Math.max(...r.tracks.map((t) => t.lastT))]
     : [0, 0],
   hiddenTracks: r.hiddenTracks,
+  opponentTracks: r.opponentTracks,
   trackCount: r.tracks.length,
   offFieldTracks: r.tracks.filter((t) => t.offField).length,
   throwCount: discFlights(r.header).length,
@@ -141,7 +142,7 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
   const carry = old && sameTracking(old, run) ? old : null;
   const labels = carry ? await tx.select().from(trackLabels).where(eq(trackLabels.runId, carry.id)) : [];
   const rejections = carry ? await tx.select().from(trackRejections).where(eq(trackRejections.runId, carry.id)) : [];
-  // Another tracking of the same film: names, "Not them" answers and "Not a player" marks follow the boxes.
+  // Another tracking of the same film: names, "Not them" answers "Not a player" and opponent marks follow the boxes.
   const moved = old && !carry ? await moveCoachWork(tx, old, run) : null;
   await tx.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId));
   const { chunks, thumbs, ...fields } = run;
@@ -152,9 +153,15 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
         throwerPicks: carry.throwerPicks,
         receiverPicks: carry.receiverPicks,
         hiddenTracks: carriedHidden(carry.hiddenTracks, carry.tracks, run.hiddenTracks),
+        opponentTracks: carry.opponentTracks,
       }
     : {};
-  const hidden = moved ? { hiddenTracks: [...new Set([...run.hiddenTracks, ...moved.hidden])].sort((a, b) => a - b) } : {};
+  const hidden = moved
+    ? {
+        hiddenTracks: [...new Set([...run.hiddenTracks, ...moved.hidden])].sort((a, b) => a - b),
+        opponentTracks: [...new Set(moved.opponents)].sort((a, b) => a - b),
+      }
+    : {};
   const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields, ...kept, ...hidden }).returning();
   if (moved?.labels.length) {
     await tx.insert(trackLabels).values(moved.labels.map((l) => ({ runId: row!.id, ...l })));
@@ -203,7 +210,7 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
   ]);
   const wasTagged = new Set(old.tracks.filter((t) => t.offField).map((t) => t.trackId));
   const coachHidden = old.hiddenTracks.filter((id) => !wasTagged.has(id));
-  if (!labels.length && !rejections.length && !coachHidden.length) return null;
+  if (!labels.length && !rejections.length && !coachHidden.length && !old.opponentTracks.length) return null;
   const chunks = await tx
     .select({ data: trackingChunks.data })
     .from(trackingChunks)
@@ -224,7 +231,11 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
     const to = out.trackMap.get(id);
     return to === undefined ? [] : [to];
   });
-  return { labels: out.labels, rejections: moved, hidden, unmatched: out.unmatched.length };
+  const opponents = old.opponentTracks.flatMap((id) => {
+    const to = out.trackMap.get(id);
+    return to === undefined ? [] : [to];
+  });
+  return { labels: out.labels, rejections: moved, hidden, opponents, unmatched: out.unmatched.length };
 }
 
 /** Name (or clear) one track over a file-time range, inside the caller's transaction; overlapped labels give way. */
@@ -675,6 +686,26 @@ export function createRepo(db: Db) {
         }
         const sorted = [...next].sort((a, b) => a - b);
         await tx.update(trackingRuns).set({ hiddenTracks: sorted }).where(eq(trackingRuns.id, runId));
+        return sorted;
+      });
+    },
+
+    /** Mark tracks as the other team (or take the mark off); returns the run's opponent track ids. */
+    async setTracksOpponent(runId: string, trackIds: number[], opponent: boolean): Promise<number[]> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ opponents: trackingRuns.opponentTracks })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId))
+          .for("update");
+        if (!row) return [];
+        const next = new Set(row.opponents);
+        for (const trackId of trackIds) {
+          if (opponent) next.add(trackId);
+          else next.delete(trackId);
+        }
+        const sorted = [...next].sort((a, b) => a - b);
+        await tx.update(trackingRuns).set({ opponentTracks: sorted }).where(eq(trackingRuns.id, runId));
         return sorted;
       });
     },

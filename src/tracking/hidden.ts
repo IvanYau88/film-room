@@ -32,3 +32,12 @@ export function visibleTracks(tracks: TrackEnds[], hidden: readonly number[]): T
   const set = hiddenSet(hidden);
   return tracks.filter((t) => !set.has(t.trackId));
 }
+
+/**
+ * Tracks that are never offered a name: hidden ones and ones marked as the other team. Naming readers
+ * (suggestions, "Likely", "Find all", progress) skip these; the overlay and field numbers still show opponents.
+ */
+export function notToName(run: { hiddenTracks: readonly number[]; opponentTracks: readonly number[] }): number[] {
+  if (run.opponentTracks.length === 0) return [...run.hiddenTracks];
+  return [...new Set([...run.hiddenTracks, ...run.opponentTracks])].sort((a, b) => a - b);
+}

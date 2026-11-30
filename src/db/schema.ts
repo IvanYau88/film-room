@@ -209,6 +209,12 @@ export const trackingRuns = pgTable("tracking_runs", {
    * the run on re-import, except when the same tracking is delivered again (`insertRun`).
    */
   hiddenTracks: jsonb("hidden_tracks").$type<number[]>().notNull().default([]),
+  /**
+   * Tracks the coach marked as the other team, by track id (games against another team). They stay on the
+   * overlay and in the field numbers, on the other side from the named players, but are never offered a name.
+   * Moved with the coach's other marks on re-import (`insertRun`).
+   */
+  opponentTracks: jsonb("opponent_tracks").$type<number[]>().notNull().default([]),
   importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 

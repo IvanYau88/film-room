@@ -9,6 +9,7 @@ const box = (trackId: number, cx: number, cy: number, playerId: string | null = 
   playerId,
   suggestion: null,
   team: null,
+  opponent: false,
 });
 
 describe("boxesInArea", () => {

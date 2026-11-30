@@ -214,7 +214,9 @@ export function TrackingOverlay({
             ? "border-accent bg-accent/10"
             : guess
               ? "border-dashed border-coaching"
-              : "border-white/80";
+              : b.opponent
+                ? "border-white/35"
+                : "border-white/80";
           const label = name ?? (guess ? (other ? `${guess} or ${other}?` : `${guess}?`) : null);
           // A box at the frame's edge (a player walking in or out) keeps its tag inside the picture.
           const tagAt = x + w / 2 > 0.9 ? "right-0" : x + w / 2 < 0.1 ? "left-0" : "left-1/2 -translate-x-1/2";
@@ -223,8 +225,8 @@ export function TrackingOverlay({
               key={b.trackId}
               type="button"
               onClick={() => onSelect(b, frame.t)}
-              title={name ? `${name} (track ${b.trackId})` : `Who is this? (track ${b.trackId})`}
-              aria-label={name ? `${name}, track ${b.trackId}` : `Unnamed player, track ${b.trackId}`}
+              title={name ? `${name} (track ${b.trackId})` : b.opponent ? `Opponent (track ${b.trackId})` : `Who is this? (track ${b.trackId})`}
+              aria-label={name ? `${name}, track ${b.trackId}` : b.opponent ? `Opponent, track ${b.trackId}` : `Unnamed player, track ${b.trackId}`}
               aria-pressed={selected}
               className={`pointer-events-auto absolute rounded-[3px] border-2 ${tone} ${
                 selected ? (asked ? "outline-2 outline-offset-2 outline-coaching" : "outline-2 outline-offset-2 outline-white") : ""
@@ -332,7 +334,7 @@ function LiveBoxes({
         ctx.globalAlpha = b.interp ? 0.6 : 1;
         ctx.lineWidth = 2;
         ctx.setLineDash(name || !guess ? [] : [4, 3]);
-        ctx.strokeStyle = name ? NAMED : guess ? GUESS : "rgba(255,255,255,0.8)";
+        ctx.strokeStyle = name ? NAMED : guess ? GUESS : b.opponent ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.8)";
         ctx.strokeRect(px, py, w * W, h * H);
         const label = name ?? (guess ? `${guess}?` : null);
         if (label) {
