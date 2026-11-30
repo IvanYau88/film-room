@@ -15,10 +15,11 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
-  const [tracks, labels, rejected] = await Promise.all([
+  const [tracks, labels, rejected, nameChecks] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),
     repo.listTrackRejections(run.id),
+    repo.getNameChecks(run.id),
   ]);
   return NextResponse.json({
     filmId: id,
@@ -30,5 +31,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
     tracks,
     labels,
     rejected: [...rejected].map(([playerId, ids]) => ({ playerId, trackIds: [...ids] })),
+    // Names the coach confirmed in Check names: training counts them more (`tracker reid-train`).
+    nameChecks,
   });
 });
