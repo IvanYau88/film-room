@@ -1,8 +1,8 @@
-import Link from "next/link";
 import { coachPage } from "@/auth/server";
 import { AddFilmForm } from "@/components/add-film-form";
+import { FilmList } from "@/components/film-list";
 import { getRepo } from "@/db";
-import { youtubeThumbnailUrl } from "@/lib/youtube";
+import { trackingConfig } from "@/tracking/server";
 
 export const dynamic = "force-dynamic";
 
@@ -14,32 +14,20 @@ export default async function Home() {
     <div className="mx-auto max-w-3xl space-y-8">
       <AddFilmForm />
       <section aria-labelledby="films-heading">
-        <h2 id="films-heading" className="mb-3 text-lg font-semibold tracking-tight">
-          Films
-        </h2>
         {films.length === 0 ? (
-          <p className="empty rounded-xl p-5 text-soft">
-            No films yet. Paste a link above and the review starts right away.
-          </p>
+          <>
+            <h2 id="films-heading" className="mb-3 text-lg font-semibold tracking-tight">
+              Films
+            </h2>
+            <p className="empty rounded-xl p-5 text-soft">
+              No films yet. Paste a link above and the review starts right away.
+            </p>
+          </>
         ) : (
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {films.map((f) => (
-              <li key={f.id}>
-                <Link href={`/films/${f.id}`} className="glass glass-hover group block overflow-hidden rounded-xl">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={youtubeThumbnailUrl(f.youtubeId)} alt="" className="aspect-video w-full bg-surface-2 object-cover" loading="lazy" />
-                  <div className="p-3">
-                    <p className="line-clamp-2 font-medium leading-snug group-hover:underline">{f.title}</p>
-                    <p className="mt-1 text-sm text-soft">
-                      {new Date(`${f.filmedOn}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" })}
-                      {" - "}
-                      {f.clipCount} {f.clipCount === 1 ? "clip" : "clips"}
-                    </p>
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <FilmList
+            films={films.map(({ id, title, youtubeId, filmedOn, clipCount }) => ({ id, title, youtubeId, filmedOn, clipCount }))}
+            tracking={trackingConfig().enabled}
+          />
         )}
       </section>
     </div>
