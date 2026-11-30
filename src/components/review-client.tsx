@@ -400,7 +400,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     if (playerId) setRecent((r) => [playerId, ...r.filter((x) => x !== playerId)].slice(0, 15));
     // Checking names: naming the suspect's box from the roster answers it ("someone else"); go to the next one.
     const suspect = check?.list[check.at];
-    if (suspect && suspect.trackId === box.trackId) nextOdd(playerId !== suspect.playerId);
+    if (suspect && suspect.trackId === box.trackId) {
+      if (playerId) confirmOdd(box.trackId, playerId);
+      nextOdd(playerId !== suspect.playerId);
+    }
     void run(async () => {
       try {
         await api(`/api/films/${film.id}/tracking/labels`, {
@@ -523,6 +526,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       setCheckBusy(false);
     }
   };
+  // Remember an answer, so checking this film again does not ask about it.
+  const confirmOdd = (trackId: number, playerId: string) => {
+    void api(`/api/films/${film.id}/tracking/odd-names`, { body: { trackId, playerId } }).catch(() => {});
+  };
+  const confirmAndNext = () => {
+    const o = check?.list[check.at];
+    if (o) confirmOdd(o.trackId, o.playerId);
+    nextOdd();
+  };
   const nextOdd = (changed = false) => {
     if (!check) return;
     const at = check.at + 1;
@@ -538,6 +550,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     setCheckError(null);
     void api(`/api/films/${film.id}/tracking/labels`, { method: "PUT", body: { trackId: o.trackId, playerId, scope, atSec } })
       .then(() => {
+        if (playerId) confirmOdd(o.trackId, playerId);
         setPicked(null);
         setLabelVersion((v) => v + 1);
         nextOdd(true);
@@ -1042,7 +1055,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               />
             )}
             {check && (
-              <OddCard state={check} names={names} busy={checkBusy} onNext={() => nextOdd()} onRename={renameOdd} onShow={reviewOdd} />
+              <OddCard state={check} names={names} busy={checkBusy} onNext={confirmAndNext} onRename={renameOdd} onShow={reviewOdd} />
             )}
           </div>
         )}

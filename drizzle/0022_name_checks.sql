@@ -1,0 +1,1 @@
+ALTER TABLE "tracking_runs" ADD COLUMN "name_checks" jsonb DEFAULT '[]'::jsonb NOT NULL;
