@@ -47,3 +47,19 @@ export function prefetchLikely(filmId: string, version: number, trackIds: readon
   }
   batch.catch(() => {});
 }
+
+/** Each named player's picture track on the film (`.../player-photos`), per set of names. */
+const photos = new Map<string, Promise<{ runId: string; photos: Record<string, number> }>>();
+
+export function photosFor(filmId: string, version: number): Promise<{ runId: string; photos: Record<string, number> }> {
+  const k = `${filmId}:${version}`;
+  const hit = photos.get(k);
+  if (hit) return hit;
+  const p = api<{ runId: string; photos: Record<string, number> }>(`/api/films/${filmId}/tracking/player-photos`).catch((e: unknown) => {
+    photos.delete(k);
+    throw e;
+  });
+  photos.set(k, p);
+  while (photos.size > 8) photos.delete(photos.keys().next().value!);
+  return p;
+}

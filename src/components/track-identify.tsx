@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { likelyFor } from "./likely-cache";
+import { likelyFor, photosFor } from "./likely-cache";
 import { formatTime } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
 import type { SuggestionOption } from "@/tracking/labels";
@@ -14,6 +14,8 @@ interface Props {
   filmId: string;
   /** Changes whenever a name does: the shortlist is cached per version (`likely-cache.ts`). */
   likelyVersion?: number;
+  /** The tracking run, for the pictures of this track and of the suggested players. */
+  runId?: string;
   box: OverlayBox;
   atSec: number;
   roster: Player[];
@@ -33,7 +35,7 @@ interface Props {
 }
 
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ filmId, likelyVersion = 0, box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
+export function TrackIdentify({ filmId, likelyVersion = 0, runId, box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -61,6 +63,29 @@ export function TrackIdentify({ filmId, likelyVersion = 0, box, atSec, roster, r
     };
   }, [filmId, likelyVersion, box.trackId, wantsLikely]);
   const shortlisted = likely.filter((id) => names.has(id) && !options.some((o) => o.playerId === id));
+  // A picture of each suggested player (their longest named track here), to compare with this one.
+  const [photos, setPhotos] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!runId) return;
+    let live = true;
+    photosFor(filmId, likelyVersion)
+      .then((r) => live && r.runId === runId && setPhotos(r.photos))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [filmId, likelyVersion, runId]);
+  const thumb = (trackId: number) => `/api/films/${filmId}/tracking/thumbs/${trackId}?run=${runId}`;
+  const face = (playerId: string) =>
+    runId && photos[playerId] !== undefined ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={thumb(photos[playerId]!)}
+        alt=""
+        className="h-10 w-auto rounded-sm"
+        onError={(e) => (e.currentTarget.style.display = "none")}
+      />
+    ) : null;
   // Keys 1 to 3 pick the buttons in the order shown: the suggestion(s), then the likely players.
   const quick = current ? [] : [...options.map((o) => o.playerId), ...shortlisted].slice(0, 3);
   const keyHint = (playerId: string) => {
@@ -127,6 +152,19 @@ export function TrackIdentify({ filmId, likelyVersion = 0, box, atSec, roster, r
         </div>
       )}
 
+      {runId && (
+        <div className="mb-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={thumb(box.trackId)}
+            alt={`Track ${box.trackId} at three moments`}
+            className="h-32 w-auto rounded"
+            style={{ imageRendering: "auto" }}
+            onError={(e) => (e.currentTarget.parentElement!.style.display = "none")}
+          />
+        </div>
+      )}
+
       {options.length > 0 && !current && (
         <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Suggested names">
           {options.length > 1 && <span className="text-sm font-medium text-soft">Name?</span>}
@@ -138,6 +176,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, box, atSec, roster, r
               disabled={busy}
               onClick={() => assign(o.playerId)}
             >
+              {face(o.playerId)}
               {options.length > 1 ? o.name : `Yes, it's ${o.name}`}
               <span className="font-normal opacity-80">(continues track {o.fromTrackId})</span>
               {keyHint(o.playerId)}
@@ -151,6 +190,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, box, atSec, roster, r
           <span className="text-sm font-medium text-soft">{options.length ? "Or" : "Likely"}:</span>
           {shortlisted.map((id) => (
             <button key={id} type="button" className={`${btn} w-full sm:w-auto`} disabled={busy} onClick={() => assign(id)}>
+              {face(id)}
               {names.get(id)}
               {keyHint(id)}
             </button>
