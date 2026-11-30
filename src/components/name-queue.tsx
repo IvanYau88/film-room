@@ -1,0 +1,153 @@
+"use client";
+
+import { formatTime } from "@/lib/clip-range";
+import type { OddName } from "@/tracking/odd-names";
+import type { QueueItem } from "@/tracking/queue";
+import { btn, btnPrimary } from "./ui";
+
+/** Where "Name players" is in this sitting: the queue as last fetched, the item shown, and the answers so far. */
+export interface QueueState {
+  items: QueueItem[];
+  at: number;
+  /** Unnamed tracks worth a click left on the film, and their seconds. */
+  remaining: number;
+  remainingSec: number;
+  named: number;
+  checked: number;
+  /** Tracks skipped in this sitting: not offered again until it starts over. */
+  skipped: number[];
+  /** Fetching the queue again after an answer. */
+  loading: boolean;
+}
+
+export const currentItem = (q: QueueState | null): QueueItem | null => (q && !q.loading ? (q.items[q.at] ?? null) : null);
+
+const minutes = (sec: number) => (sec >= 90 ? `${Math.round(sec / 60)} min` : `${Math.round(sec)} s`);
+
+/**
+ * "Name players": the main way to name a film. It steps through names that look wrong, then unnamed tracks,
+ * the ones that name the most film first (`queue.ts`); each opens paused with the person magnified and the
+ * question beside it. This panel starts it and keeps the count.
+ */
+export function NamePlayers({
+  state,
+  busy,
+  error,
+  onStart,
+  onStop,
+}: {
+  state: QueueState | null;
+  busy: boolean;
+  error: string | null;
+  onStart: () => void;
+  onStop: () => void;
+}) {
+  const current = currentItem(state);
+  return (
+    <section className="glass rounded-xl p-3 text-sm" aria-label="Name players">
+      <h3 className="font-semibold text-ink">Name players</h3>
+      <div className="mt-2 space-y-2">
+        <p className="text-xs text-soft">
+          One person at a time, paused and magnified: names that look wrong first, then the unnamed tracks that name the most
+          film per click. After you name someone, the next piece of the same player comes straight after. Pick with keys 1 to
+          3 or from the roster.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={state ? btn : btnPrimary} disabled={busy} onClick={onStart}>
+            {state ? "Start again" : "Name players"}
+          </button>
+          {state && (
+            <button type="button" className={btn} onClick={onStop}>
+              Stop
+            </button>
+          )}
+        </div>
+        {state && (
+          <p className="text-soft" role="status">
+            This sitting: {state.named} named, {state.checked} checked. Left: {state.remaining} unnamed tracks,{" "}
+            {minutes(state.remainingSec)}.
+          </p>
+        )}
+        {state && !state.loading && !current && <p className="text-positive">Nothing left to name or check.</p>}
+        {error && (
+          <p className="text-negative" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** The item being answered, next to the magnifier. */
+export function QueueCard({
+  item,
+  names,
+  busy,
+  onLooksRight,
+  onRename,
+  onSkip,
+  onShow,
+}: {
+  item: QueueItem;
+  names: ReadonlyMap<string, string>;
+  busy: boolean;
+  onLooksRight: (o: OddName) => void;
+  onRename: (o: OddName, playerId: string | null) => void;
+  onSkip: () => void;
+  onShow: () => void;
+}) {
+  const name = (id: string) => names.get(id) ?? "Unknown";
+  const head = `${formatTime(item.startT)} · track ${item.trackId}`;
+  return (
+    <div className="glass flex max-w-sm flex-col justify-between gap-2 rounded-xl border border-coaching/60 p-3 text-sm" aria-live="polite">
+      {item.kind === "check" ? (
+        <>
+          <p>
+            <span className="text-soft">Check · {head}</span>
+            <br />
+            <span className="font-medium">Named {name(item.odd.playerId)}</span>, looks more like{" "}
+            <span className="font-medium">{name(item.odd.likePlayerId)}</span>
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={btnPrimary} disabled={busy} onClick={() => onLooksRight(item.odd)}>
+              Looks right
+            </button>
+            <button type="button" className={btn} disabled={busy} onClick={() => onRename(item.odd, item.odd.likePlayerId)}>
+              It&rsquo;s {name(item.odd.likePlayerId)}
+            </button>
+            <button type="button" className={btn} disabled={busy} onClick={() => onRename(item.odd, null)}>
+              Not {name(item.odd.playerId)}
+            </button>
+          </div>
+        </>
+      ) : (
+        <p>
+          <span className="text-soft">
+            {item.follows ? "Next piece" : "Who is this?"} · {head} · {Math.round(item.unnamedSec)} s
+          </span>
+          <br />
+          {item.follows && item.suggestion ? (
+            <>
+              Looks like <span className="font-medium">{name(item.suggestion.playerId)}</span> carrying on.
+            </>
+          ) : (
+            <>Pick them below: keys 1 to 3 for the likely names, or the roster.</>
+          )}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" className={btn} disabled={busy} onClick={onSkip}>
+          Skip
+        </button>
+        <button type="button" className={btn} disabled={busy} onClick={onShow}>
+          Show again
+        </button>
+      </div>
+      <p className="text-xs text-soft">
+        {item.kind === "check" ? "Someone else? Pick them in the names below." : "Not a player or the other team: the buttons below."}{" "}
+        Each answer goes to the next.
+      </p>
+    </div>
+  );
+}
