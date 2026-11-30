@@ -43,6 +43,11 @@ export interface ReplayOptions {
    * that player for now, so they drop out of this box's list; repeated until nothing more is sure.
    */
   cascade?: { minLog: number; minMargin: number };
+  /**
+   * The point's lineup: once at least `minNamed` players are named in a shot, a player not named in it is
+   * `penalty` (log weight) less likely for the box being named, since a point keeps the same people.
+   */
+  lineup?: { minNamed: number; penalty: number };
 }
 
 export interface ReplayResult {
@@ -101,7 +106,7 @@ export function replayNaming(
   sceneCuts: number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { hidden = new Set(), deadline = Infinity, pick = "longest", fromShot = 0, cascade }: ReplayOptions = {},
+  { hidden = new Set(), deadline = Infinity, pick = "longest", fromShot = 0, cascade, lineup }: ReplayOptions = {},
 ): ReplayResult {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   const truth = new Map<number, string>();
@@ -218,7 +223,23 @@ export function replayNaming(
             if (truth.get(l.trackId) === l.playerId) result.cascadeRight!++;
           }
         }
-        const listed = shortlist(linkContext(pool, [...labels, ...tentative], cuts, aspect, learned.params, rejected), t).indexOf(player);
+        const lctx = linkContext(pool, [...labels, ...tentative], cuts, aspect, learned.params, rejected);
+        let order = shortlist(lctx, t);
+        if (lineup) {
+          // minNamed 0: the whole lineup is known up front (the coach ticks who is on the point first).
+          const inShotNamed =
+            lineup.minNamed === 0
+              ? new Set(inShot.map((x) => truth.get(x.trackId)).filter((p): p is string => p !== undefined))
+              : new Set(labels.filter((l) => l.startT >= shotStart && shotOf(l.startT) === shot).map((l) => l.playerId));
+          if (inShotNamed.size >= lineup.minNamed && inShotNamed.size > 0) {
+            order = ranked(lctx, t)
+              .map((o) => ({ ...o, w: o.logWeight - (inShotNamed.has(o.playerId) ? 0 : lineup.penalty) }))
+              .sort((a, b) => b.w - a.w)
+              .slice(0, 3)
+              .map((o) => o.playerId);
+          }
+        }
+        const listed = order.indexOf(player);
         if (listed === 0) result.byHandTop1++;
         if (listed >= 0) result.byHandTop3++;
         if (!firsts.has(t.trackId)) {
