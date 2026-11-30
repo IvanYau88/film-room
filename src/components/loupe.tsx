@@ -82,6 +82,24 @@ export function Loupe({
       >
         <YouTubePlayer ref={player} videoId={videoId} controls={false} muted />
       </div>
+      {box && <BoxOutline box={box} />}
     </div>
+  );
+}
+
+/** The box itself inside the magnifier, so it is clear which of two close players the track is on. */
+function BoxOutline({ box }: { box: Box }) {
+  const crop = loupeCrop(box);
+  const [x, y, w, h] = box;
+  return (
+    <div
+      className="absolute rounded-[3px] border-2 border-coaching"
+      style={{
+        left: `${((x - crop.x) / crop.size) * 100}%`,
+        top: `${((y - crop.y) / crop.size) * 100}%`,
+        width: `${(w / crop.size) * 100}%`,
+        height: `${(h / crop.size) * 100}%`,
+      }}
+    />
   );
 }
