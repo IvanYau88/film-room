@@ -141,6 +141,13 @@
       "when": 1795898368550,
       "tag": "0019_detector_checks_unsure",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795996827503,
+      "tag": "0020_opponent_tracks",
+      "breakpoints": true
     }
   ]
 }

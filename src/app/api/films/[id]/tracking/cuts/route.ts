@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { detectCuts, possessionFromFlights } from "@/tracking/cuts";
-import type { Team } from "@/tracking/field-metrics";
 import { loadFieldWindow, windowField } from "@/tracking/field-load";
 import { requireCoach } from "@/tracking/server";
+import { trackTeams } from "@/tracking/teams";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
@@ -36,7 +36,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     repo.getDiscFlights(run.id),
   ]);
   const mapped = window.mappings.filter(Boolean).length;
-  const teams = new Map<number, Team | null>(tracks.map((t) => [t.trackId, t.team === "A" || t.team === "B" ? t.team : null]));
+  const teams = trackTeams(tracks, labels, run.opponentTracks);
   const cuts = detectCuts({
     frames: window.frames,
     mappings: window.mappings,

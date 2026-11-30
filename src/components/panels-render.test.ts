@@ -117,6 +117,7 @@ describe("naming panel and workload shots", () => {
         onAssign: noop,
         onFindAll: noop,
         onHide: noop,
+        onOpponent: noop,
         onCancel: noop,
       }),
     );
@@ -124,6 +125,32 @@ describe("naming panel and workload shots", () => {
     expect(html.indexOf(">Connor<")).toBeLessThan(html.indexOf(">Barr<"));
     expect(html.indexOf(">Barr<")).toBeLessThan(html.indexOf(">Asher<"));
     expect(html).toContain("Swap here");
+    // A named track is ours: no Opponent button.
+    expect(html).not.toContain(">Opponent<");
+  });
+
+  it("offers Opponent on an unnamed track and the undo on a marked one", () => {
+    const panel = (opponent: boolean) =>
+      renderToStaticMarkup(
+        createElement(TrackIdentify, {
+          filmId: "f1",
+          box: { trackId: 8, box: [0, 0, 0.1, 0.1], playerId: null, suggestion: null, opponent } as never,
+          atSec: 65,
+          roster,
+          clip: null,
+          busy: false,
+          onAssign: noop,
+          onFindAll: noop,
+          onHide: noop,
+          onOpponent: noop,
+          onCancel: noop,
+        }),
+      );
+    expect(panel(false)).toContain(">Opponent<");
+    expect(panel(false)).not.toContain("Not an opponent");
+    expect(panel(true)).toContain("Track 8: opponent");
+    expect(panel(true)).toContain("Not an opponent");
+    expect(panel(true)).not.toContain(">Opponent<");
   });
 
   it("marks which workload shots have a field anchor", () => {

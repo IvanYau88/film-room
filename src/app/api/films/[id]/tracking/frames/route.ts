@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { visibleLabels, visibleTracks } from "@/tracking/hidden";
+import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
 import { buildOverlayFrames } from "@/tracking/overlay";
 import { requireCoach } from "@/tracking/server";
@@ -31,12 +31,14 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     repo.listTrackRejections(run.id),
   ]);
   const hidden = run.hiddenTracks;
-  const named = visibleLabels(labels, hidden);
+  // Opponents stay on the overlay but are never offered a name.
+  const unnamed = notToName(run);
+  const named = visibleLabels(labels, unnamed);
   const suggestions = cachedSuggestions({
     runId: run.id,
-    tracks: visibleTracks(tracks, hidden),
+    tracks: visibleTracks(tracks, unnamed),
     labels: named,
-    hidden,
+    hidden: unnamed,
     rejected,
     sceneCuts: run.sceneCuts,
     aspect: run.width / run.height,
@@ -45,6 +47,6 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   // ?all=1 keeps people the coach or the tracker hid (bench, sideline): for checking frames, every person counts.
   const all = url.searchParams.get("all") === "1";
   return NextResponse.json({
-    frames: buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden),
+    frames: buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden, run.opponentTracks),
   });
 });

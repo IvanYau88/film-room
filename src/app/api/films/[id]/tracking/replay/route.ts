@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
+import { notToName } from "@/tracking/hidden";
 import { DEFAULT_LINKS, linkParamsFor, type LinkParams } from "@/tracking/links";
 import { replayNaming, type ReplayPick } from "@/tracking/replay";
 import { requireCoach } from "@/tracking/server";
@@ -42,7 +43,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     run.sceneCuts,
     run.width / run.height,
     { ...linkParamsFor(run.appearanceMethod), ...variant },
-    { hidden: new Set(run.hiddenTracks), deadline: started + BUDGET_MS, pick },
+    { hidden: new Set(notToName(run)), deadline: started + BUDGET_MS, pick },
   );
   return NextResponse.json({ ...result, variant, pick, seconds: (Date.now() - started) / 1000 });
 });

@@ -3,7 +3,7 @@ import { labelAt, type Suggestion, type TrackEnds, type TrackLabel } from "./lab
 import type { TrackingFrame } from "./schema";
 import type { OverlayFrame } from "./types";
 
-/** Frames for the overlay: YouTube time, each box with its label or a suggested name. */
+/** Frames for the overlay: YouTube time, each box with its label or a suggested name, and opponents marked. */
 export function buildOverlayFrames(
   frames: TrackingFrame[],
   offsetSec: number,
@@ -11,20 +11,24 @@ export function buildOverlayFrames(
   suggestions: Map<number, Suggestion>,
   tracks: TrackEnds[],
   hidden: readonly number[] = [],
+  opponents: readonly number[] = [],
 ): OverlayFrame[] {
   const team = new Map(tracks.map((t) => [t.trackId, t.team]));
   const notPlayers = hiddenSet(hidden);
+  const theirs = new Set(opponents);
   return frames.map((f) => ({
     t: f.t + offsetSec,
     boxes: f.dets.filter((d) => !notPlayers.has(d.track_id)).map((d) => {
       const playerId = labelAt(labels, d.track_id, f.t)?.playerId ?? null;
+      const opponent = theirs.has(d.track_id);
       return {
         trackId: d.track_id,
         box: d.box,
         interp: d.interp === true,
         playerId,
-        suggestion: playerId ? null : (suggestions.get(d.track_id) ?? null),
+        suggestion: playerId || opponent ? null : (suggestions.get(d.track_id) ?? null),
         team: team.get(d.track_id) ?? null,
+        opponent,
       };
     }),
   }));

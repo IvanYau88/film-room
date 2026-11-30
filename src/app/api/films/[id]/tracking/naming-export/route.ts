@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
+import { notToName } from "@/tracking/hidden";
 import { requireCoach } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
@@ -25,7 +26,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
     height: run.height,
     sceneCuts: run.sceneCuts,
     appearanceMethod: run.appearanceMethod,
-    hidden: run.hiddenTracks,
+    hidden: notToName(run),
     tracks,
     labels,
     rejected: [...rejected].map(([playerId, ids]) => ({ playerId, trackIds: [...ids] })),

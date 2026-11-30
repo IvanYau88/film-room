@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import type { Repo } from "@/db/repo";
 import { findPlayer } from "@/tracking/find";
-import { visibleLabels, visibleTracks } from "@/tracking/hidden";
+import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor, overlap } from "@/tracking/links";
 import { learnLooks } from "@/tracking/look-metric";
 import { requireCoach } from "@/tracking/server";
@@ -26,8 +26,8 @@ async function listFor(repo: Repo, filmId: string, playerId: string): Promise<Fi
     repo.listTrackRejections(run.id),
   ]);
   // A track marked "Not a player" is neither listed nor counted towards anyone's look.
-  const tracks = visibleTracks(allTracks, run.hiddenTracks);
-  const labels = visibleLabels(allLabels, run.hiddenTracks);
+  const tracks = visibleTracks(allTracks, notToName(run));
+  const labels = visibleLabels(allLabels, notToName(run));
   // Looks are compared the way the coach's names on this film say works best (`look-metric.ts`).
   const learned = learnLooks(tracks, labels, run.sceneCuts, linkParamsFor(run.appearanceMethod));
   const found = findPlayer(playerId, learned.tracks, labels, run.sceneCuts, run.width / run.height, rejected, learned.params);
@@ -71,8 +71,8 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const run = await runOf(repo, id);
   const [allTracks, allLabels] = await Promise.all([repo.getTrackEnds(run.id), repo.listTrackLabels(run.id)]);
-  const labels = visibleLabels(allLabels, run.hiddenTracks);
-  const byId = new Map(visibleTracks(allTracks, run.hiddenTracks).map((t) => [t.trackId, t]));
+  const labels = visibleLabels(allLabels, notToName(run));
+  const byId = new Map(visibleTracks(allTracks, notToName(run)).map((t) => [t.trackId, t]));
   const accept = [...new Set(body.accept)].map((trackId) => {
     const t = byId.get(trackId);
     if (!t) throw new HttpError(404, `Track ${trackId} is not in this film's tracking, or is marked "Not a player"`);

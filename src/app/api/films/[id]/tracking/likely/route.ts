@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { visibleLabels, visibleTracks } from "@/tracking/hidden";
+import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor, shortlist } from "@/tracking/links";
 import { requireCoach } from "@/tracking/server";
 import { cachedLinks } from "@/tracking/suggest-cache";
@@ -23,7 +23,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     repo.getTrackEnds(run.id),
     repo.listTrackRejections(run.id),
   ]);
-  const hidden = run.hiddenTracks;
+  const hidden = notToName(run);
   const { ctx } = cachedLinks({
     runId: run.id,
     tracks: visibleTracks(tracks, hidden),

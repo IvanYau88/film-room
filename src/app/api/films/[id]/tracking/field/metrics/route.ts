@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { detectCuts, possessionFromFlights } from "@/tracking/cuts";
-import { fieldMetrics, type Team } from "@/tracking/field-metrics";
+import { fieldMetrics } from "@/tracking/field-metrics";
 import { matchups, namer } from "@/tracking/matchups";
 import { loadFieldWindow, windowField } from "@/tracking/field-load";
 import { requireCoach } from "@/tracking/server";
+import { trackTeams } from "@/tracking/teams";
 import { toFileTime } from "@/tracking/schema";
 import type { TrackLabel } from "@/tracking/labels";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
@@ -38,7 +39,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     repo.listTrackLabels(run.id),
     repo.getDiscFlights(run.id),
   ]);
-  const teams = new Map<number, Team | null>(tracks.map((t) => [t.trackId, t.team === "A" || t.team === "B" ? t.team : null]));
+  const teams = trackTeams(tracks, labels, run.opponentTracks);
   const field = windowField(window);
   const hidden = new Set(run.hiddenTracks);
   const metrics = fieldMetrics({
