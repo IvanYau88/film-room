@@ -1,15 +1,16 @@
-"""Venue matching: anchor a field once, then map every drone flight of every film at that field from it.
+"""Venue matching: anchor a few frames of a film, then propose anchors for its other flights.
 
-A practice field looks the same from night to night: the same paint, cones in the same places, the same
-wear in the grass. A venue is one anchored frame of it (the app's field anchor: the frame-to-field
-homography) and that frame's picture. For each shot of a new film, frames are matched to the venue's
-picture by SIFT features on the ground (only the venue's field area, so lights, fences and trees, which
-are off the field's plane, do not bend the fit), a homography is fitted with RANSAC, and chained onto the
-venue's mapping. The result is a proposed anchor per shot that the coach accepts or rejects in the app.
+Within one night the field keeps its look: the same paint, cones, bags and wear in the grass. (Across nights
+it does not at our night venue: see the tracker README, "Venue matching".) A venue is one anchored frame
+(the app's field anchor: the frame-to-field homography) and that frame's picture. For each shot of a film,
+frames are matched to the venue's picture by SIFT features on the ground (only the venue's field area, so
+lights, fences and trees, which are off the field's plane, do not bend the fit), a homography is fitted with
+RANSAC, and chained onto the venue's mapping. The result is a proposed anchor per shot that the coach
+accepts or rejects in the app.
 
-Two checks keep a wrong match out: enough ground features agree (`MIN_INLIERS`), and the frame, warped
-onto the venue's picture, lines up with it (`alignment`: correlation of the bright thin structures, the
-paint, inside the field area). Proposals are never used until the coach accepts them.
+Two checks keep a wrong match out: enough ground features agree (`MIN_INLIERS`), and the frame, warped onto
+the venue's picture, lines up with it (`alignment`: correlation of the bright thin structures, the paint,
+inside the field area). Proposals are never used until the coach accepts them.
 
 - `save_venue`: the app's venue export (an anchor) plus the video it was made on -> a venue file.
 - `match_film`: a result, its video and one or more venue files -> proposed anchors (JSON for the app).
