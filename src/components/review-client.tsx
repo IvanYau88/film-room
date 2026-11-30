@@ -38,8 +38,10 @@ import type { LikelySwap } from "@/tracking/swaps";
 import type { Area } from "@/tracking/area-hide";
 import { prefetchLikely } from "./likely-cache";
 import { Loupe } from "./loupe";
+import { CheckNames } from "./check-names";
+import type { OddName } from "@/tracking/odd-names";
 import type { Throw } from "@/tracking/throws";
-import type { OverlayBox } from "@/tracking/types";
+import type { OverlayBox, OverlayFrame } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
 import { MicButton, VoicePanel } from "./voice-panel";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
@@ -477,6 +479,35 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
   const clearNameScope = async (trackId: number, scope: "track" | "from" | "until", atSec: number) => {
     await api(`/api/films/${film.id}/tracking/labels`, { method: "PUT", body: { trackId, playerId: null, scope, atSec } });
+    setLabelVersion((v) => v + 1);
+  };
+
+  // "Check names": go to a suspect name, pause on it and open its box (the panel shows it magnified).
+  const reviewOdd = (o: OddName) => {
+    const at = Math.min(o.startT + 0.5, (o.startT + o.endT) / 2);
+    playerRef.current?.pauseAt(at);
+    setShowTracking(true);
+    setNotice(null);
+    void api<{ frames: OverlayFrame[] }>(`/api/films/${film.id}/tracking/frames?from=${at - 0.5}&to=${at + 0.5}`)
+      .then(({ frames }) => {
+        const near = [...frames].sort((a, b) => Math.abs(a.t - at) - Math.abs(b.t - at));
+        for (const f of near) {
+          const box = f.boxes.find((b) => b.trackId === o.trackId);
+          if (box) {
+            setPicked({ box, atSec: f.t });
+            setPanelLoupe(true);
+            return;
+          }
+        }
+      })
+      .catch(() => {});
+  };
+  // Rename (or clear) just the suspect stretch.
+  const renameOdd = async (o: OddName, playerId: string | null) => {
+    const [scope, atSec]: ["track" | "from" | "until", number] =
+      o.fromTrackStart && o.toTrackEnd ? ["track", o.startT] : o.toTrackEnd ? ["from", o.startT] : ["until", o.endT];
+    await api(`/api/films/${film.id}/tracking/labels`, { method: "PUT", body: { trackId: o.trackId, playerId, scope, atSec } });
+    setPicked(null);
     setLabelVersion((v) => v + 1);
   };
 
@@ -1033,6 +1064,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               sections={sections}
               onGo={(t) => playerRef.current?.pauseAt(t)}
             />
+          )}
+
+          {tracking?.run && (
+            <CheckNames filmId={film.id} names={names} onReview={reviewOdd} onRename={renameOdd} />
           )}
 
           {tracking?.run && (
