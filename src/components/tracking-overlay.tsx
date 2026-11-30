@@ -78,6 +78,17 @@ export function TrackingOverlay({
   // "Hide area" mode: the next drag over the picture picks the people to hide.
   const [hiding, setHiding] = useState(false);
   const [drag, setDrag] = useState<{ from: [number, number]; to: [number, number] } | null>(null);
+  // Hovering a box a moment shows a bigger picture of that person (the track's thumbnail strip).
+  const [hovered, setHovered] = useState<number | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverOn = (trackId: number) => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => setHovered(trackId), 250);
+  };
+  const hoverOff = () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    setHovered(null);
+  };
   // Cached windows belong to one set of labels and one offset; a change starts a fresh cache.
   const cacheKey = `${run.id}:${run.youtubeOffsetSec}:${version}`;
   const [cache, setCache] = useState<{ key: string; windows: Map<number, OverlayFrame[]> }>({ key: "", windows: new Map() });
@@ -266,6 +277,8 @@ export function TrackingOverlay({
               key={b.trackId}
               type="button"
               onClick={() => onSelect(b, frame.t)}
+              onPointerEnter={(e) => e.pointerType === "mouse" && hoverOn(b.trackId)}
+              onPointerLeave={hoverOff}
               title={name ? `${name} (track ${b.trackId})` : b.opponent ? `Opponent (track ${b.trackId})` : `Who is this? (track ${b.trackId})`}
               aria-label={name ? `${name}, track ${b.trackId}` : b.opponent ? `Opponent, track ${b.trackId}` : `Unnamed player, track ${b.trackId}`}
               aria-pressed={selected}
@@ -282,6 +295,15 @@ export function TrackingOverlay({
                 zIndex: selected ? 3 : label ? 2 : 1,
               }}
             >
+              {hovered === b.trackId && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={`/api/films/${filmId}/tracking/thumbs/${b.trackId}?run=${run.id}`}
+                  alt=""
+                  className={`pointer-events-none absolute ${y + h / 2 > 0.5 ? "bottom-full mb-6" : "top-full mt-1"} ${tagAt} z-20 h-28 w-auto max-w-none rounded border border-white/60 shadow-lg`}
+                  onError={(e) => (e.currentTarget.style.display = "none")}
+                />
+              )}
               {label && (
                 <span
                   className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${

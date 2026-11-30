@@ -963,6 +963,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             key={`${picked.box.trackId}-${picked.atSec}`}
             filmId={film.id}
             likelyVersion={labelVersion}
+            runId={tracking?.run?.id}
             box={picked.box}
             atSec={picked.atSec}
             roster={roster}
