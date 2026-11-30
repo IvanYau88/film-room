@@ -36,6 +36,7 @@ import { shotsOf } from "@/tracking/workload";
 import { shotIndexAt, shotStarts } from "@/tracking/shots";
 import type { LikelySwap } from "@/tracking/swaps";
 import type { Area } from "@/tracking/area-hide";
+import { prefetchLikely } from "./likely-cache";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
@@ -94,6 +95,8 @@ function subscribeTheater(listener: () => void) {
 export function ReviewClient({ film: initialFilm, initialClips, roster, teams = [], speech, tracking: initialTracking }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [film, setFilm] = useState(initialFilm);
+  // Names just given, shown before the server's boxes come back (`TrackingOverlay`).
+  const [pendingNames, setPendingNames] = useState<{ untilVersion: number; names: ReadonlyMap<number, string | null> } | null>(null);
   const [clips, setClips] = useState(initialClips);
   const [nowSec, setNowSec] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -377,22 +380,42 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const assignTrack = (playerId: string | null, scope: LabelScope, addToClip: boolean) => {
     if (!picked) return;
     const { box, atSec } = picked;
+    // Show the name at once and close the panel; the server's boxes replace it when they arrive.
+    setPendingNames((p) => ({
+      untilVersion: labelVersion + 1,
+      names: new Map(p && p.untilVersion > labelVersion ? p.names : []).set(box.trackId, playerId),
+    }));
+    setPicked(null);
+    const name = playerId ? names.get(playerId) : null;
+    setNotice({
+      text: name ? `Track ${box.trackId} is ${name}${addToClip ? ", added to the clip" : ""}.` : `Cleared track ${box.trackId}.`,
+      findPlayerId: playerId ?? undefined,
+    });
+    if (playerId) setRecent((r) => [playerId, ...r.filter((x) => x !== playerId)].slice(0, 15));
     void run(async () => {
-      await api(`/api/films/${film.id}/tracking/labels`, {
-        method: "PUT",
-        body: { trackId: box.trackId, playerId, scope, atSec },
-      });
-      if (addToClip && playerId && activeClip) await addPlayerToClip(activeClip, playerId);
-      if (playerId) setRecent((r) => [playerId, ...r.filter((x) => x !== playerId)].slice(0, 15));
-      setLabelVersion((v) => v + 1);
-      setPicked(null);
-      const name = playerId ? names.get(playerId) : null;
-      setNotice({
-        text: name ? `Track ${box.trackId} is ${name}${addToClip ? ", added to the clip" : ""}.` : `Cleared track ${box.trackId}.`,
-        findPlayerId: playerId ?? undefined,
-      });
+      try {
+        await api(`/api/films/${film.id}/tracking/labels`, {
+          method: "PUT",
+          body: { trackId: box.trackId, playerId, scope, atSec },
+        });
+        if (addToClip && playerId && activeClip) await addPlayerToClip(activeClip, playerId);
+      } catch (e) {
+        setNotice(null);
+        throw e;
+      } finally {
+        setLabelVersion((v) => v + 1);
+      }
     });
   };
+
+  // Load the "Likely" lists of everyone unnamed in the paused frame, so the panel opens with them.
+  const preloadLikely = useCallback(
+    (boxes: OverlayBox[]) => {
+      const ids = boxes.filter((b) => !b.playerId && !b.opponent && !b.suggestion?.alternative).map((b) => b.trackId);
+      if (ids.length) prefetchLikely(film.id, labelVersion, ids);
+    },
+    [film.id, labelVersion],
+  );
 
   const hideTrack = () => {
     if (!picked || !tracking?.run) return;
@@ -445,6 +468,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       method: "PUT",
       body: { trackId, playerId: null, scope: "from", atSec },
     });
+    setLabelVersion((v) => v + 1);
+  };
+
+  const clearNameScope = async (trackId: number, scope: "track" | "from" | "until", atSec: number) => {
+    await api(`/api/films/${film.id}/tracking/labels`, { method: "PUT", body: { trackId, playerId: null, scope, atSec } });
     setLabelVersion((v) => v + 1);
   };
 
@@ -791,6 +819,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   throws={throws?.throws ?? []}
                   onSelect={onPickBox}
                   onHideArea={hideArea}
+                  pending={pendingNames}
+                  onPausedFrame={preloadLikely}
+                  videoId={film.youtubeId}
                 />
               )}
               <StrokeLayer
@@ -932,6 +963,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           <TrackIdentify
             key={`${picked.box.trackId}-${picked.atSec}`}
             filmId={film.id}
+            likelyVersion={labelVersion}
+            runId={tracking?.run?.id}
             box={picked.box}
             atSec={picked.atSec}
             roster={roster}
@@ -993,6 +1026,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
               onSwap={swapNames}
               onClear={clearNameFrom}
+              onClearScope={clearNameScope}
             />
           )}
 

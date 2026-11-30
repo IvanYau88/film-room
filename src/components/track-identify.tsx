@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { likelyFor, photosFor } from "./likely-cache";
 import { formatTime } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
 import type { SuggestionOption } from "@/tracking/labels";
@@ -12,6 +12,10 @@ export type LabelScope = "track" | "from";
 
 interface Props {
   filmId: string;
+  /** Changes whenever a name does: the shortlist is cached per version (`likely-cache.ts`). */
+  likelyVersion?: number;
+  /** The tracking run, for the pictures of this track and of the suggested players. */
+  runId?: string;
   box: OverlayBox;
   atSec: number;
   roster: Player[];
@@ -31,7 +35,7 @@ interface Props {
 }
 
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
+export function TrackIdentify({ filmId, likelyVersion = 0, runId, box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -41,6 +45,9 @@ export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, b
     .filter((o): o is SuggestionOption => Boolean(o) && names.has(o!.playerId))
     .map((o) => ({ ...o, name: names.get(o.playerId)! }));
   const assign = (id: string | null) => onAssign(id, scope, Boolean(clip) && addToClip && id !== null);
+  useEffect(() => {
+    assignRef.current = assign;
+  });
   const [filter, setFilter] = useState("");
   // Unnamed with no sure name: the three likeliest players, to pick from in one click.
   const [likely, setLikely] = useState<string[]>([]);
@@ -48,14 +55,62 @@ export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, b
   useEffect(() => {
     if (!wantsLikely) return;
     let live = true;
-    api<{ players: string[] }>(`/api/films/${filmId}/tracking/likely?track=${box.trackId}`)
-      .then(({ players }) => live && setLikely(players))
+    likelyFor(filmId, likelyVersion, box.trackId)
+      .then((players) => live && setLikely(players))
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [filmId, box.trackId, wantsLikely]);
+  }, [filmId, likelyVersion, box.trackId, wantsLikely]);
   const shortlisted = likely.filter((id) => names.has(id) && !options.some((o) => o.playerId === id));
+  // A picture of each suggested player (their longest named track here), to compare with this one.
+  const [photos, setPhotos] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!runId) return;
+    let live = true;
+    photosFor(filmId, likelyVersion)
+      .then((r) => live && r.runId === runId && setPhotos(r.photos))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [filmId, likelyVersion, runId]);
+  const thumb = (trackId: number) => `/api/films/${filmId}/tracking/thumbs/${trackId}?run=${runId}`;
+  const face = (playerId: string) =>
+    runId && photos[playerId] !== undefined ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={thumb(photos[playerId]!)}
+        alt=""
+        className="h-10 w-auto rounded-sm"
+        onError={(e) => (e.currentTarget.style.display = "none")}
+      />
+    ) : null;
+  // Keys 1 to 3 pick the buttons in the order shown: the suggestion(s), then the likely players.
+  const quick = current ? [] : [...options.map((o) => o.playerId), ...shortlisted].slice(0, 3);
+  const keyHint = (playerId: string) => {
+    const k = quick.indexOf(playerId);
+    return k < 0 ? null : <kbd className="ml-1 rounded border border-current/40 px-1 text-[10px] opacity-70">{k + 1}</kbd>;
+  };
+  const assignRef = useRef<(id: string) => void>(() => {});
+  const quickRef = useRef<string[]>([]);
+  useEffect(() => {
+    quickRef.current = quick;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (busy || e.altKey || e.ctrlKey || e.metaKey) return;
+      const typing = e.target instanceof HTMLInputElement && e.target.value !== "";
+      const k = Number(e.key);
+      const list = quickRef.current;
+      if (!typing && k >= 1 && k <= list.length) {
+        e.preventDefault();
+        assignRef.current(list[k - 1]!);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy]);
   const [swapping, setSwapping] = useState(false);
   const filterRef = useRef<HTMLInputElement>(null);
   // The likeliest players first, then recently named ones, then the rest in roster order; typing narrows the
@@ -97,6 +152,19 @@ export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, b
         </div>
       )}
 
+      {runId && (
+        <div className="mb-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={thumb(box.trackId)}
+            alt={`Track ${box.trackId} at three moments`}
+            className="h-32 w-auto rounded"
+            style={{ imageRendering: "auto" }}
+            onError={(e) => (e.currentTarget.parentElement!.style.display = "none")}
+          />
+        </div>
+      )}
+
       {options.length > 0 && !current && (
         <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Suggested names">
           {options.length > 1 && <span className="text-sm font-medium text-soft">Name?</span>}
@@ -108,8 +176,10 @@ export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, b
               disabled={busy}
               onClick={() => assign(o.playerId)}
             >
+              {face(o.playerId)}
               {options.length > 1 ? o.name : `Yes, it's ${o.name}`}
               <span className="font-normal opacity-80">(continues track {o.fromTrackId})</span>
+              {keyHint(o.playerId)}
             </button>
           ))}
         </div>
@@ -120,7 +190,9 @@ export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, b
           <span className="text-sm font-medium text-soft">{options.length ? "Or" : "Likely"}:</span>
           {shortlisted.map((id) => (
             <button key={id} type="button" className={`${btn} w-full sm:w-auto`} disabled={busy} onClick={() => assign(id)}>
+              {face(id)}
               {names.get(id)}
+              {keyHint(id)}
             </button>
           ))}
         </div>
@@ -135,13 +207,17 @@ export function TrackIdentify({ filmId, box, atSec, roster, recent = [], clip, b
         ref={filterRef}
         type="search"
         className="mb-2 min-h-9 w-full max-w-xs rounded-lg border border-line bg-surface px-2 text-sm text-ink"
-        placeholder="Type a name, Enter to pick"
+        placeholder={quick.length ? "Type a name, or press 1 to 3" : "Type a name, Enter to pick"}
         aria-label="Filter the roster"
         value={filter}
         disabled={busy}
         onChange={(e) => setFilter(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && shown.length > 0) {
+          if (e.key === "Enter" && !wanted && quick.length > 0) {
+            // Nothing typed: Enter takes the first button (a sure suggestion, or the likeliest player).
+            e.preventDefault();
+            assign(quick[0]!);
+          } else if (e.key === "Enter" && shown.length > 0) {
             e.preventDefault();
             assign(shown[0]!.id);
           } else if (e.key === "Escape") {

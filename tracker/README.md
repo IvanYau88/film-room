@@ -596,6 +596,12 @@ When one player passes in front of another the tracker can hand each ID to the o
 After stitching, `crossings.py` finds every pair of tracks whose boxes overlapped (30% of the smaller box, 0.2 s or more) and came apart, and compares how each looked over the 3 s before and after (the appearance samples already taken, no second pass over the video). If each looks more like the other's earlier self (the swapped pairing at least 25% closer), both tracks are cut at the end of the crossing, and the app suggests names for the new pieces. Cutting is safe whichever way the truth goes; swapping the tails back is left to the coach (Swap here, and the app's Crossings list).
 `[postprocess] split_crossings = false` turns it off; the header's `stats.crossing_splits` counts the cuts. It needs `[appearance]`.
 
+### Shirt switches (games)
+
+In a game the teams wear different jerseys, so a track whose torso colour switches from one team's shirt to the other's has two people in it: the tracker handed an ID over, often while one player was hidden behind the other, so the crossing check above never sees two boxes come apart.
+With `--set postprocess.split_shirt_switches=true` (`shirts.py`), every torso sample is given the nearer of the film's two shirt colours (samples too close to call are left out), and a track is cut between two stretches of at least 1 s and 5 samples on different teams; shorter flickers (an arm, a shadow, someone in front) are ignored. Nothing happens when the two shirt colours are less than 25 CIELAB units apart.
+Off by default: at a practice the two "teams" are whatever people wear, and night lights shift colours.
+
 ### Known weaknesses on this footage
 
 - **Hard cuts.** The file joins several drone flights. At a cut every track ends and new IDs start, so the coach labels players again in each flight.
