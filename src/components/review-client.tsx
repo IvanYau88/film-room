@@ -905,6 +905,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   pending={pendingNames}
                   onPausedFrame={preloadLikely}
                   videoId={film.youtubeId}
+                  focusTrack={check?.list[check.at]?.trackId ?? null}
                 />
               )}
               <StrokeLayer
