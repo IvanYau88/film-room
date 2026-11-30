@@ -222,6 +222,11 @@ export const trackingRuns = pgTable("tracking_runs", {
    * Moved with the coach's other marks on re-import (`insertRun`).
    */
   opponentTracks: jsonb("opponent_tracks").$type<number[]>().notNull().default([]),
+  /**
+   * Names the coach confirmed in "Check names" (track and player), so the check does not ask about them again.
+   * Moved with the coach's other marks on re-import (`insertRun`).
+   */
+  nameChecks: jsonb("name_checks").$type<{ trackId: number; playerId: string }[]>().notNull().default([]),
   importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 

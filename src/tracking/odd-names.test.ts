@@ -26,6 +26,14 @@ describe("oddNames", () => {
     expect(out[0]!.ratio).toBeGreaterThan(10);
   });
 
+  it("does not ask again about a name the coach confirmed", () => {
+    const labels = [...karan.map((t) => label(t, "karan")), ...andy.map((t) => label(t, "andy")), label(wrong, "karan")];
+    expect(oddNames([...karan, ...andy, wrong], labels, new Set(), [{ trackId: 8, playerId: "karan" }])).toEqual([]);
+    // Renamed since: a different name on the track is asked about again.
+    const renamed = [...labels.slice(0, -1), label(wrong, "zach")];
+    expect(oddNames([...karan, ...andy, wrong], renamed, new Set(), [{ trackId: 8, playerId: "karan" }])).toEqual([]);
+  });
+
   it("leaves out hidden tracks and players with too few named tracks", () => {
     const labels = [...karan.map((t) => label(t, "karan")), ...andy.map((t) => label(t, "andy")), label(wrong, "karan")];
     expect(oddNames([...karan, ...andy, wrong], labels, new Set([8]))).toEqual([]);

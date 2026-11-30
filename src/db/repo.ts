@@ -154,12 +154,14 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
         receiverPicks: carry.receiverPicks,
         hiddenTracks: carriedHidden(carry.hiddenTracks, carry.tracks, run.hiddenTracks),
         opponentTracks: carry.opponentTracks,
+        nameChecks: carry.nameChecks,
       }
     : {};
   const hidden = moved
     ? {
         hiddenTracks: [...new Set([...run.hiddenTracks, ...moved.hidden])].sort((a, b) => a - b),
         opponentTracks: [...new Set(moved.opponents)].sort((a, b) => a - b),
+        nameChecks: moved.nameChecks,
       }
     : {};
   const [row] = await tx.insert(trackingRuns).values({ filmId, ...fields, ...kept, ...hidden }).returning();
@@ -210,7 +212,7 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
   ]);
   const wasTagged = new Set(old.tracks.filter((t) => t.offField).map((t) => t.trackId));
   const coachHidden = old.hiddenTracks.filter((id) => !wasTagged.has(id));
-  if (!labels.length && !rejections.length && !coachHidden.length && !old.opponentTracks.length) return null;
+  if (!labels.length && !rejections.length && !coachHidden.length && !old.opponentTracks.length && !old.nameChecks.length) return null;
   const chunks = await tx
     .select({ data: trackingChunks.data })
     .from(trackingChunks)
@@ -235,7 +237,11 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
     const to = out.trackMap.get(id);
     return to === undefined ? [] : [to];
   });
-  return { labels: out.labels, rejections: moved, hidden, opponents, unmatched: out.unmatched.length };
+  const nameChecks = old.nameChecks.flatMap((c) => {
+    const to = out.trackMap.get(c.trackId);
+    return to === undefined ? [] : [{ trackId: to, playerId: c.playerId }];
+  });
+  return { labels: out.labels, rejections: moved, hidden, opponents, nameChecks, unmatched: out.unmatched.length };
 }
 
 /** Name (or clear) one track over a file-time range, inside the caller's transaction; overlapped labels give way. */
@@ -690,6 +696,25 @@ export function createRepo(db: Db) {
         const sorted = [...next].sort((a, b) => a - b);
         await tx.update(trackingRuns).set({ hiddenTracks: sorted }).where(eq(trackingRuns.id, runId));
         return sorted;
+      });
+    },
+
+    /** The names the coach confirmed in "Check names". */
+    async getNameChecks(runId: string): Promise<{ trackId: number; playerId: string }[]> {
+      const [row] = await db.select({ checks: trackingRuns.nameChecks }).from(trackingRuns).where(eq(trackingRuns.id, runId));
+      return row?.checks ?? [];
+    },
+
+    /** Remember that the coach confirmed a track's name in "Check names". */
+    async addNameCheck(runId: string, check: { trackId: number; playerId: string }): Promise<void> {
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ checks: trackingRuns.nameChecks })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId))
+          .for("update");
+        if (!row || row.checks.some((c) => c.trackId === check.trackId && c.playerId === check.playerId)) return;
+        await tx.update(trackingRuns).set({ nameChecks: [...row.checks, check] }).where(eq(trackingRuns.id, runId));
       });
     },
 

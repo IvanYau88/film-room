@@ -30,7 +30,13 @@ export const MAX_LISTED = 60;
  * oddest first. A suspect, not a verdict: two players in similar clothes look alike, and a track that swapped
  * part-way looks half like each.
  */
-export function oddNames(tracks: readonly TrackEnds[], labels: readonly TrackLabel[], hidden: ReadonlySet<number> = new Set()): OddName[] {
+export function oddNames(
+  tracks: readonly TrackEnds[],
+  labels: readonly TrackLabel[],
+  hidden: ReadonlySet<number> = new Set(),
+  confirmed: readonly { trackId: number; playerId: string }[] = [],
+): OddName[] {
+  const ok = new Set(confirmed.map((c) => `${c.trackId}:${c.playerId}`));
   const byId = new Map(tracks.map((t) => [t.trackId, t]));
   const named = new Map<string, { t: TrackEnds; l: TrackLabel }[]>();
   for (const l of labels) {
@@ -58,7 +64,7 @@ export function oddNames(tracks: readonly TrackEnds[], labels: readonly TrackLab
       }
       if (!best || best.d <= 0) continue;
       const ratio = dOwn / best.d;
-      if (ratio < MIN_RATIO) continue;
+      if (ratio < MIN_RATIO || ok.has(`${t.trackId}:${playerId}`)) continue;
       out.push({
         trackId: t.trackId,
         playerId,
