@@ -14,10 +14,12 @@ export interface FieldWindow {
  * either side are read too, so an anchor outside the window still reaches into it.
  */
 export async function loadFieldWindow(repo: Repo, run: TrackingRunInfo, fromT: number, toT: number): Promise<FieldWindow> {
-  const [anchors, padded] = await Promise.all([
+  const [allAnchors, padded] = await Promise.all([
     repo.listFieldAnchors(run.id),
     repo.trackingFrames(run.id, Math.max(0, fromT - DEFAULT_MAX_CARRY_SEC), toT + DEFAULT_MAX_CARRY_SEC),
   ]);
+  // Proposed anchors (venue matching) count only once the coach accepts them.
+  const anchors = allAnchors.filter((a) => !a.proposed);
   // Without recorded motion only the frames with boxes are stored, so a hovering drone is the only reading.
   const all = carryAnchors(padded, anchors, { sceneCuts: run.sceneCuts, assumeStill: !run.cameraMotion });
   const frames: TrackingFrame[] = [];

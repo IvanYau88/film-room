@@ -20,7 +20,7 @@ import {
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
 import type { SectionKind } from "@/lib/sections";
 import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
-import type { AnchorPoint, FieldId, Mat3, PitchSize } from "@/tracking/field";
+import type { AnchorPoint, FieldId, Mat3, PitchSize, VenueMatch } from "@/tracking/field";
 import type { AnchorTrace } from "@/tracking/field-fit";
 import type { TrackEnds } from "@/tracking/labels";
 import { TRACKING_REQUEST_STATUSES } from "@/tracking/types";
@@ -403,6 +403,13 @@ export const fieldAnchors = pgTable(
     /** Traced paint lines and curves, and the mapping fitted from them (`src/tracking/field-fit.ts`). */
     traces: jsonb("traces").$type<AnchorTrace[]>(),
     homography: jsonb("homography").$type<Mat3>(),
+    /**
+     * Proposed by venue matching (`tracker venue-match`, README "Venue matching"): not used for anything
+     * until the coach accepts it, which clears the flag.
+     */
+    proposed: boolean("proposed").notNull().default(false),
+    /** How a proposed anchor matched its venue. */
+    match: jsonb("match").$type<VenueMatch>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("field_anchors_run_idx").on(t.runId, t.t)],

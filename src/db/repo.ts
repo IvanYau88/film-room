@@ -1142,7 +1142,35 @@ export function createRepo(db: Db) {
 
     async listFieldAnchors(runId: string): Promise<FieldAnchor[]> {
       const rows = await db.select().from(fieldAnchors).where(eq(fieldAnchors.runId, runId)).orderBy(asc(fieldAnchors.t));
-      return rows.map(({ id, t, field, points, size, traces, homography }) => ({ id, t, field, points, size, traces, homography }));
+      return rows.map(({ id, t, field, points, size, traces, homography, proposed, match }) => ({
+        id,
+        t,
+        field,
+        points,
+        size,
+        traces,
+        homography,
+        ...(proposed ? { proposed, match } : {}),
+      }));
+    },
+
+    /** Venue matching's proposed anchors for a run, replacing any not yet answered. */
+    async replaceProposedAnchors(runId: string, anchors: Omit<FieldAnchor, "id" | "proposed">[]): Promise<FieldAnchor[]> {
+      await db.transaction(async (tx) => {
+        await tx.delete(fieldAnchors).where(and(eq(fieldAnchors.runId, runId), eq(fieldAnchors.proposed, true)));
+        if (anchors.length) await tx.insert(fieldAnchors).values(anchors.map((a) => ({ runId, ...a, proposed: true })));
+      });
+      return repo.listFieldAnchors(runId);
+    },
+
+    /** Accept proposed anchors (they are used from now on) or reject them (removed). */
+    async answerProposedAnchors(runId: string, ids: string[], accept: boolean): Promise<FieldAnchor[]> {
+      if (ids.length) {
+        const which = and(eq(fieldAnchors.runId, runId), eq(fieldAnchors.proposed, true), inArray(fieldAnchors.id, ids));
+        if (accept) await db.update(fieldAnchors).set({ proposed: false }).where(which);
+        else await db.delete(fieldAnchors).where(which);
+      }
+      return repo.listFieldAnchors(runId);
     },
 
     async addFieldAnchor(runId: string, anchor: Omit<FieldAnchor, "id">): Promise<FieldAnchor[]> {

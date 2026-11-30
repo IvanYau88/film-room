@@ -37,24 +37,28 @@ interface Props {
   showLines: boolean;
   /** Bumped when anchors change. */
   version: number;
+  /** A proposed anchor to show the lines of, at its own frame (venue matching). */
+  preview?: { id: string; t: number } | null;
   draft: AnchorDraft | null;
   landmarkLabels: Map<string, string>;
   onClick: (at: Vec2) => void;
 }
 
 /** Field lines over the paused video, and the marks being clicked while anchoring a frame (coach-only). */
-export function FieldOverlay({ filmId, run, nowSec, paused, showLines, version, draft, landmarkLabels, onClick }: Props) {
+export function FieldOverlay({ filmId, run, nowSec, paused, showLines, version, preview, draft, landmarkLabels, onClick }: Props) {
   const [view, setView] = useState<{ key: string; view: View } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // One fetch per paused moment (to the tenth of a second).
   const at = Math.round(nowSec * 10) / 10;
-  const key = `${version}@${at}`;
+  // A proposal's own lines only on its frame; anywhere else, the accepted anchors as usual.
+  const only = preview && Math.abs(preview.t - nowSec) < 0.5 ? preview.id : null;
+  const key = `${version}@${at}${only ? `#${only}` : ""}`;
   const want = paused && showLines && !draft;
 
   useEffect(() => {
     if (!want || view?.key === key) return;
     const ctrl = new AbortController();
-    api<View>(`/api/films/${filmId}/tracking/field/view?at=${at}`, { signal: ctrl.signal })
+    api<View>(`/api/films/${filmId}/tracking/field/view?at=${at}${only ? `&anchor=${only}` : ""}`, { signal: ctrl.signal })
       .then((v) => {
         setError(null);
         setView({ key, view: v });
@@ -63,7 +67,7 @@ export function FieldOverlay({ filmId, run, nowSec, paused, showLines, version, 
         if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : "Could not load the field");
       });
     return () => ctrl.abort();
-  }, [want, key, at, filmId, view?.key]);
+  }, [want, key, at, filmId, view?.key, only]);
 
   if (!paused || (!showLines && !draft)) return null;
   const rect = contentRect(run.width, run.height);

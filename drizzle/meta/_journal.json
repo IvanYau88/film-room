@@ -169,6 +169,13 @@
       "when": 1796023366226,
       "tag": "0023_run_summary",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796030282807,
+      "tag": "0024_venue_proposals",
+      "breakpoints": true
     }
   ]
 }
