@@ -35,6 +35,7 @@ import type { Section } from "@/lib/sections";
 import { shotsOf } from "@/tracking/workload";
 import { shotIndexAt, shotStarts } from "@/tracking/shots";
 import type { LikelySwap } from "@/tracking/swaps";
+import type { Area } from "@/tracking/area-hide";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
@@ -448,19 +449,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   };
 
   // "Hide area": everyone unnamed in the dragged area is "Not a player" at once (far background, another field).
-  const hideArea = (boxes: OverlayBox[]) => {
+  const hideArea = (boxes: OverlayBox[], area: Area, atSec: number) => {
     if (!tracking?.run) return;
-    const trackIds = boxes.map((b) => b.trackId);
     void run(async () => {
-      const res = await api<{ hiddenTracks: number[] }>(`/api/films/${film.id}/tracking/hidden`, {
+      const res = await api<{ hiddenTracks: number[]; count: number }>(`/api/films/${film.id}/tracking/hidden`, {
         method: "PUT",
-        body: { trackIds, hidden: true },
+        body: { area, atSec, trackIds: boxes.map((b) => b.trackId) },
       });
+      const n = res.count;
       setPicked(null);
       setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: res.hiddenTracks } } : t));
       setLabelVersion((v) => v + 1);
       setNotice({
-        text: `Hid ${trackIds.length} ${trackIds.length === 1 ? "person" : "people"} as not players (whole tracks). Restore any from "Show hidden" in Player tracking.`,
+        text: `Hid ${n} ${n === 1 ? "person" : "people"} standing there over this shot, as the drone moves (whole tracks). Restore any from "Show hidden" in Player tracking.`,
       });
     });
   };

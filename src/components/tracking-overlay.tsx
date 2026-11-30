@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { boxesAt, contentRect, frameAt } from "@/tracking/overlay";
 import { discAt, type Throw } from "@/tracking/throws";
+import type { Area } from "@/tracking/area-hide";
 import type { OverlayBox, OverlayFrame, TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
 import type { PlayerHandle } from "./youtube-player";
@@ -31,9 +32,10 @@ interface Props {
   onSelect: (box: OverlayBox, t: number) => void;
   /**
    * "Hide area": the unnamed people whose box centre is inside the area the coach dragged over (far background,
-   * a crowd off the field), to mark them all "Not a player".
+   * a crowd off the field), to mark them all "Not a player"; with the area (fractions of the picture) and the
+   * YouTube time of the frame, so the server can follow that patch of ground through the rest of the shot.
    */
-  onHideArea?: (boxes: OverlayBox[]) => void;
+  onHideArea?: (boxes: OverlayBox[], area: Area, atSec: number) => void;
 }
 
 /** Unnamed boxes whose centre is inside the area [x1, y1, x2, y2] (fractions of the picture). */
@@ -128,7 +130,7 @@ export function TrackingOverlay({
           className={`pointer-events-auto absolute left-2 top-9 z-10 rounded px-2 py-1 text-xs font-medium ${
             hiding ? "bg-negative text-white" : "bg-black/60 text-white hover:bg-black/80"
           }`}
-          title="Drag over far-off people (another field, the stands) to mark them all Not a player"
+          title="Drag over far-off people (another field, the stands, a sideline crowd) to mark them Not a player for the whole shot, following the drone as it pans"
           onClick={() => {
             setHiding((h) => !h);
             setDrag(null);
@@ -185,9 +187,16 @@ export function TrackingOverlay({
             onPointerUp={() => {
               if (!drag) return;
               const picked = boxesInArea(frame.boxes, [drag.from[0], drag.from[1], drag.to[0], drag.to[1]]);
+              const area = {
+                x1: Math.min(drag.from[0], drag.to[0]),
+                y1: Math.min(drag.from[1], drag.to[1]),
+                x2: Math.max(drag.from[0], drag.to[0]),
+                y2: Math.max(drag.from[1], drag.to[1]),
+              };
               setDrag(null);
               setHiding(false);
-              if (picked.length > 0) onHideArea?.(picked);
+              // A click is not an area; a drag hides whoever stands there through the shot, even out of view now.
+              if (area.x2 - area.x1 > 0.01 && area.y2 - area.y1 > 0.01) onHideArea?.(picked, area, frame.t);
             }}
           >
             {drag && (
