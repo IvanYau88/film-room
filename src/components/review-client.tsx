@@ -38,7 +38,7 @@ import type { LikelySwap } from "@/tracking/swaps";
 import type { Area } from "@/tracking/area-hide";
 import { prefetchLikely } from "./likely-cache";
 import { Loupe } from "./loupe";
-import { CheckNames } from "./check-names";
+import { CheckNames, OddCard, type CheckState } from "./check-names";
 import type { OddName } from "@/tracking/odd-names";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox, OverlayFrame } from "@/tracking/types";
@@ -502,13 +502,44 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       })
       .catch(() => {});
   };
-  // Rename (or clear) just the suspect stretch.
-  const renameOdd = async (o: OddName, playerId: string | null) => {
+  // "Check names" state: the suspects, which one is shown, how many were changed.
+  const [check, setCheck] = useState<CheckState | null>(null);
+  const [checkBusy, setCheckBusy] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const startNameCheck = async () => {
+    setCheckBusy(true);
+    setCheckError(null);
+    try {
+      const { odd } = await api<{ odd: OddName[] }>(`/api/films/${film.id}/tracking/odd-names`);
+      setCheck({ list: odd, at: 0, fixed: 0 });
+      if (odd[0]) reviewOdd(odd[0]);
+    } catch (e) {
+      setCheckError(e instanceof Error ? e.message : "Could not load the names to check");
+    } finally {
+      setCheckBusy(false);
+    }
+  };
+  const nextOdd = (changed = false) => {
+    if (!check) return;
+    const at = check.at + 1;
+    setCheck({ ...check, at, fixed: check.fixed + (changed ? 1 : 0) });
+    const o = check.list[at];
+    if (o) reviewOdd(o);
+  };
+  // Rename (or clear) just the suspect stretch, then the next one.
+  const renameOdd = (o: OddName, playerId: string | null) => {
     const [scope, atSec]: ["track" | "from" | "until", number] =
       o.fromTrackStart && o.toTrackEnd ? ["track", o.startT] : o.toTrackEnd ? ["from", o.startT] : ["until", o.endT];
-    await api(`/api/films/${film.id}/tracking/labels`, { method: "PUT", body: { trackId: o.trackId, playerId, scope, atSec } });
-    setPicked(null);
-    setLabelVersion((v) => v + 1);
+    setCheckBusy(true);
+    setCheckError(null);
+    void api(`/api/films/${film.id}/tracking/labels`, { method: "PUT", body: { trackId: o.trackId, playerId, scope, atSec } })
+      .then(() => {
+        setPicked(null);
+        setLabelVersion((v) => v + 1);
+        nextOdd(true);
+      })
+      .catch((e: unknown) => setCheckError(e instanceof Error ? e.message : "Could not change the name"))
+      .finally(() => setCheckBusy(false));
   };
 
   // "Hide area": everyone unnamed in the dragged area is "Not a player" at once (far background, another field).
@@ -996,14 +1027,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
         {/* The picked person magnified from the paused video. Kept loaded while paused, so picking the next
             box only moves the zoom (`Loupe`); hidden when nobody is picked. */}
-        {panelLoupe && tracking?.run && !playing && (
-          <div className={picked ? "mb-2 flex justify-start" : "hidden"}>
-            <Loupe
-              videoId={film.youtubeId}
-              atSec={nowSec}
-              box={picked?.box.box ?? null}
-              className="relative aspect-video w-full max-w-md rounded-xl border border-line"
-            />
+        {((panelLoupe && tracking?.run && !playing) || check?.list[check.at]) && (
+          <div className={picked || check?.list[check.at] ? "mb-2 flex flex-wrap items-start gap-3" : "hidden"}>
+            {panelLoupe && tracking?.run && !playing && (
+              <Loupe
+                videoId={film.youtubeId}
+                atSec={nowSec}
+                box={picked?.box.box ?? null}
+                className="relative aspect-video w-full max-w-md rounded-xl border border-line"
+              />
+            )}
+            {check && (
+              <OddCard state={check} names={names} busy={checkBusy} onNext={() => nextOdd()} onRename={renameOdd} onShow={reviewOdd} />
+            )}
           </div>
         )}
         {picked && (
@@ -1067,7 +1103,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           )}
 
           {tracking?.run && (
-            <CheckNames filmId={film.id} names={names} onReview={reviewOdd} onRename={renameOdd} />
+            <CheckNames state={check} busy={checkBusy} error={checkError} onStart={() => void startNameCheck()} onStop={() => setCheck(null)} />
           )}
 
           {tracking?.run && (
