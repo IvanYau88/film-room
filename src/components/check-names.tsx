@@ -89,7 +89,7 @@ export function OddCard({
   if (!o) return null;
   const name = (id: string) => names.get(id) ?? "Unknown";
   return (
-    <div className="glass max-w-sm space-y-2 rounded-xl border border-coaching/60 p-3 text-sm" aria-live="polite">
+    <div className="glass flex max-w-sm flex-col justify-between gap-2 rounded-xl border border-coaching/60 p-3 text-sm" aria-live="polite">
       <p>
         <span className="text-soft">
           Check names: {state.at + 1} of {state.list.length} &middot; {formatTime(o.startT)} &middot; track {o.trackId}
@@ -112,7 +112,7 @@ export function OddCard({
           Show again
         </button>
       </div>
-      <p className="text-xs text-soft">Someone else? Pick them in &ldquo;Who is this?&rdquo;, then Looks right.</p>
+      <p className="text-xs text-soft">Someone else? Pick them in the names below: that answers it and goes to the next.</p>
     </div>
   );
 }

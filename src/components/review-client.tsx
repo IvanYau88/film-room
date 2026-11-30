@@ -398,6 +398,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       findPlayerId: playerId ?? undefined,
     });
     if (playerId) setRecent((r) => [playerId, ...r.filter((x) => x !== playerId)].slice(0, 15));
+    // Checking names: naming the suspect's box from the roster answers it ("someone else"); go to the next one.
+    const suspect = check?.list[check.at];
+    if (suspect && suspect.trackId === box.trackId) nextOdd(playerId !== suspect.playerId);
     void run(async () => {
       try {
         await api(`/api/films/${film.id}/tracking/labels`, {
@@ -426,6 +429,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const hideTrack = () => {
     if (!picked || !tracking?.run) return;
     const { trackId } = picked.box;
+    if (check?.list[check.at]?.trackId === trackId) nextOdd(true);
     void run(async () => {
       const res = await api<{ hiddenTracks: number[] }>(`/api/films/${film.id}/tracking/hidden`, {
         method: "PUT",
@@ -1028,7 +1032,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         {/* The picked person magnified from the paused video. Kept loaded while paused, so picking the next
             box only moves the zoom (`Loupe`); hidden when nobody is picked. */}
         {((panelLoupe && tracking?.run && !playing) || check?.list[check.at]) && (
-          <div className={picked || check?.list[check.at] ? "mb-2 flex flex-wrap items-start gap-3" : "hidden"}>
+          <div className={picked || check?.list[check.at] ? "mb-2 flex flex-wrap items-stretch gap-3" : "hidden"}>
             {panelLoupe && tracking?.run && !playing && (
               <Loupe
                 videoId={film.youtubeId}
