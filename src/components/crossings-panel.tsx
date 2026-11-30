@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { NameConflict } from "@/tracking/conflicts";
 import type { Crossing } from "@/tracking/crossings";
+import type { WrongShirt } from "@/tracking/shirts";
 import type { LikelySwap } from "@/tracking/swaps";
 import { btn } from "./ui";
 
@@ -18,6 +19,8 @@ interface Props {
   onSwap: (s: LikelySwap, side: "after" | "before") => Promise<void>;
   /** Take the player's name off a track from a moment on (YouTube seconds). */
   onClear: (trackId: number, atSec: number) => Promise<void>;
+  /** Take a name off part of a track: all of it, from `atSec` on, or until `atSec`. */
+  onClearScope: (trackId: number, scope: "track" | "from" | "until", atSec: number) => Promise<void>;
 }
 
 /** The server reads at most this much at once (`.../tracking/crossings`). */
@@ -28,7 +31,34 @@ const MAX_WINDOW_SEC = 300;
  * most common place for names to swap. Check pauses just after they come apart; a swap is fixed on the box
  * with "Swap here". "Looks right" only clears the row here.
  */
-export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onClear }: Props) {
+export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onClear, onClearScope }: Props) {
+  const [shirts, setShirts] = useState<{ teamShirt: "A" | "B" | null; flagged: WrongShirt[] } | null>(null);
+  const loadShirts = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setShirts(await api<{ teamShirt: "A" | "B" | null; flagged: WrongShirt[] }>(`/api/films/${filmId}/tracking/shirts`));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not check the shirts");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const shirtKey = (w: WrongShirt) => `${w.trackId}:${w.startT}`;
+  const clearShirt = (w: WrongShirt) => {
+    const name = names.get(w.playerId) ?? "the name";
+    const [scope, at]: ["track" | "from" | "until", number] =
+      w.fromTrackStart && w.toTrackEnd ? ["track", w.startT] : w.toTrackEnd ? ["from", w.startT] : ["until", w.endT];
+    setBusy(true);
+    setConflictNote(null);
+    void onClearScope(w.trackId, scope, at)
+      .then(() => {
+        setShirts((s) => (s ? { ...s, flagged: s.flagged.filter((x) => shirtKey(x) !== shirtKey(w)) } : s));
+        setConflictNote(`Cleared ${name} from track ${w.trackId}.`);
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not clear the name"))
+      .finally(() => setBusy(false));
+  };
   const [conflicts, setConflicts] = useState<NameConflict[] | null>(null);
   const [conflictNote, setConflictNote] = useState<string | null>(null);
   const loadConflicts = async () => {
@@ -142,6 +172,60 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onClear }: P
                           Not {name}: {trackId}
                         </button>
                       ))}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        <button type="button" className={btn} disabled={busy} onClick={() => void loadShirts()}>
+          Names on the other team&rsquo;s shirt
+        </button>
+        {shirts && shirts.teamShirt === null && (
+          <p className="text-soft">
+            Not enough names in one team shirt to check (this is for games in jerseys, with 10 or more named tracks).
+          </p>
+        )}
+        {shirts?.teamShirt && shirts.flagged.length === 0 && <p className="text-soft">Every name is on a {shirts.teamShirt === "A" ? "light" : "dark"} shirt.</p>}
+        {shirts?.teamShirt && shirts.flagged.length > 0 && (
+          <>
+            <p className="text-xs text-soft">
+              Your team&rsquo;s names are on {shirts.teamShirt === "A" ? "light" : "dark"} shirts; these are on the other
+              colour. Usually a swap onto the other team, sometimes a shirt read wrong in shadow. Check, then clear the
+              name if it is the other team.
+            </p>
+            <ul className="space-y-1.5" aria-label="Names on the other team's shirt">
+              {shirts.flagged.map((w) => {
+                const middle = !w.fromTrackStart && !w.toTrackEnd;
+                return (
+                  <li key={shirtKey(w)} className="flex flex-wrap items-center gap-2 rounded-lg border border-negative/60 p-2">
+                    <span className="tnum font-mono text-soft">
+                      {formatTime(w.startT)} to {formatTime(w.endT)}
+                    </span>
+                    <span className="font-medium">
+                      {names.get(w.playerId) ?? "Unknown"}, track {w.trackId}
+                    </span>
+                    <span className="ml-auto flex gap-1.5">
+                      <button type="button" className={btn} onClick={() => onGo(w.startT + 0.5)}>
+                        Check
+                      </button>
+                      <button
+                        type="button"
+                        className={btn}
+                        disabled={busy || middle}
+                        title={middle ? "Named only in the middle of the track: clear it on the box" : "Take the name off this stretch"}
+                        onClick={() => clearShirt(w)}
+                      >
+                        Clear name
+                      </button>
+                      <button
+                        type="button"
+                        className={btn}
+                        onClick={() => setShirts((s) => (s ? { ...s, flagged: s.flagged.filter((x) => shirtKey(x) !== shirtKey(w)) } : s))}
+                      >
+                        Looks right
+                      </button>
                     </span>
                   </li>
                 );
