@@ -35,9 +35,14 @@ export const players = pgTable(
     // Stable once created so shared player URLs survive renames.
     slug: text("slug").notNull().unique(),
     name: text("name").notNull(),
+    /**
+     * The team the player is on: "" for our own team, otherwise another team's name (an opponent whose film
+     * the coach names). Only our own players appear on the Team page, get accounts or see anything.
+     */
+    team: text("team").notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("players_name_lower_idx").on(sql`lower(${t.name})`)],
+  (t) => [uniqueIndex("players_team_name_lower_idx").on(t.team, sql`lower(${t.name})`)],
 ).enableRLS();
 
 export const films = pgTable("films", {
@@ -46,6 +51,8 @@ export const films = pgTable("films", {
   youtubeId: text("youtube_id").notNull(),
   filmedOn: date("filmed_on", { mode: "string" }).notNull(),
   durationSec: doublePrecision("duration_sec"),
+  /** The teams playing in the film ("" is our own team); empty means our team only. Decides who is offered for naming. */
+  teams: jsonb("teams").$type<string[]>().notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 

@@ -53,7 +53,8 @@ function Row({ player, onChanged }: { player: Player; onChanged: () => void }) {
   );
 }
 
-export function RosterEditor({ players }: { players: Player[] }) {
+/** One team's players: ours, or another team's when `team` is its name. */
+export function RosterEditor({ players, team }: { players: Player[]; team?: string }) {
   const router = useRouter();
   const [newName, setNewName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +68,7 @@ export function RosterEditor({ players }: { players: Player[] }) {
           e.preventDefault();
           setError(null);
           try {
-            await api("/api/players", { body: { name: newName } });
+            await api("/api/players", { body: team ? { name: newName, team } : { name: newName } });
             setNewName("");
             refresh();
           } catch (err) {
@@ -75,7 +76,7 @@ export function RosterEditor({ players }: { players: Player[] }) {
           }
         }}
       >
-        <input className={field} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Add a player" aria-label="New player name" maxLength={60} />
+        <input className={field} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={team ? `Add a ${team} player` : "Add a player"} aria-label={team ? `New ${team} player name` : "New player name"} maxLength={60} />
         <button type="submit" className={btnPrimary} disabled={!newName.trim()}>
           Add
         </button>
@@ -85,11 +86,62 @@ export function RosterEditor({ players }: { players: Player[] }) {
           {error}
         </p>
       )}
-      <ul className="space-y-2">
+      <ul className="space-y-2" aria-label={team ? `${team} players` : "Our players"}>
         {players.map((p) => (
           <Row key={`${p.id}:${p.name}`} player={p} onChanged={refresh} />
         ))}
       </ul>
     </div>
+  );
+}
+
+/** Add another team and its players at once: a team name and one player name per line. */
+export function AddTeam() {
+  const router = useRouter();
+  const [team, setTeam] = useState("");
+  const [names, setNames] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const list = [...new Set(names.split("\n").map((n) => n.trim()).filter(Boolean))];
+
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        setBusy(true);
+        const failed: string[] = [];
+        for (const name of list) {
+          try {
+            await api("/api/players", { body: { name, team: team.trim() } });
+          } catch {
+            failed.push(name);
+          }
+        }
+        setBusy(false);
+        setNames(failed.join("\n"));
+        if (failed.length) setError(`Could not add ${failed.join(", ")} (already on ${team.trim()}?)`);
+        else setTeam("");
+        router.refresh();
+      }}
+    >
+      <input className={field} value={team} onChange={(e) => setTeam(e.target.value)} placeholder="Team name, e.g. Colorado" aria-label="Other team name" maxLength={60} />
+      <textarea
+        className={`${field} min-h-32`}
+        value={names}
+        onChange={(e) => setNames(e.target.value)}
+        placeholder="One player per line"
+        aria-label="Players to add, one per line"
+      />
+      <button type="submit" className={btnPrimary} disabled={busy || !team.trim() || list.length === 0}>
+        {busy ? "Adding..." : `Add ${list.length || ""} ${list.length === 1 ? "player" : "players"}`}
+      </button>
+      {error && (
+        <p role="alert" className="text-sm text-negative">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }

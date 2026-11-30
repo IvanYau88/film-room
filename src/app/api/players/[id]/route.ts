@@ -11,7 +11,7 @@ export const PATCH = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const { name } = await parseBody(req, schema);
   const player = await (await getRepo()).renamePlayer(id, name).catch((error: unknown) => {
-    if (isPgError(error, "23505", "players_name_lower_idx")) throw new HttpError(409, "Another player already has that name");
+    if (isPgError(error, "23505", "players_team_name_lower_idx")) throw new HttpError(409, "Another player already has that name");
     throw error;
   });
   if (!player) throw new HttpError(404, "Player not found");

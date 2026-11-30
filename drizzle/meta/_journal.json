@@ -148,6 +148,13 @@
       "when": 1795996827503,
       "tag": "0020_opponent_tracks",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796001256168,
+      "tag": "0021_teams",
+      "breakpoints": true
     }
   ]
 }

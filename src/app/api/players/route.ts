@@ -2,9 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { coachOnly } from "@/auth/server";
 import { getRepo } from "@/db";
-import { parseBody, route } from "../_lib";
+import { HttpError, isPgError, parseBody, route } from "../_lib";
 
-const playerNameSchema = z.object({ name: z.string().trim().min(1).max(60) });
+const playerNameSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  /** Another team's name for an opponent; left out for our own team. */
+  team: z.string().trim().max(60).optional(),
+});
 
 export const GET = route(async () => {
   await coachOnly();
@@ -13,7 +17,10 @@ export const GET = route(async () => {
 
 export const POST = route(async (req: Request) => {
   await coachOnly();
-  const { name } = await parseBody(req, playerNameSchema);
-  const player = await (await getRepo()).createPlayer(name);
+  const { name, team } = await parseBody(req, playerNameSchema);
+  const player = await (await getRepo()).createPlayer(name, team ?? "").catch((error: unknown) => {
+    if (isPgError(error, "23505", "players_team_name_lower_idx")) throw new HttpError(409, "That team already has a player with that name");
+    throw error;
+  });
   return NextResponse.json({ player }, { status: 201 });
 });

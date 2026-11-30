@@ -4,6 +4,7 @@ import { coachOnly } from "@/auth/server";
 import { runAgentTurn } from "@/agent/graph";
 import { createAgentStore } from "@/db/agent-store";
 import { getRepo } from "@/db";
+import { rosterFor } from "@/lib/teams";
 import { getLlm } from "@/llm";
 import { HttpError, parseBody, route } from "../../_lib";
 
@@ -27,7 +28,7 @@ export const POST = route(async (req: Request) => {
 
   const events = await runAgentTurn(
     { llm: getLlm(), clips: createAgentStore(repo) },
-    { filmId, durationSec: film.durationSec, roster: await repo.listPlayers(), words },
+    { filmId, durationSec: film.durationSec, roster: rosterFor(await repo.listPlayers(), film), words },
   );
   return NextResponse.json({ events, clips: await repo.listFilmClips(filmId) });
 });
