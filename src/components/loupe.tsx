@@ -11,8 +11,8 @@ import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
  */
 const LOUPE_EMBED_SCALE = 6;
 /** The loupe shows this many box heights around the person, within these limits (fractions of the frame). */
-const AROUND_HEIGHTS = 2.6;
-const MIN_SIZE = 0.05;
+const AROUND_HEIGHTS = 1.6;
+const MIN_SIZE = 0.03;
 const MAX_SIZE = 0.5;
 
 /** The square-ish patch of the frame (16:9 fractions, size as a share of each side) around a box. */
@@ -53,12 +53,12 @@ export function Loupe({ videoId, atSec, box }: { videoId: string; atSec: number;
   useEffect(() => {
     if (box && stage.current) stage.current.style.transform = cropTransform(loupeCrop(box), 1 / LOUPE_EMBED_SCALE);
   }, [box]);
-  // In the corner away from the person, so it never covers them.
+  // In the corner away from the person, so it never covers them; on the left, below "Hide area".
   const right = box ? box[0] + box[2] / 2 < 0.5 : true;
 
   return (
     <div
-      className={`pointer-events-none absolute ${right ? "right-2" : "left-2"} top-2 z-30 aspect-video w-[38%] overflow-hidden rounded-lg border-2 border-white/80 bg-black shadow-xl transition-opacity ${
+      className={`pointer-events-none absolute ${right ? "right-2 top-2" : "left-2 top-16"} z-[8] aspect-video w-[38%] overflow-hidden rounded-lg border-2 border-white/80 bg-black shadow-xl transition-opacity ${
         box ? "opacity-100" : "opacity-0"
       }`}
       aria-hidden
