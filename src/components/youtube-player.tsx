@@ -29,6 +29,8 @@ interface Props {
   onTick?: (timeSec: number, playing: boolean) => void;
   /** YouTube's own controls and keyboard shortcuts. Off in a follow view, which has its own play and pause. */
   controls?: boolean;
+  /** No sound ever (a second embed showing a paused frame, like the magnifier). */
+  muted?: boolean;
   /** Drawn over the video (tracking boxes, drawings); it must pass clicks through where it draws nothing. */
   children?: ReactNode;
 }
@@ -61,7 +63,7 @@ function endHold(hold: { current: Hold | null }) {
 /** Beyond this many seconds past a clip's end the viewer has seeked on purpose; stop enforcing the stop. */
 const SEEK_AWAY_SECONDS = 1.5;
 
-export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, children }: Props) {
+export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, muted = false, children }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YT.Player | null>(null);
   const readyRef = useRef(false);
@@ -167,6 +169,7 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
         events: {
           onReady: () => {
             readyRef.current = true;
+            if (muted) playerRef.current?.mute();
             callbacks.current.onReady?.(playerRef.current?.getDuration() ?? 0);
             const pending = pendingRef.current;
             pendingRef.current = null;
