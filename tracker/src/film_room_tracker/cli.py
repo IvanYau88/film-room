@@ -584,6 +584,13 @@ def cmd_quality(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_score_names(args: argparse.Namespace) -> int:
+    from film_room_tracker.score_names import score_against_names
+
+    _print_json(score_against_names(Path(args.result), Path(args.named), Path(args.names)))
+    return 0
+
+
 def cmd_looks(args: argparse.Namespace) -> int:
     from film_room_tracker.relook import add_looks
 
@@ -611,6 +618,7 @@ def cmd_reid_train(args: argparse.Namespace) -> int:
         films,
         Path(args.output),
         epochs=args.epochs,
+        confirmed_weight=args.confirmed_weight,
         on_epoch=lambda e, loss: log.info("epoch %d: loss %.3f", e + 1, loss),
     )
     print(json.dumps(report))
@@ -632,9 +640,19 @@ def cmd_reid(args: argparse.Namespace) -> int:
     out = Path(args.output) if args.output else src
     header = reid.embed(src, Path(args.video), embedder, out, model_id=model_id)
     looked = sum(1 for t in header["tracks"] if t.get("appearance"))
+    # A film the model learned from scores too well: say so, so a held-out test film is never one.
+    seen = header["video"]["sha256"] in reid.trained_on(Path(args.model))
+    if seen:
+        log.warning("the model was trained on this film's names: do not use it to test the model")
     print(
         json.dumps(
-            {"output": str(out), "tracks": len(header["tracks"]), "with_looks": looked, "model": model_id}
+            {
+                "output": str(out),
+                "tracks": len(header["tracks"]),
+                "with_looks": looked,
+                "model": model_id,
+                "trained_on_this_film": seen,
+            }
         )
     )
     return 0
@@ -865,6 +883,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("-o", "--output", required=True, help="model file to write, e.g. reid.pt")
     p.add_argument("--epochs", type=int, default=10)
+    p.add_argument(
+        "--confirmed-weight",
+        type=float,
+        default=2.0,
+        help="how much a name confirmed in Check names counts against an ordinary one (default 2)",
+    )
     p.set_defaults(func=cmd_reid_train)
 
     p = sub.add_parser(
@@ -905,6 +929,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("quality", help="track quality proxies for a result (no ground truth needed)")
     p.add_argument("result")
     p.set_defaults(func=cmd_quality)
+
+    p = sub.add_parser(
+        "score-names",
+        help="score a result against the coach's names on another run of the same video (for tuning)",
+    )
+    p.add_argument("result", help="result directory to score")
+    p.add_argument("named", help="result directory the names were given on")
+    p.add_argument("names", help="the app's naming export of that run (JSON)")
+    p.set_defaults(func=cmd_score_names)
     return parser
 
 

@@ -23,7 +23,7 @@ import logging
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -129,17 +129,42 @@ def _check_video(header: dict[str, Any], video_path: Path) -> None:
 # ---- the coach's names ----
 
 
+#: A crop of a name the coach confirmed in Check names (Looks right, It's X, a name picked for a suspect)
+#: counts this many times an ordinary name: it was looked at twice.
+CONFIRMED_WEIGHT = 2.0
+
+
 @dataclass(frozen=True)
 class Names:
-    """The app's naming export (GET /api/films/<id>/tracking/naming-export): who each track is, when."""
+    """The app's naming export (GET /api/films/<id>/tracking/naming-export): who each track is, when.
+
+    Besides the names: the coach's answers. `confirmed` holds (track, player) pairs checked in Check names,
+    `rejected` the players the coach said a track is not ("Not them").
+    """
 
     labels: dict[int, list[tuple[float, float, str]]]
+    confirmed: frozenset[tuple[int, str]] = frozenset()
+    rejected: dict[int, frozenset[str]] = field(default_factory=dict)
 
     def player_at(self, track_id: int, t: float) -> str | None:
         for start, end, player in self.labels.get(track_id, ()):
             if start <= t <= end:
                 return player
         return None
+
+
+@dataclass
+class Crops:
+    """Training crops of one or more films: each crop's player ("" when only "Not them" answers are known),
+    its weight, and the players it is known not to be."""
+
+    images: np.ndarray
+    players: list[str]
+    weights: list[float]
+    not_players: list[frozenset[str]]
+
+    def __len__(self) -> int:
+        return len(self.players)
 
 
 def load_names(path: Path, header: dict[str, Any]) -> Names:
@@ -157,22 +182,39 @@ def load_names(path: Path, header: dict[str, Any]) -> Names:
     for lab in doc["labels"]:
         if lab["trackId"] not in hidden:
             labels[lab["trackId"]].append((lab["startT"], lab["endT"], lab["playerId"]))
-    return Names(dict(labels))
+    confirmed = frozenset((c["trackId"], c["playerId"]) for c in doc.get("nameChecks", []))
+    rejected: dict[int, set[str]] = defaultdict(set)
+    for r in doc.get("rejected", []):
+        for tid in r["trackIds"]:
+            if tid not in hidden:
+                rejected[tid].add(r["playerId"])
+    return Names(dict(labels), confirmed, {t: frozenset(p) for t, p in rejected.items()})
 
 
-def named_crops(result_dir: Path, video_path: Path, names_path: Path) -> tuple[np.ndarray, list[str]]:
-    """Crops of the named players of one film, and each crop's player id."""
+def named_crops(
+    result_dir: Path, video_path: Path, names_path: Path, confirmed_weight: float = CONFIRMED_WEIGHT
+) -> Crops:
+    """Crops of the named players of one film, and of tracks the coach answered "Not them" for."""
     header = json.loads((result_dir / "header.json").read_text(encoding="utf-8"))
     _check_video(header, video_path)
     names = load_names(names_path, header)
     images: list[np.ndarray] = []
     players: list[str] = []
-    for s in iter_samples(result_dir, header, video_path, lambda tid, t: names.player_at(tid, t) is not None):
+    weights: list[float] = []
+    not_players: list[frozenset[str]] = []
+
+    def wanted(tid: int, t: float) -> bool:
+        return names.player_at(tid, t) is not None or tid in names.rejected
+
+    for s in iter_samples(result_dir, header, video_path, wanted):
+        player = names.player_at(s.track_id, s.t) or ""
         images.append(s.image)
-        players.append(names.player_at(s.track_id, s.t) or "")
-    if not images:
-        return np.zeros((0, CROP_H, CROP_W, 3), np.uint8), []
-    return np.stack(images), players
+        players.append(player)
+        weight = 0.0 if not player else confirmed_weight if (s.track_id, player) in names.confirmed else 1.0
+        weights.append(weight)
+        not_players.append(names.rejected.get(s.track_id, frozenset()) - {player})
+    stacked = np.stack(images) if images else np.zeros((0, CROP_H, CROP_W, 3), np.uint8)
+    return Crops(stacked, players, weights, not_players)
 
 
 # ---- the network (PyTorch) ----
@@ -222,26 +264,50 @@ def train(
     epochs: int = 10,
     batch: int = 64,
     seed: int = 0,
+    confirmed_weight: float = CONFIRMED_WEIGHT,
     on_epoch: Callable[[int, float], None] = lambda e, loss: None,
 ) -> dict[str, Any]:
-    """Train on the named players of `films` (result folder, video, naming export) and save the model."""
+    """Train on the named players of `films` (result folder, video, naming export) and save the model.
+
+    Each crop is a player to tell apart from every other (cross-entropy over the named players), so players
+    on screen together are kept apart by construction. Names confirmed in Check names weigh
+    `confirmed_weight`; "Not them" answers push the crop away from that player (an unlikelihood term),
+    including on tracks with no name. The model records which videos it learned from, so a film held out for
+    testing can be checked (`trained_on`).
+    """
     import torch
-    import torch.nn.functional as F  # noqa: N812
 
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    parts: list[np.ndarray] = []
-    owners: list[str] = []
+    parts: list[Crops] = []
+    shas: list[str] = []
     for result_dir, video_path, names_path in films:
-        images, players = named_crops(result_dir, video_path, names_path)
-        log.info("%s: %d crops of %d players", result_dir.name, len(players), len(set(players)))
-        parts.append(images)
-        owners += players
-    images = np.concatenate(parts) if parts else np.zeros((0, CROP_H, CROP_W, 3), np.uint8)
-    classes = sorted(set(owners))
-    if len(classes) < 2 or len(images) < batch:
+        crops = named_crops(result_dir, video_path, names_path, confirmed_weight)
+        named = [p for p in crops.players if p]
+        log.info(
+            "%s: %d crops of %d players, %d confirmed, %d with Not them",
+            result_dir.name,
+            len(named),
+            len(set(named)),
+            sum(1 for w in crops.weights if w > 1),
+            sum(1 for n in crops.not_players if n),
+        )
+        parts.append(crops)
+        shas.append(json.loads((result_dir / "header.json").read_text(encoding="utf-8"))["video"]["sha256"])
+    empty = np.zeros((0, CROP_H, CROP_W, 3), np.uint8)
+    images = np.concatenate([c.images for c in parts]) if parts else empty
+    owners = [p for c in parts for p in c.players]
+    classes = sorted(set(owners) - {""})
+    if len(classes) < 2 or sum(1 for p in owners if p) < batch:
         raise ValueError("too few named players to learn from: name at least two players over a few minutes")
-    labels = torch.tensor([classes.index(p) for p in owners])
+    index = {p: k for k, p in enumerate(classes)}
+    labels = torch.tensor([index.get(p, -1) for p in owners])
+    weights = torch.tensor([w for c in parts for w in c.weights], dtype=torch.float32)
+    not_mask = torch.zeros(len(owners), len(classes), dtype=torch.bool)
+    for k, nots in enumerate(n for c in parts for n in c.not_players):
+        for p in nots:
+            if p in index:
+                not_mask[k, index[p]] = True
     net = _net(len(classes))
     steps = max(1, epochs * (len(images) // batch))
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=5e-4)
@@ -254,20 +320,60 @@ def train(
             idx = order[k : k + batch]
             # Bytes made floats a batch at a time: a few films of crops as floats run to gigabytes.
             x = _augment(_to_tensor(images[idx.numpy()]), rng)
-            loss = F.cross_entropy(net(x), labels[idx], label_smoothing=0.1)
+            loss = _loss(net(x), labels[idx], weights[idx], not_mask[idx])
+            if not loss.requires_grad:
+                continue
             opt.zero_grad()
             loss.backward()
             opt.step()
             sched.step()
-            total += float(loss)
+            total += float(loss.detach())
         on_epoch(epoch, total / max(1, len(images) // batch))
     state = {k: v.cpu() for k, v in net.state_dict().items() if not k.startswith("cls.")}
     model_path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
-        {"method": METHOD, "version": VERSION, "dims": DIMS, "state": state, "players": len(classes)},
+        {
+            "method": METHOD,
+            "version": VERSION,
+            "dims": DIMS,
+            "state": state,
+            "players": len(classes),
+            "trained_on": shas,
+        },
         model_path,
     )
-    return {"crops": len(images), "players": len(classes), "model": str(model_path)}
+    return {
+        "crops": int((labels >= 0).sum()),
+        "not_them_crops": int(not_mask.any(1).sum()),
+        "confirmed_crops": int((weights > 1).sum()),
+        "players": len(classes),
+        "model": str(model_path),
+    }
+
+
+def _loss(logits: Any, labels: Any, weights: Any, not_mask: Any) -> Any:
+    """Weighted cross-entropy on named crops, plus -log(1 - p) of the players a crop is known not to be."""
+    import torch
+    import torch.nn.functional as F  # noqa: N812
+
+    named = labels >= 0
+    total = logits.new_zeros(())
+    if bool(named.any()):
+        ce = F.cross_entropy(logits[named], labels[named], label_smoothing=0.1, reduction="none")
+        w = weights[named]
+        total = total + (ce * w).sum() / w.sum().clamp(min=1e-6)
+    answered = not_mask.any(1)
+    if bool(answered.any()):
+        p_not = (F.softmax(logits[answered], 1) * not_mask[answered]).sum(1)
+        total = total + (-torch.log1p(-p_not.clamp(max=1 - 1e-4))).mean()
+    return total
+
+
+def trained_on(model_path: Path) -> list[str]:
+    """SHA-256 of the videos a reid-train model learned from (empty for models made before it was kept)."""
+    import torch
+
+    return list(torch.load(model_path, map_location="cpu", weights_only=True).get("trained_on", []))
 
 
 def _augment(x: Any, rng: np.random.Generator) -> Any:

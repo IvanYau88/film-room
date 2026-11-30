@@ -1,6 +1,7 @@
 """reid.py without PyTorch: crops, the coach's names, and writing looks into a result with a fake network."""
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -77,13 +78,88 @@ def test_names_must_be_from_the_same_tracking(
     path.write_text(json.dumps(export))
     names = reid.load_names(path, header)
     assert names.player_at(t["track_id"], t["first_t"]) == "p1"
-    images, players = reid.named_crops(out, synthetic_video, path)
-    assert len(images) == len(players) > 0 and set(players) == {"p1"}
+    crops = reid.named_crops(out, synthetic_video, path)
+    assert len(crops.images) == len(crops) > 0 and set(crops.players) == {"p1"}
+    assert set(crops.weights) == {1.0}
 
     export["tracks"][0]["firstT"] += 5
     path.write_text(json.dumps(export))
     with pytest.raises(ValueError, match="another tracking"):
         reid.load_names(path, header)
+
+
+def test_confirmed_names_weigh_more_and_not_them_tracks_are_kept(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    out = tmp_path / "run"
+    header = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), out).header
+    a, b = header["tracks"][0], header["tracks"][1]
+    export = {
+        "tracks": [{"trackId": t["track_id"], "firstT": t["first_t"]} for t in (a, b)],
+        "hidden": [],
+        "labels": [{"trackId": a["track_id"], "playerId": "p1", "startT": a["first_t"], "endT": a["last_t"]}],
+        "nameChecks": [{"trackId": a["track_id"], "playerId": "p1"}],
+        "rejected": [{"playerId": "p1", "trackIds": [b["track_id"]]}],
+    }
+    path = tmp_path / "names.json"
+    path.write_text(json.dumps(export))
+    crops = reid.named_crops(out, synthetic_video, path, confirmed_weight=3.0)
+    named = [k for k, p in enumerate(crops.players) if p == "p1"]
+    not_them = [k for k, p in enumerate(crops.players) if p == ""]
+    assert named and not_them
+    assert all(crops.weights[k] == 3.0 for k in named)
+    assert all(crops.weights[k] == 0.0 and crops.not_players[k] == {"p1"} for k in not_them)
+
+
+needs_torch = pytest.mark.skipif(
+    not os.environ.get("TRACKER_TEST_ML"), reason="set TRACKER_TEST_ML=1 with PyTorch installed"
+)
+
+
+@pytest.mark.ml
+@needs_torch
+def test_train_learns_from_names_and_not_them_and_records_the_films(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    pytest.importorskip("torch")
+    out = tmp_path / "run"
+    header = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), out).header
+    tracks = header["tracks"][:3]
+    export = {
+        "tracks": [{"trackId": t["track_id"], "firstT": t["first_t"]} for t in tracks],
+        "hidden": [],
+        "labels": [
+            {"trackId": t["track_id"], "playerId": f"p{k}", "startT": t["first_t"], "endT": t["last_t"]}
+            for k, t in enumerate(tracks[:2])
+        ],
+        "nameChecks": [{"trackId": tracks[0]["track_id"], "playerId": "p0"}],
+        "rejected": [{"playerId": "p0", "trackIds": [tracks[2]["track_id"]]}],
+    }
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps(export))
+    model = tmp_path / "reid.pt"
+    report = reid.train([(out, synthetic_video, names)], model, epochs=1, batch=4)
+    assert report["players"] == 2 and report["confirmed_crops"] > 0 and report["not_them_crops"] > 0
+    assert reid.trained_on(model) == [header["video"]["sha256"]]
+
+
+@pytest.mark.ml
+@needs_torch
+def test_loss_weighs_names_and_pushes_away_from_not_them() -> None:
+    torch = pytest.importorskip("torch")
+
+    logits = torch.tensor([[2.0, 0.0], [0.0, 0.0], [3.0, 0.0]], requires_grad=True)
+    labels = torch.tensor([0, 1, -1])
+    not_mask = torch.tensor([[False, False], [False, False], [True, False]])
+    plain = reid._loss(logits, labels, torch.tensor([1.0, 1.0, 0.0]), torch.zeros(3, 2, dtype=torch.bool))
+    heavy = reid._loss(logits, labels, torch.tensor([3.0, 1.0, 0.0]), torch.zeros(3, 2, dtype=torch.bool))
+    # The well-classified crop weighs more, so the mean loss drops.
+    assert float(heavy) < float(plain)
+    pushed = reid._loss(logits, labels, torch.tensor([1.0, 1.0, 0.0]), not_mask)
+    assert float(pushed) > float(plain)
+    pushed.backward()
+    # The unnamed crop is pushed off the player it is not.
+    assert logits.grad is not None and float(logits.grad[2, 0]) > 0
 
 
 def _frames_crossing() -> list[dict]:

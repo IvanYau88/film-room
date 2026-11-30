@@ -412,6 +412,14 @@ What it bought on the 11-11 practice, trained on its first 13 shots and 11-9 and
 
 So it shows far more sure names on the boxes, at a few more wrong ones, for the same clicks. One night of names, one test: worth re-measuring with more named films before relying on it.
 
+What the training reads from the export besides the names: names confirmed in Check names (`nameChecks`) count twice an ordinary name (`--confirmed-weight`), and "Not them" answers push those crops away from that player, also on tracks with no name. Players on screen together are kept apart by the training itself: every crop is told apart from every other named player.
+
+**Test on a film it never saw.** A model scores far too well on films it learned from: with the colour looks the films score 58 to 79% right first, and 11-9 and 11-11, whose names trained the current model, 98% and 91%. So one film is held out of every training (10-21 from November 2026: 79% right first, 89% in the top three with the colour looks). The model keeps the SHA-256 of the videos it learned from, and `tracker reid` says `"trained_on_this_film": true` (with a warning) on any of them. After `tracker reid` on the held-out film and an upload, score its export:
+
+```bash
+npx tsx scripts/score-looks.ts NAMES.json   # right first, top three, mean rank, by look alone (leave one shot out)
+```
+
 ## Devices and speed
 
 Measured with `tracker bench` on the 45 s test clip (1080p, 28 tiles per frame), RF-DETR medium, on the RX 7800 XT under Windows:
@@ -543,6 +551,12 @@ The defaults were chosen from the strongest evidence available:
 
 - **FP16 vs FP32**: both precisions on the same frames, boxes matched one to one.
 - **BoT-SORT vs ByteTrack, 15 vs 30 Hz**: the same clip through each, compared on proxies that do not need labels: tracks that start or end in the middle of the field (players do not appear or vanish there, so each one is a break or a swap), track lengths, and tracked boxes per frame against the people actually on screen, plus a look at the debug video in the clusters.
+
+### Tuning on the coach's names
+
+`tracker score-names RESULT NAMED_RESULT NAMES.json` scores a run against the names the coach gave on another run of the same video (`src/film_room_tracker/score_names.py`): named boxes matched frame by frame, so a swap the coach fixed counts as the right answer. It reports coverage (named boxes found at all: read it first), identity F1 per shot, switches of a named player's track within a shot, tracks per minute of named player, and purity. A player named on two boxes at once is left out of that frame. The 10-28 run scored against itself: coverage 1.0, IDF1 0.91, 13 switches, 2.4 tracks per player-minute.
+
+To sweep tracker settings without the detector, record one film's detections at 30 fps once (`TRACKER_RECORD_DETECTIONS=rec.pkl tracker track VIDEO -o base --set tracker.process_fps=30`), then replay variants on any CPU (`TRACKER_REPLAY_DETECTIONS=rec.pkl`, with `--set tracker.match_box_scale=1.3` and the like; `detcache.py` says how a 30 fps recording replays at 15 fps) and score each against the film's names. Use a film other than the held-out test film.
 
 ### Results on the test clip
 
