@@ -385,8 +385,20 @@ export interface FieldAnchor {
   size?: PitchSize | null;
   /** Paint lines and curves the coach traced (`field-fit.ts`); with them the fit is stored in `homography`. */
   traces?: AnchorTrace[] | null;
-  /** Frame-to-field mapping fitted when the anchor was saved from traced paint. */
+  /** Frame-to-field mapping fitted when the anchor was saved from traced paint, or found by venue matching. */
   homography?: Mat3 | null;
+  /** Proposed by venue matching and not accepted yet: not used for any mapping. */
+  proposed?: boolean;
+  match?: VenueMatch | null;
+}
+
+/** How venue matching found a proposed anchor (`tracker venue-match`). */
+export interface VenueMatch {
+  venue: string;
+  /** Ground features that agreed with the fit. */
+  inliers: number;
+  /** Correlation of the paint between this frame and the venue's picture, 0 to 1. */
+  alignment: number;
 }
 
 /** The field spec an anchor maps onto. */

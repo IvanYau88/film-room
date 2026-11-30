@@ -584,6 +584,33 @@ def cmd_quality(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_venue_save(args: argparse.Namespace) -> int:
+    from film_room_tracker import venue
+
+    anchor = json.loads(Path(args.anchor).read_text(encoding="utf-8"))
+    doc = venue.save_venue(anchor, Path(args.video), name=args.name)
+    out = Path(args.output)
+    out.write_text(json.dumps(doc), encoding="utf-8")
+    print(json.dumps({"venue": doc["name"], "output": str(out), "field": doc["field"]}))
+    return 0
+
+
+def cmd_venue_match(args: argparse.Namespace) -> int:
+    from film_room_tracker import venue
+
+    venues = [venue.Venue(json.loads(Path(p).read_text(encoding="utf-8"))) for p in args.venue]
+    doc = venue.match_film(
+        Path(args.result),
+        Path(args.video),
+        venues,
+        on_progress=lambda done, total: log.info("%d/%d stretches", done, total),
+    )
+    out = Path(args.output)
+    out.write_text(json.dumps(doc), encoding="utf-8")
+    print(json.dumps({"output": str(out), "stretches": doc["stretches"], "proposals": len(doc["proposals"])}))
+    return 0
+
+
 def cmd_score_names(args: argparse.Namespace) -> int:
     from film_room_tracker.score_names import score_against_names
 
@@ -929,6 +956,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("quality", help="track quality proxies for a result (no ground truth needed)")
     p.add_argument("result")
     p.set_defaults(func=cmd_quality)
+
+    p = sub.add_parser(
+        "venue-save",
+        help="make a venue file from an anchor saved in the app (Field panel, Save as venue) and its video",
+    )
+    p.add_argument("anchor", help="the app's anchor export (JSON)")
+    p.add_argument("video", help="the video the anchor was made on")
+    p.add_argument("-o", "--output", required=True, help="venue file to write, e.g. field-1.venue.json")
+    p.add_argument("--name", help="name of the venue (default: from the export)")
+    p.set_defaults(func=cmd_venue_save)
+
+    p = sub.add_parser(
+        "venue-match",
+        help="propose a field anchor for each shot of a tracked film from venue files (upload in the app)",
+    )
+    p.add_argument("result", help="result directory")
+    p.add_argument("video", help="the result's video")
+    p.add_argument("--venue", action="append", required=True, help="venue file from venue-save; repeat")
+    p.add_argument("-o", "--output", required=True, help="proposals file to write (JSON)")
+    p.set_defaults(func=cmd_venue_match)
 
     p = sub.add_parser(
         "score-names",

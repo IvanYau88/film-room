@@ -647,6 +647,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [fieldData, setFieldData] = useState<{ key: string; info: FieldInfo } | null>(null);
   const [anchorDraft, setAnchorDraft] = useState<AnchorDraft | null>(null);
   const [showFieldLines, setShowFieldLines] = useState(false);
+  // A venue-matching proposal whose lines are shown on its frame, before it is accepted.
+  const [fieldPreview, setFieldPreview] = useState<{ id: string; t: number } | null>(null);
   const [fieldVersion, setFieldVersion] = useState(0);
   useEffect(() => {
     if (!fieldKey) return;
@@ -933,6 +935,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   paused={!playing}
                   showLines={showFieldLines}
                   version={fieldVersion}
+                  preview={fieldPreview}
                   draft={anchorDraft}
                   landmarkLabels={landmarkLabels}
                   onClick={placeMark}
@@ -1304,6 +1307,14 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 setFieldVersion((v) => v + 1);
               }}
               onGo={(t) => playerRef.current?.pauseAt(t)}
+              preview={fieldPreview?.id ?? null}
+              onPreview={(a) => {
+                setFieldPreview(a ? { id: a.id, t: a.t } : null);
+                if (a) {
+                  playerRef.current?.pauseAt(a.t);
+                  setShowFieldLines(true);
+                }
+              }}
             />
           )}
         </div>

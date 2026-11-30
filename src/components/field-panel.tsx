@@ -9,6 +9,7 @@ import { MIN_CIRCLE_CLICKS, MIN_LINE_CLICKS, type FeatureId } from "@/tracking/f
 import type { PlayerMetrics, TeamMetrics } from "@/tracking/field-metrics";
 import type { AnchorDraft } from "./field-overlay";
 import { btn, btnPrimary } from "./ui";
+import { VenueProposals } from "./venue-proposals";
 
 export interface FieldInfo {
   anchors: FieldAnchor[];
@@ -35,6 +36,9 @@ interface Props {
   onDraft: (draft: AnchorDraft | null) => void;
   onAnchors: (anchors: FieldAnchor[]) => void;
   onGo: (t: number) => void;
+  /** The proposed anchor whose lines are being shown, if any. */
+  preview: string | null;
+  onPreview: (anchor: FieldAnchor | null) => void;
 }
 
 function pitchNotice(p: PitchFit): string {
@@ -55,7 +59,21 @@ function pitchNotice(p: PitchFit): string {
 const fmt = (x: number | null | undefined, digits = 0, unit = "") => (x === null || x === undefined ? "-" : `${x.toFixed(digits)}${unit}`);
 
 /** Place players on the field: anchor frames by clicking field marks, check the lines, read the numbers (coach-only). */
-export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLines, onShowLines, onDraft, onAnchors, onGo }: Props) {
+export function FieldPanel({
+  filmId,
+  info,
+  roster,
+  nowSec,
+  range,
+  draft,
+  showLines,
+  onShowLines,
+  onDraft,
+  onAnchors,
+  onGo,
+  preview,
+  onPreview,
+}: Props) {
   const [fieldId, setFieldId] = useState<FieldId>(info.anchors.at(-1)?.field ?? "usau");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -64,6 +82,8 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
   const [pitch, setPitch] = useState({ length: "", width: "" });
   const [metrics, setMetrics] = useState<{ range: { start: number; end: number }; m: Metrics } | null>(null);
   const names = new Map(roster.map((p) => [p.id, p.name]));
+  const anchors = info.anchors.filter((a) => !a.proposed);
+  const proposed = info.anchors.filter((a) => a.proposed);
   const field = info.fields.find((f) => f.id === (draft?.field ?? fieldId)) ?? info.fields[0]!;
   const measure = range ?? { start: Math.max(0, nowSec - 60), end: Math.max(nowSec, 60) };
 
@@ -141,7 +161,7 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
     <section aria-label="Field" className="glass rounded-xl p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
-          Field <span className="font-normal text-soft">({info.anchors.length} anchor{info.anchors.length === 1 ? "" : "s"})</span>
+          Field <span className="font-normal text-soft">({anchors.length} anchor{anchors.length === 1 ? "" : "s"}{proposed.length ? `, ${proposed.length} proposed` : ""})</span>
         </h2>
         <label className="flex items-center gap-1 text-sm">
           <input type="checkbox" checked={showLines} onChange={(e) => onShowLines(e.target.checked)} disabled={!!draft} />
@@ -314,18 +334,27 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
         </p>
       )}
 
-      {info.anchors.length > 0 && (
+      {anchors.length > 0 && (
         <ul className="mt-2 max-h-40 divide-y divide-line overflow-y-auto text-sm">
-          {info.anchors.map((a) => (
+          {anchors.map((a) => (
             <li key={a.id} className="flex items-center gap-3 py-1.5">
               <button type="button" className="tnum font-mono text-accent underline" onClick={() => onGo(a.t)} title="Go to this anchor">
                 {formatTime(a.t)}
               </button>
               <span className="text-soft">
-                {a.points.length} marks{a.traces?.length ? `, ${a.traces.length} lines` : ""}, {a.field.toUpperCase()}
+                {a.points.length ? `${a.points.length} marks` : "venue match"}
+                {a.traces?.length ? `, ${a.traces.length} lines` : ""}, {a.field.toUpperCase()}
                 {a.size ? ` ${a.size.length.toFixed(0)} x ${a.size.width.toFixed(0)} m` : ""}
               </span>
-              <button type="button" className="ml-auto text-xs text-soft underline" disabled={busy} onClick={() => remove(a)}>
+              <a
+                className="ml-auto text-xs text-soft underline"
+                href={`/api/films/${filmId}/tracking/field/venue?anchor=${a.id}`}
+                download
+                title="Save this anchor for venue matching: tracker venue-save makes the venue file from it and the video"
+              >
+                Save as venue
+              </a>
+              <button type="button" className="text-xs text-soft underline" disabled={busy} onClick={() => remove(a)}>
                 Remove
               </button>
             </li>
@@ -333,9 +362,21 @@ export function FieldPanel({ filmId, info, roster, nowSec, range, draft, showLin
         </ul>
       )}
 
+
+      <VenueProposals
+        filmId={filmId}
+        proposals={proposed}
+        preview={preview}
+        busy={busy}
+        onBusy={setBusy}
+        onError={setError}
+        onAnchors={onAnchors}
+        onPreview={onPreview}
+      />
+
       <div className="mt-3 border-t border-line pt-2">
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={btn} disabled={busy || info.anchors.length === 0} onClick={run}>
+          <button type="button" className={btn} disabled={busy || anchors.length === 0} onClick={run}>
             Measure {range ? "this clip" : "this minute"}
           </button>
           <span className="tnum font-mono text-xs text-soft">
