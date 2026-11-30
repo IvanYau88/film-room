@@ -16,6 +16,8 @@ interface Props {
   likelyVersion?: number;
   /** The tracking run, for the pictures of this track and of the suggested players. */
   runId?: string;
+  /** The page shows this person magnified from the video above the panel, so the track's strip is left out. */
+  livePicture?: boolean;
   box: OverlayBox;
   atSec: number;
   roster: Player[];
@@ -35,7 +37,7 @@ interface Props {
 }
 
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ filmId, likelyVersion = 0, runId, box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
+export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = false, box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -152,7 +154,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, box, atSec, ro
         </div>
       )}
 
-      {runId && (
+      {runId && !livePicture && (
         <div className="mb-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
