@@ -12,6 +12,8 @@ export interface QueueState {
   /** Unnamed tracks worth a click left on the film, and their seconds. */
   remaining: number;
   remainingSec: number;
+  /** Unnamed tracks the guess is very sure are the other team. */
+  likelyOpponents: { trackIds: number[]; seconds: number };
   named: number;
   checked: number;
   /** Tracks skipped in this sitting: not offered again until it starts over. */
@@ -35,12 +37,19 @@ export function NamePlayers({
   error,
   onStart,
   onStop,
+  onMarkLikely,
+  undoCount,
+  onUndoLikely,
 }: {
   state: QueueState | null;
   busy: boolean;
   error: string | null;
   onStart: () => void;
   onStop: () => void;
+  onMarkLikely: (trackIds: number[]) => void;
+  /** Tracks the last "Mark likely other team" marked, which Undo takes back. */
+  undoCount: number;
+  onUndoLikely: () => void;
 }) {
   const current = currentItem(state);
   return (
@@ -49,7 +58,7 @@ export function NamePlayers({
       <div className="mt-2 space-y-2">
         <p className="text-xs text-soft">
           One person at a time, paused and magnified: names that look wrong first, then the unnamed tracks that name the most
-          film per click. After you name someone, the next piece of the same player comes straight after. Pick with keys 1 to
+          film per click, with the ones that look like the other team last. After you name someone, the next piece of the same player comes straight after. Pick with keys 1 to
           3 or from the roster.
         </p>
         <div className="flex flex-wrap gap-2">
@@ -67,6 +76,22 @@ export function NamePlayers({
             This sitting: {state.named} named, {state.checked} checked. Left: {state.remaining} unnamed tracks,{" "}
             {minutes(state.remainingSec)}.
           </p>
+        )}
+        {state && state.likelyOpponents.trackIds.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-soft">
+              Probably the other team (by looks and shirt colour): {state.likelyOpponents.trackIds.length} tracks,{" "}
+              {minutes(state.likelyOpponents.seconds)}.
+            </span>
+            <button type="button" className={btn} disabled={busy} onClick={() => onMarkLikely(state.likelyOpponents.trackIds)}>
+              Mark them other team
+            </button>
+          </div>
+        )}
+        {undoCount > 0 && (
+          <button type="button" className="text-xs text-soft underline" disabled={busy} onClick={onUndoLikely}>
+            Undo marking {undoCount} tracks as the other team
+          </button>
         )}
         {state && !state.loading && !current && <p className="text-positive">Nothing left to name or check.</p>}
         {error && (
@@ -88,6 +113,7 @@ export function QueueCard({
   onRename,
   onSkip,
   onShow,
+  onOpponent,
 }: {
   item: QueueItem;
   names: ReadonlyMap<string, string>;
@@ -96,6 +122,7 @@ export function QueueCard({
   onRename: (o: OddName, playerId: string | null) => void;
   onSkip: () => void;
   onShow: () => void;
+  onOpponent: () => void;
 }) {
   const name = (id: string) => names.get(id) ?? "Unknown";
   const head = `${formatTime(item.startT)} · track ${item.trackId}`;
@@ -127,7 +154,9 @@ export function QueueCard({
             {item.follows ? "Next piece" : "Who is this?"} · {head} · {Math.round(item.unnamedSec)} s
           </span>
           <br />
-          {item.follows && item.suggestion ? (
+          {item.likelyOpponent ? (
+            <>Looks like the other team.</>
+          ) : item.follows && item.suggestion ? (
             <>
               Looks like <span className="font-medium">{name(item.suggestion.playerId)}</span> carrying on.
             </>
@@ -137,6 +166,11 @@ export function QueueCard({
         </p>
       )}
       <div className="flex flex-wrap gap-1.5">
+        {item.kind === "name" && item.likelyOpponent && (
+          <button type="button" className={btnPrimary} disabled={busy} onClick={onOpponent}>
+            Other team
+          </button>
+        )}
         <button type="button" className={btn} disabled={busy} onClick={onSkip}>
           Skip
         </button>

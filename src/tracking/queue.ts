@@ -7,6 +7,7 @@
  */
 import type { Suggestion, TrackEnds, TrackLabel } from "./labels";
 import type { OddName } from "./odd-names";
+import { LIKELY, VERY_LIKELY } from "./opponent-guess";
 
 /** Tracks shorter than this are not worth a click: the queue would be mostly flicker. */
 export const MIN_UNNAMED_SEC = 1.5;
@@ -26,6 +27,8 @@ export type QueueItem =
       suggestion: Suggestion | null;
       /** Looks like the continuation of the track just named. */
       follows: boolean;
+      /** Probably the other team (`opponent-guess.ts`): such tracks come last. */
+      likelyOpponent?: boolean;
     };
 
 export interface NamingQueue {
@@ -33,6 +36,8 @@ export interface NamingQueue {
   /** Unnamed tracks worth a click, and their seconds, over the whole film (not only those listed). */
   remaining: number;
   remainingSec: number;
+  /** Unnamed tracks very probably of the other team, to mark at once ("Mark likely other team"). */
+  likelyOpponents: { trackIds: number[]; seconds: number };
 }
 
 /** How much naming a track is worth: its unnamed seconds, half as much again with a single confident guess. */
@@ -49,6 +54,7 @@ export function namingQueue({
   odd = [],
   after,
   skip = new Set(),
+  opponentScore = new Map(),
 }: {
   tracks: readonly TrackEnds[];
   labels: readonly TrackLabel[];
@@ -60,6 +66,8 @@ export function namingQueue({
   after?: number;
   /** Tracks the coach skipped in this sitting. */
   skip?: ReadonlySet<number>;
+  /** How likely each unnamed track is the other team (`opponentScores`). */
+  opponentScore?: ReadonlyMap<number, number>;
 }): NamingQueue {
   // Only tracks with no name at all: what is left of a partly named track is usually the far side of a swap,
   // better answered by "Check names" or the swaps list than named whole.
@@ -67,21 +75,38 @@ export function namingQueue({
   const named: Extract<QueueItem, { kind: "name" }>[] = [];
   let remaining = 0;
   let remainingSec = 0;
+  const likelyOpponents: number[] = [];
+  let likelySec = 0;
   for (const t of tracks) {
     if (notToName.has(t.trackId) || labelled.has(t.trackId)) continue;
     const unnamedSec = t.lastT - t.firstT;
     if (unnamedSec < MIN_UNNAMED_SEC) continue;
     remaining++;
     remainingSec += unnamedSec;
+    const opp = opponentScore.get(t.trackId) ?? 0;
+    if (opp >= VERY_LIKELY) {
+      likelyOpponents.push(t.trackId);
+      likelySec += unnamedSec;
+    }
     if (skip.has(t.trackId)) continue;
     const suggestion = suggestions.get(t.trackId) ?? null;
     const follows =
       after !== undefined && (suggestion?.fromTrackId === after || suggestion?.alternative?.fromTrackId === after);
-    named.push({ kind: "name", trackId: t.trackId, startT: t.firstT, endT: t.lastT, unnamedSec, suggestion, follows });
+    named.push({
+      kind: "name",
+      trackId: t.trackId,
+      startT: t.firstT,
+      endT: t.lastT,
+      unnamedSec,
+      suggestion,
+      follows,
+      ...(opp >= LIKELY ? { likelyOpponent: true } : {}),
+    });
   }
   named.sort(
     (a, b) =>
       Number(b.follows) - Number(a.follows) ||
+      Number(a.likelyOpponent ?? false) - Number(b.likelyOpponent ?? false) ||
       (a.follows && b.follows ? a.startT - b.startT : worth(b.unnamedSec, b.suggestion) - worth(a.unnamedSec, a.suggestion)),
   );
   const checks: QueueItem[] = odd
@@ -94,5 +119,6 @@ export function namingQueue({
     items: [...follow, ...checks, ...rest].slice(0, MAX_QUEUED),
     remaining,
     remainingSec,
+    likelyOpponents: { trackIds: likelyOpponents, seconds: likelySec },
   };
 }
