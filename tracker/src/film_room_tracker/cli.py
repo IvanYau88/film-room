@@ -202,7 +202,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
     settings = Settings.from_env()
     agent = Agent(
         settings,
-        SiteClient(validate_site_url(site), token),
+        SiteClient(validate_site_url(site), token, kinds=args.kinds.split(",")),
         poll_sec=args.poll_sec,
         cookies_file=cookies,
         profile_overrides=_parse_overrides(args.overrides),
@@ -744,6 +744,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--poll-sec", type=float, default=20.0, help="seconds between asks for work (default 20)")
     p.add_argument("--cookies", help="a cookies.txt, for YouTube downloads that ask you to sign in")
     p.add_argument("--once", action="store_true", help="work one request, then exit")
+    p.add_argument(
+        "--kinds",
+        default="track,field",
+        help="which requests to take: track (needs a GPU), field (Fill in this film, CPU only), "
+        "or both (default track,field)",
+    )
     p.add_argument(
         "--set",
         dest="overrides",

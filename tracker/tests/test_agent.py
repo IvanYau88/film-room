@@ -632,6 +632,15 @@ def test_a_helper_says_what_it_can_work(fake_site: tuple[FakeSite, str]) -> None
     assert site.json_bodies("/claim") == [{"kinds": ["track", "field"]}]
 
 
+def test_a_cpu_only_helper_asks_for_fill_in_work_alone(fake_site: tuple[FakeSite, str]) -> None:
+    site, url = fake_site
+    SiteClient(url, TOKEN, kinds=["field"]).claim_next()
+    assert site.json_bodies("/claim") == [{"kinds": ["field"]}]
+    for bad in [[], ["gpu"], ["field", "throws"]]:
+        with pytest.raises(ConfigError):
+            SiteClient(url, TOKEN, kinds=bad)
+
+
 def test_fill_in_this_film_matches_the_other_flights_on_the_cpu(
     tmp_path: Path, fake_site: tuple[FakeSite, str]
 ) -> None:
@@ -677,3 +686,29 @@ def test_fill_in_with_no_usable_anchor_fails_with_the_reason(
     agent.run(once=True)
     [failed] = site.json_bodies("/fail")
     assert "no accepted anchors" in failed["reason"]
+
+
+def test_a_fill_in_only_helper_skips_the_graphics_card_check(
+    tmp_path: Path, fake_site: tuple[FakeSite, str]
+) -> None:
+    site, url = fake_site
+    checks: list[str] = []
+    stop = threading.Event()
+
+    def no_gpu(settings: Settings) -> str:
+        checks.append("checked")
+        raise AgentFailure("no graphics card")
+
+    settings = Settings(
+        data_dir=tmp_path / "data", detector="fake", ollama_base_url="http://127.0.0.1:9", device="cpu"
+    )
+    agent = Agent(
+        settings,
+        SiteClient(url, TOKEN, kinds=["field"]),
+        service=TrackerService(settings, poll_sec=0.05),
+        gpu_check=no_gpu,
+        sleep=lambda _s: stop.set(),  # one ask for work, then stop
+    )
+    agent.run(stop=stop)
+    assert checks == []
+    assert site.json_bodies("/claim") == [{"kinds": ["field"]}]
