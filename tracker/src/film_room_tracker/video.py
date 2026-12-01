@@ -131,6 +131,10 @@ def iter_frames(
             yield Frame(index=index, t=t, rgb=rgb)
 
 
+#: First step back when a seek lands after its target (it doubles each try).
+SEEK_BACK_SEC = 2.0
+
+
 def iter_windows(path: Path, windows: list[tuple[float, float]]) -> Iterator[tuple[int, float, np.ndarray]]:
     """Every decoded frame inside each (start_sec, end_sec) window, as (window index, t, upright RGB).
 
@@ -151,8 +155,29 @@ def iter_windows(path: Path, windows: list[tuple[float, float]]) -> Iterator[tup
         s = container.streams.video[0]
         s.thread_type = "AUTO"
         tb = s.time_base
+
+        def first_time() -> float | None:
+            for frame in container.decode(s):
+                pts = frame.pts if frame.pts is not None else frame.dts
+                if pts is not None:
+                    return float((pts - base) * tb)
+            return None
+
         for n, (start, end) in enumerate(windows):
-            container.seek(base + int(start / tb), stream=s, backward=True, any_frame=False)
+            # A file with no seek index (YouTube's MPEG-TS downloads) lands after the target: aim earlier
+            # until the first frame is at or before the window, or start from the beginning.
+            back = 0.0
+            while True:
+                target = max(0.0, start - back)
+                if target <= 0.0:
+                    container.seek(0)  # the file's start (a stream seek to the first frame can miss it too)
+                    break
+                container.seek(base + int(target / tb), stream=s, backward=True, any_frame=False)
+                first = first_time()
+                if first is not None and first <= start:
+                    container.seek(base + int(target / tb), stream=s, backward=True, any_frame=False)
+                    break
+                back = SEEK_BACK_SEC if back == 0.0 else back * 2
             for frame in container.decode(s):
                 pts = frame.pts if frame.pts is not None else frame.dts
                 if pts is None:

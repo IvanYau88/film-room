@@ -42,6 +42,30 @@ def test_windows_are_read_by_seeking_and_keep_the_clock_of_iter_frames(synthetic
     assert list(iter_windows(synthetic_video, [])) == []
 
 
+def test_windows_are_found_in_a_file_with_no_seek_index(tmp_path: Path) -> None:
+    """YouTube's downloads can be MPEG-TS (named .mp4), where a seek lands seconds after its target."""
+    import av
+
+    path = tmp_path / "youtube.mp4"
+    fps, seconds = 30, 40
+    with av.open(str(path), "w", format="mpegts") as out:
+        stream = out.add_stream("libx264", rate=fps)
+        stream.width, stream.height, stream.pix_fmt = 64, 32, "yuv420p"
+        stream.options = {"preset": "ultrafast", "g": str(5 * fps)}
+        for k in range(fps * seconds):
+            img = np.zeros((32, 64, 3), np.uint8)
+            img[:, k % 64] = 255
+            for packet in stream.encode(av.VideoFrame.from_ndarray(img, format="rgb24")):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    every = {round(f.t, 3) for f in iter_frames(path, stride=1)}
+    for start in [0.0, 3.0, 12.2, 30.4, 39.8]:
+        got = [t for _n, t, _rgb in iter_windows(path, [(start, start + 0.1)])]
+        assert got, f"nothing found at {start} s"
+        assert all(start <= t <= start + 0.1 and round(t, 3) in every for t in got)
+
+
 def test_cut_copies_a_segment(synthetic_video: Path, tmp_path: Path) -> None:
     start = cut(synthetic_video, tmp_path / "part.mp4", start_sec=1.0, duration_sec=1.0)
     assert start == 1.0  # the synthetic video has a keyframe every second
