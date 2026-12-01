@@ -55,7 +55,7 @@ Set it up once:
 3. Start the helper and leave the window open:
 
 ```bash
-export TRACKER_HELPER_TOKEN='the same token as on the site'
+export TRACKER_HELPER_TOKEN='the same token as on the site, or a helper key from the Team page'
 tracker/scripts/windows.sh agent --site https://your-site.vercel.app
 ```
 

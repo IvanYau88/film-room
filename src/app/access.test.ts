@@ -5,6 +5,7 @@ import { createSessionToken, SESSION_COOKIE, type SessionSubject } from "@/auth/
 import { loadPlayerPage, type Account } from "@/auth/viewer";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
+import { helperKeyHash, newHelperKey } from "@/tracking/helper-auth";
 import { prepareRun, readChunk, type TrackingSource } from "@/tracking/import";
 import { makeAccount, sessionToken } from "@/test/accounts";
 
@@ -242,6 +243,7 @@ describe("the tracking helper's routes", () => {
     expect(helperRoutes().map((r) => r.path).sort()).toEqual([
       "tracker-helper/claim",
       "tracker-helper/requests/[id]/fail",
+      "tracker-helper/requests/[id]/field",
       "tracker-helper/requests/[id]/progress",
       "tracker-helper/requests/[id]/upload",
       "tracker-helper/requests/[id]/upload/[uploadId]",
@@ -286,6 +288,33 @@ describe("the tracking helper's routes", () => {
       const status = (await callRoute(r.file, method, r.params, bearer(HELPER_TOKEN))).status;
       expect([401, 403, 404], `${method} /api/${r.path}`).not.toContain(status);
     });
+  });
+
+  it("let a helper key from the Team page through, until the coach removes it", async () => {
+    signIn(null);
+    const key = newHelperKey();
+    const [made] = (await repo.addHelperKey("Laptop", helperKeyHash(key))).slice(-1);
+    try {
+      await everyCall(async (r, method) => {
+        const status = (await callRoute(r.file, method, r.params, bearer(key))).status;
+        expect([401, 403, 404], `${method} /api/${r.path}`).not.toContain(status);
+      });
+      expect((await repo.listHelperKeys()).find((k) => k.id === made!.id)?.lastSeenAt).not.toBeNull();
+      // A key opens no other route.
+      for (const r of guarded()) {
+        const mod = await routeModules[r.file]!();
+        for (const method of METHODS.filter((m) => m in mod)) {
+          expect((await callRoute(r.file, method, r.params, bearer(key))).status, `${method} /api/${r.path}`).toBe(401);
+        }
+      }
+    } finally {
+      await repo.deleteHelperKey(made!.id);
+    }
+    await everyCall(async (r, method) => {
+      expect((await callRoute(r.file, method, r.params, bearer(key))).status, `${method} /api/${r.path}`).toBe(401);
+    });
+    // The stored hash is not a key.
+    expect((await callRoute(helperRoutes()[0]!.file, "POST", [], bearer(helperKeyHash(key)))).status).toBe(401);
   });
 
   it("the token opens no other route", async () => {

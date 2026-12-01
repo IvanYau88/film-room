@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { coachPage } from "@/auth/server";
+import { HelperKeys } from "@/components/helper-keys";
 import { TeamAccess } from "@/components/team-access";
 import { getRepo } from "@/db";
 import { isOurs } from "@/lib/teams";
+import { trackingConfig } from "@/tracking/server";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Team" };
@@ -11,11 +13,14 @@ export const metadata: Metadata = { title: "Team" };
 export default async function PlayersPage() {
   const coach = await coachPage("/players");
   const repo = await getRepo();
-  const [allPlayers, counts, invite, accounts] = await Promise.all([
+  const tracking = trackingConfig();
+  const helperOn = tracking.enabled && Boolean(tracking.helperToken);
+  const [allPlayers, counts, invite, accounts, helperKeys] = await Promise.all([
     repo.listPlayers(),
     repo.acceptedClipCounts(),
     repo.getInviteCode(),
     repo.listTeamAccounts(),
+    helperOn ? repo.listHelperKeys() : Promise.resolve([]),
   ]);
 
   // Other teams' players are for naming their film only (Edit roster, "Other teams").
@@ -50,6 +55,7 @@ export default async function PlayersPage() {
         })}
       </ul>
       <TeamAccess invite={invite} accounts={accounts} roster={players.map(({ id, name }) => ({ id, name }))} selfId={coach.accountId} />
+      {helperOn && <HelperKeys initial={helperKeys} />}
     </div>
   );
 }

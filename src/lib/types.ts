@@ -19,6 +19,15 @@ export interface Player {
 }
 
 /** A team member's sign-in account as the coach sees it on the Team page. */
+/** A key the coach made for a tracking helper (Team page). The key itself is shown once and never stored. */
+export interface HelperKeyInfo {
+  id: string;
+  name: string;
+  createdAt: string;
+  /** Last call a helper made with it; null if never used. */
+  lastSeenAt: string | null;
+}
+
 export interface TeamAccount {
   id: string;
   username: string;
