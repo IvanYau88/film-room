@@ -55,3 +55,25 @@ describe("namingQueue", () => {
     expect(q.remaining).toBe(5);
   });
 });
+
+describe("namingQueue and the other team", () => {
+  it("sends tracks that are probably the other team last, and lists the very likely ones to mark at once", () => {
+    const tracks = [track(1, 0, 20), track(2, 0, 10), track(3, 0, 12)];
+    const q = namingQueue({
+      tracks,
+      labels: [],
+      notToName: new Set(),
+      suggestions: new Map(),
+      opponentScore: new Map([
+        [1, 0.95],
+        [3, 0.72],
+      ]),
+    });
+    expect(q.items.map((i) => [i.trackId, i.kind === "name" && (i.likelyOpponent ?? false)])).toEqual([
+      [2, false],
+      [1, true],
+      [3, true],
+    ]);
+    expect(q.likelyOpponents).toEqual({ trackIds: [1], seconds: 20 });
+  });
+});

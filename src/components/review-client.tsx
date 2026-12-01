@@ -531,7 +531,17 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const refreshQueue = async (counts: { named?: number; checked?: number }, after?: number, fresh = false) => {
     const prev = fresh ? null : queueRef.current;
     if (!fresh && !prev) return;
-    const base: QueueState = prev ?? { items: [], at: 0, remaining: 0, remainingSec: 0, named: 0, checked: 0, skipped: [], loading: true };
+    const base: QueueState = prev ?? {
+      items: [],
+      at: 0,
+      remaining: 0,
+      remainingSec: 0,
+      likelyOpponents: { trackIds: [], seconds: 0 },
+      named: 0,
+      checked: 0,
+      skipped: [],
+      loading: true,
+    };
     const counted = { ...base, named: base.named + (counts.named ?? 0), checked: base.checked + (counts.checked ?? 0) };
     putQueue({ ...counted, loading: true });
     setQueueError(null);
@@ -539,12 +549,20 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       const q = new URLSearchParams();
       if (after !== undefined) q.set("after", String(after));
       if (counted.skipped.length) q.set("skip", counted.skipped.slice(-500).join(","));
-      const res = await api<{ items: QueueItem[]; remaining: number; remainingSec: number }>(
+      const res = await api<{ items: QueueItem[]; remaining: number; remainingSec: number; likelyOpponents: QueueState["likelyOpponents"] }>(
         `/api/films/${film.id}/tracking/queue?${q}`,
       );
       // Stopped while it loaded.
       if (!fresh && !queueRef.current) return;
-      putQueue({ ...counted, items: res.items, at: 0, remaining: res.remaining, remainingSec: res.remainingSec, loading: false });
+      putQueue({
+        ...counted,
+        items: res.items,
+        at: 0,
+        remaining: res.remaining,
+        remainingSec: res.remainingSec,
+        likelyOpponents: res.likelyOpponents,
+        loading: false,
+      });
       if (res.items[0]) reviewItem(res.items[0]);
       else setPicked(null);
     } catch (e) {
@@ -569,6 +587,30 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     } else {
       putQueue(next);
       void refreshQueue({});
+    }
+  };
+  // "Mark likely other team": every unnamed track the guess is very sure of, at once (and undo for that batch).
+  const [lastBatch, setLastBatch] = useState<number[] | null>(null);
+  const markLikelyOpponents = async (trackIds: number[], opponent: boolean) => {
+    setQueueBusy(true);
+    setQueueError(null);
+    try {
+      let marks: number[] = [];
+      for (let i = 0; i < trackIds.length; i += 500) {
+        const res = await api<{ opponentTracks: number[] }>(`/api/films/${film.id}/tracking/opponents`, {
+          method: "PUT",
+          body: { trackIds: trackIds.slice(i, i + 500), opponent },
+        });
+        marks = res.opponentTracks;
+      }
+      setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: marks } } : t));
+      setLastBatch(opponent ? trackIds : null);
+      setLabelVersion((v) => v + 1);
+      await refreshQueue({});
+    } catch (e) {
+      setQueueError(e instanceof Error ? e.message : "Could not mark them");
+    } finally {
+      setQueueBusy(false);
     }
   };
   const skipItem = () => {
@@ -1116,6 +1158,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 onLooksRight={looksRight}
                 onRename={renameOdd}
                 onSkip={skipItem}
+                onOpponent={() => markOpponent(true)}
                 onShow={() => reviewItem(queueItem)}
               />
             )}
@@ -1178,6 +1221,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               error={queueError}
               onStart={startQueue}
               onStop={() => putQueue(null)}
+              onMarkLikely={(ids) => void markLikelyOpponents(ids, true)}
+              undoCount={lastBatch?.length ?? 0}
+              onUndoLikely={() => lastBatch && void markLikelyOpponents(lastBatch, false)}
             />
           )}
 

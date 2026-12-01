@@ -3,6 +3,8 @@ import { getRepo } from "@/db";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
 import { oddNames } from "@/tracking/odd-names";
+import { isOurs } from "@/lib/teams";
+import { opponentScores } from "@/tracking/opponent-guess";
 import { namingQueue } from "@/tracking/queue";
 import { requireCoach } from "@/tracking/server";
 import { cachedSuggestions } from "@/tracking/suggest-cache";
@@ -30,11 +32,12 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
-  const [tracks, labels, rejected, confirmed] = await Promise.all([
+  const [tracks, labels, rejected, confirmed, players] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),
     repo.listTrackRejections(run.id),
     repo.getNameChecks(run.id),
+    repo.listPlayers(),
   ]);
   const hidden = notToName(run);
   const unnamed = new Set(hidden);
@@ -49,6 +52,12 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     aspect: run.width / run.height,
     params: linkParamsFor(run.appearanceMethod),
   });
+  // Answered tracks: named one of ours, or marked (or named) as the other team.
+  const ourPlayers = new Set(players.filter(isOurs).map((p) => p.id));
+  const theirs = new Set(run.opponentTracks);
+  for (const l of named) if (!ourPlayers.has(l.playerId)) theirs.add(l.trackId);
+  const ours = new Set(named.filter((l) => ourPlayers.has(l.playerId) && !theirs.has(l.trackId)).map((l) => l.trackId));
+  const shown = tracks.filter((t) => !run.hiddenTracks.includes(t.trackId));
   const queue = namingQueue({
     tracks,
     labels: named,
@@ -57,6 +66,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     odd: oddNames(tracks, labels, unnamed, confirmed),
     after,
     skip: new Set(skip),
+    opponentScore: opponentScores(shown, ours, theirs),
   });
   const offset = run.youtubeOffsetSec;
   return NextResponse.json({
