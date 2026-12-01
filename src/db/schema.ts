@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { RunSummary } from "@/tracking/types";
+import type { RunSummary, TrackingRequestKind } from "@/tracking/types";
 import {
   boolean,
   check,
@@ -332,6 +332,8 @@ export const trackingRequests = pgTable(
       .notNull()
       .references(() => films.id, { onDelete: "cascade" }),
     status: trackingRequestStatusEnum("status").notNull().default("queued"),
+    /** "track" (Track this film) or "field" (Fill in this film: proposed field anchors). */
+    kind: text("kind").$type<TrackingRequestKind>().notNull().default("track"),
     /** The coach ticked "Include throws": the helper tracks the disc too (`disc.enabled`), which adds tracking time. */
     includeThrows: boolean("include_throws").notNull().default(false),
     /** 0 to 1 within the current stage; null when the helper has no number. */

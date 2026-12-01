@@ -6,7 +6,7 @@ import { throwsMissing, trackingSummary } from "./tracking-summary";
 const run = { id: "run-1", trackCount: 6, discTracked: false } as TrackingRunInfo;
 const discRun = { ...run, discTracked: true };
 const request = (status: TrackingRequestInfo["status"], progress: number | null = null, includeThrows = false): TrackingRequestInfo =>
-  ({ id: "req-1", status, includeThrows, progress, message: null, error: null, stalled: false, createdAt: "", finishedAt: null });
+  ({ id: "req-1", status, includeThrows, progress, message: null, error: null, stalled: false, createdAt: "", finishedAt: null, kind: "track" });
 
 describe("trackingSummary", () => {
   it("follows an active request, then says Ready with the track count once it delivers", () => {

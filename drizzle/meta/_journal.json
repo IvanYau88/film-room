@@ -176,6 +176,13 @@
       "when": 1796030282807,
       "tag": "0024_venue_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796090701485,
+      "tag": "0025_request_kind",
+      "breakpoints": true
     }
   ]
 }

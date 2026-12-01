@@ -51,6 +51,8 @@ GPU_KINDS = ("rocm", "cuda", "tensorrt", "directml", "openvino-gpu")
 #: Longest failure reason the site keeps.
 MAX_REASON = 500
 CLAIM_HEADER = "X-Helper-Claim"
+#: What this helper can work: tracking a film, and proposing field anchors for it (`venue.py`).
+KINDS = ("track", "field")
 JS_RUNTIMES = ("deno", "node", "bun", "qjs")
 
 
@@ -98,6 +100,10 @@ class Claim:
     youtube_id: str
     has_run: bool = False
     include_throws: bool = False
+    #: "track" (Track this film) or "field" (Fill in this film).
+    kind: str = "track"
+    #: For "field": the coach's anchors and the film's shots, in YouTube time (`FieldJob` in the app).
+    field: dict[str, Any] | None = None
 
 
 class SiteClient:
@@ -158,7 +164,8 @@ class SiteClient:
 
     def claim_next(self) -> Claim | None:
         """Ask for work (this also shows the coach the helper is running)."""
-        request = (self._call("POST", "/api/tracker-helper/claim", body={}) or {}).get("request")
+        body = {"kinds": list(KINDS)}
+        request = (self._call("POST", "/api/tracker-helper/claim", body=body) or {}).get("request")
         if not request:
             return None
         return Claim(
@@ -168,6 +175,15 @@ class SiteClient:
             request["youtubeId"],
             bool(request["hasRun"]),
             bool(request.get("includeThrows", False)),
+            str(request.get("kind", "track")),
+            request.get("field"),
+        )
+
+    def deliver_field(self, claim: Claim, result: dict[str, Any]) -> None:
+        """Fill in this film's proposals, in YouTube time."""
+        body = {"stretches": result["stretches"], "proposals": result["proposals"]}
+        self._call(
+            "POST", f"/api/tracker-helper/requests/{claim.id}/field", claim=claim, body=body, attempts=3
         )
 
     def report(self, claim: Claim, stage: str, progress: float | None, message: str | None = None) -> None:
@@ -419,10 +435,17 @@ class Agent:
 
     def handle(self, claim: Claim) -> None:
         """Work one request to the end, and say how it went. Never raises for a request-level problem."""
-        log.info("request %s: film %s on YouTube as %s", claim.id, claim.film_id, claim.youtube_id)
+        log.info(
+            "request %s: film %s on YouTube as %s (%s)", claim.id, claim.film_id, claim.youtube_id, claim.kind
+        )
         work = self.downloads_dir / claim.id
         reporter = Reporter(self.site, claim, self.report_sec)
         try:
+            if claim.kind == "field":
+                self._fill(claim, work, reporter)
+                return
+            if claim.kind != "track":
+                raise AgentFailure(f"this helper does not know {claim.kind!r} requests: update it")
             reporter.send("downloading", None, "checking the graphics card", force=True)
             device = self._check_gpu(self.settings)
             reporter.send("downloading", 0.0, force=True)
@@ -451,6 +474,40 @@ class Agent:
         finally:
             # The video is only needed while tracking; no path out of here leaves it behind.
             shutil.rmtree(work, ignore_errors=True)
+
+    def _fill(self, claim: Claim, work: Path, reporter: Reporter) -> None:
+        """Fill in this film: match every stretch of flight to the coach's anchors (CPU; no GPU needed)."""
+        from film_room_tracker import venue
+
+        job = claim.field or {}
+        anchors = job.get("anchors") or []
+        if not anchors:
+            raise AgentFailure("the film has no accepted anchors to match the rest of it to")
+        reporter.send("downloading", 0.0, force=True)
+        video = self._download(
+            claim.youtube_id,
+            work,
+            lambda fraction: reporter.send("downloading", fraction),
+            self.cookies_file,
+        )
+        reporter.send("tracking", 0.0, "reading your anchors' frames", force=True)
+        venues = venue.venues_from_anchors(video, anchors)
+        if not venues:
+            raise AgentFailure("none of the anchors' frames had enough detail on the field to match to")
+        reporter.send("tracking", 0.0, f"matching flights to {len(venues)} anchor(s)", force=True)
+        result = venue.match_span(
+            video,
+            venues,
+            float(job.get("start", 0.0)),
+            float(job.get("end", 0.0)),
+            [float(c) for c in job.get("sceneCuts", [])],
+            on_progress=lambda done, total: reporter.send("tracking", done / max(1, total)),
+        )
+        reporter.send("uploading", None, force=True)
+        self.site.deliver_field(claim, result)
+        log.info(
+            "request %s: %d of %d stretches matched", claim.id, len(result["proposals"]), result["stretches"]
+        )
 
     def _give_up(self, claim: Claim, reason: str) -> None:
         log.error("request %s: failed: %s", claim.id, reason)

@@ -9,6 +9,7 @@ import { MIN_CIRCLE_CLICKS, MIN_LINE_CLICKS, type FeatureId } from "@/tracking/f
 import type { PlayerMetrics, TeamMetrics } from "@/tracking/field-metrics";
 import type { AnchorDraft } from "./field-overlay";
 import { btn, btnPrimary } from "./ui";
+import { FieldFill } from "./field-fill";
 import { VenueProposals } from "./venue-proposals";
 
 export interface FieldInfo {
@@ -362,6 +363,8 @@ export function FieldPanel({
         </ul>
       )}
 
+
+      <FieldFill filmId={filmId} anchorCount={anchors.length} onAnchors={onAnchors} />
 
       <VenueProposals
         filmId={filmId}
