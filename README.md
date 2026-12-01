@@ -352,7 +352,8 @@ With `TRACKER_HELPER_TOKEN` set, the Player tracking panel on the review screen 
   A new run replaces the old one's player names, so **Track again** asks first.
 - A film has at most one active request.
   Requests are kept in `tracking_requests`, and when the helper last called the site (asking for work or reporting on it) in `tracking_helper`.
-- The helper's routes (`/api/tracker-helper/...`) take `Authorization: Bearer <TRACKER_HELPER_TOKEN>` (compared in constant time) and no session; the token opens nothing else, and they answer 404 while tracking or the token is off.
+- The helper's routes (`/api/tracker-helper/...`) take `Authorization: Bearer <TRACKER_HELPER_TOKEN>` (compared in constant time) or a helper key, and no session; neither opens anything else, and they answer 404 while tracking or the token is off.
+- **Helper keys** (Team page, Tracking helpers; `helper_keys`, `/api/team/helper-keys`): the coach makes one per machine (a laptop, a rented GPU box, Ivan's PC) without touching Vercel. The key (`frh_...`) is shown once with the command to start a helper; only its SHA-256 is stored, the list shows when each was last used, and Remove stops that helper at its next call. Keys work only while `TRACKER_HELPER_TOKEN` is set, since that token turns the helper on.
   Every call about a request also carries a claim token, so a helper whose request was cancelled or taken over is told to stop (409).
 
 The folder upload below still works, with the helper or without it, except while a request for that film is active: the helper is delivering then, so the site refuses a browser upload until the request finishes or is cancelled.
@@ -488,7 +489,7 @@ Only the coach can add or change films, clips, drawings and the roster, or trigg
 Player URLs use a name-based slug, which is fine now: a player who guesses another player's URL gets a 404.
 
 Tracking routes (`/api/films/<id>/tracking...`) answer 404 while tracking is off, 401 when signed out and 404 to a player, and no player page reads tracking data except the one follow route below.
-The tracking helper's routes (`/api/tracker-helper/...`) are the one exception to "signed-in coach or player": they are opened only by `TRACKER_HELPER_TOKEN` in a Bearer header, which opens no other route, and no session opens them (`src/app/access.test.ts` checks both).
+The tracking helper's routes (`/api/tracker-helper/...`) are the one exception to "signed-in coach or player": they are opened only by `TRACKER_HELPER_TOKEN` or a coach-made helper key in a Bearer header, neither of which opens another route, and no session opens them (`src/app/access.test.ts` checks both).
 
 **Follow me.** On a player's own page, an accepted clip they are in shows "Follow me" when tracking is on and the film's tracking has a track named as that player inside the clip (decided from the labels alone).
 It calls `GET /api/clips/<id>/follow` (`loadClipFollow` in `src/auth/viewer.ts`), which answers only a player, only for an accepted clip they are in, only while tracking is on, and gives everyone else (the coach, other players, pending clips) a 404.

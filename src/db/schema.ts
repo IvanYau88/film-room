@@ -366,6 +366,19 @@ export const trackingHelper = pgTable(
   (t) => [check("tracking_helper_one_slot", sql`${t.slot} = 1`)],
 ).enableRLS();
 
+/**
+ * Keys the coach makes on the Team page for tracking helpers (README "Track this film"), next to
+ * `TRACKER_HELPER_TOKEN`: one per PC or rented machine, removable on its own. Only the SHA-256 of a key is
+ * kept; the key itself is shown once.
+ */
+export const helperKeys = pgTable("helper_keys", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  hash: text("hash").notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+}).enableRLS();
+
 /** Who a tracked box is: (film's run, track id, file-time range) to a roster player. */
 export const trackLabels = pgTable(
   "track_labels",

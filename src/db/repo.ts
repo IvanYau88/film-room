@@ -4,6 +4,7 @@ import type { Account, AccountRole } from "@/auth/viewer";
 import type { Section } from "@/lib/sections";
 import { uniqueSlug } from "@/lib/slug";
 import type {
+  HelperKeyInfo,
   Clip,
   ClipSource,
   ClipStatus,
@@ -63,6 +64,7 @@ import {
   teamInvite,
   trackingChunks,
   trackingHelper,
+  helperKeys,
   trackingRequests,
   trackingRuns,
   trackingUploadChunks,
@@ -1036,6 +1038,34 @@ export function createRepo(db: Db) {
     async noteHelperSeen(): Promise<void> {
       const seenAt = new Date();
       await db.insert(trackingHelper).values({ seenAt }).onConflictDoUpdate({ target: trackingHelper.slot, set: { seenAt } });
+    },
+
+    async listHelperKeys(): Promise<HelperKeyInfo[]> {
+      const rows = await db.select().from(helperKeys).orderBy(asc(helperKeys.createdAt));
+      return rows.map(({ id, name, createdAt, lastSeenAt }) => ({
+        id,
+        name,
+        createdAt: createdAt.toISOString(),
+        lastSeenAt: lastSeenAt?.toISOString() ?? null,
+      }));
+    },
+
+    /** Keep a new helper key (its hash only). */
+    async addHelperKey(name: string, hash: string): Promise<HelperKeyInfo[]> {
+      await db.insert(helperKeys).values({ name, hash });
+      return this.listHelperKeys();
+    },
+
+    /** Remove a helper key: a helper still using it is refused from its next call. */
+    async deleteHelperKey(id: string): Promise<HelperKeyInfo[]> {
+      await db.delete(helperKeys).where(eq(helperKeys.id, id));
+      return this.listHelperKeys();
+    },
+
+    /** Whether a helper key with this hash exists; if so, note that it was just used. */
+    async useHelperKey(hash: string): Promise<boolean> {
+      const rows = await db.update(helperKeys).set({ lastSeenAt: new Date() }).where(eq(helperKeys.hash, hash)).returning({ id: helperKeys.id });
+      return rows.length > 0;
     },
 
     async helperOnline(): Promise<boolean> {
