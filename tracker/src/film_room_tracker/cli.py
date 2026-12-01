@@ -205,6 +205,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
         SiteClient(validate_site_url(site), token),
         poll_sec=args.poll_sec,
         cookies_file=cookies,
+        profile_overrides=_parse_overrides(args.overrides),
     )
     log.info("tracker %s helper (data in %s)", __version__, settings.data_dir)
     agent.run(once=args.once)
@@ -743,6 +744,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--poll-sec", type=float, default=20.0, help="seconds between asks for work (default 20)")
     p.add_argument("--cookies", help="a cookies.txt, for YouTube downloads that ask you to sign in")
     p.add_argument("--once", action="store_true", help="work one request, then exit")
+    p.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="override a profile setting for every job, e.g. --set tracker.detect_every=2",
+    )
     p.set_defaults(func=cmd_agent)
 
     p = client_cmd("submit", "submit a video for tracking")
