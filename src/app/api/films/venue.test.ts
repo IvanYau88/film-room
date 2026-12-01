@@ -26,6 +26,7 @@ vi.mock("@/db", () => ({ getRepo: () => state.repo }));
 const proposalsRoute = await import("./[id]/tracking/field/proposals/route");
 const venueRoute = await import("./[id]/tracking/field/venue/route");
 const viewRoute = await import("./[id]/tracking/field/view/route");
+const gapsRoute = await import("./[id]/tracking/field/gaps/route");
 
 const SECRET = "test-secret-test-secret-test-secret-0123";
 const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
@@ -102,6 +103,21 @@ describe("venue matching", () => {
 
     const left = await anchorsOf(await proposalsRoute.PUT(req("PUT", { ids: [anchors[1]!.id], accept: false }), params()));
     expect(left.map((a) => a.id)).toEqual([anchors[0]!.id]);
+  });
+
+  it("lists the unmapped stretches, with the proposals waiting in them", async () => {
+    type Coverage = { mappedShare: number; gaps: { start: number; end: number; proposed: boolean }[] };
+    const gaps = async () => (await (await gapsRoute.GET(req("GET"), params())).json()) as Coverage;
+    const anchors = await anchorsOf(await proposalsRoute.POST(req("POST", doc([proposal(1)])), params()));
+    const before = await gaps();
+    expect(before.mappedShare).toBe(0);
+    expect(before.gaps.length).toBeGreaterThan(0);
+    expect(before.gaps.some((g) => g.proposed && g.start <= 1 && g.end >= 1)).toBe(true);
+
+    await proposalsRoute.PUT(req("PUT", { ids: [anchors[0]!.id], accept: true }), params());
+    const after = await gaps();
+    expect(after.mappedShare).toBeGreaterThan(0);
+    expect(after.gaps.some((g) => g.start <= 1 && g.end >= 1)).toBe(false);
   });
 
   it("replaces unanswered proposals on a new upload and refuses another video's", async () => {

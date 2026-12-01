@@ -10,6 +10,7 @@ import type { PlayerMetrics, TeamMetrics } from "@/tracking/field-metrics";
 import type { AnchorDraft } from "./field-overlay";
 import { btn, btnPrimary } from "./ui";
 import { FieldFill } from "./field-fill";
+import { FieldGaps } from "./field-gaps";
 import { VenueProposals } from "./venue-proposals";
 
 export interface FieldInfo {
@@ -363,6 +364,10 @@ export function FieldPanel({
         </ul>
       )}
 
+
+      {info.anchors.length > 0 && (
+        <FieldGaps filmId={filmId} anchorsKey={info.anchors.map((a) => `${a.id}${a.proposed ? "?" : ""}`).join(",")} onGo={onGo} />
+      )}
 
       <FieldFill filmId={filmId} anchorCount={anchors.length} onAnchors={onAnchors} />
 
