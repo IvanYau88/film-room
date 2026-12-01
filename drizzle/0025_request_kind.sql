@@ -1,0 +1,1 @@
+ALTER TABLE "tracking_requests" ADD COLUMN "kind" text DEFAULT 'track' NOT NULL;

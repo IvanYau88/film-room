@@ -62,7 +62,7 @@ export function VenueProposals({
   return (
     <div className="mt-3 border-t border-line pt-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">Venue matching</span>
+        <span className="font-medium">Proposed anchors</span>
         <label className={`${btn} cursor-pointer`}>
           Upload proposals
           <input
@@ -90,8 +90,8 @@ export function VenueProposals({
       </div>
       {proposals.length === 0 ? (
         <p className="mt-1 text-xs text-soft">
-          Save an anchor as a venue, run <code>tracker venue-save</code> and <code>tracker venue-match</code> on a film at the same field, and
-          upload the proposals here. Each comes with its lines to check before it is used.
+          None yet. Fill in this film (above) sends them here; or upload a file from <code>tracker venue-match</code>. Each comes with its
+          lines to check before it is used.
         </p>
       ) : (
         <ul className="mt-2 max-h-48 divide-y divide-line overflow-y-auto">

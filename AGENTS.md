@@ -46,6 +46,7 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   Those routes are opened by `TRACKER_HELPER_TOKEN` alone (`requireHelper` in `src/tracking/server.ts`), never a session, and open nothing else; new ones must be covered in `src/app/access.test.ts`.
   Results arrive through the same staged, checked path as the browser upload (`src/tracking/staging.ts`), and a request replaces a film's run only when it finishes (`finishTrackingRequest`).
   The helper never tracks on a CPU: it checks the GPU first and names the device in the job.
+  It also works "field" requests (`tracking_requests.kind`, Fill in this film: venue matching on the CPU, proposals to `/api/tracker-helper/requests/[id]/field`), handed only to helpers whose claim lists `kinds`.
 - Pen layer (README "Drawing on clips"): strokes belong to a clip (`clip_strokes`), points are fractions of the 16:9 player box and times are on the video clock.
   Clip lists never carry strokes; a screen loads a clip's strokes when it is played (`GET /api/clips/[id]/strokes`, `src/components/use-clip-strokes.ts`).
   That GET and the follow route above are the only team API routes a player may call; access goes through `loadClipStrokes` (`src/auth/viewer.ts`).

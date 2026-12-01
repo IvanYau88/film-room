@@ -105,6 +105,12 @@ export type { Box, FindCandidate, LookEval, Suggestion, TrackEnds, TrackLabel };
 
 /** The statuses a request is worked in: the helper reports these three, and a request is queued before it. */
 export const HELPER_STAGES = ["downloading", "tracking", "uploading"] as const;
+/**
+ * What a helper request does: "track" tracks the film (Track this film), "field" proposes field anchors for
+ * the film's flights from the coach's own anchors (Fill in this film, `tracker/.../venue.py`).
+ */
+export const TRACKING_REQUEST_KINDS = ["track", "field"] as const;
+export type TrackingRequestKind = (typeof TRACKING_REQUEST_KINDS)[number];
 export type HelperStage = (typeof HELPER_STAGES)[number];
 
 /** A film has at most one request in these statuses. */
@@ -117,6 +123,7 @@ export const isRequestActive = (status: TrackingRequestStatus) => (TRACKING_REQU
 /** A "Track this film" request as the review screen shows it (coach-only). */
 export interface TrackingRequestInfo {
   id: string;
+  kind: TrackingRequestKind;
   status: TrackingRequestStatus;
   /** The request tracks the disc too, so the film's throws fill in. */
   includeThrows: boolean;
@@ -150,4 +157,27 @@ export interface HelperClaim {
   hasRun: boolean;
   /** Track the disc too: the helper runs the job with `disc.enabled=true`. */
   includeThrows: boolean;
+  /** "track" unless the helper said it can do more (`kinds` in the claim body). */
+  kind: TrackingRequestKind;
+  /** For a "field" request: what venue matching needs, all in YouTube time (the helper works on that copy). */
+  field?: FieldJob;
+}
+
+/** A "Fill in this film" job: the coach's accepted anchors, and where the film's shots start and end. */
+export interface FieldJob {
+  anchors: {
+    id: string;
+    /** YouTube seconds. */
+    t: number;
+    field: string;
+    size: { length: number; width: number } | null;
+    length: number;
+    width: number;
+    /** Frame (normalized) to field, metres. */
+    homography: number[];
+  }[];
+  /** YouTube seconds of the tracked stretch, and of the scene cuts inside it. */
+  start: number;
+  end: number;
+  sceneCuts: number[];
 }

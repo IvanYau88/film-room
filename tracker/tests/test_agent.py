@@ -621,3 +621,59 @@ def test_the_site_address_must_be_https_unless_it_is_this_machine() -> None:
     for bad in ["http://film-room.example.com", "film-room.example.com", "ftp://x.example.com", ""]:
         with pytest.raises(ConfigError):
             validate_site_url(bad)
+
+
+# -- Fill in this film ----------------------------------------------------------------------------------
+
+
+def test_a_helper_says_what_it_can_work(fake_site: tuple[FakeSite, str]) -> None:
+    site, url = fake_site
+    SiteClient(url, TOKEN).claim_next()
+    assert site.json_bodies("/claim") == [{"kinds": ["track", "field"]}]
+
+
+def test_fill_in_this_film_matches_the_other_flights_on_the_cpu(
+    tmp_path: Path, fake_site: tuple[FakeSite, str]
+) -> None:
+    from .test_venue import LENGTH, WIDTH, _write_flight
+
+    site, url = fake_site
+    clip = tmp_path / "flight.mp4"
+    truths = _write_flight(clip)
+    anchor = {
+        "id": "a1",
+        "t": 0.0,
+        "field": "wfdf",
+        "size": None,
+        "length": LENGTH,
+        "width": WIDTH,
+        "homography": truths[0].ravel().tolist(),
+    }
+    job = {"anchors": [anchor], "start": 0.0, "end": 4.0, "sceneCuts": []}
+    site.queue.append({**CLAIM, "kind": "field", "field": job})
+
+    def no_gpu(settings: Settings) -> str:
+        raise AssertionError("filling in the field never needs the graphics card")
+
+    agent, downloads = make_agent(tmp_path, url, video=clip, gpu=no_gpu)
+    claim = agent.site.claim_next()
+    assert claim is not None and claim.kind == "field"
+    agent.handle(claim)
+    [delivered] = site.json_bodies("/field")
+    assert delivered["stretches"] == 1 and len(delivered["proposals"]) == 1
+    assert delivered["proposals"][0]["field"] == "wfdf"
+    stages = [b["stage"] for b in site.json_bodies("/progress")]
+    assert stages[0] == "downloading" and "tracking" in stages
+    assert not any(d.exists() for d in downloads)  # the download is deleted
+
+
+def test_fill_in_with_no_usable_anchor_fails_with_the_reason(
+    tmp_path: Path, synthetic_video: Path, fake_site: tuple[FakeSite, str]
+) -> None:
+    site, url = fake_site
+    empty = {"anchors": [], "start": 0, "end": 4, "sceneCuts": []}
+    site.queue.append({**CLAIM, "kind": "field", "field": empty})
+    agent, _ = make_agent(tmp_path, url, video=synthetic_video)
+    agent.run(once=True)
+    [failed] = site.json_bodies("/fail")
+    assert "no accepted anchors" in failed["reason"]

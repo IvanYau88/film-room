@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
+import { RequestBusyError } from "@/db/repo";
 import { requireCoach } from "@/tracking/server";
 import type { TrackingRequestState } from "@/tracking/types";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
@@ -44,7 +45,14 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const repo = await filmRepo(id);
   const { includeThrows } = await readQueueBody(req);
-  const { request, created } = await repo.queueTrackingRequest(id, includeThrows);
+  let queued;
+  try {
+    queued = await repo.queueTrackingRequest(id, includeThrows);
+  } catch (e) {
+    if (e instanceof RequestBusyError) throw new HttpError(409, e.message);
+    throw e;
+  }
+  const { request, created } = queued;
   const state: TrackingRequestState = { request, helperOnline: await repo.helperOnline() };
   return NextResponse.json(state, { status: created ? 201 : 200 });
 });

@@ -132,25 +132,46 @@ def save_venue(anchor: dict[str, Any], video_path: Path, name: str | None = None
     rgb = _frame_at(video_path, float(anchor["t"]))
     if rgb is None:
         raise ValueError(f"no frame at {anchor['t']:.2f} s in {video_path.name}")
+    doc = venue_doc(rgb, anchor, name or anchor.get("name") or video_path.stem)
+    doc["source"] = {"video_sha256": sha, "t": float(anchor["t"])}
+    Venue(doc)  # refuse a venue that could never match
+    return doc
+
+
+def venue_doc(rgb: np.ndarray, anchor: dict[str, Any], name: str) -> dict[str, Any]:
+    """A venue from a frame and its anchor (field, size, length, width, homography)."""
     f = min(1.0, WORK_SIDE / max(rgb.shape[:2]))
     small = cv2.resize(rgb, None, fx=f, fy=f, interpolation=cv2.INTER_AREA) if f < 1 else rgb
     ok, jpeg = cv2.imencode(".jpg", cv2.cvtColor(small, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 92])
     if not ok:
         raise ValueError("could not encode the venue picture")
-    doc = {
+    return {
         "kind": KIND,
         "version": VERSION,
-        "name": name or anchor.get("name") or video_path.stem,
+        "name": name,
         "field": anchor["field"],
         "size": anchor.get("size"),
         "length": float(anchor["length"]),
         "width": float(anchor["width"]),
         "homography": [float(v) for v in anchor["homography"]],
         "image": base64.b64encode(jpeg.tobytes()).decode("ascii"),
-        "source": {"video_sha256": sha, "t": float(anchor["t"])},
+        "source": {"t": float(anchor["t"])},
     }
-    Venue(doc)  # refuse a venue that could never match
-    return doc
+
+
+def venues_from_anchors(video_path: Path, anchors: list[dict[str, Any]]) -> list[Venue]:
+    """Venues from the coach's anchors on this very video (times on its clock); unusable ones are skipped."""
+    out: list[Venue] = []
+    for a in anchors:
+        rgb = _frame_at(video_path, float(a["t"]))
+        if rgb is None:
+            log.warning("no frame at %.2f s for anchor %s", a["t"], a.get("id"))
+            continue
+        try:
+            out.append(Venue(venue_doc(rgb, a, f"anchor at {a['t']:.0f} s")))
+        except ValueError as e:
+            log.warning("anchor %s skipped: %s", a.get("id"), e)
+    return out
 
 
 def _frame_at(video_path: Path, t: float) -> np.ndarray | None:
@@ -237,23 +258,51 @@ def match_film(
     header = json.loads((result_dir / "header.json").read_text(encoding="utf-8"))
     frames, _ = output.read_chunks(result_dir, header)
     times = sorted(f["t"] for f in frames)
-    stretches = _stretches(times, sorted(header.get("scene_cuts", [])))
+    out = match_times(video_path, venues, times, sorted(header.get("scene_cuts", [])), on_progress)
+    out["video_sha256"] = header["video"]["sha256"]
+    return out
+
+
+def match_span(
+    video_path: Path,
+    venues: list[Venue],
+    start: float,
+    end: float,
+    cuts: list[float],
+    on_progress: Callable[[int, int], None] = lambda done, total: None,
+) -> dict[str, Any]:
+    """The same for a stretch of a video with no result at hand (the tracking helper's Fill in this film)."""
+    times = [float(t) for t in np.arange(start, end, 1.0)]
+    return match_times(video_path, venues, times, sorted(cuts), on_progress)
+
+
+def match_times(
+    video_path: Path,
+    venues: list[Venue],
+    times: list[float],
+    cuts: list[float],
+    on_progress: Callable[[int, int], None] = lambda done, total: None,
+) -> dict[str, Any]:
+    """Try frames near `times`, stretch by stretch, and keep each stretch's best match."""
+    stretches = _stretches(times, cuts)
     proposals: list[dict[str, Any]] = []
     for k, ts in enumerate(stretches):
         best: dict[str, Any] | None = None
         tries = _tries(ts)
-        windows = [(t - 0.005, t + 0.005) for t in tries]
+        # The first frame at or after each try (a processed frame's own time when the times are a result's).
+        windows = [(t - 0.005, t + 0.05) for t in tries]
+        seen: set[int] = set()
         for n, ft, rgb in video.iter_windows(video_path, windows):
-            t = tries[n]
-            if abs(ft - t) > 0.005:
+            if n in seen:
                 continue
+            seen.add(n)
             for v in venues:
                 m = match_frame(v, rgb)
                 if m is None or m["alignment"] < MIN_ALIGNMENT:
                     continue
                 score = m["alignment"] * np.log1p(m["inliers"])
                 if best is None or score > best["_score"]:
-                    best = {"t": round(t, 3), "venue": v.name, **_field_of(v), **m, "_score": score}
+                    best = {"t": round(ft, 3), "venue": v.name, **_field_of(v), **m, "_score": score}
             if best and best["inliers"] >= GOOD_INLIERS and best["alignment"] >= GOOD_ALIGNMENT:
                 break
         if best:
@@ -261,13 +310,7 @@ def match_film(
             proposals.append(best)
         on_progress(k + 1, len(stretches))
     log.info("%d of %d stretches matched a venue", len(proposals), len(stretches))
-    return {
-        "kind": PROPOSALS_KIND,
-        "version": VERSION,
-        "video_sha256": header["video"]["sha256"],
-        "stretches": len(stretches),
-        "proposals": proposals,
-    }
+    return {"kind": PROPOSALS_KIND, "version": VERSION, "stretches": len(stretches), "proposals": proposals}
 
 
 def _field_of(v: Venue) -> dict[str, Any]:

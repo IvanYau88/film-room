@@ -21,10 +21,22 @@ import { clipsFingerprint } from "@/summary/fingerprint";
 import { carriedHidden, carryNames, sameTracking } from "@/tracking/carry";
 import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
-import type { FieldAnchor } from "@/tracking/field";
+import { anchorField, checkAnchor, type FieldAnchor, type FieldId, type Mat3, type PitchSize, type VenueMatch } from "@/tracking/field";
 import type { TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
-import type { RunSummary } from "@/tracking/types";
+import type { RunSummary, TrackingRequestKind } from "@/tracking/types";
+
+/** A film already has an active helper request of the other kind (Track this film or Fill in this film). */
+export class RequestBusyError extends Error {}
+
+/** One venue-matching proposal from the helper, in YouTube time. */
+export interface FieldProposal {
+  t: number;
+  field: FieldId;
+  size: PitchSize | null;
+  homography: Mat3;
+  match: VenueMatch;
+}
 import type { DetectorCheck } from "@/tracking/detector-checks";
 import { HELPER_ONLINE_SEC, MAX_REQUEST_TEXT, REQUEST_STALE_SEC } from "@/tracking/requests";
 import {
@@ -168,6 +180,7 @@ function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Prom
 
 const toRequestInfo = (r: RequestRow): TrackingRequestInfo => ({
   id: r.id,
+  kind: r.kind,
   status: r.status,
   includeThrows: r.includeThrows,
   progress: r.progress,
@@ -970,37 +983,48 @@ export function createRepo(db: Db) {
      * Queue a request for a film, dropping its finished one. A film has at most one active request: asking
      * again while one is active returns it unchanged.
      */
-    async queueTrackingRequest(filmId: string, includeThrows = false): Promise<{ request: TrackingRequestInfo; created: boolean }> {
+    async queueTrackingRequest(
+      filmId: string,
+      includeThrows = false,
+      kind: TrackingRequestKind = "track",
+    ): Promise<{ request: TrackingRequestInfo; created: boolean }> {
       return db.transaction(async (tx) => {
         const [active] = await tx
           .select()
           .from(trackingRequests)
           .where(and(eq(trackingRequests.filmId, filmId), requestIsActive));
+        if (active && active.kind !== kind) {
+          throw new RequestBusyError(
+            active.kind === "track"
+              ? "The film is being tracked: fill in the field once it is done"
+              : "The helper is filling in the field for this film: track it once that is done",
+          );
+        }
         if (active) return { request: toRequestInfo(active), created: false };
-        await tx.delete(trackingRequests).where(eq(trackingRequests.filmId, filmId));
-        const [row] = await tx.insert(trackingRequests).values({ filmId, includeThrows }).returning();
+        await tx.delete(trackingRequests).where(and(eq(trackingRequests.filmId, filmId), eq(trackingRequests.kind, kind)));
+        const [row] = await tx.insert(trackingRequests).values({ filmId, includeThrows, kind }).returning();
         return { request: toRequestInfo(row!), created: true };
       });
     },
 
-    /** The film's latest request (the active one, or the last to finish), if any. */
-    async getTrackingRequest(filmId: string): Promise<TrackingRequestInfo | null> {
+    /** The film's latest request of a kind (the active one, or the last to finish), if any. */
+    async getTrackingRequest(filmId: string, kind: TrackingRequestKind = "track"): Promise<TrackingRequestInfo | null> {
       const [row] = await db
         .select()
         .from(trackingRequests)
-        .where(eq(trackingRequests.filmId, filmId))
+        .where(and(eq(trackingRequests.filmId, filmId), eq(trackingRequests.kind, kind)))
         .orderBy(desc(trackingRequests.createdAt))
         .limit(1);
       return row ? toRequestInfo(row) : null;
     },
 
     /** The coach cancels the film's active request; the helper learns on its next call. Null when none is active. */
-    async cancelTrackingRequest(filmId: string): Promise<TrackingRequestInfo | null> {
+    async cancelTrackingRequest(filmId: string, kind: TrackingRequestKind = "track"): Promise<TrackingRequestInfo | null> {
       return db.transaction(async (tx) => {
         const [row] = await tx
           .update(trackingRequests)
           .set({ status: "cancelled", message: null, finishedAt: new Date() })
-          .where(and(eq(trackingRequests.filmId, filmId), requestIsActive))
+          .where(and(eq(trackingRequests.filmId, filmId), eq(trackingRequests.kind, kind), requestIsActive))
           .returning();
         if (!row) return null;
         await tx.delete(trackingUploads).where(eq(trackingUploads.filmId, filmId));
@@ -1023,16 +1047,23 @@ export function createRepo(db: Db) {
      * Hand the oldest waiting request to the helper: a queued one, or one claimed by a helper that has
      * gone quiet. The new claim token replaces the old one, so the earlier helper's calls are refused.
      */
-    async claimTrackingRequest(): Promise<HelperClaim | null> {
+    /**
+     * The oldest queued request (or one whose helper went quiet) of the kinds this helper can work. A helper
+     * that names no kinds is an older one that only tracks: it is never handed a "field" request.
+     */
+    async claimTrackingRequest(kinds: readonly TrackingRequestKind[] = ["track"]): Promise<HelperClaim | null> {
       return db.transaction(async (tx) => {
         const quiet = new Date(Date.now() - REQUEST_STALE_SEC * 1000);
         const [next] = await tx
           .select({ id: trackingRequests.id })
           .from(trackingRequests)
           .where(
-            or(
-              eq(trackingRequests.status, "queued"),
-              and(inArray(trackingRequests.status, [...HELPER_STAGES]), lt(trackingRequests.updatedAt, quiet)),
+            and(
+              inArray(trackingRequests.kind, [...kinds]),
+              or(
+                eq(trackingRequests.status, "queued"),
+                and(inArray(trackingRequests.status, [...HELPER_STAGES]), lt(trackingRequests.updatedAt, quiet)),
+              ),
             ),
           )
           .orderBy(asc(trackingRequests.createdAt))
@@ -1046,15 +1077,81 @@ export function createRepo(db: Db) {
           .where(eq(trackingRequests.id, next.id))
           .returning();
         const [film] = await tx.select({ youtubeId: films.youtubeId }).from(films).where(eq(films.id, row!.filmId));
-        const [run] = await tx.select({ id: trackingRuns.id }).from(trackingRuns).where(eq(trackingRuns.filmId, row!.filmId)).limit(1);
-        return { id: row!.id, claim, filmId: row!.filmId, youtubeId: film!.youtubeId, hasRun: run !== undefined, includeThrows: row!.includeThrows };
+        const [run] = await tx
+          .select({
+            id: trackingRuns.id,
+            youtubeOffsetSec: trackingRuns.youtubeOffsetSec,
+            sceneCuts: trackingRuns.sceneCuts,
+            summary: trackingRuns.summary,
+            durationSec: trackingRuns.durationSec,
+          })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.filmId, row!.filmId))
+          .limit(1);
+        const out: HelperClaim = {
+          id: row!.id,
+          claim,
+          filmId: row!.filmId,
+          youtubeId: film!.youtubeId,
+          hasRun: run !== undefined,
+          includeThrows: row!.includeThrows,
+          kind: row!.kind,
+        };
+        if (row!.kind === "field" && run) {
+          const anchors = (await tx.select().from(fieldAnchors).where(and(eq(fieldAnchors.runId, run.id), eq(fieldAnchors.proposed, false))))
+            .map((a) => {
+              const field = anchorField(a);
+              const homography = a.homography ?? checkAnchor(field, a.points).homography;
+              return homography
+                ? { id: a.id, t: a.t + run.youtubeOffsetSec, field: a.field, size: a.size, length: field.length, width: field.width, homography: [...homography] }
+                : null;
+            })
+            .filter((a) => a !== null);
+          const [first, last] = run.summary?.trackedSpan ?? [0, run.durationSec];
+          out.field = {
+            anchors,
+            start: first + run.youtubeOffsetSec,
+            end: last + run.youtubeOffsetSec,
+            sceneCuts: run.sceneCuts.map((c) => c + run.youtubeOffsetSec),
+          };
+        }
+        return out;
       });
     },
 
     /**
-     * The helper's heartbeat and progress: the request's film id, or null when the helper no longer holds
-     * the request (the coach cancelled it, or another helper took it over), which tells it to stop.
+     * The helper's venue-matching proposals for a "field" request, in YouTube time: they replace the run's
+     * unanswered proposals and the request becomes ready, in one transaction. Null when the helper lost it.
      */
+    async finishFieldRequest(id: string, claim: string, proposals: FieldProposal[], stretches: number): Promise<boolean> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(trackingRequests)
+          .set({
+            status: "ready",
+            progress: 1,
+            message: `${proposals.length} of ${stretches} stretches of flight matched`,
+            finishedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(and(eq(trackingRequests.id, id), eq(trackingRequests.claim, claim), eq(trackingRequests.kind, "field"), requestIsActive))
+          .returning({ filmId: trackingRequests.filmId });
+        if (!row) return false;
+        const [run] = await tx
+          .select({ id: trackingRuns.id, offset: trackingRuns.youtubeOffsetSec, durationSec: trackingRuns.durationSec })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.filmId, row.filmId));
+        if (!run) return true;
+        await tx.delete(fieldAnchors).where(and(eq(fieldAnchors.runId, run.id), eq(fieldAnchors.proposed, true)));
+        const rows = proposals
+          .map((p) => ({ ...p, t: p.t - run.offset }))
+          .filter((p) => p.t >= 0 && p.t <= run.durationSec)
+          .map((p) => ({ runId: run.id, t: p.t, field: p.field, points: [], size: p.size, traces: null, homography: p.homography, match: p.match, proposed: true }));
+        if (rows.length) await tx.insert(fieldAnchors).values(rows);
+        return true;
+      });
+    },
+
     async reportTrackingRequest(
       id: string,
       claim: string,
