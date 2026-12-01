@@ -83,6 +83,8 @@ For each request the helper:
 The progress the review screen shows (queued, downloading, tracking 45%, uploading, ready, failed with the reason) comes from the helper's reports every few seconds.
 When the coach cancels, the helper learns at its next report, stops the download or the job, and deletes the video.
 Besides tracking, it works the Field panel's **Fill in this film**: it downloads the film, makes a venue from each of the coach's accepted anchors and runs venue matching over the whole film on the CPU (no graphics card needed), then sends the proposed anchors back. `tracker agent --poll-sec N` sets how often it asks for work (20 s by default), `--once` works one request and exits, and `--cookies cookies.txt` gives yt-dlp a cookies file for a film YouTube asks you to sign in for. `--set KEY=VALUE` (repeatable) overrides a profile setting for every job it works, as `tracker track --set` does.
+
+`--kinds` picks which requests a helper takes: `track`, `field` or both (the default). A PC without a working graphics card can run `tracker agent --kinds field`: it takes only Fill in this film, skips the graphics card check, and needs only the base install (`scripts/uv.sh sync`, no `--extra ml`). Track this film then waits for a GPU helper, for example `tracker agent --kinds track` on a rented GPU machine while it is up. Two helpers can run at once; each request goes to one of them.
 `--site` may also come from `TRACKER_SITE_URL`.
 The site address must be `https://` unless it is this machine (`http://localhost:3000` for a local app), so the token never crosses a network in the clear.
 

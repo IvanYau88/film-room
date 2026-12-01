@@ -32,7 +32,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -109,9 +109,20 @@ class Claim:
 class SiteClient:
     """The site's helper routes (`/api/tracker-helper/...`) over HTTP, with the helper token."""
 
-    def __init__(self, base_url: str, token: str, sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        sleep: Callable[[float], None] = time.sleep,
+        kinds: Sequence[str] = KINDS,
+    ) -> None:
+        unknown = [k for k in kinds if k not in KINDS]
+        if unknown or not kinds:
+            got = ", ".join(kinds) or "none"
+            raise ConfigError(f"job kinds must be some of {', '.join(KINDS)}; got {got}")
         self.base_url = base_url.rstrip("/")
         self.token = token
+        self.kinds = list(dict.fromkeys(kinds))
         self._sleep = sleep
 
     def _call(
@@ -164,7 +175,7 @@ class SiteClient:
 
     def claim_next(self) -> Claim | None:
         """Ask for work (this also shows the coach the helper is running)."""
-        body = {"kinds": list(KINDS)}
+        body = {"kinds": self.kinds}
         request = (self._call("POST", "/api/tracker-helper/claim", body=body) or {}).get("request")
         if not request:
             return None
@@ -619,8 +630,13 @@ class Agent:
             )
         self.service.start()
         try:
-            self._announce_gpu()
-            log.info("tracking helper ready; waiting for requests from %s", self.site.base_url)
+            if "track" in self.site.kinds:
+                self._announce_gpu()
+            log.info(
+                "helper ready for %s requests; waiting for them from %s",
+                " and ".join(self.site.kinds),
+                self.site.base_url,
+            )
             failures = 0
             last_problem = ""
             while not stop.is_set():
