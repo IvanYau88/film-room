@@ -784,6 +784,10 @@ TRACKER_TEST_ML=1 tracker/scripts/uv.sh run pytest -m ml   # ONNX vs PyTorch par
 
 The tests use a fake, content-driven detector on synthetic videos, so they need neither the GPU nor PyTorch.
 
+### Several films in one rented session
+
+`scripts/batch.sh films.txt` tracks every film listed (`name|source|profile` per line; a source is a path or a Google Drive file id fetched with gdown, which needs the file shared as "Anyone with the link") with the disc on, skips finished ones, carries on past a failed one, and packs each result as `out/NAME.tar.gz`. Use `--profile drone-day` (ground rule off) for daylight footage.
+
 To compare tracker settings without paying for detection again (`src/film_room_tracker/detcache.py`): run once with `TRACKER_RECORD_DETECTIONS=FILE`, then rerun the same video, `--start`/`--end`, frame rate and tiling with `TRACKER_REPLAY_DETECTIONS=FILE` and any `--set tracker.*` change. A replay that asks for different tiles stops with an error. The file is a pickle: only replay files you recorded yourself.
 A recording made with `tracker.detect_every = 1` also replays with a larger `detect_every` (the frames not detected skip their answer), so record at `--set tracker.process_fps=30` once and both 30 fps and, with `--set tracker.detect_every=2`, 15 fps tracking replay from it on a CPU. `tracker.match_box_scale` (default 1, off) grows every box by that factor about its centre for matching only, as in buffered IoU: a small player who moves most of their width between processed frames still overlaps their track. Try 1.2 to 1.5 against 1, scored by `npm run tracking:score` with the coach's names carried over.
 
