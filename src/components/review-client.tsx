@@ -975,6 +975,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   run={tracking.run}
                   nowSec={nowSec}
                   paused={!playing}
+                  player={playerRef}
                   showLines={showFieldLines}
                   version={fieldVersion}
                   preview={fieldPreview}

@@ -27,6 +27,7 @@ const proposalsRoute = await import("./[id]/tracking/field/proposals/route");
 const venueRoute = await import("./[id]/tracking/field/venue/route");
 const viewRoute = await import("./[id]/tracking/field/view/route");
 const gapsRoute = await import("./[id]/tracking/field/gaps/route");
+const mappingsRoute = await import("./[id]/tracking/field/mappings/route");
 
 const SECRET = "test-secret-test-secret-test-secret-0123";
 const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
@@ -118,6 +119,19 @@ describe("venue matching", () => {
     const after = await gaps();
     expect(after.mappedShare).toBeGreaterThan(0);
     expect(after.gaps.some((g) => g.start <= 1 && g.end >= 1)).toBe(false);
+
+    // The same mapping, frame by frame, for drawing the lines while the video plays.
+    const live = (await (await mappingsRoute.GET(req("GET", undefined, "?from=0&to=3"), params())).json()) as {
+      t: number[];
+      h: (number[] | null)[];
+      a: number[];
+      anchors: { id: string }[];
+    };
+    expect(live.anchors.map((a) => a.id)).toEqual([anchors[0]!.id]);
+    const k = live.t.findIndex((t) => Math.abs(t - 1) < 0.1);
+    expect(live.h[k]).toHaveLength(9);
+    expect(live.a[k]).toBe(0);
+    expect((await mappingsRoute.GET(req("GET", undefined, "?from=0&to=100"), params())).status).toBe(400);
   });
 
   it("replaces unanswered proposals on a new upload and refuses another video's", async () => {
