@@ -82,7 +82,7 @@ For each request the helper:
 
 The progress the review screen shows (queued, downloading, tracking 45%, uploading, ready, failed with the reason) comes from the helper's reports every few seconds.
 When the coach cancels, the helper learns at its next report, stops the download or the job, and deletes the video.
-`tracker agent --poll-sec N` sets how often it asks for work (20 s by default), `--once` works one request and exits, and `--cookies cookies.txt` gives yt-dlp a cookies file for a film YouTube asks you to sign in for.
+`tracker agent --poll-sec N` sets how often it asks for work (20 s by default), `--once` works one request and exits, and `--cookies cookies.txt` gives yt-dlp a cookies file for a film YouTube asks you to sign in for. `--set KEY=VALUE` (repeatable) overrides a profile setting for every job it works, as `tracker track --set` does.
 `--site` may also come from `TRACKER_SITE_URL`.
 The site address must be `https://` unless it is this machine (`http://localhost:3000` for a local app), so the token never crosses a network in the clear.
 
@@ -551,6 +551,12 @@ The defaults were chosen from the strongest evidence available:
 
 - **FP16 vs FP32**: both precisions on the same frames, boxes matched one to one.
 - **BoT-SORT vs ByteTrack, 15 vs 30 Hz**: the same clip through each, compared on proxies that do not need labels: tracks that start or end in the middle of the field (players do not appear or vanish there, so each one is a break or a swap), track lengths, and tracked boxes per frame against the people actually on screen, plus a look at the debug video in the clusters.
+
+### Detecting every other frame at 30 fps
+
+On recorded detections of 10-28's first 5 minutes (8,991 frames at 30 fps), scored against the coach's names with `tracker score-names`: tracking at 30 fps and running the detector on every frame gave identity F1 0.756, 51 switches, 4.19 tracks per named player-minute; every 2nd frame 0.785, 39 switches, 3.52 (purity 0.969 against 0.963, coverage 99.2% against 99.4%); every 3rd 0.746 (purity 0.923: swaps); every 4th 0.630. Between detections the tracker runs on its motion prediction, which seems to hold through a crowd better than a fresh, jittery box. `match_box_scale` 1.3 or 1.6 and a 4 s `track_buffer_sec` moved nothing beyond 1%.
+
+`--set tracker.process_fps=30 --set tracker.detect_every=2` runs the detector as often as the 15 fps default, so it costs the same GPU time (more decoding and tracking on the CPU, and twice the frames in the result). Not yet the default: it was compared with 30 fps every frame, not with the 15 fps default, on one stretch of one film. Track the next film with it (`tracker agent --set ...` for Track this film) and compare its breaks and swaps with the others first.
 
 ### Venue matching
 
