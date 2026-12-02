@@ -40,6 +40,7 @@ import type { Area } from "@/tracking/area-hide";
 import { prefetchLikely } from "./likely-cache";
 import { Loupe } from "./loupe";
 import { GameSetup } from "./game-setup";
+import { NumbersPanel } from "./numbers-panel";
 import { NameMoment } from "./name-moment";
 import { currentItem, NamePlayers, QueueCard, type QueueState } from "./name-queue";
 import type { OddName } from "@/tracking/odd-names";
@@ -1263,6 +1264,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 setLabelVersion((v) => v + 1);
               }}
             />
+          )}
+
+          {tracking?.run && (
+            <NumbersPanel filmId={film.id} roster={roster} version={labelVersion} onFindAll={findAll} />
           )}
 
           {tracking?.run && (

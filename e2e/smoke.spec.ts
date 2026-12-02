@@ -9,6 +9,7 @@ const seed = JSON.parse(readFileSync(new URL(".seed.json", import.meta.url), "ut
   filmId: string;
   playerSlug: string;
   twiceName: string;
+  numberedName: string;
 };
 
 // YouTube is not part of the app: the embed is blocked, so the run needs no network and never flakes on it.
@@ -154,5 +155,20 @@ test("game film: the other team is marked by shirt colour in one click", async (
   await expect(page.getByRole("status").filter({ hasText: /as the other team/ })).toBeVisible();
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("status").filter({ hasText: /Took the other-team mark off/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("name by number: a player's number read on a track opens their Find all", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const list = page.getByRole("list", { name: "Players by number" });
+  await expect(list).toContainText("#7");
+  await expect(list).toContainText(seed.numberedName);
+  await checkPage(page, "name-by-number");
+  await list.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText("#7 read 4 times")).toBeVisible();
+  await checkPage(page, "name-by-number-find");
   expect(errors).toEqual([]);
 });

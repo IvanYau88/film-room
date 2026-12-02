@@ -190,6 +190,13 @@
       "when": 1796099005719,
       "tag": "0026_helper_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796246261088,
+      "tag": "0027_jersey_numbers",
+      "breakpoints": true
     }
   ]
 }

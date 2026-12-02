@@ -37,10 +37,14 @@ try {
   await repo.setTrackLabel(run.id, b!.trackId, { startT: b!.firstT, endT: b!.lastT }, twice.id);
   // A top-down mapping: the frame (0..1) onto the 100 x 37 m field.
   await repo.addFieldAnchor(run.id, { t: 2, field: "usau", points: [], homography: [100, 0, 0, 0, 37, 0, 0, 0, 1] });
+  // A jersey number read on an unnamed track, for "Name by number".
+  const numbered = players[2] ?? players[0]!;
+  await repo.setPlayerNumber(numbered.id, "7");
+  await repo.setJerseyVotes(run.id, { "21": { "7": 4, "1": 1 } }, false);
   await repo.createClip(film.id, { startSec: 1, endSec: 6, tag: "positive", note: "Good cut", status: "accepted", playerIds: [named.id] });
   await repo.addHelperKey("Laptop", "0".repeat(64));
   await repo.useHelperKey("0".repeat(64));
-  writeFileSync(new URL(".seed.json", import.meta.url), JSON.stringify({ filmId: film.id, playerId: named.id, playerSlug: named.slug, twiceName: twice.name }));
+  writeFileSync(new URL(".seed.json", import.meta.url), JSON.stringify({ filmId: film.id, playerId: named.id, playerSlug: named.slug, twiceName: twice.name, numberedName: numbered.name }));
   console.log(`e2e seed: film ${film.id}, ${run.trackCount} tracks`);
 } finally {
   await handle.close();

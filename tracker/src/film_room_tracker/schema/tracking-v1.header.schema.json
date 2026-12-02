@@ -1000,6 +1000,29 @@
               "reason"
             ],
             "additionalProperties": false
+          },
+          "jersey": {
+            "description": "Present when the tracker's number reader read a number on this track's back. Evidence only: the app suggests the roster player wearing it and the coach names",
+            "type": "object",
+            "properties": {
+              "votes": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^\\d{1,2}$"
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "description": "Jersey number (one or two digits, \"00\" as written) -> how many sampled boxes read it"
+              }
+            },
+            "required": [
+              "votes"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

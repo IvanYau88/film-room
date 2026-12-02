@@ -296,7 +296,13 @@ export function FindRow({
             <span className="block h-full rounded-full bg-accent" style={{ width: percent(c.score) }} />
           </span>
           <span className="tabular-nums">{percent(c.score)}</span>
-          <span>{c.via === "continues" ? "carries on from a named track" : "looks alike"}</span>
+          <span>
+            {c.via === "number" && c.number
+              ? `#${c.number.read} read ${c.number.votes} ${c.number.votes === 1 ? "time" : "times"}${c.score < 0.5 ? ", another track shows it at the same time" : ""}`
+              : c.via === "continues"
+                ? "carries on from a named track"
+                : "looks alike"}
+          </span>
         </div>
       </div>
       <div className="flex w-full flex-wrap gap-1.5 sm:w-auto sm:shrink-0 [&>button]:flex-1 sm:[&>button]:flex-none">

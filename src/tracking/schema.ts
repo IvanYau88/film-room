@@ -18,6 +18,8 @@ import { z } from "zod";
  *   and its thrower and receiver, is an estimate. A flight may also carry `thrower_candidates` (a ranked
  *   shortlist, the first being `thrower_track_id`) and the `release` the thrower was judged from.
  *
+ * - `jersey` (optional) on a track counts the jersey numbers read on its back; the app suggests the roster
+ *   player wearing the number and never names on its own.
  * - `cam` (optional) on each frame is how the camera moved since the previous processed frame; with
  *   `pipeline.camera_motion` every processed frame is listed, so the motions chain (`field.ts`).
  *
@@ -99,6 +101,16 @@ export const offFieldSchema = z.object({
   outside_share: unit.optional().describe("ground only: share of the frames it was judged in that it spent off the lit field"),
 });
 
+/** Longest list of distinct numbers read on one track. */
+const MAX_JERSEY_READS = 20;
+
+export const trackJerseySchema = z.object({
+  votes: z
+    .record(z.string().regex(/^\d{1,2}$/), positiveInt)
+    .refine((v) => Object.keys(v).length <= MAX_JERSEY_READS, `At most ${MAX_JERSEY_READS} numbers`)
+    .describe('Jersey number (one or two digits, "00" as written) -> how many sampled boxes read it'),
+});
+
 export const trackSchema = z.object({
   track_id: positiveInt.describe("Unique within this run only"),
   first_t: seconds,
@@ -115,6 +127,9 @@ export const trackSchema = z.object({
     .describe(
       "Present when the tracker suspects this is someone off the field (bench, bags, another field). A suggestion: the app hides the track like a coach's Not a player mark, and the coach can restore it",
     ),
+  jersey: trackJerseySchema
+    .optional()
+    .describe("Present when the tracker's number reader read a number on this track's back. Evidence only: the app suggests the roster player wearing it and the coach names"),
 });
 
 export const jobSchema = z.object({

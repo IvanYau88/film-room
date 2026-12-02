@@ -4,17 +4,21 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { Player } from "@/lib/types";
+import { JERSEY_NUMBER, parseRosterLine } from "@/tracking/numbers";
 import { btn, btnDanger, btnPrimary, field } from "./ui";
 
 function Row({ player, onChanged }: { player: Player; onChanged: () => void }) {
   const [name, setName] = useState(player.name);
+  const [number, setNumber] = useState(player.number ?? "");
   const [error, setError] = useState<string | null>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
   // The row may sit at the bottom of the screen, so bring its refusal into view.
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
-  const dirty = name.trim() !== player.name && name.trim().length > 0;
+  const nameDirty = name.trim() !== player.name && name.trim().length > 0;
+  const numberDirty = number.trim() !== (player.number ?? "");
+  const dirty = (nameDirty || numberDirty) && (number.trim() === "" || JERSEY_NUMBER.test(number.trim()));
 
   async function call(fn: () => Promise<unknown>) {
     setError(null);
@@ -27,9 +31,30 @@ function Row({ player, onChanged }: { player: Player; onChanged: () => void }) {
   }
 
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2">
+    <li className="grid grid-cols-[minmax(0,1fr)_4rem_auto_auto] gap-2">
       <input className={field} value={name} onChange={(e) => setName(e.target.value)} aria-label={`Name for ${player.name}`} maxLength={60} />
-      <button type="button" className={btn} disabled={!dirty} onClick={() => call(() => api(`/api/players/${player.id}`, { method: "PATCH", body: { name } }))}>
+      <input
+        className={field}
+        value={number}
+        onChange={(e) => setNumber(e.target.value)}
+        placeholder="#"
+        inputMode="numeric"
+        aria-label={`Jersey number for ${player.name}`}
+        maxLength={2}
+      />
+      <button
+        type="button"
+        className={btn}
+        disabled={!dirty}
+        onClick={() =>
+          call(() =>
+            api(`/api/players/${player.id}`, {
+              method: "PATCH",
+              body: { ...(nameDirty ? { name } : {}), ...(numberDirty ? { number: number.trim() } : {}) },
+            }),
+          )
+        }
+      >
         Save
       </button>
       <button
@@ -112,11 +137,12 @@ export function AddTeam() {
         setError(null);
         setBusy(true);
         const failed: string[] = [];
-        for (const name of list) {
+        for (const line of list) {
+          const { name, number } = parseRosterLine(line);
           try {
-            await api("/api/players", { body: { name, team: team.trim() } });
+            await api("/api/players", { body: { name, team: team.trim(), ...(number ? { number } : {}) } });
           } catch {
-            failed.push(name);
+            failed.push(line);
           }
         }
         setBusy(false);
@@ -131,7 +157,7 @@ export function AddTeam() {
         className={`${field} min-h-32`}
         value={names}
         onChange={(e) => setNames(e.target.value)}
-        placeholder="One player per line"
+        placeholder="One player per line, with a jersey number if you like: Sam #23"
         aria-label="Players to add, one per line"
       />
       <button type="submit" className={btnPrimary} disabled={busy || !team.trim() || list.length === 0}>

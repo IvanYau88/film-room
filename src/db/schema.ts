@@ -41,6 +41,8 @@ export const players = pgTable(
      * the coach names). Only our own players appear on the Team page, get accounts or see anything.
      */
     team: text("team").notNull().default(""),
+    /** Jersey number, one or two digits ("00" as written), for suggesting names from numbers read on film. */
+    number: text("number"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("players_team_name_lower_idx").on(t.team, sql`lower(${t.name})`)],
@@ -223,6 +225,12 @@ export const trackingRuns = pgTable("tracking_runs", {
    * Moved with the coach's other marks on re-import (`insertRun`).
    */
   opponentTracks: jsonb("opponent_tracks").$type<number[]>().notNull().default([]),
+  /**
+   * Jersey numbers read on tracks after import (the numbers route), track id -> number -> reads. Read with
+   * `tracks` through `withJersey`, replacing a track's own `jersey`. Kept out of `tracks`, which servers cache
+   * as never changing. Dropped with the run on re-import: a new result carries its own reads.
+   */
+  jerseyVotes: jsonb("jersey_votes").$type<Record<string, Record<string, number>>>().notNull().default({}),
   /**
    * Names the coach confirmed in "Check names" (track and player), so the check does not ask about them again.
    * Moved with the coach's other marks on re-import (`insertRun`).

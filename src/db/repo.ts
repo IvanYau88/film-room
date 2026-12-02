@@ -83,7 +83,13 @@ type AccountRow = typeof accounts.$inferSelect;
 type RequestRow = typeof trackingRequests.$inferSelect;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-const toPlayer = (r: PlayerRow): Player => ({ id: r.id, slug: r.slug, name: r.name, ...(r.team ? { team: r.team } : {}) });
+const toPlayer = (r: PlayerRow): Player => ({
+  id: r.id,
+  slug: r.slug,
+  name: r.name,
+  ...(r.team ? { team: r.team } : {}),
+  ...(r.number ? { number: r.number } : {}),
+});
 
 /** Everything but the password hash, which only `findAccountForSignIn` and `getPasswordHash` return. */
 const toAccount = (r: AccountRow): Account => ({
@@ -475,6 +481,12 @@ export function createRepo(db: Db) {
       return row ? toPlayer(row) : null;
     },
 
+    /** Set or clear a player's jersey number. */
+    async setPlayerNumber(id: string, number: string | null): Promise<Player | null> {
+      const [row] = await db.update(players).set({ number }).where(eq(players.id, id)).returning();
+      return row ? toPlayer(row) : null;
+    },
+
     async acceptedClipCounts(): Promise<Record<string, number>> {
       const rows = await db
         .select({ playerId: clipPlayers.playerId, n: count() })
@@ -684,6 +696,29 @@ export function createRepo(db: Db) {
       return cached(tracksCache, runId, async () => {
         const [row] = await db.select({ tracks: trackingRuns.tracks }).from(trackingRuns).where(eq(trackingRuns.id, runId));
         return row?.tracks ?? [];
+      });
+    },
+
+    /** Jersey number reads added after import (`tracking_runs.jersey_votes`), track id -> number -> reads. */
+    async getJerseyVotes(runId: string): Promise<Record<string, Record<string, number>>> {
+      const [row] = await db.select({ votes: trackingRuns.jerseyVotes }).from(trackingRuns).where(eq(trackingRuns.id, runId));
+      return row?.votes ?? {};
+    },
+
+    /** Store number reads for tracks, replacing what those tracks had; `replace` drops every other track's too. */
+    async setJerseyVotes(runId: string, votes: Record<string, Record<string, number>>, replace: boolean): Promise<number> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ votes: trackingRuns.jerseyVotes })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId))
+          .for("update");
+        if (!row) return 0;
+        const next = Object.fromEntries(
+          Object.entries({ ...(replace ? {} : row.votes), ...votes }).filter(([, v]) => Object.keys(v).length > 0),
+        );
+        await tx.update(trackingRuns).set({ jerseyVotes: next }).where(eq(trackingRuns.id, runId));
+        return Object.keys(next).length;
       });
     },
 
