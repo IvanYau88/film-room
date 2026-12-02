@@ -335,3 +335,11 @@ def test_openvino_session_uses_the_plugin_device(monkeypatch: pytest.MonkeyPatch
     assert device.ep_metadata["ov_device"] == "GPU" and opts["precision"] == "FP16"  # type: ignore[attr-defined]
     assert opts["cache_dir"].endswith("openvino-cache")
     assert gpu.info.precision == "fp16" and gpu.batch_size == 16  # type: ignore[attr-defined]
+
+
+def test_large_uses_the_2026_checkpoint():
+    # rfdetr 1.11's RFDETRLarge refuses the deprecated patch-14 "rf-detr-large.pth".
+    from film_room_tracker.detectors.rfdetr import weights_name
+
+    assert weights_name("large") == "rf-detr-large-2026.pth"
+    assert weights_name("medium") == "rf-detr-medium.pth"

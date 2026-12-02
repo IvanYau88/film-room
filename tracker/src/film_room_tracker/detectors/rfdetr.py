@@ -36,6 +36,9 @@ _CLASS_NAMES = {
     "medium": "RFDETRMedium",
     "large": "RFDETRLarge",
 }
+#: Checkpoint file per variant. rfdetr 1.11's RFDETRLarge (patch 16) is the 2026 model; "rf-detr-large.pth" is
+#: the deprecated patch-14 large, which RFDETRLarge refuses to load.
+_WEIGHTS = {"large": "rf-detr-large-2026.pth"}
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 # The pretrained checkpoints use COCO's 91-slot category layout, where slot 1 is "person".
@@ -92,6 +95,11 @@ def _file_sha256(path: Path) -> str:
     return digest
 
 
+def weights_name(variant: str) -> str:
+    """The checkpoint file RF-DETR downloads for a variant, under the models directory."""
+    return _WEIGHTS.get(variant, f"rf-detr-{variant}.pth")
+
+
 def _load_torch_model(variant: str, models_dir: Path) -> tuple[Any, Path]:
     """Build the RF-DETR model with its weights cached in models_dir (downloaded on first use)."""
     models_dir.mkdir(parents=True, exist_ok=True)
@@ -102,7 +110,7 @@ def _load_torch_model(variant: str, models_dir: Path) -> tuple[Any, Path]:
     # DINOv2 backbone weights", which is expected for the pretrained detector) only mislead in job logs.
     logging.getLogger("rf-detr").setLevel(logging.ERROR)
     cls = getattr(rfdetr, _CLASS_NAMES[check_variant(variant)])
-    weights = models_dir / f"rf-detr-{variant}.pth"
+    weights = models_dir / weights_name(variant)
     meta = finetune_meta(models_dir)
     if meta is not None:
         # Fine-tuned weights (`tracker finetune`): never downloaded, and their head has their own classes.
@@ -344,7 +352,7 @@ class RfDetrOnnxDetector:
             variant=variant,
             package="rfdetr",
             package_version=rfdetr_version(),
-            weights_sha256=_file_sha256(models_dir / f"rf-detr-{variant}.pth"),
+            weights_sha256=_file_sha256(models_dir / weights_name(variant)),
             license=RFDETR_LICENSE,
             input_px=int(inp.shape[-1]),
             precision="fp16" if (trt and trt_fp16) or (ov and ov_target == "GPU" and ov_fp16) else "fp32",
