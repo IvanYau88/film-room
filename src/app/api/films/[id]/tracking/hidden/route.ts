@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
 import { tracksInArea } from "@/tracking/area-hide";
+import { anchorField, carryAnchors } from "@/tracking/field";
+import { offFieldTracks } from "@/tracking/game-setup";
 import { toFileTime } from "@/tracking/schema";
 import { requireCoach } from "@/tracking/server";
 import type { HiddenTrack } from "@/tracking/types";
@@ -42,6 +44,8 @@ const bodySchema = z.union([
   }),
   /** Restore every track the tracker tagged as off the field at once. */
   z.object({ restoreOffField: z.literal(true) }),
+  /** Hide everyone whose feet stay outside the mapped field lines over the whole film (`offFieldTracks`). */
+  z.object({ offFieldByLines: z.literal(true) }),
   /** Several tracks at once: everyone in an area the coach dragged over (far background, a crowd). */
   z.object({ trackIds: z.array(z.int().min(1)).min(1).max(500), hidden: z.boolean() }),
   /**
@@ -70,6 +74,22 @@ export const PUT = route(async (req: Request, { params }: Ctx) => {
   if ("restoreOffField" in body) {
     const ids = await repo.restoreOffFieldTracks(run.id);
     return NextResponse.json({ hiddenTracks: ids, hidden: await hiddenTracks(id) });
+  }
+  if ("offFieldByLines" in body) {
+    const [all, frames, labels] = await Promise.all([
+      repo.listFieldAnchors(run.id),
+      repo.trackingFrames(run.id, 0, Number.MAX_SAFE_INTEGER),
+      repo.listTrackLabels(run.id),
+    ]);
+    // Proposed anchors (venue matching) map nothing until the coach accepts them.
+    const anchors = all.filter((a) => !a.proposed);
+    if (!anchors.length) throw new HttpError(409, "Map the field first: anchor a frame in the Field panel");
+    const mappings = carryAnchors(frames, anchors, { sceneCuts: run.sceneCuts, assumeStill: !run.cameraMotion });
+    const fields = new Map(anchors.map((a) => [a.id, anchorField(a)]));
+    const skip = new Set([...labels.map((l) => l.trackId), ...run.hiddenTracks]);
+    const { trackIds, judged } = offFieldTracks(frames, mappings, (id) => fields.get(id) ?? null, skip);
+    const ids = trackIds.length ? await repo.setTracksHidden(run.id, trackIds, true) : run.hiddenTracks;
+    return NextResponse.json({ hiddenTracks: ids, hidden: await hiddenTracks(id), count: trackIds.length, judged });
   }
   const known = new Set((await repo.getTrackEnds(run.id)).map((t) => t.trackId));
   if ("area" in body) {
