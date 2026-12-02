@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { filmName } from "@/lib/film-title";
 import { coachPage, getViewer } from "@/auth/server";
 import { getRepo } from "@/db";
 import { otherTeams, rosterFor } from "@/lib/teams";
@@ -57,5 +58,5 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const { id } = await params;
   if (!isFilmId(id) || (await getViewer())?.role !== "coach") return {};
   const film = await (await getRepo()).getFilm(id);
-  return { title: film?.title ?? "Film" };
+  return { title: film ? filmName(film.title, film.filmedOn).display : "Film" };
 }

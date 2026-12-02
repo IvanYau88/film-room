@@ -224,8 +224,8 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
                       {hidden.map((h) => (
                         <li key={h.trackId} className="flex items-center justify-between gap-2 rounded-lg bg-surface-2 px-2 py-1">
                           <span>
-                            Track {h.trackId}
-                            <span className="ml-2 text-soft">
+                            Box at
+                            <span className="ml-1 text-soft">
                               {formatTime(h.startSec)} - {formatTime(h.endSec)}
                             </span>
                             <span className="block text-xs text-soft">{hiddenReasonText(h.reason)}</span>

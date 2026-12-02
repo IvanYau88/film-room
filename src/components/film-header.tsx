@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { filmName, longDay } from "@/lib/film-title";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { filmTeams, OUR_TEAM } from "@/lib/teams";
@@ -80,17 +81,18 @@ export function FilmHeader({ film, teams = [], onChange }: { film: Film; teams?:
     );
   }
 
+  const named = filmName(film.title, film.filmedOn);
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-xl font-semibold leading-tight tracking-tight sm:text-2xl">{film.title}</h1>
+        <h1 className="text-xl font-semibold leading-tight tracking-tight sm:text-2xl">{named.fromTitle ? named.kind : film.title}</h1>
         <p className="mt-0.5 text-sm text-soft">
-          {new Date(`${film.filmedOn}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "long" })}
-          {" - "}
+          {longDay(named.playedOn)}
+          {" · "}
           <a className="underline underline-offset-2 hover:text-ink" href={youtubeWatchUrl(film.youtubeId)} target="_blank" rel="noreferrer">
             Open on YouTube
           </a>
-          {film.teams?.length ? ` - ${film.teams.map((t) => t || "Our team").join(" vs ")}` : ""}
+          {film.teams?.length ? ` · ${film.teams.map((t) => t || "Our team").join(" vs ")}` : ""}
         </p>
       </div>
       <button type="button" className={btn} onClick={() => setEditing(true)}>Edit</button>

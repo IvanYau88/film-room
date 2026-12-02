@@ -153,7 +153,7 @@ describe("naming panel and workload shots", () => {
     expect(panel(true)).not.toContain(">Opponent<");
   });
 
-  it("marks which workload shots have a field anchor", () => {
+  it("marks which workload shots have field lines", () => {
     const html = renderToStaticMarkup(
       createElement(WorkloadPanel, {
         filmId: "f",
@@ -167,9 +167,9 @@ describe("naming panel and workload shots", () => {
         onGo: noop,
       }),
     );
-    expect(html).toContain("1 of 2 shots have a field anchor");
-    expect(html.match(/>anchored</g)).toHaveLength(1);
-    expect(html.match(/>no anchor</g)).toHaveLength(1);
+    expect(html).toContain("1 of 2 shots have field lines");
+    expect(html.match(/>field mapped</g)).toHaveLength(1);
+    expect(html.match(/>no field</g)).toHaveLength(1);
   });
 });
 

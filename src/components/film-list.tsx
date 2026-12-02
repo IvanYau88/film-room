@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { youtubeThumbnailUrl } from "@/lib/youtube";
+import { filmName } from "@/lib/film-title";
 
 export interface FilmCard {
   id: string;
@@ -59,10 +59,11 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
     };
   }, [films, tracking]);
 
+  const dated = useMemo(() => films.map((f) => ({ ...f, name: filmName(f.title, f.filmedOn) })), [films]);
   const shown = useMemo(() => {
-    if (sort === "date") return films;
-    return [...films].sort((a, b) => (named[b.id] ?? -1) - (named[a.id] ?? -1));
-  }, [films, named, sort]);
+    if (sort === "date") return [...dated].sort((a, b) => b.name.playedOn.localeCompare(a.name.playedOn));
+    return [...dated].sort((a, b) => (named[b.id] ?? -1) - (named[a.id] ?? -1));
+  }, [dated, named, sort]);
 
   const toggle = (s: Sort, label: string) => (
     <button
@@ -90,22 +91,39 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
           </div>
         )}
       </div>
-      <ul className="grid gap-3 sm:grid-cols-2">
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {shown.map((f) => {
           const share = named[f.id];
+          const day = new Date(`${f.name.playedOn}T12:00:00Z`);
+          const month = day.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+          const weekday = day.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
           return (
             <li key={f.id}>
-              <Link href={`/films/${f.id}`} className="glass glass-hover group block overflow-hidden rounded-xl">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={youtubeThumbnailUrl(f.youtubeId)} alt="" className="aspect-video w-full bg-surface-2 object-cover" loading="lazy" />
-                <div className="p-3">
-                  <p className="line-clamp-2 font-medium leading-snug group-hover:underline">{f.title}</p>
-                  <p className="mt-1 text-sm text-soft">
-                    {new Date(`${f.filmedOn}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" })}
-                    {" - "}
-                    {f.clipCount} {f.clipCount === 1 ? "clip" : "clips"}
-                    {typeof share === "number" && ` - ${Math.round(share * 100)}% named`}
+              <Link href={`/films/${f.id}`} className="glass glass-hover group flex items-stretch gap-4 rounded-xl p-4">
+                <div className="flex w-14 shrink-0 flex-col items-center justify-center rounded-lg border border-line bg-surface-2 py-2 leading-none">
+                  <span className="text-xs font-medium uppercase tracking-wide text-soft">{month}</span>
+                  <span className="tnum mt-1 text-2xl font-semibold">{day.getUTCDate()}</span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium leading-snug group-hover:underline">
+                    {f.name.fromTitle ? f.name.kind : f.title}
                   </p>
+                  <p className="mt-0.5 text-sm text-soft">
+                    {weekday}
+                    {f.name.fromTitle ? "" : `, ${month} ${day.getUTCDate()}`}
+                    {" · "}
+                    {f.clipCount} {f.clipCount === 1 ? "clip" : "clips"}
+                  </p>
+                  {tracking && (
+                    <div className="mt-2 flex items-center gap-2 text-xs text-soft" title="Share of tracked player time with a confirmed name">
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
+                        <div className="h-full rounded-full bg-accent" style={{ width: `${Math.round((share ?? 0) * 100)}%` }} />
+                      </div>
+                      <span className="tnum w-16 text-right">
+                        {typeof share === "number" ? `${Math.round(share * 100)}% named` : share === null ? "no tracking" : ""}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </Link>
             </li>
