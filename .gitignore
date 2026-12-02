@@ -20,3 +20,7 @@ tracker/.data
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+
+# End-to-end run (playwright.config.ts)
+/test-results
+/e2e/.seed.json

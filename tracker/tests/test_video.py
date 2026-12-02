@@ -42,6 +42,42 @@ def test_windows_are_read_by_seeking_and_keep_the_clock_of_iter_frames(synthetic
     assert list(iter_windows(synthetic_video, [])) == []
 
 
+def _write_video(path: Path, container: str, fps: int, seconds: int) -> None:
+    import av
+
+    with av.open(str(path), "w", format=container) as out:
+        stream = out.add_stream("libx264", rate=fps)
+        stream.width, stream.height, stream.pix_fmt = 64, 32, "yuv420p"
+        stream.options = {"preset": "ultrafast", "g": str(5 * fps)}
+        for k in range(fps * seconds):
+            img = np.zeros((32, 64, 3), np.uint8)
+            img[:, k % 64] = 255
+            for packet in stream.encode(av.VideoFrame.from_ndarray(img, format="rgb24")):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+
+
+@pytest.mark.parametrize("container", ["mpegts", "mp4"])
+def test_any_window_finds_what_a_full_read_finds(tmp_path: Path, container: str) -> None:
+    """Seeking is an optimisation: for any window it must return exactly the frames a read from the start has
+    there. 60 random windows per file, on a file with no seek index (MPEG-TS) and an indexed one."""
+    import random
+
+    path = tmp_path / f"film.{container}"
+    _write_video(path, container, fps=30, seconds=30)
+    every = [round(f.t, 4) for f in iter_frames(path, stride=1)]
+    rng = random.Random(7)
+    starts = [rng.uniform(0, 29.5) for _ in range(60)]
+    windows = sorted((s, s + rng.uniform(0.02, 1.5)) for s in starts)
+    found: dict[int, list[float]] = {}
+    for n, t, _rgb in iter_windows(path, windows):
+        found.setdefault(n, []).append(round(t, 4))
+    for n, (start, end) in enumerate(windows):
+        expected = [t for t in every if start <= t <= end]
+        assert found.get(n, []) == expected, f"window {n} {start:.3f}-{end:.3f}"
+
+
 def test_windows_are_found_in_a_file_with_no_seek_index(tmp_path: Path) -> None:
     """YouTube's downloads can be MPEG-TS (named .mp4), where a seek lands seconds after its target."""
     import av

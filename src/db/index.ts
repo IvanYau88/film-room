@@ -10,8 +10,9 @@ async function open(): Promise<Repo> {
   if (process.env.NODE_ENV === "production") {
     throw new Error("DATABASE_URL is not set. Point it at your Supabase pooled connection string.");
   }
-  // Local development without a database: embedded Postgres in .data/pglite.
-  const handle: DbHandle = await connectPglite(".data/pglite");
+  // Local development without a database: embedded Postgres in .data/pglite (the end-to-end run points
+  // PGLITE_DIR at its own seeded copy, so it never touches a developer's data).
+  const handle: DbHandle = await connectPglite(process.env.PGLITE_DIR || ".data/pglite");
   await migrateAndSeed(handle);
   return createRepo(handle.db);
 }
