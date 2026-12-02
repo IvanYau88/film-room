@@ -50,6 +50,11 @@ export interface TrackEnds {
    * coach had pressed "Not a player", and the coach can restore it. Missing when the tracker did not tag it.
    */
   offField?: OffFieldReason;
+  /**
+   * Jersey numbers read on the track's back, number -> how many reads (`numbers.ts`). Missing when nothing
+   * was read. From the tracker's `jersey`, or added to an imported run by the numbers route.
+   */
+  jersey?: Record<string, number>;
 }
 
 export interface TrackLabel {

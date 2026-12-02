@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import type { Repo } from "@/db/repo";
 import { findPlayer } from "@/tracking/find";
+import { findNumbers, withJersey } from "@/tracking/numbers";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor, overlap } from "@/tracking/links";
 import { learnLooks } from "@/tracking/look-metric";
@@ -20,17 +21,30 @@ async function runOf(repo: Repo, filmId: string) {
 /** The list for one player, in YouTube time. */
 async function listFor(repo: Repo, filmId: string, playerId: string): Promise<FindList> {
   const run = await runOf(repo, filmId);
-  const [allTracks, allLabels, rejected] = await Promise.all([
+  const [ends, votes, allLabels, rejected, players] = await Promise.all([
     repo.getTrackEnds(run.id),
+    repo.getJerseyVotes(run.id),
     repo.listTrackLabels(run.id),
     repo.listTrackRejections(run.id),
+    repo.listPlayers(),
   ]);
+  const allTracks = withJersey(ends, votes);
   // A track marked "Not a player" is neither listed nor counted towards anyone's look.
   const tracks = visibleTracks(allTracks, notToName(run));
   const labels = visibleLabels(allLabels, notToName(run));
   // Looks are compared the way the coach's names on this film say works best (`look-metric.ts`).
   const learned = learnLooks(tracks, labels, run.sceneCuts, linkParamsFor(run.appearanceMethod));
-  const found = findPlayer(playerId, learned.tracks, labels, run.sceneCuts, run.width / run.height, rejected, learned.params);
+  const found = findPlayer(
+    playerId,
+    learned.tracks,
+    labels,
+    run.sceneCuts,
+    run.width / run.height,
+    rejected,
+    learned.params,
+    undefined,
+    findNumbers(players, playerId),
+  );
   const offset = run.youtubeOffsetSec;
   return {
     runId: run.id,

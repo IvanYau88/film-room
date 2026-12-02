@@ -10,6 +10,21 @@
  */
 import type { TrackEnds, TrackLabel } from "./labels";
 import { DEFAULT_LINKS, jointPosteriors, linkContext, queryFor, queryPosterior, type LinkParams, type Query } from "./links";
+import { DEFAULT_NUMBER_RULES, numberMatches, saysOtherNumber, type NumberRules } from "./numbers";
+
+/** Jersey numbers for "Find all": the player's own, and every number worn on their team. */
+export interface FindNumbers {
+  own: string | null;
+  roster: ReadonlySet<string>;
+  rules?: NumberRules;
+}
+
+/**
+ * How likely a track is the player when it says their number on its own (`numbers.ts`), and when another
+ * track saying it is on screen at the same moment (then only worth a look).
+ */
+export const NUMBER_SCORE = 0.97;
+export const AMBIGUOUS_NUMBER_SCORE = 0.1;
 
 /** Tracks this fraction of minScore likely on their own are weighed together before the list is cut. */
 const SHORTLIST = 0.25;
@@ -39,8 +54,13 @@ export interface FindCandidate {
   score: number;
   /** At least FindParams.minScore: part of "Accept all". Otherwise only worth a look. */
   likely: boolean;
-  /** "continues": starts shortly after one of the player's named tracks; "looks": only the look links it. */
-  via: "continues" | "looks";
+  /**
+   * "continues": starts shortly after one of the player's named tracks; "looks": only the look links it;
+   * "number": the player's jersey number was read on it (`numbers.ts`).
+   */
+  via: "continues" | "looks" | "number";
+  /** For "number": how many reads said the number, and by how many it led the next number. */
+  number?: { read: string; votes: number; margin: number };
   /** A likelier track in the list that is on screen at the same time; this one cannot also be the player. */
   conflictsWith: number | null;
 }
@@ -61,24 +81,49 @@ export function findPlayer(
   rejected: Map<string, Set<number>> = new Map(),
   params: LinkParams = DEFAULT_LINKS,
   find: FindParams = DEFAULT_FIND,
+  numbers: FindNumbers | null = null,
 ): FindResult {
   const ctx = linkContext(tracks, labels, sceneCuts, aspect, params, rejected);
   const named = new Set(labels.map((l) => l.trackId));
+  const rules = numbers?.rules ?? DEFAULT_NUMBER_RULES;
+  // A track that clearly wears a teammate's number is that teammate, whatever the look says.
+  const othersNumber = (b: TrackEnds) => numbers !== null && saysOtherNumber(b, numbers.own, numbers.roster, rules);
   // Tracks with any real chance of being the player, each with the player kept among its options. They
   // are then weighed together: of several new tracks where the player vanished, at most one is them.
   const queries: Query[] = [];
   for (const b of tracks) {
-    if (named.has(b.trackId)) continue;
+    if (named.has(b.trackId) || othersNumber(b)) continue;
     const q = queryFor(ctx, b, playerId);
     const k = q?.options.findIndex((o) => o.playerId === playerId) ?? -1;
     if (q && k >= 0 && queryPosterior(q)[k]! >= find.maybeScore * SHORTLIST) queries.push(q);
   }
   const scored: Array<Omit<FindCandidate, "conflictsWith" | "likely">> = [];
+  const byNumber = new Map<number, Omit<FindCandidate, "conflictsWith" | "likely">>();
+  if (numbers?.own) {
+    const no = rejected.get(playerId);
+    for (const m of numberMatches(numbers.own, tracks, named, rules)) {
+      if (no?.has(m.trackId)) continue;
+      byNumber.set(m.trackId, {
+        trackId: m.trackId,
+        firstT: m.firstT,
+        lastT: m.lastT,
+        score: m.ambiguous ? AMBIGUOUS_NUMBER_SCORE : NUMBER_SCORE,
+        via: "number",
+        number: { read: m.number, votes: m.votes, margin: m.margin },
+      });
+    }
+  }
   for (const [q, posterior] of jointPosteriors(queries, ctx.params)) {
     const k = q.options.findIndex((o) => o.playerId === playerId);
     const score = posterior[k] ?? 0;
     if (score < find.maybeScore) continue;
     const b = q.track;
+    const n = byNumber.get(b.trackId);
+    if (n) {
+      // The number is the stronger evidence, unless it is in doubt and the look is surer.
+      if (n.score < score) n.score = score;
+      continue;
+    }
     scored.push({
       trackId: b.trackId,
       firstT: b.firstT,
@@ -87,6 +132,7 @@ export function findPlayer(
       via: q.options[k]!.far ? "looks" : "continues",
     });
   }
+  scored.push(...byNumber.values());
   scored.sort((x, y) => y.score - x.score || x.firstT - y.firstT);
   const listed: FindCandidate[] = [];
   let likely = 0;

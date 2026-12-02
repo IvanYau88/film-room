@@ -75,4 +75,41 @@ describe("findPlayer", () => {
     expect(noLook).toBe(true);
     expect(candidates).toEqual([expect.objectContaining({ trackId: 20, via: "continues" })]);
   });
+
+  describe("with jersey numbers", () => {
+    const numbers = { own: "31", roster: new Set(["31", "34"]) };
+    const read = (t: TrackEnds, jersey: Record<string, number>): TrackEnds => ({ ...t, jersey });
+    const findWith = (all: TrackEnds[], rejected = new Map<string, Set<number>>()) =>
+      findPlayer("josh", all, labels, [50, 150, 250], ASPECT, rejected, undefined, undefined, numbers);
+
+    it("lists a track showing the player's number as likely, whatever it looks like", () => {
+      const odd = later.map((t) => (t.trackId === 13 ? read(t, { "31": 5, "34": 1 }) : t));
+      const { candidates } = findWith([josh, ryan, ...odd]);
+      expect(candidates.find((c) => c.trackId === 13)).toMatchObject({
+        via: "number",
+        likely: true,
+        score: 0.97,
+        number: { read: "31", votes: 5, margin: 4 },
+      });
+      expect(candidates.map((c) => c.trackId).sort()).toEqual([10, 12, 13]);
+    });
+
+    it("leaves out a lookalike wearing a teammate's number", () => {
+      const ryans = later.map((t) => (t.trackId === 10 ? read(t, { "34": 4 }) : t));
+      expect(findWith([josh, ryan, ...ryans]).candidates.map((c) => c.trackId)).toEqual([12]);
+    });
+
+    it("only offers, not trusts, two tracks showing the number at the same time", () => {
+      const both = [josh, ryan, read(later[0]!, { "31": 3 }), read(later[1]!, { "31": 3 }), later[2]!];
+      const rows = findWith(both).candidates.filter((c) => c.via === "number");
+      expect(rows.map((c) => c.trackId).sort()).toEqual([10, 11]);
+      // Track 10 also looks like him, so it stays likely on its look; track 11 looks like Ryan.
+      expect(rows.find((c) => c.trackId === 11)!.likely).toBe(false);
+    });
+
+    it("skips a number track the coach said is not him", () => {
+      const odd = [josh, ryan, read(later[3]!, { "31": 5 })];
+      expect(findWith(odd, new Map([["josh", new Set([13])]])).candidates.map((c) => c.trackId)).not.toContain(13);
+    });
+  });
 });

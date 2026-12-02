@@ -16,6 +16,8 @@ export interface Player {
   name: string;
   /** Another team's name, for an opponent; missing for our own players. */
   team?: string;
+  /** Jersey number, when the coach set one. */
+  number?: string;
 }
 
 /** A team member's sign-in account as the coach sees it on the Team page. */
