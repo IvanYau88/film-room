@@ -39,6 +39,7 @@ import type { LikelySwap } from "@/tracking/swaps";
 import type { Area } from "@/tracking/area-hide";
 import { prefetchLikely } from "./likely-cache";
 import { Loupe } from "./loupe";
+import { NameMoment } from "./name-moment";
 import { currentItem, NamePlayers, QueueCard, type QueueState } from "./name-queue";
 import type { OddName } from "@/tracking/odd-names";
 import type { QueueItem } from "@/tracking/queue";
@@ -104,6 +105,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   // The panel's magnifier is loaded at the first pick and kept while the video stays paused.
   const [panelLoupe, setPanelLoupe] = useState(false);
   const [pendingNames, setPendingNames] = useState<{ untilVersion: number; names: ReadonlyMap<number, string | null> } | null>(null);
+  // "Name everyone here": its proposed names, shown on the boxes until confirmed, and the row being looked at.
+  const [momentNames, setMomentNames] = useState<ReadonlyMap<number, string> | null>(null);
+  const [momentFocus, setMomentFocus] = useState<number | null>(null);
   const [clips, setClips] = useState(initialClips);
   const [nowSec, setNowSec] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -1009,10 +1013,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   throws={throws?.throws ?? []}
                   onSelect={onPickBox}
                   onHideArea={hideArea}
-                  pending={pendingNames}
+                  pending={momentNames ? { untilVersion: Infinity, names: momentNames } : pendingNames}
                   onPausedFrame={preloadLikely}
                   videoId={film.youtubeId}
-                  focusTrack={queueItem?.trackId ?? null}
+                  focusTrack={momentFocus ?? queueItem?.trackId ?? null}
                 />
               )}
               <StrokeLayer
@@ -1236,6 +1240,17 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               onMarkLikely={(ids) => void markLikelyOpponents(ids, true)}
               undoCount={lastBatch?.length ?? 0}
               onUndoLikely={() => lastBatch && void markLikelyOpponents(lastBatch, false)}
+            />
+          )}
+
+          {tracking?.run && (
+            <NameMoment
+              filmId={film.id}
+              roster={roster}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+              onPreview={setMomentNames}
+              onFocus={setMomentFocus}
+              onNamed={() => setLabelVersion((v) => v + 1)}
             />
           )}
 

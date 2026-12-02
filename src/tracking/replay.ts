@@ -21,6 +21,7 @@ import { DEFAULT_LINKS, linkContext, shortlist, suggestLabels, type LinkParams }
 import { learnLooks } from "./look-metric";
 import { busiestMoment, type Gap } from "./progress";
 import { chainReach } from "./reach";
+import { solveMoment, type SolverParams } from "./solver";
 
 export type GapBin = "overlap" | "0-1" | "1-3" | "3-8" | "8+";
 const gapBin = (gap: number): GapBin => (gap < 0 ? "overlap" : gap < 1 ? "0-1" : gap < 3 ? "1-3" : gap < 8 ? "3-8" : "8+");
@@ -37,6 +38,13 @@ export interface ReplayOptions {
    * (looks learned from names) on the later ones only.
    */
   fromShot?: number;
+  /** Settings for `moment` (`solver.ts`). */
+  solver?: SolverParams;
+  /**
+   * Name everyone unnamed at the busiest moment as one set (`solveMoment`): one click to confirm the set,
+   * then each wrong or missing name by hand. Needs pick "busiest".
+   */
+  moment?: { minLogOdds: number };
 }
 
 export interface ReplayResult {
@@ -80,6 +88,10 @@ export interface ReplayResult {
   /** Shots replayed; fewer than `shots` when the time ran out. */
   shotsDone: number;
   shots: number;
+  /** With `moment`: sets confirmed, and names in them that were right or wrong. */
+  momentSets?: number;
+  momentRight?: number;
+  momentWrong?: number;
 }
 
 const BY_HAND_CLICKS = 2;
@@ -92,7 +104,7 @@ export function replayNaming(
   sceneCuts: number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { hidden = new Set(), deadline = Infinity, pick = "longest", fromShot = 0 }: ReplayOptions = {},
+  { hidden = new Set(), deadline = Infinity, pick = "longest", fromShot = 0, solver, moment }: ReplayOptions = {},
 ): ReplayResult {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   const truth = new Map<number, string>();
@@ -175,8 +187,8 @@ export function replayNaming(
           const s = suggestions.get(id);
           if (!s) continue;
           const want = truth.get(id)!;
-          result.clicks++;
           const t = learnedById.get(id)!;
+          result.clicks++;
           if (s.playerId === want || s.alternative?.playerId === want) {
             name(t);
             todo.delete(id);
@@ -197,7 +209,42 @@ export function replayNaming(
       }
       if (right > 0 || todo.size === 0) continue;
       // Nothing right to accept: name by hand.
-      for (const t of byHand(pick, [...todo].map((id) => learnedById.get(id)!), cuts, aspect, learned.params)) {
+      const handTracks = byHand(pick, [...todo].map((id) => learnedById.get(id)!), cuts, aspect, learned.params);
+      if (moment && handTracks.length > 1) {
+        const ctx = linkContext(pool, labels, cuts, aspect, learned.params, rejected);
+        const picks = solveMoment(handTracks, labels, ctx.playerLooks, ctx.playerTeams, {
+          params: learned.params,
+          solver: solver ?? undefined,
+          rejected,
+          minLogOdds: moment.minLogOdds,
+        });
+        const rightPicks = picks.filter((p) => truth.get(p.trackId) === p.playerId);
+        if (rightPicks.length > 0) {
+          // One click confirms the set; the right ones are named, the rest go round again.
+          result.clicks++;
+          result.momentSets = (result.momentSets ?? 0) + 1;
+          result.momentRight = (result.momentRight ?? 0) + rightPicks.length;
+          result.momentWrong = (result.momentWrong ?? 0) + picks.length - rightPicks.length;
+          for (const p of rightPicks) {
+            const t = learnedById.get(p.trackId)!;
+            name(t);
+            todo.delete(p.trackId);
+            result.accepted++;
+            if (firsts.has(p.trackId)) result.firstAccepted++;
+          }
+          // A wrong name in the set is a "Not them" the coach clicks.
+          for (const p of picks) {
+            if (truth.get(p.trackId) === p.playerId) continue;
+            result.clicks++;
+            result.wrong++;
+            const set = rejected.get(p.playerId) ?? new Set<number>();
+            set.add(p.trackId);
+            rejected.set(p.playerId, set);
+          }
+          continue;
+        }
+      }
+      for (const t of handTracks) {
         const player = truth.get(t.trackId)!;
         // The coach names them one at a time, so each name rules that player out for the next.
         const listed = shortlist(linkContext(pool, labels, cuts, aspect, learned.params, rejected), t).indexOf(player);

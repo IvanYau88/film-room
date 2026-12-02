@@ -728,6 +728,23 @@ export function createRepo(db: Db) {
       });
     },
 
+    /** "Name everyone here": name each track (whole track) and remember the turned-down names, together. */
+    async applyMoment(
+      runId: string,
+      names: Array<{ trackId: number; playerId: string; startT: number; endT: number }>,
+      notThem: Array<{ trackId: number; playerId: string }>,
+    ): Promise<void> {
+      await db.transaction(async (tx) => {
+        for (const n of names) await labelTrack(tx, runId, n.trackId, { startT: n.startT, endT: n.endT }, n.playerId);
+        if (notThem.length) {
+          await tx
+            .insert(trackRejections)
+            .values(notThem.map((r) => ({ runId, trackId: r.trackId, playerId: r.playerId })))
+            .onConflictDoNothing();
+        }
+      });
+    },
+
     async getDiscFlights(runId: string): Promise<{
       flights: TrackingDiscFlight[];
       drafted: number[];

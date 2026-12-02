@@ -97,3 +97,20 @@ test("theme switch survives a reload", async ({ page }) => {
   await settle(page);
   await expect(page.locator("html")).toHaveAttribute("data-theme", after);
 });
+
+test("name everyone here proposes a set and confirms it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  await page.getByRole("button", { name: "Name everyone here" }).click();
+  const first = page.getByRole("combobox", { name: "Person 1", exact: true });
+  await expect(first).toBeVisible();
+  await checkPage(page, "name-everyone-here");
+  // Name person 1 by hand and confirm: the panel moves on to the next moment.
+  const option = await first.locator("optgroup option").first().getAttribute("value");
+  await first.selectOption(option!);
+  await page.getByRole("button", { name: "Confirm all" }).click();
+  await expect(page.getByText(/named this sitting/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
