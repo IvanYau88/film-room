@@ -79,9 +79,11 @@ stray_enabled = true
 stray_max_sec = 0
 
 [field.crowd]
-# Crowd rule, fitted on the 10-26 practice only: small or sitting (median height at most 0.6 of the people in
-# the same frames), or at least 6 player heights from the crowd's core and not taller than 1.2 of them.
-enabled = true
+# Crowd rule, fitted on the 10-26 night practice only: small or sitting (median height at most 0.6 of the people
+# in the same frames), or at least 6 player heights from the crowd's core and not taller than 1.2 of them.
+# Off in daylight: on the 4K Texas BBQ vs Dreadnought game it hid 1,518 of 2,973 tracks (42% of track time),
+# players spread across the field included. Turn on per job with --set field.crowd.enabled=true.
+enabled = false
 max_height_ratio = 0.6
 far_heights = 6.0
 far_max_height_ratio = 1.2
