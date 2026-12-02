@@ -39,6 +39,7 @@ import type { LikelySwap } from "@/tracking/swaps";
 import type { Area } from "@/tracking/area-hide";
 import { prefetchLikely } from "./likely-cache";
 import { Loupe } from "./loupe";
+import { GameSetup } from "./game-setup";
 import { NameMoment } from "./name-moment";
 import { currentItem, NamePlayers, QueueCard, type QueueState } from "./name-queue";
 import type { OddName } from "@/tracking/odd-names";
@@ -1245,6 +1246,22 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               onMarkLikely={(ids) => void markLikelyOpponents(ids, true)}
               undoCount={lastBatch?.length ?? 0}
               onUndoLikely={() => lastBatch && void markLikelyOpponents(lastBatch, false)}
+            />
+          )}
+
+          {tracking?.run && (
+            <GameSetup
+              filmId={film.id}
+              runId={tracking.run.id}
+              onOpponents={(ids) => {
+                setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: ids } } : t));
+                setLabelVersion((v) => v + 1);
+              }}
+              onHidden={(ids) => {
+                setPicked(null);
+                setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: ids } } : t));
+                setLabelVersion((v) => v + 1);
+              }}
             />
           )}
 

@@ -137,3 +137,22 @@ test("same name on two boxes is settled in one click", async ({ page }) => {
   await expect(page.getByText("No player is named on two boxes at once.")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("game film: the other team is marked by shirt colour in one click", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const summary = page.locator("summary", { hasText: "Game film: other team and sidelines" });
+  const mark = page.getByRole("button", { name: "Other team" }).first();
+  await expect(async () => {
+    if (!(await mark.isVisible())) await summary.click();
+    await expect(mark).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await checkPage(page, "game-setup");
+  await mark.click();
+  await expect(page.getByRole("status").filter({ hasText: /as the other team/ })).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("status").filter({ hasText: /Took the other-team mark off/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
