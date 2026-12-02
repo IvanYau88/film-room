@@ -78,6 +78,37 @@ jobs:
         if: steps.prior.outputs.skip != 'true'
         run: npx vitest run
 
+  # End-to-end smoke run (playwright.config.ts, README "End-to-end check"): the real pages in Chromium against
+  # `next dev` on a seeded embedded database. Pull requests only: a merge to main is code that already passed.
+  e2e:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Cache node_modules
+        id: modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Smoke run
+        run: npm run e2e
+      - name: Screenshots and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e
+          path: test-results/
+          retention-days: 14
+
   # The tracker's Python lint and tests (tracker/README.md). Reported on the run
   # but not part of the gate, because they cannot block a web deploy.
   tracker:

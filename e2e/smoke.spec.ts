@@ -1,0 +1,99 @@
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+
+// The pages a coach uses, signed in as the development coach on the seeded film (e2e/seed.ts). Each page must
+// render with no console error (a hydration mismatch is one: it re-renders the page and drops the theme), keep
+// the theme, and fit the window. Screenshots land in test-results/e2e/ for a look by eye.
+
+const seed = JSON.parse(readFileSync(new URL(".seed.json", import.meta.url), "utf8")) as {
+  filmId: string;
+  playerSlug: string;
+};
+
+// YouTube is not part of the app: the embed is blocked, so the run needs no network and never flakes on it.
+const OFFSITE = /youtube\.com|ytimg\.com|googlevideo\.com|doubleclick\.net|google\.com/;
+
+function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    const text = m.text();
+    // Blocked offsite requests are reported as failed loads; nothing of ours.
+    if (/Failed to load resource|net::ERR_FAILED|ERR_BLOCKED/.test(text)) return;
+    errors.push(`console: ${text}`);
+  });
+  return errors;
+}
+
+async function settle(page: Page) {
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(500);
+}
+
+async function checkPage(page: Page, name: string) {
+  await settle(page);
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme);
+  expect(theme, "the theme set before paint is still on <html> after hydration").toMatch(/^(light|dark)$/);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow, "nothing wider than the window").toBeLessThanOrEqual(1);
+  await page.screenshot({ path: `test-results/e2e/shots/${name}.png`, fullPage: true });
+}
+
+test.beforeEach(async ({ page, context }) => {
+  await context.route(OFFSITE, (route) => route.abort());
+  const res = await page.request.post("/api/auth/dev", { data: { as: "coach" } });
+  expect(res.ok()).toBe(true);
+});
+
+test("film list", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Films" })).toBeVisible();
+  // The title "11 9 practice" reads as a practice on Nov 9, not the day it was added.
+  await expect(page.getByRole("link", { name: /Practice/ })).toContainText("9");
+  await checkPage(page, "films");
+  expect(errors).toEqual([]);
+});
+
+test("review screen and every tab", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await expect(page.getByRole("heading", { name: "Practice" })).toBeVisible();
+  await expect(page.getByText("November 9, 2026")).toBeVisible();
+  await checkPage(page, "review");
+  for (const tab of await page.getByRole("tab").all()) {
+    const label = ((await tab.textContent()) ?? "").trim().split(/\s/)[0]!;
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await checkPage(page, `review-${label.toLowerCase()}`);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("team page", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/players");
+  await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
+  await checkPage(page, "team");
+  expect(errors).toEqual([]);
+});
+
+test("player page", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  await checkPage(page, "player");
+  expect(errors).toEqual([]);
+});
+
+test("theme switch survives a reload", async ({ page }) => {
+  await page.goto("/players");
+  await settle(page);
+  const before = await page.evaluate(() => document.documentElement.dataset.theme);
+  await page.getByRole("button", { name: /Switch to (light|dark) theme/ }).click();
+  const after = before === "dark" ? "light" : "dark";
+  await expect(page.locator("html")).toHaveAttribute("data-theme", after);
+  await page.reload();
+  await settle(page);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", after);
+});

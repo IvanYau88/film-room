@@ -19,7 +19,8 @@
     "tracking:score": "tsx scripts/score-tracking.ts",
     "tracking:replay": "tsx scripts/replay-naming.ts",
     "tracker:lint": "tracker/scripts/uv.sh run --frozen ruff check && tracker/scripts/uv.sh run --frozen ruff format --check",
-    "tracker:test": "tracker/scripts/uv.sh run --frozen pytest -q"
+    "tracker:test": "tracker/scripts/uv.sh run --frozen pytest -q",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",
@@ -36,6 +37,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.10",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/node": "^26.6.5",
     "@types/pg": "^8.23.1",
@@ -45,6 +47,7 @@
     "drizzle-kit": "^0.31.11",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.4.6",
+    "fast-check": "^4.11.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",

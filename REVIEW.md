@@ -1,0 +1,22 @@
+# Review checklist
+
+Things that broke before, or rules that are easy to break. Read the diff, then check only the items whose
+trigger it matches (usually a handful). Each item says where it came from, so it can be dropped when the cause
+goes away. Add an item when a bug gets past the checks; keep each one to a trigger, a check and a source.
+
+| # | Trigger in the diff | Check | Source |
+|---|---|---|---|
+| 1 | A date, time, number or anything locale- or clock-dependent rendered by a component the server also renders (`toLocale*`, `Intl`, `new Date()`, `Date.now()`, `Math.random()`) | It renders the same on the server (UTC) and in the coach's browser (Chicago): fixed `timeZone`/locale, or `LocalTime` (`src/components/local-time.tsx`). A mismatch is a hydration error, which re-renders `<html>` and drops the theme. `npm run e2e` catches it on pages it visits. | PR #110: the Team page went light |
+| 2 | A new `route.ts` or `page.tsx` | Its first line is the right check (`coachOnly`, `requireCoach`, `requireSignedIn`, `requireAccount`, `requireHelper`; `coachPage`, `pageViewer`, `pageSignedIn`). `src/app/access.test.ts` must cover it, and helper routes must be listed there. | AGENTS.md; PR #108 found `requests/[id]/field` missing from the helper list |
+| 3 | Anything sent to a player (`src/auth/viewer.ts`, `/players/[slug]`, clip routes) | Goes through `loadPlayerPage`/`clipForPlayer`/`loadClipStrokes`/`loadClipFollow`. No coach notes, transcripts, other players or tracking data; `coachNote` never reaches the summary. | AGENTS.md |
+| 4 | An upload or any request body that can grow (files, runs, proposals, exports sent back) | Stays under Vercel's 4.5 MB request cap: staged one part per request (`src/tracking/upload.ts`, `staging.ts`). | AGENTS.md |
+| 5 | `src/db/schema.ts` | `npm run db:generate`, the SQL file and its `drizzle/meta/_journal.json` tag renamed to say what it does, `.enableRLS()` on a new table, no `.prepare()` anywhere. | AGENTS.md (transaction pooler) |
+| 6 | Code that reads `field_anchors` | Proposed anchors (`proposed`) map nothing: every loader leaves them out (`loadFieldWindow` does). | PR #99 |
+| 7 | Anything drawn over the YouTube embed | Nothing before the video's first frame (`started` from `onTick`); per-frame drawing reads `PlaybackClock`, since the embed reports time only about 4 times a second. | PR #110: boxes floated over the poster image |
+| 8 | Tracker code that seeks in a video (`video.py`, new readers) | Works on a file with no seek index: the helper's YouTube downloads can be MPEG-TS named `.mp4`, where a seek lands seconds late. Test with an MPEG-TS file (`tests/test_video.py`). | PR #109: Fill in this film found "no frame" at every anchor |
+| 9 | `src/tracking/schema.ts` | `npm run tracking:schema` and the regenerated JSON Schemas committed; new fields optional and additive within tracking v1. | AGENTS.md |
+| 10 | Speeds, distances or anything per step in `field-metrics.ts`/`workload.ts` | Plausible on real film: top speeds under about 10 m/s. A track jumping onto another player shows up as a spike; drop such steps before smoothing. | 10/26 and 11/9: 7.5 and 8.9 m/s from track jumps |
+| 11 | Tracker dependencies or CI (`pyproject.toml`, `uv.lock`, `.github/workflows/`) | CI installs with `--frozen`; `--locked` downloads AMD's Windows-only ROCm package and fails on GitHub's runners. Torch stays out of the default test run. | CI tracker job failures |
+| 12 | The helper (`agent.py`) | Never tracks on a CPU: it checks the GPU first and names the device in the job. Field (`--kinds field`) jobs need no GPU. | AGENTS.md; PR #105 |
+| 13 | Words the coach reads | Coach words, not internal ones: no track numbers, "homography", "anchored", raw ids or HTTP codes. Short labels with numbers and units do not wrap (`whitespace-nowrap`). | PRs #110, #111 |
+| 14 | A new screen, tab or panel | Added to `e2e/smoke.spec.ts` (and `e2e/seed.ts` if it needs data), so the smoke run visits it. | Verification plan (`.claude/skills/verify`) |

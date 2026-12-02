@@ -48,6 +48,18 @@ To use the real services, fill in `.env.local`:
 Its tags and summaries are not real analysis.
 The "Or type it" box in the voice panel feeds the same agent pipeline as speech.
 
+### End-to-end check
+
+`npm run e2e` drives the real pages in Chromium (Playwright): the film list, the review screen and every tab,
+the Team page and a player page. It seeds its own embedded database (`e2e/seed.ts`, in `.data/e2e`, never your
+`.data/pglite`) with one film, the 45 s tracking fixture, a name, a field anchor, a clip and a helper key, then
+starts `next dev` on port 3100 with the server in UTC and the browser in Chicago time. A page fails on any
+console error (a hydration mismatch among them), a lost theme, or anything wider than the window; screenshots
+of every page land in `test-results/e2e/shots/`. Pull requests run it in CI (`e2e` job, screenshots as an
+artifact). Where Playwright cannot download its browser, use an installed Chrome:
+`PLAYWRIGHT_CHROME=/usr/bin/google-chrome npm run e2e`. Stop any other `next dev` in this folder first.
+`.claude/skills/verify` and `REVIEW.md` are the routine before committing.
+
 ## Speech-to-text
 
 Speech goes through a small provider seam in `src/voice/`.
