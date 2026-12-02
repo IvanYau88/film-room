@@ -1,6 +1,6 @@
 // Seeds the end-to-end run's own embedded database (PGLITE_DIR, never the developer's .data/pglite) with one
-// film that exercises the review screen: the real 45 s tracking fixture, a named player, a field anchor and a
-// clip. Writes the ids the tests need to e2e/.seed.json. Run by playwright.config.ts before `next dev`.
+// film that exercises the review screen: the real 45 s tracking fixture, a named player, a player named on two
+// boxes at once, a field anchor and a clip. Writes the ids the tests need to e2e/.seed.json. Run by playwright.config.ts before `next dev`.
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connectPglite, migrateAndSeed } from "../src/db/connect";
 import { createRepo } from "../src/db/repo";
@@ -29,12 +29,18 @@ try {
   const film = await repo.createFilm({ title: "11 9 practice", youtubeId: "CfXeNYzfYZM", filmedOn: "2026-11-28" });
   const run = await repo.saveTrackingRun(film.id, await prepareRun(source));
   await repo.setTrackLabel(run.id, 1, { startT: 0, endT: 10 }, named.id);
+  // A second player named on two boxes at once, as a track jumping at a crossing leaves it.
+  const ends = (await repo.getTrackEnds(run.id)).filter((t) => t.trackId !== 1).sort((a, b) => a.firstT - b.firstT);
+  const [a, b] = ends.flatMap((a) => ends.filter((b) => b.firstT > a.firstT && Math.min(a.lastT, b.lastT) - b.firstT >= 2).map((b) => [a, b]))[0]!;
+  const twice = players[1]!;
+  await repo.setTrackLabel(run.id, a!.trackId, { startT: a!.firstT, endT: a!.lastT }, twice.id);
+  await repo.setTrackLabel(run.id, b!.trackId, { startT: b!.firstT, endT: b!.lastT }, twice.id);
   // A top-down mapping: the frame (0..1) onto the 100 x 37 m field.
   await repo.addFieldAnchor(run.id, { t: 2, field: "usau", points: [], homography: [100, 0, 0, 0, 37, 0, 0, 0, 1] });
   await repo.createClip(film.id, { startSec: 1, endSec: 6, tag: "positive", note: "Good cut", status: "accepted", playerIds: [named.id] });
   await repo.addHelperKey("Laptop", "0".repeat(64));
   await repo.useHelperKey("0".repeat(64));
-  writeFileSync(new URL(".seed.json", import.meta.url), JSON.stringify({ filmId: film.id, playerId: named.id, playerSlug: named.slug }));
+  writeFileSync(new URL(".seed.json", import.meta.url), JSON.stringify({ filmId: film.id, playerId: named.id, playerSlug: named.slug, twiceName: twice.name }));
   console.log(`e2e seed: film ${film.id}, ${run.trackCount} tracks`);
 } finally {
   await handle.close();

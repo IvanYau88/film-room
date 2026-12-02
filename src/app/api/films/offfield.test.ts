@@ -172,7 +172,7 @@ describe("one player named on two boxes at once", () => {
       ((await (await conflictsRoute.GET(new Request("http://localhost/api/x"), params())).json()) as {
         conflicts: { playerId: string; older: number; newer: number; startT: number; endT: number }[];
       }).conflicts;
-    expect(await list()).toEqual([{ playerId: josh, older: 1, newer: 2, startT: 103, endT: 108 }]);
+    expect(await list()).toEqual([{ playerId: josh, older: 1, newer: 2, startT: 103, endT: 108, keeper: 2, sure: false, olderFrom: expect.any(Number), newerFrom: expect.any(Number) }]);
     await put({ trackId: 2, hidden: true });
     expect(await list()).toEqual([]);
   });

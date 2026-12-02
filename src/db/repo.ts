@@ -1370,9 +1370,22 @@ export function createRepo(db: Db) {
       trackId: number,
       range: { startT: number; endT: number },
       playerId: string | null,
+      /** Stretches of other tracks to clear in the same transaction (the name moving here, `exclusiveName`). */
+      clears: ReadonlyArray<{ trackId: number; startT: number; endT: number }> = [],
     ): Promise<TrackLabel[]> {
-      await db.transaction((tx) => labelTrack(tx, runId, trackId, range, playerId));
+      await db.transaction(async (tx) => {
+        for (const c of clears) await labelTrack(tx, runId, c.trackId, c, null);
+        await labelTrack(tx, runId, trackId, range, playerId);
+      });
       return repo.listTrackLabels(runId);
+    },
+
+    /** Clear names from stretches of tracks, together ("Same name on two boxes" fixes). */
+    async clearTrackLabels(runId: string, spans: ReadonlyArray<{ trackId: number; startT: number; endT: number }>): Promise<void> {
+      if (!spans.length) return;
+      await db.transaction(async (tx) => {
+        for (const c of spans) await labelTrack(tx, runId, c.trackId, c, null);
+      });
     },
 
     // ---- accounts and the team invite (src/auth/) ----

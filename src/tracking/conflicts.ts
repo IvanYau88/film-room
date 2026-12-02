@@ -60,3 +60,8 @@ export function nameConflicts(labels: readonly TrackLabel[], hidden: ReadonlySet
   }
   return [...found.values()].sort((a, b) => a.startT - b.startT || a.older - b.older);
 }
+
+/** One clash's identity: the player and the two tracks. */
+export function conflictKey(c: { playerId: string; older: number; newer: number }): string {
+  return `${c.playerId}:${c.older}:${c.newer}`;
+}

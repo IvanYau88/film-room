@@ -412,10 +412,24 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     if (answers?.kind === "check" && playerId) confirmOdd(box.trackId, playerId);
     void run(async () => {
       try {
-        await api(`/api/films/${film.id}/tracking/labels`, {
-          method: "PUT",
-          body: { trackId: box.trackId, playerId, scope, atSec },
-        });
+        const res = await api<{ cleared: Array<{ trackId: number; startT: number; endT: number }>; trimmed: boolean }>(
+          `/api/films/${film.id}/tracking/labels`,
+          { method: "PUT", body: { trackId: box.trackId, playerId, scope, atSec } },
+        );
+        // A player is on one box at a time: say where the name moved from, or where it stopped short.
+        const moved = res.cleared.map((c) => `${formatTime(c.startT)} to ${formatTime(c.endT)}`);
+        if (name && (moved.length || res.trimmed)) {
+          setNotice({
+            text: [
+              `Named ${name}.`,
+              moved.length ? `Took ${name} off the other box (${moved.join(", ")}).` : "",
+              res.trimmed ? `Named only up to where ${name} is on another box.` : "",
+            ]
+              .filter(Boolean)
+              .join(" "),
+            findPlayerId: playerId ?? undefined,
+          });
+        }
         if (answers) {
           const counts = answers.kind === "check" ? { checked: 1 } : { named: playerId ? 1 : 0 };
           void refreshQueue(counts, playerId && answers.kind === "name" ? box.trackId : undefined);
@@ -485,15 +499,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         body: { trackId, playerId, scope: side === "after" ? "from" : "until", atSec: s.checkT },
       });
     }
-    setLabelVersion((v) => v + 1);
-  };
-
-  // A player named on two boxes at once: take the name off the wrong track from that moment on.
-  const clearNameFrom = async (trackId: number, atSec: number) => {
-    await api(`/api/films/${film.id}/tracking/labels`, {
-      method: "PUT",
-      body: { trackId, playerId: null, scope: "from", atSec },
-    });
     setLabelVersion((v) => v + 1);
   };
 
@@ -1271,7 +1276,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               names={names}
               onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
               onSwap={swapNames}
-              onClear={clearNameFrom}
+              onNamesChanged={() => setLabelVersion((v) => v + 1)}
+              labelVersion={labelVersion}
               onClearScope={clearNameScope}
             />
           )}
