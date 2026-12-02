@@ -277,9 +277,11 @@ export function TrackingOverlay({
             )}
           </div>
         )}
-        {frame?.boxes.map((b) => {
+        {frame?.boxes.map((b, _i, all) => {
           const [x, y, w, h] = b.box;
           const name = b.playerId ? names.get(b.playerId) : undefined;
+          // A player on two boxes in this frame: one of the names is wrong (Crossings, "Same name on two boxes").
+          const twice = !!b.playerId && all.some((o) => o !== b && o.playerId === b.playerId);
           const asked = !name && spotlight?.trackId === b.trackId ? spotlight.name : undefined;
           const guess = asked ?? (!name && b.suggestion ? names.get(b.suggestion.playerId) : undefined);
           const other = !asked && guess && b.suggestion?.alternative ? names.get(b.suggestion.alternative.playerId) : undefined;
@@ -287,6 +289,8 @@ export function TrackingOverlay({
           const focused = b.trackId === focusTrack;
           const tone = focused
             ? "border-[3px] border-fuchsia-400 bg-fuchsia-400/15"
+            : twice
+            ? "border-negative bg-negative/15"
             : name
             ? "border-accent bg-accent/10"
             : guess
@@ -304,7 +308,12 @@ export function TrackingOverlay({
               onClick={() => onSelect(b, frame.t)}
               onPointerEnter={(e) => e.pointerType === "mouse" && hoverOn(b.trackId)}
               onPointerLeave={hoverOff}
-              title={name ? `${name} (track ${b.trackId})` : b.opponent ? `Opponent (track ${b.trackId})` : `Who is this? (track ${b.trackId})`}
+              title={
+                twice
+                  ? `${name} is on two boxes here. Name the right box ${name} again to take it off the other.`
+                  : name
+                  ? `${name} (track ${b.trackId})`
+                  : b.opponent ? `Opponent (track ${b.trackId})` : `Who is this? (track ${b.trackId})`}
               aria-label={name ? `${name}, track ${b.trackId}` : b.opponent ? `Opponent, track ${b.trackId}` : `Unnamed player, track ${b.trackId}`}
               aria-pressed={selected}
               className={`pointer-events-auto absolute rounded-[3px] border-2 ${tone} ${
@@ -323,7 +332,7 @@ export function TrackingOverlay({
               {label && (
                 <span
                   className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${
-                    focused ? "bg-fuchsia-400 text-black" : name ? "bg-accent text-accent-ink" : "bg-coaching text-black"
+                    focused ? "bg-fuchsia-400 text-black" : twice ? "bg-negative text-white" : name ? "bg-accent text-accent-ink" : "bg-coaching text-black"
                   }`}
                 >
                   {label}
@@ -339,6 +348,8 @@ export function TrackingOverlay({
 
 const NAMED = "#7c9cff";
 const GUESS = "#ffb547";
+/** A name on two boxes in one frame: one of them is wrong. */
+const TWICE = "#f87171";
 /** The person in question ("Name players"): a colour no other box uses. */
 const FOCUS = "#e879f9";
 
@@ -408,9 +419,11 @@ function LiveBoxes({
       const Y0 = size.h * rect.y;
       ctx.font = "600 11px ui-sans-serif, system-ui, sans-serif";
       ctx.textBaseline = "bottom";
-      for (const b of frame?.boxes ?? []) {
+      const boxes = frame?.boxes ?? [];
+      for (const b of boxes) {
         const [x, y, w, h] = b.box;
         const name = b.playerId ? who.get(b.playerId) : undefined;
+        const twice = !!b.playerId && boxes.some((o) => o !== b && o.playerId === b.playerId);
         const guess = !name && b.suggestion ? who.get(b.suggestion.playerId) : undefined;
         const px = X0 + x * W;
         const py = Y0 + y * H;
@@ -418,7 +431,7 @@ function LiveBoxes({
         ctx.lineWidth = 2;
         ctx.setLineDash(name || !guess ? [] : [4, 3]);
         const focused = b.trackId === latest.current.focusTrack;
-        ctx.strokeStyle = focused ? FOCUS : name ? NAMED : guess ? GUESS : b.opponent ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.8)";
+        ctx.strokeStyle = focused ? FOCUS : twice ? TWICE : name ? NAMED : guess ? GUESS : b.opponent ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.8)";
         ctx.lineWidth = focused ? 3 : 2;
         if (focused) ctx.setLineDash([]);
         ctx.strokeRect(px, py, w * W, h * H);
@@ -427,7 +440,7 @@ function LiveBoxes({
           const tw = ctx.measureText(label).width + 6;
           const lx = Math.min(Math.max(px + (w * W) / 2 - tw / 2, 0), size.w - tw);
           ctx.setLineDash([]);
-          ctx.fillStyle = focused ? FOCUS : name ? NAMED : GUESS;
+          ctx.fillStyle = focused ? FOCUS : twice ? TWICE : name ? NAMED : GUESS;
           ctx.fillRect(lx, py - 16, tw, 15);
           ctx.fillStyle = "#0b1020";
           ctx.fillText(label, lx + 3, py - 2);

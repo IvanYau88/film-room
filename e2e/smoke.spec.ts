@@ -8,6 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 const seed = JSON.parse(readFileSync(new URL(".seed.json", import.meta.url), "utf8")) as {
   filmId: string;
   playerSlug: string;
+  twiceName: string;
 };
 
 // YouTube is not part of the app: the embed is blocked, so the run needs no network and never flakes on it.
@@ -112,5 +113,27 @@ test("name everyone here proposes a set and confirms it", async ({ page }) => {
   await first.selectOption(option!);
   await page.getByRole("button", { name: "Confirm all" }).click();
   await expect(page.getByText(/named this sitting/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("same name on two boxes is settled in one click", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  // The panel says there is a clash before it is opened.
+  const summary = page.locator("summary", { hasText: "Crossings" });
+  await expect(summary).toContainText("1 name on two boxes");
+  const load = page.getByRole("button", { name: "Same name on two boxes" });
+  await expect(async () => {
+    if (!(await load.isVisible())) await summary.click();
+    await expect(load).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await load.click();
+  const list = page.getByRole("list", { name: "Same name on two boxes" });
+  await expect(list.getByText(`${seed.twiceName} on two boxes`)).toBeVisible();
+  await checkPage(page, "name-clashes");
+  await list.getByRole("button", { name: /^Keep box from/ }).first().click();
+  await expect(page.getByText("No player is named on two boxes at once.")).toBeVisible();
   expect(errors).toEqual([]);
 });

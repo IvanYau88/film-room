@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
-import type { NameConflict } from "@/tracking/conflicts";
+import { conflictKey, type NameConflict } from "@/tracking/conflicts";
 import type { Crossing } from "@/tracking/crossings";
 import type { WrongShirt } from "@/tracking/shirts";
 import type { LikelySwap } from "@/tracking/swaps";
@@ -17,8 +17,10 @@ interface Props {
   onGo: (t: number) => void;
   /** Swap the two tracks' names after the crossing (the earlier names were right) or before it. */
   onSwap: (s: LikelySwap, side: "after" | "before") => Promise<void>;
-  /** Take the player's name off a track from a moment on (YouTube seconds). */
-  onClear: (trackId: number, atSec: number) => Promise<void>;
+  /** Names changed here (the boxes on the video need reloading). */
+  onNamesChanged: () => void;
+  /** Bumped whenever names change anywhere: the clash count is read again. */
+  labelVersion: number;
   /** Take a name off part of a track: all of it, from `atSec` on, or until `atSec`. */
   onClearScope: (trackId: number, scope: "track" | "from" | "until", atSec: number) => Promise<void>;
 }
@@ -31,7 +33,10 @@ const MAX_WINDOW_SEC = 300;
  * most common place for names to swap. Check pauses just after they come apart; a swap is fixed on the box
  * with "Swap here". "Looks right" only clears the row here.
  */
-export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onClear, onClearScope }: Props) {
+/** A clash as the conflicts route sends it: the box the looks say keeps the name, and whether that is sure. */
+type Clash = NameConflict & { olderFrom: number; newerFrom: number; keeper: number | null; sure: boolean };
+
+export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChanged, labelVersion, onClearScope }: Props) {
   const [shirts, setShirts] = useState<{ teamShirt: "A" | "B" | null; flagged: WrongShirt[] } | null>(null);
   const loadShirts = async () => {
     setBusy(true);
@@ -59,20 +64,44 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onClear, onC
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not clear the name"))
       .finally(() => setBusy(false));
   };
-  const [conflicts, setConflicts] = useState<NameConflict[] | null>(null);
+  const [conflicts, setConflicts] = useState<Clash[] | null>(null);
   const [conflictNote, setConflictNote] = useState<string | null>(null);
   const loadConflicts = async () => {
     setBusy(true);
     setError(null);
     try {
-      setConflicts((await api<{ conflicts: NameConflict[] }>(`/api/films/${filmId}/tracking/conflicts`)).conflicts);
+      setConflicts((await api<{ conflicts: Clash[] }>(`/api/films/${filmId}/tracking/conflicts`)).conflicts);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not look for names on two boxes");
     } finally {
       setBusy(false);
     }
   };
-  const conflictKey = (c: NameConflict) => `${c.playerId}:${c.older}:${c.newer}`;
+  // The clash count is always shown on the panel, so a name on two boxes is never missed.
+  useEffect(() => {
+    let stale = false;
+    api<{ conflicts: Clash[] }>(`/api/films/${filmId}/tracking/conflicts`)
+      .then((r) => !stale && setConflicts(r.conflicts))
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [filmId, labelVersion]);
+  const sureCount = conflicts?.filter((c) => c.sure).length ?? 0;
+  const boxFrom = (c: Clash, trackId: number) => (trackId === c.older ? c.olderFrom : c.newerFrom);
+  // Settle clashes on the server (`.../tracking/conflicts` POST), then list what is left.
+  const fixConflicts = (body: { sure: true } | { fixes: Array<{ playerId: string; older: number; newer: number; loser: number }> }, note: string) => {
+    setBusy(true);
+    setError(null);
+    setConflictNote(null);
+    void api<{ fixed: number }>(`/api/films/${filmId}/tracking/conflicts`, { body })
+      .then(() => {
+        onNamesChanged();
+        setConflictNote(note);
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not fix the names"))
+      .finally(() => setBusy(false));
+  };
   const [swaps, setSwaps] = useState<{ checked: boolean; swaps: LikelySwap[] } | null>(null);
   const [swapDone, setSwapDone] = useState<Set<string>>(new Set());
   const [swapped, setSwapped] = useState<string | null>(null);
@@ -115,7 +144,14 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onClear, onC
 
   return (
     <details className="glass rounded-xl p-3 text-sm">
-      <summary className="cursor-pointer font-semibold text-ink">Crossings</summary>
+      <summary className="cursor-pointer font-semibold text-ink">
+        Crossings
+        {conflicts && conflicts.length > 0 && (
+          <span className="ml-2 text-xs font-medium text-negative">
+            {conflicts.length} {conflicts.length === 1 ? "name" : "names"} on two boxes
+          </span>
+        )}
+      </summary>
       <div className="mt-2 space-y-2">
         <p className="text-xs text-soft">
           Where two players overlapped, names can swap. Check pauses once they are apart. Likely swaps: if the names are
@@ -133,45 +169,58 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onClear, onC
         {conflicts && conflicts.length > 0 && (
           <>
             <p className="text-xs text-soft">
-              One of the two tracks jumped to someone else, usually the one that was already going. Clear its name from
-              here, then scrub back to where it jumped and use Swap here on it if the name was wrong before this too.
+              A player can only be on one box. Usually a track jumped to someone else at a crossing and took the name
+              along. &ldquo;Looks like&rdquo; is the box that matches how the player looks elsewhere in the film. Boxes
+              are told apart by when they first appear; Check pauses where both carry the name. The other box loses
+              the name only while both carry it.
             </p>
+            {sureCount > 0 && (
+              <button
+                type="button"
+                className={btn}
+                disabled={busy}
+                onClick={() => fixConflicts({ sure: true }, `Fixed ${sureCount} where the looks were clear.`)}
+              >
+                Fix the {sureCount} clear {sureCount === 1 ? "one" : "ones"}
+              </button>
+            )}
             <ul className="space-y-1.5" aria-label="Same name on two boxes">
               {conflicts.map((c) => {
                 const name = names.get(c.playerId) ?? "Unknown";
                 return (
                   <li key={conflictKey(c)} className="flex flex-wrap items-center gap-2 rounded-lg border border-negative/60 p-2">
                     <span className="tnum font-mono text-soft">{formatTime(c.startT)}</span>
-                    <span className="font-medium">
-                      {name} on tracks {c.older} and {c.newer}
-                    </span>
+                    <span className="font-medium">{name} on two boxes</span>
+                    {c.keeper !== null && (
+                      <span className="text-xs text-soft">
+                        {c.sure ? "looks like" : "maybe"} the box from {formatTime(boxFrom(c, c.keeper))}
+                      </span>
+                    )}
                     <span className="ml-auto flex gap-1.5">
                       <button type="button" className={btn} onClick={() => onGo(c.startT + 0.3)} title="Pause where both boxes carry the name">
                         Check
                       </button>
-                      {[c.older, c.newer].map((trackId) => (
-                        <button
-                          key={trackId}
-                          type="button"
-                          className={btn}
-                          disabled={busy}
-                          title={`Track ${trackId} is not ${name} from ${formatTime(c.startT)} on: clear its name from there`}
-                          onClick={() => {
-                            setBusy(true);
-                            setConflictNote(null);
-                            void onClear(trackId, c.startT)
-                              .then(() => {
-                                setConflicts((list) => list?.filter((x) => conflictKey(x) !== conflictKey(c)) ?? null);
-                                setConflictNote(`Cleared ${name} from track ${trackId} from ${formatTime(c.startT)} on.`);
-                                onGo(c.startT + 0.3);
-                              })
-                              .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not clear the name"))
-                              .finally(() => setBusy(false));
-                          }}
-                        >
-                          Not {name}: {trackId}
-                        </button>
-                      ))}
+                      {[c.older, c.newer].map((trackId) => {
+                        const loser = trackId === c.older ? c.newer : c.older;
+                        const from = formatTime(boxFrom(c, trackId));
+                        return (
+                          <button
+                            key={trackId}
+                            type="button"
+                            className={`${btn} whitespace-nowrap`}
+                            disabled={busy}
+                            title={`The box that appears at ${from} is ${name}: take the name off the other box while both carry it`}
+                            onClick={() =>
+                              fixConflicts(
+                                { fixes: [{ playerId: c.playerId, older: c.older, newer: c.newer, loser }] },
+                                `${name} kept on the box from ${from}, taken off the other.`,
+                              )
+                            }
+                          >
+                            Keep box from {from}
+                          </button>
+                        );
+                      })}
                     </span>
                   </li>
                 );
