@@ -119,7 +119,7 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
                         <div className="h-full rounded-full bg-accent" style={{ width: `${Math.round((share ?? 0) * 100)}%` }} />
                       </div>
-                      <span className="tnum w-16 text-right">
+                      <span className="tnum shrink-0 whitespace-nowrap text-right">
                         {typeof share === "number" ? `${Math.round(share * 100)}% named` : share === null ? "no tracking" : ""}
                       </span>
                     </div>
