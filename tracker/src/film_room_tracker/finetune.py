@@ -587,7 +587,9 @@ def finetune(
     log.info("dataset: %s", stats)
     options = {**DEFAULT_TRAIN_OPTIONS, **(train_options or {})}
     best = trainer(dataset, out_dir / "work" / "training", options)
-    shutil.copy(best, out_dir / f"rf-detr-{variant}.pth")
+    from film_room_tracker.detectors.rfdetr import weights_name
+
+    shutil.copy(best, out_dir / weights_name(variant))
 
     meta: dict[str, Any] = {
         "variant": variant,
