@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
+import { filmName } from "@/lib/film-title";
 import { api } from "@/lib/api";
 import { formatRange } from "@/lib/clip-range";
 import type { ClipWithFilm, Player, PlayerSummary } from "@/lib/types";
@@ -102,10 +103,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
         {groups.map(({ film, clips: filmClips }) => (
           <section key={film.id} aria-label={film.title}>
             <h2 className="mb-2 text-base font-semibold leading-snug">
-              {film.title}{" "}
-              <span className="font-normal text-soft">
-                {new Date(`${film.filmedOn}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" })}
-              </span>
+              {filmName(film.title, film.filmedOn).display}
             </h2>
             <ul className="space-y-2">
               {filmClips.map((clip) => (

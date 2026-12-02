@@ -3,11 +3,11 @@
 import { useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import type { HelperKeyInfo } from "@/lib/types";
+import { LocalTime } from "./local-time";
 import { btn, btnDanger, btnPrimary, field } from "./ui";
 
 const noSubscribe = () => () => {};
 
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never");
 
 /**
  * Coach: keys for tracking helpers (README "Track this film"), one per PC or rented machine. A new key is
@@ -77,7 +77,9 @@ export function HelperKeys({ initial }: { initial: HelperKeyInfo[] }) {
           {keys.map((k) => (
             <li key={k.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
               <span className="font-medium">{k.name}</span>
-              <span className="text-soft">made {when(k.createdAt)}, last used {when(k.lastSeenAt)}</span>
+              <span className="text-soft">
+                made <LocalTime iso={k.createdAt} />, last used {k.lastSeenAt ? <LocalTime iso={k.lastSeenAt} /> : "never"}
+              </span>
               <button type="button" className={`ml-auto ${btnDanger}`} disabled={busy} onClick={() => remove(k)}>
                 Remove
               </button>

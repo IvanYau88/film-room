@@ -107,6 +107,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [clips, setClips] = useState(initialClips);
   const [nowSec, setNowSec] = useState(0);
   const [playing, setPlaying] = useState(false);
+  // Nothing is drawn over YouTube's poster image: boxes and lines wait for the video's first frame.
+  const [started, setStarted] = useState(false);
   // Theater: the video spans the window (up to the window's height), clips and panels below it. Remembered per browser.
   const theater = useSyncExternalStore(subscribeTheater, readTheater, () => true);
   const toggleTheater = useCallback(() => writeTheater(!readTheater()), []);
@@ -851,7 +853,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const tabList: TabInfo[] = [
     ...(theater ? [{ key: "clips" as const, label: "Clips", badge: pending.length ? `${pending.length} to review` : String(accepted.length) }] : []),
     ...(tracking ? [{ key: "name" as const, label: "Name" }] : []),
-    ...(tracking?.run ? [{ key: "throws" as const, label: "Throws", badge: throws?.throws.length ? String(throws.throws.length) : undefined }] : []),
+    ...(tracking?.run ? [{
+            key: "throws" as const,
+            label: "Throws",
+            // How many the coach has checked of the tracker's suggestions.
+            badge: throws?.throws.length
+              ? `${throws.throws.filter((t) => t.throwerPicked || t.receiverPicked).length}/${throws.throws.length}`
+              : undefined,
+            badgeTitle: "Throws you have checked, of the ones the tracker found",
+          }] : []),
     ...(tracking?.run && field ? [{ key: "stats" as const, label: "Stats" }, { key: "field" as const, label: "Field" }] : []),
     { key: "practice" as const, label: "Practice" },
     ];
@@ -961,15 +971,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               ref={playerRef}
               videoId={film.youtubeId}
               onReady={onReady}
-              onTick={(t, isPlaying) => {
+              onTick={(t, isPlaying, hasStarted) => {
                 setNowSec(t);
                 setPlaying(isPlaying);
+                setStarted(hasStarted);
               }}
             >
               {tracking?.run && checkDraft && (
                 <CheckOverlay run={tracking.run} draft={checkDraft} onChange={setCheckDraft} />
               )}
-              {tracking?.run && field && !drawing && !checkDraft && (
+              {tracking?.run && field && started && !drawing && !checkDraft && (
                 <FieldOverlay
                   filmId={film.id}
                   run={tracking.run}
@@ -984,7 +995,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   onClick={placeMark}
                 />
               )}
-              {tracking?.run && showTracking && !drawing && !anchorDraft && !checkDraft && (
+              {tracking?.run && showTracking && started && !drawing && !anchorDraft && !checkDraft && (
                 <TrackingOverlay
                   filmId={film.id}
                   run={tracking.run}

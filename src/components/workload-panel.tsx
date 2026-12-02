@@ -106,8 +106,8 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
       <p className="mt-1 text-xs text-soft">
         Each drone shot is usually a point. Untick drills and breaks. Numbers are for named players, on the field map only, and
         are estimates; a fast run is {(FAST_RUN_MS * 3.6).toFixed(0)} km/h or more.
-        {!anchored && " Anchor the field first (Field panel)."}
-        {anchored && anchorTimes.length > 0 && ` ${shots.filter((s) => anchorTimes.some((t) => t >= s.start && t < s.end)).length} of ${shots.length} shots have a field anchor.`}
+        {!anchored && " Map the field first (Field tab)."}
+        {anchored && anchorTimes.length > 0 && ` ${shots.filter((s) => anchorTimes.some((t) => t >= s.start && t < s.end)).length} of ${shots.length} shots have field lines.`}
       </p>
       {progress && <p className="mt-1 text-xs text-soft">{progress}</p>}
       {error && (
@@ -133,12 +133,12 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
               <span className="text-soft">{formatTime(s.end - s.start)}</span>
               {sectionOf(s) && <span className="text-soft">{SECTION_LABELS[sectionOf(s)!.kind]}</span>}
               {anchorTimes.some((t) => t >= s.start && t < s.end) ? (
-                <span className="text-positive" title="This shot has a field anchor">
-                  anchored
+                <span className="text-positive" title="This shot has field lines">
+                  field mapped
                 </span>
               ) : (
-                <span className="text-soft" title="No field anchor in this shot yet">
-                  no anchor
+                <span className="text-soft" title="No field lines in this shot yet: anchor a frame in it (Field tab)">
+                  no field
                 </span>
               )}
               {r && r.mappedShare < 0.5 && <span className="text-soft">(not mapped)</span>}

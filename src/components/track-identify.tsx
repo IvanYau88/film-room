@@ -180,7 +180,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
             >
               {face(o.playerId)}
               {options.length > 1 ? o.name : `Yes, it's ${o.name}`}
-              <span className="font-normal opacity-80">(continues track {o.fromTrackId})</span>
+              <span className="font-normal opacity-80">(continues their earlier box)</span>
               {keyHint(o.playerId)}
             </button>
           ))}

@@ -26,7 +26,11 @@ interface Props {
   videoId: string;
   ref?: Ref<PlayerHandle>;
   onReady?: (durationSec: number) => void;
-  onTick?: (timeSec: number, playing: boolean) => void;
+  /**
+   * About 4 times a second. `started` is false until the video has shown a frame of its own (played, or paused
+   * on a frame by `pauseAt`): before that the embed shows YouTube's poster image, which nothing should be drawn on.
+   */
+  onTick?: (timeSec: number, playing: boolean, started: boolean) => void;
   /** YouTube's own controls and keyboard shortcuts. Off in a follow view, which has its own play and pause. */
   controls?: boolean;
   /** No sound ever (a second embed showing a paused frame, like the magnifier). */
@@ -200,7 +204,10 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
         const player = playerRef.current;
         if (!player || !readyRef.current) return;
         const t = player.getCurrentTime();
-        const playing = player.getPlayerState() === 1;
+        const state = player.getPlayerState();
+        const playing = state === 1;
+        // UNSTARTED (-1) and CUED (5) show the poster image.
+        const started = state !== -1 && state !== 5 && state !== undefined;
         const clip = clipRef.current;
         if (clip && playing) {
           if (t >= clip.end) {
@@ -211,7 +218,7 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
             clipRef.current = null;
           }
         }
-        callbacks.current.onTick?.(t, playing);
+        callbacks.current.onTick?.(t, playing, started);
       }, 250);
     });
 

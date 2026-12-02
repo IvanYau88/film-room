@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { filmName } from "@/lib/film-title";
 import { api } from "@/lib/api";
 import type { Film } from "@/lib/types";
 import { btnPrimary, field } from "./ui";
@@ -21,7 +22,7 @@ export function AddFilmForm() {
     setError(null);
     try {
       const { film } = await api<{ film: Film }>("/api/films", {
-        body: { url, title: title.trim() || undefined, filmedOn: date || localToday() },
+        body: { url, title: title.trim() || undefined, filmedOn: date || filmName(title, localToday()).playedOn },
       });
       router.push(`/films/${film.id}`);
     } catch (err) {

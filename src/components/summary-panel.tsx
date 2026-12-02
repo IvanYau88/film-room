@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { LocalTime } from "./local-time";
 import { formatTime } from "@/lib/clip-range";
 import { api } from "@/lib/api";
 import type { ClipWithFilm, Player, PlayerSummary, SummaryPoint } from "@/lib/types";
@@ -117,7 +118,7 @@ export function SummaryPanel({ player, clips, initial, canWrite, onCite }: Props
           {empty && <p className="text-sm text-soft">The notes did not support any firm points yet. Add more detail to the clips and try again.</p>}
           <p className="text-xs text-soft">
             Written from the reviewer&rsquo;s notes only, not the video, by {summary.model} on{" "}
-            {new Date(summary.generatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.
+            <LocalTime iso={summary.generatedAt} />.
           </p>
         </div>
       )}

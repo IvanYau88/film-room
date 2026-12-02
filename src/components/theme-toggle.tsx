@@ -1,7 +1,7 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { THEME_COLOR, THEME_KEY, type Theme } from "@/lib/theme";
+import { useEffect, useSyncExternalStore } from "react";
+import { resolveTheme, THEME_COLOR, THEME_KEY, type Theme } from "@/lib/theme";
 
 const CHANGE = "film-room-theme-change";
 
@@ -48,6 +48,20 @@ function choose(theme: Theme) {
 
 /** Light/dark switch for the header. The script in `layout.tsx` has already set the theme by the time this renders. */
 export function ThemeToggle() {
+  // If React ever re-renders <html> from scratch (a hydration error does), the attribute the head script set is
+  // gone and the page falls back to light: put the chosen theme back.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (root.dataset.theme === "light" || root.dataset.theme === "dark") return;
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(THEME_KEY);
+    } catch {
+      // As in `choose`.
+    }
+    root.dataset.theme = resolveTheme(stored, window.matchMedia("(prefers-color-scheme: dark)").matches);
+    window.dispatchEvent(new Event(CHANGE));
+  });
   const theme = useSyncExternalStore(subscribe, current, onServer);
   const next: Theme = theme === "dark" ? "light" : "dark";
 

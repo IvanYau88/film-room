@@ -204,7 +204,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onClear, onC
                       {formatTime(w.startT)} to {formatTime(w.endT)}
                     </span>
                     <span className="font-medium">
-                      {names.get(w.playerId) ?? "Unknown"}, track {w.trackId}
+                      {names.get(w.playerId) ?? "Unnamed player"}
                     </span>
                     <span className="ml-auto flex gap-1.5">
                       <button type="button" className={btn} onClick={() => onGo(w.startT + 0.5)}>
