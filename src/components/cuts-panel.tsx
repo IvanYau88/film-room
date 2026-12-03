@@ -5,6 +5,8 @@ import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Cut } from "@/tracking/cuts";
 import { btn } from "./ui";
+import { formatDistance, formatSpeed, type Units } from "@/lib/units";
+import { useUnits } from "./units";
 
 export interface CutRow extends Cut {
   playerId: string | null;
@@ -38,14 +40,12 @@ const TAIL_SEC = 1.5;
 /** The server reads at most this much at once (`.../tracking/cuts`). */
 const MAX_WINDOW_SEC = 300;
 
-const kmh = (ms: number) => Math.round(ms * 3.6);
-
-/** What a cut did, in words: speed, distance and the room it made. */
-export function cutSummary(c: Cut): string {
-  const parts = [`${kmh(c.peakSpeedMs)} km/h`, `${Math.round(c.distanceM)} m`];
+/** What a cut did, in words: speed, distance and the room it made, in the coach's units. */
+export function cutSummary(c: Cut, units: Units = "us"): string {
+  const parts = [formatSpeed(c.peakSpeedMs, units, 0, "km/h"), formatDistance(c.distanceM, units)];
   if (c.separationStartM !== null && c.separationEndM !== null) {
     const gain = c.separationEndM - c.separationStartM;
-    parts.push(`${gain >= 0 ? "got" : "lost"} ${Math.abs(gain).toFixed(1)} m from the nearest defender`);
+    parts.push(`${gain >= 0 ? "got" : "lost"} ${formatDistance(Math.abs(gain), units, 1)} from the nearest defender`);
   }
   return parts.join(", ");
 }
@@ -55,6 +55,7 @@ export function cutSummary(c: Cut): string {
  * room it made. A row can be drafted as a pending clip for that player; nothing is drafted on its own.
  */
 export function CutsPanel({ filmId, shot, names, onGo, onDraft }: Props) {
+  const [units] = useUnits();
   const [answer, setAnswer] = useState<CutsAnswer | null>(null);
   const [forShot, setForShot] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,7 +84,7 @@ export function CutsPanel({ filmId, shot, names, onGo, onDraft }: Props) {
       await onDraft({
         startSec: Math.max(0, c.startT - LEAD_SEC),
         endSec: c.endT + TAIL_SEC,
-        note: `Cut by ${names.get(c.playerId) ?? "player"}: ${cutSummary(c)}`,
+        note: `Cut by ${names.get(c.playerId) ?? "player"}: ${cutSummary(c, units)}`,
         playerIds: [c.playerId],
       });
       setDrafted((d) => new Set(d).add(`${c.trackId}:${c.startT}`));
@@ -102,7 +103,7 @@ export function CutsPanel({ filmId, shot, names, onGo, onDraft }: Props) {
       <summary className="cursor-pointer font-semibold text-ink">Cuts</summary>
       <div className="mt-2 space-y-2">
         <p className="text-xs text-soft">
-          A cut is a player without the disc bursting into a run (4 m/s² or more, not braking). Found on the field map,
+          A cut is a player without the disc bursting into a run ({units === "us" ? "4.4 yd/s²" : "4 m/s²"} or more, not braking). Found on the field map,
           so the shot needs a field anchor. Some will be drills or chasing the disc: draft only the ones worth showing.
         </p>
         <button type="button" className={btn} disabled={busy || !shot} onClick={() => void find()}>
@@ -130,7 +131,7 @@ export function CutsPanel({ filmId, shot, names, onGo, onDraft }: Props) {
                     {formatTime(c.startT)}
                   </button>
                   <span className="font-medium">{c.playerId ? (names.get(c.playerId) ?? "Unknown") : `Unnamed (track ${c.trackId})`}</span>
-                  <span className="text-xs text-soft">{cutSummary(c)}</span>
+                  <span className="text-xs text-soft">{cutSummary(c, units)}</span>
                   <span className="ml-auto">
                     {drafted.has(key) ? (
                       <span className="text-xs text-soft">Drafted</span>

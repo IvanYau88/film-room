@@ -367,6 +367,26 @@ test("a slip of Not a player is undone in one click, or turned into the other te
   expect(errors).toEqual([]);
 });
 
+test("distances and speeds are in US units, and the top bar switches them to metric", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Stats/ }).click();
+  const workload = page.locator('[data-tab="stats"]');
+  await expect(workload).toContainText(/fast run is \d+ mph/);
+  const units = page.getByRole("group", { name: "Units" });
+  await expect(units.getByRole("button", { name: "yd" })).toHaveAttribute("aria-pressed", "true");
+  await units.getByRole("button", { name: "m", exact: true }).click();
+  await expect(workload).toContainText(/fast run is \d+ km\/h/);
+  await page.reload();
+  await settle(page);
+  await page.getByRole("tab", { name: /^Stats/ }).click();
+  await expect(workload).toContainText(/fast run is \d+ km\/h/);
+  await expect(units.getByRole("button", { name: "m", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await checkPage(page, "units-metric");
+  expect(errors).toEqual([]);
+});
+
 test("zoom in on the video while placing a field anchor, and back out", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

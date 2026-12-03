@@ -13,6 +13,8 @@ import { Fold } from "./fold";
 import { FieldFill } from "./field-fill";
 import { FieldGaps } from "./field-gaps";
 import { VenueProposals } from "./venue-proposals";
+import { distanceUnit, formatArea, formatDistance, formatSpeed, fromMetres, toMetres, type Units } from "@/lib/units";
+import { useUnits } from "./units";
 
 export interface FieldInfo {
   anchors: FieldAnchor[];
@@ -44,10 +46,11 @@ interface Props {
   onPreview: (anchor: FieldAnchor | null) => void;
 }
 
-function pitchNotice(p: PitchFit): string {
+function pitchNotice(p: PitchFit, units: Units): string {
+  const u = (m: number) => fromMetres(m, units).toFixed(0);
   const side = (v: number, fit: PitchFit["measured"]["length"], pm: number | null) =>
-    fit === "measured" ? `${v.toFixed(0)} ± ${Math.max(1, pm ?? 0).toFixed(0)}` : fit === "loose" ? `about ${v.toFixed(0)}` : v.toFixed(0);
-  const size = `${side(p.size.length, p.measured.length, p.plusMinusM.length)} x ${side(p.size.width, p.measured.width, p.plusMinusM.width)} m`;
+    fit === "measured" ? `${u(v)} ± ${u(Math.max(1, pm ?? 0))}` : fit === "loose" ? `about ${u(v)}` : u(v);
+  const size = `${side(p.size.length, p.measured.length, p.plusMinusM.length)} x ${side(p.size.width, p.measured.width, p.plusMinusM.width)} ${distanceUnit(units)}`;
   const fits = [p.measured.length, p.measured.width];
   if (fits.includes("given")) return `Pitch set to ${size}.`;
   if (fits.every((f) => f === "measured")) return `Pitch measured from the clicks: ${size}.`;
@@ -77,6 +80,7 @@ export function FieldPanel({
   preview,
   onPreview,
 }: Props) {
+  const [units] = useUnits();
   const [fieldId, setFieldId] = useState<FieldId>(info.anchors.at(-1)?.field ?? "usau");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -104,7 +108,10 @@ export function FieldPanel({
   const typedSize = () => {
     const length = Number(pitch.length);
     const width = Number(pitch.width);
-    return pitch.length && pitch.width && Number.isFinite(length) && Number.isFinite(width) ? { length, width } : null;
+    // Typed in the coach's units; stored in metres.
+    return pitch.length && pitch.width && Number.isFinite(length) && Number.isFinite(width)
+      ? { length: toMetres(length, units), width: toMetres(width, units) }
+      : null;
   };
 
   const save = async () => {
@@ -123,7 +130,7 @@ export function FieldPanel({
         },
       });
       onAnchors(res.anchors);
-      setNotice(res.pitch ? pitchNotice(res.pitch) : null);
+      setNotice(res.pitch ? pitchNotice(res.pitch, units) : null);
       onDraft(null);
       onShowLines(true);
     } catch (e) {
@@ -213,7 +220,7 @@ export function FieldPanel({
                 className="w-14 rounded border border-line bg-transparent px-1 py-0.5"
                 inputMode="decimal"
                 placeholder="length"
-                aria-label="Pitch length in metres"
+                aria-label={`Pitch length in ${units === "us" ? "yards" : "metres"}`}
                 value={pitch.length}
                 onChange={(e) => setPitch({ ...pitch, length: e.target.value })}
               />
@@ -222,11 +229,11 @@ export function FieldPanel({
                 className="w-14 rounded border border-line bg-transparent px-1 py-0.5"
                 inputMode="decimal"
                 placeholder="width"
-                aria-label="Pitch width in metres"
+                aria-label={`Pitch width in ${units === "us" ? "yards" : "metres"}`}
                 value={pitch.width}
                 onChange={(e) => setPitch({ ...pitch, width: e.target.value })}
               />
-              <span className="text-soft">m. Leave blank to measure it from the clicks.</span>
+              <span className="text-soft">{distanceUnit(units)}. Leave blank to measure it from the clicks.</span>
             </div>
           )}
           <ul className="flex flex-wrap gap-1 text-xs">
@@ -352,7 +359,9 @@ export function FieldPanel({
               <span className="text-soft">
                 {a.points.length ? `${a.points.length} marks` : "venue match"}
                 {a.traces?.length ? `, ${a.traces.length} lines` : ""}, {a.field.toUpperCase()}
-                {a.size ? ` ${a.size.length.toFixed(0)} x ${a.size.width.toFixed(0)} m` : ""}
+                {a.size
+                  ? ` ${fromMetres(a.size.length, units).toFixed(0)} x ${fromMetres(a.size.width, units).toFixed(0)} ${distanceUnit(units)}`
+                  : ""}
               </span>
               <a
                 className="ml-auto text-xs text-soft underline"
@@ -419,8 +428,8 @@ export function FieldPanel({
                     <tr key={team}>
                       <td>{team}</td>
                       <td>{fmt(t.controlShare === null ? null : t.controlShare * 100, 0, "%")}</td>
-                      <td>{fmt(t.spacingM2, 0, " m²")}</td>
-                      <td>{fmt(t.openSpaceM, 1, " m")}</td>
+                      <td>{t.spacingM2 === null || t.spacingM2 === undefined ? "-" : formatArea(t.spacingM2, units)}</td>
+                      <td>{t.openSpaceM === null || t.openSpaceM === undefined ? "-" : formatDistance(t.openSpaceM, units, 1)}</td>
                     </tr>
                   );
                 })}
@@ -443,8 +452,8 @@ export function FieldPanel({
                     <tr key={p.trackId}>
                       <td>{who(p)}</td>
                       <td>{p.team ?? "-"}</td>
-                      <td>{fmt(p.distanceM, 0, " m")}</td>
-                      <td>{fmt(p.topSpeedMs, 1, " m/s")}</td>
+                      <td>{p.distanceM === null || p.distanceM === undefined ? "-" : formatDistance(p.distanceM, units)}</td>
+                      <td>{p.topSpeedMs === null || p.topSpeedMs === undefined ? "-" : formatSpeed(p.topSpeedMs, units)}</td>
                     </tr>
                   ))}
               </tbody>
