@@ -31,6 +31,7 @@ import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
+import { useFoldMemory } from "./fold";
 import { SideDivider } from "./side-divider";
 import { storedSetting, useStoredSetting } from "./stored-setting";
 import { CheckOverlay, DetectorTrainingPanel, draftResult, startCheck, type CheckDraft } from "./check-frame";
@@ -119,7 +120,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     };
   }, []);
   const sideWidth = sideWidthFor(storedSideWidth, layoutWidth, viewportHeight);
-  // A tab's panels open when it is shown: in a tab they no longer need folding away.
 
   const [tracking, setTracking] = useState(initialTracking);
   const [showTracking, setShowTracking] = useState(true);
@@ -878,12 +878,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     ];
   // The tab the coach chose, while it is offered; else Clips beside a theater-sized video, else naming.
   const tab: ReviewTab = tabList.some((t) => t.key === tabChoice) ? tabChoice! : tabList[0]!.key;
-  // A tab's panels open when it is shown: inside a tab there is no need to fold them away.
-  useEffect(() => {
-    document.querySelectorAll<HTMLDetailsElement>(`[data-tab="${tab}"] > details`).forEach((d) => {
-      d.open = true;
-    });
-  }, [tab]);
+  // Each panel stays folded or open as the coach left it, per browser (`fold.tsx`).
+  useFoldMemory(layoutRef);
 
   const composerPane = composer ? (
     <section aria-label="New clip" className="glass glass-accent rounded-xl p-3">

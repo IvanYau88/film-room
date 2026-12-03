@@ -143,7 +143,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
   const rows = answer && answer.forShot === shot?.start ? answer.crossings.filter((c) => !done.has(key(c))) : [];
 
   return (
-    <details className="glass rounded-xl p-3 text-sm">
+    <details data-fold="crossings" className="glass rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">
         Crossings
         {conflicts && conflicts.length > 0 && (

@@ -73,7 +73,7 @@ export function GameSetup({ filmId, runId, onOpponents, onHidden }: Props) {
     });
 
   return (
-    <details className="glass rounded-xl p-3 text-sm">
+    <details data-fold="game-setup" className="glass rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">Game film: other team and sidelines</summary>
       <div className="mt-2 space-y-3">
         {groups && groups.length === 2 ? (

@@ -4,6 +4,7 @@ import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
 import { throwerAlternatives, throwStatus, type Throw, type ThrowCandidate, type ThrowStatus } from "@/tracking/throws";
 import { btn, btnPrimary } from "./ui";
+import { Fold, ResizableList } from "./fold";
 
 interface Props {
   throws: Throw[];
@@ -37,124 +38,133 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
   const candidate = (c: ThrowCandidate) => (c.playerId ? (names.get(c.playerId) ?? "Unknown") : `track ${c.trackId}`);
 
   return (
-    <section aria-label="Throws" className="glass rounded-xl p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+    <Fold
+      id="throws"
+      label="Throws"
+      title={
         <h2 className="text-base font-semibold">
           Throws <span className="font-normal text-soft">({throws.length})</span>
         </h2>
+      }
+      actions={
         <button type="button" className={btnPrimary} disabled={busy || ready === 0} onClick={onDraft}>
           {ready === 0 ? "No throws to draft" : `Draft ${ready} clip${ready === 1 ? "" : "s"}`}
         </button>
-      </div>
+      }
+    >
       <p className="mt-1 text-xs text-soft">
         Found from the disc&apos;s motion, so some are missed and a few are not throws. A clip is drafted only when both
         players are named; open a throw and click a box to name someone. The tracker&apos;s best guess at the thrower comes
         first, with the other likely throwers offered next to it: pick one if it is them. The receiver is often wrong (the
         tracker loses the disc in the catch), so set it from the list when it is.
       </p>
-      <ul className="mt-2 max-h-72 divide-y divide-line overflow-y-auto text-sm">
-        {throws.map((t, i) => {
-          const status = statuses[i]!;
-          const alternatives = status === "drafted" ? [] : throwerAlternatives(t);
-          return (
-            <li key={t.flightId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-              <button type="button" className="tnum font-mono text-accent underline" onClick={() => onPlay(t)} title="Play this throw">
-                {formatTime(t.startSec)}
-              </button>
-              <span className="min-w-0 flex-1">
-                <span className={t.thrower.playerId ? "font-medium" : "text-soft"}>{end(t.thrower)}</span>
-                <span aria-hidden> → </span>
-                <span className="sr-only"> to </span>
-                <span className={t.receiver.playerId ? "font-medium" : "text-soft"}>
-                  {t.incomplete ? "incomplete" : end(t.receiver)}
-                </span>
-              </span>
-              <span className={`text-xs ${status === "ready" ? "text-accent" : "text-soft"}`}>{STATUS_TEXT[status]}</span>
-              {status === "needs-names" && (
-                <button type="button" className={`${btn} min-h-9`} onClick={() => onGo(t)}>
-                  Name
-                </button>
-              )}
-              {status !== "drafted" && (
-                <label className="flex items-center gap-1 text-xs text-soft">
-                  <span>Thrown by</span>
-                  <select
-                    className="min-h-9 field w-auto px-2 text-base sm:text-sm"
-                    disabled={busy}
-                    // A roster pick has no track; a candidate pick shows under "Or was it".
-                    value={t.throwerPicked && t.thrower.trackId === null ? (t.thrower.playerId ?? "") : ""}
-                    onChange={(e) => onPickThrower(t, e.target.value === "" ? null : { playerId: e.target.value })}
-                  >
-                    <option value="">Tracker&apos;s pick</option>
-                    {roster.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {status !== "drafted" && (
-                <label className="flex items-center gap-1 text-xs text-soft">
-                  <span>Caught by</span>
-                  <select
-                    className="min-h-9 field w-auto px-2 text-base sm:text-sm"
-                    disabled={busy}
-                    value={t.incomplete ? "incomplete" : t.receiverPicked ? (t.receiver.playerId ?? "") : ""}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      onPickReceiver(t, v === "" ? null : v === "incomplete" ? "incomplete" : { playerId: v });
-                    }}
-                  >
-                    <option value="">Tracker&apos;s guess</option>
-                    <option value="incomplete">Nobody (incomplete)</option>
-                    {roster.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {status !== "drafted" &&
-                t.nextThrower &&
-                !t.receiverPicked &&
-                t.receiver.playerId !== t.nextThrower &&
-                names.has(t.nextThrower) && (
-                  <span className="flex basis-full items-center gap-2 text-xs text-soft">
-                    {names.get(t.nextThrower)} threw next, so probably caught it.
-                    <button
-                      type="button"
-                      className={`${btn} min-h-9 px-2.5`}
-                      disabled={busy}
-                      onClick={() => onPickReceiver(t, { playerId: t.nextThrower! })}
-                      title={`Set ${names.get(t.nextThrower)} as the receiver`}
-                    >
-                      {names.get(t.nextThrower)}?
-                    </button>
+      <div className="mt-2">
+        <ResizableList id="throws" label="throws">
+          <ul className="divide-y divide-line text-sm">
+            {throws.map((t, i) => {
+              const status = statuses[i]!;
+              const alternatives = status === "drafted" ? [] : throwerAlternatives(t);
+              return (
+                <li key={t.flightId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+                  <button type="button" className="tnum font-mono text-accent underline" onClick={() => onPlay(t)} title="Play this throw">
+                    {formatTime(t.startSec)}
+                  </button>
+                  <span className="min-w-0 flex-1">
+                    <span className={t.thrower.playerId ? "font-medium" : "text-soft"}>{end(t.thrower)}</span>
+                    <span aria-hidden> → </span>
+                    <span className="sr-only"> to </span>
+                    <span className={t.receiver.playerId ? "font-medium" : "text-soft"}>
+                      {t.incomplete ? "incomplete" : end(t.receiver)}
+                    </span>
                   </span>
-                )}
-              {alternatives.length > 0 && (
-                <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-soft">
-                  {t.throwerPicked ? "You picked the thrower. The tracker also considered" : "Or was it"}
-                  {alternatives.map((c) => (
-                    <button
-                      key={c.trackId}
-                      type="button"
-                      className={`${btn} min-h-9 px-2.5`}
-                      disabled={busy}
-                      onClick={() => onPickThrower(t, c.trackId)}
-                      title={`Use ${candidate(c)} as the thrower (${Math.round(c.p * 100)}% likely)`}
-                    >
-                      {candidate(c)}?
+                  <span className={`text-xs ${status === "ready" ? "text-accent" : "text-soft"}`}>{STATUS_TEXT[status]}</span>
+                  {status === "needs-names" && (
+                    <button type="button" className={`${btn} min-h-9`} onClick={() => onGo(t)}>
+                      Name
                     </button>
-                  ))}
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+                  )}
+                  {status !== "drafted" && (
+                    <label className="flex items-center gap-1 text-xs text-soft">
+                      <span>Thrown by</span>
+                      <select
+                        className="min-h-9 field w-auto px-2 text-base sm:text-sm"
+                        disabled={busy}
+                        // A roster pick has no track; a candidate pick shows under "Or was it".
+                        value={t.throwerPicked && t.thrower.trackId === null ? (t.thrower.playerId ?? "") : ""}
+                        onChange={(e) => onPickThrower(t, e.target.value === "" ? null : { playerId: e.target.value })}
+                      >
+                        <option value="">Tracker&apos;s pick</option>
+                        {roster.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {status !== "drafted" && (
+                    <label className="flex items-center gap-1 text-xs text-soft">
+                      <span>Caught by</span>
+                      <select
+                        className="min-h-9 field w-auto px-2 text-base sm:text-sm"
+                        disabled={busy}
+                        value={t.incomplete ? "incomplete" : t.receiverPicked ? (t.receiver.playerId ?? "") : ""}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          onPickReceiver(t, v === "" ? null : v === "incomplete" ? "incomplete" : { playerId: v });
+                        }}
+                      >
+                        <option value="">Tracker&apos;s guess</option>
+                        <option value="incomplete">Nobody (incomplete)</option>
+                        {roster.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {status !== "drafted" &&
+                    t.nextThrower &&
+                    !t.receiverPicked &&
+                    t.receiver.playerId !== t.nextThrower &&
+                    names.has(t.nextThrower) && (
+                      <span className="flex basis-full items-center gap-2 text-xs text-soft">
+                        {names.get(t.nextThrower)} threw next, so probably caught it.
+                        <button
+                          type="button"
+                          className={`${btn} min-h-9 px-2.5`}
+                          disabled={busy}
+                          onClick={() => onPickReceiver(t, { playerId: t.nextThrower! })}
+                          title={`Set ${names.get(t.nextThrower)} as the receiver`}
+                        >
+                          {names.get(t.nextThrower)}?
+                        </button>
+                      </span>
+                    )}
+                  {alternatives.length > 0 && (
+                    <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-soft">
+                      {t.throwerPicked ? "You picked the thrower. The tracker also considered" : "Or was it"}
+                      {alternatives.map((c) => (
+                        <button
+                          key={c.trackId}
+                          type="button"
+                          className={`${btn} min-h-9 px-2.5`}
+                          disabled={busy}
+                          onClick={() => onPickThrower(t, c.trackId)}
+                          title={`Use ${candidate(c)} as the thrower (${Math.round(c.p * 100)}% likely)`}
+                        >
+                          {candidate(c)}?
+                        </button>
+                      ))}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </ResizableList>
+      </div>
+    </Fold>
   );
 }

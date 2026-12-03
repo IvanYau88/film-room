@@ -9,6 +9,7 @@ import { MIN_CIRCLE_CLICKS, MIN_LINE_CLICKS, type FeatureId } from "@/tracking/f
 import type { PlayerMetrics, TeamMetrics } from "@/tracking/field-metrics";
 import type { AnchorDraft } from "./field-overlay";
 import { btn, btnPrimary } from "./ui";
+import { Fold } from "./fold";
 import { FieldFill } from "./field-fill";
 import { FieldGaps } from "./field-gaps";
 import { VenueProposals } from "./venue-proposals";
@@ -160,16 +161,21 @@ export function FieldPanel({
   const who = (p: Metrics["players"][number]) => (p.playerId ? (names.get(p.playerId) ?? "Unknown") : `track ${p.trackId}`);
 
   return (
-    <section aria-label="Field" className="glass rounded-xl p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+    <Fold
+      id="field"
+      label="Field"
+      title={
         <h2 className="text-base font-semibold">
           Field <span className="font-normal text-soft">({anchors.length} anchor{anchors.length === 1 ? "" : "s"}{proposed.length ? `, ${proposed.length} proposed` : ""})</span>
         </h2>
+      }
+      actions={
         <label className="flex items-center gap-1 text-sm">
           <input type="checkbox" checked={showLines} onChange={(e) => onShowLines(e.target.checked)} disabled={!!draft} />
           Show field lines
         </label>
-      </div>
+      }
+    >
       <p className="mt-1 text-xs text-soft">
         Pause where the field marks are clear and anchor that frame by clicking at least 4 of them (more lets a wrong click
         be caught).{" "}
@@ -446,6 +452,6 @@ export function FieldPanel({
           </div>
         )}
       </div>
-    </section>
+    </Fold>
   );
 }
