@@ -772,7 +772,22 @@ Over both stretches: 4 of 6 clear throws found, no false flights, the right thro
 - **Stuttering files.** A screen capture or re-encode that repeats frames (the 10-26 file is 30 fps nominal with about 6 distinct frames a second) leaves the disc too far apart between real frames to link: `tracker throws` found 0 flights there. The finder skips a frame that repeats the previous one (at most 2 pixels differ by more than 25 grey levels), so repeats no longer break chains, and both commands log the count and warn when over a third of frames repeat. Track the original drone file instead.
 - **White shoes and shirts of players the detector missed** can pass for a disc for a frame or two; straight-line linking rejects most of them.
 
-The next step for tuning is the same as for players: click the disc's centre on a few hundred frames of the test clip, then measure the share of flight frames found within a few pixels and the false flights per minute.
+### Measuring the finder: labels and a score
+
+`tracker disc-label` opens a window on the original video file and walks through a stretch of it (at most 5 minutes at a time, every second frame by default):
+left click where the disc is in the air, right click where it is in a hand or on the ground, `n` for no disc (`N` for the next second at once), `h` for in the air but not visible; the wheel zooms around the pointer, `a`/`d` or the arrow keys go back and on, `x` clears a frame, `q` saves and closes.
+Every change is saved to the label file at once, and opening the same file again carries on where it stopped.
+
+```bash
+tracker disc-label game.mp4 -o game-disc.json --start 900 --end 1020
+tracker throws RESULT_DIR --video game.mp4 --set disc.<name>=<value>   # try a setting
+tracker disc-score RESULT_DIR game-disc.json                          # how it did
+```
+
+`tracker disc-score` reports, over the labelled stretch (`src/film_room_tracker/disc_eval.py`):
+throws found (a run of in-the-air frames, found with 3 hits or half of its frames), recall (the share of in-the-air frames where a flight is within 1.2% of the frame height of the click, 13 px at 1080p), precision (the share of the flight positions reported on labelled frames that are right), and false flights per minute, with the times of the throws missed and the ids of the false flights.
+A label file belongs to one file (its SHA-256 is recorded) and scores only results tracked from it.
+A couple of minutes from each kind of footage (a night practice, a day game) is enough to compare settings; every change to the finder should be scored on them before and after.
 
 ## Development
 
