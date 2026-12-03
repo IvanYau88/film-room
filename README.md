@@ -455,6 +455,10 @@ Only named stretches count, so name a whole point, not just the easy parts, befo
 `npm run tracking:replay -- --film <film id> [--variant '{"elsePrior":0.2}']` (`src/tracking/replay.ts`, read-only) replays the coach's names with the suggestions, shot by shot: how many tracks a simulated coach would have accepted, named by hand or answered "Not them", and the clicks per track, for the current link settings and each variant.
 A "Not them" answer also counts where that track went: a new track that starts where the rejected one broke is weighed as continuing it, not the player.
 
+**The naming check** (`npm run naming:check -- --dir <folder> --film bbq --team "Texas BBQ"`, `src/tracking/check.ts`, no database) scores one game film against the coach's names, from three files saved from the live site as the coach: `naming-<film>.json` (`/api/films/<id>/tracking/naming-export`), `throws-<film>.json` (`.../tracking/throws`) and `players-<film>.json` (`/api/players`).
+A simulated coach names each point (a shot, cut to cut) with at most 5 clicks, only accepting what the app offers (a suggestion, a "Name everyone here" set, or a box and a name by hand for 2 clicks), and the check prints (a) the share of the team's named player-seconds named right, (b) clicks a point to name everything, (c) the share of named seconds that are wrong, and (d) throw ends right, against `scripts/naming-check.baseline.json`.
+It exits 1 when wrong names rose, so such a change does not ship. Approaches that failed are in `IMPOSSIBLE.md`, with their numbers, to rerun when a new model comes out.
+
 ### Field mapping
 
 The Field panel places tracked players on the field, in metres, so a clip or the last minute gets numbers: distance and top speed per player, and per team how much of the field it holds (nearest-player zones), how spread out it is (the area its players cover) and how far its players are from the nearest opponent.
