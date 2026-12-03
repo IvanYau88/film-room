@@ -226,7 +226,14 @@ test("game film: the other team is marked by shirt colour in one click", async (
   await checkPage(page, "game-setup");
   await mark.click();
   await expect(page.getByRole("status").filter({ hasText: /as the other team/ })).toBeVisible();
-  await page.getByRole("button", { name: "Undo" }).click();
+  // The choice holds after a reload: that shirt still says it is the other team, with Undo beside it.
+  await page.reload();
+  await settle(page);
+  const setup = page.locator('details:has(summary:text("Game film: other team and sidelines"))');
+  if (!(await setup.getByText("the other team", { exact: true }).isVisible())) await summary.click();
+  await expect(setup.getByText("the other team", { exact: true })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Other team" })).toBeDisabled();
+  await setup.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("status").filter({ hasText: /Took the other-team mark off/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
