@@ -99,19 +99,18 @@ describe("Throws panel", () => {
 
 describe("naming panel and workload shots", () => {
   const roster = [
-    { id: "a", name: "Asher", slug: "asher" },
-    { id: "b", name: "Barr", slug: "barr" },
     { id: "c", name: "Connor", slug: "connor" },
+    { id: "a", name: "Asher", slug: "asher" },
+    { id: "b", name: "barr", slug: "barr" },
   ] as never[];
 
-  it("lists recently named players first, with a name filter and Swap here on a named track", () => {
+  it("lists the roster in alphabetical order, with a name filter and Swap here on a named track", () => {
     const html = renderToStaticMarkup(
       createElement(TrackIdentify, {
         filmId: "f1",
         box: { trackId: 7, box: [0, 0, 0.1, 0.1], playerId: "a" } as never,
         atSec: 65,
         roster,
-        recent: ["c", "b"],
         clip: null,
         busy: false,
         onAssign: noop,
@@ -122,8 +121,9 @@ describe("naming panel and workload shots", () => {
       }),
     );
     expect(html).toContain('aria-label="Filter the roster"');
-    expect(html.indexOf(">Connor<")).toBeLessThan(html.indexOf(">Barr<"));
-    expect(html.indexOf(">Barr<")).toBeLessThan(html.indexOf(">Asher<"));
+    // Alphabetical whatever the roster's own order, ignoring case, so a name never moves between boxes.
+    expect(html.indexOf(">Asher<")).toBeLessThan(html.indexOf(">barr<"));
+    expect(html.indexOf(">barr<")).toBeLessThan(html.indexOf(">Connor<"));
     expect(html).toContain("Swap here");
     // A named track is ours: no Opponent button.
     expect(html).not.toContain(">Opponent<");
