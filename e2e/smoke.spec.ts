@@ -137,6 +137,22 @@ test("review layout: panels beside the video, theater puts them below, the divid
   expect(errors).toEqual([]);
 });
 
+test("review layout fills a wide window, with the video no taller than the window", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 2000, height: 993 });
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const video = (await page.locator("[data-youtube-player]").first().boundingBox())!;
+  const panels = (await page.getByRole("complementary", { name: "Review panels" }).boundingBox())!;
+  expect(video.x, "the layout starts near the window's left edge").toBeLessThan(60);
+  expect(panels.x + panels.width, "the panel column reaches near the right edge").toBeGreaterThan(2000 - 60);
+  const buttons = (await page.getByRole("button", { name: /^Mark start/ }).boundingBox())!;
+  expect(video.y + video.height, "the whole video is in view").toBeLessThanOrEqual(993);
+  expect(buttons.y + buttons.height, "and so are the buttons under it").toBeLessThanOrEqual(993);
+  await checkPage(page, "review-wide");
+  expect(errors).toEqual([]);
+});
+
 test("mark end is the highlighted step only after a start is marked", async ({ page }) => {
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
