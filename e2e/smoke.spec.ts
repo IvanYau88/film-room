@@ -230,8 +230,11 @@ test("game film: the other team is marked by shirt colour in one click", async (
   await page.reload();
   await settle(page);
   const setup = page.locator('details:has(summary:text("Game film: other team and sidelines"))');
-  if (!(await setup.getByText("the other team", { exact: true }).isVisible())) await summary.click();
-  await expect(setup.getByText("the other team", { exact: true })).toBeVisible();
+  // Open the panel only if it is folded (asked of the panel itself, not of text that may still be loading).
+  await expect(async () => {
+    if (!(await setup.evaluate((d) => (d as HTMLDetailsElement).open))) await summary.click();
+    await expect(setup.getByText("the other team", { exact: true })).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
   await expect(setup.getByRole("button", { name: "Other team" })).toBeDisabled();
   await setup.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("status").filter({ hasText: /Took the other-team mark off/ })).toBeVisible();
