@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getSignedIn } from "@/auth/server";
 import { NavLink } from "@/components/nav-link";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { UnitsToggle } from "@/components/units";
 
 export async function Header() {
   const signedIn = await getSignedIn();
@@ -55,6 +56,7 @@ export async function Header() {
               </form>
             </nav>
           )}
+          <UnitsToggle />
           <ThemeToggle />
         </div>
       </div>

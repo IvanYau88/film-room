@@ -23,6 +23,8 @@ import {
 } from "@/tracking/workload";
 import { btn } from "./ui";
 import { Fold } from "./fold";
+import { distanceUnit, formatArea, formatDistance, formatSpeed, fromMetres } from "@/lib/units";
+import { useUnits } from "./units";
 
 interface Props {
   filmId: string;
@@ -41,13 +43,14 @@ interface Props {
   onGo: (t: number) => void;
 }
 
-const fmt = (v: number | null, digits: number, unit: string) => (v === null ? "-" : `${v.toFixed(digits)}${unit}`);
 
 /**
  * Workload by point: each drone shot measured on the field map, and per named player the points played, distance,
  * top speed and fast runs over the shots the coach counts (drills and breaks unticked).
  */
 export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [], sections = [], throws = [], ourTeamOnly = false, onGo }: Props) {
+  const [units] = useUnits();
+  const dist = (m: number | null) => (m === null ? "-" : formatDistance(m, units));
   const [results, setResults] = useState<ShotResult[]>([]);
   // The coach's ticks and unticks; a shot with none follows its section (breaks are not workload).
   const [ticks, setTicks] = useState<Map<number, boolean>>(() => new Map());
@@ -118,7 +121,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
     >
       <p className="mt-1 text-xs text-soft">
         Each drone shot is usually a point. Untick drills and breaks. Numbers are for named players, on the field map only, and
-        are estimates; a fast run is {(FAST_RUN_MS * 3.6).toFixed(0)} km/h or more.
+        are estimates; a fast run is {formatSpeed(FAST_RUN_MS, units, 0, "km/h")} or more.
         {!anchored && " Map the field first (Field tab)."}
         {anchored && anchorTimes.length > 0 && ` ${shots.filter((s) => anchorTimes.some((t) => t >= s.start && t < s.end)).length} of ${shots.length} shots have field lines.`}
       </p>
@@ -179,7 +182,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
               <th className="font-normal">Cuts</th>
               <th className="font-normal" title="Completed of thrown (incomplete marked by you)">Throws</th>
               <th className="font-normal">Catches</th>
-              <th className="font-normal" title="The opponent they were nearest to most, within 5 m">Matched with</th>
+              <th className="font-normal" title={`The opponent they were nearest to most, within ${formatDistance(5, units)}`}>Matched with</th>
             </tr>
           </thead>
           <tbody className="tnum">
@@ -187,9 +190,9 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
               <tr key={r.playerId}>
                 <td>{names.get(r.playerId) ?? "Unknown"}</td>
                 <td>{r.points}</td>
-                <td>{fmt(r.distanceM, 0, " m")}</td>
-                <td>{fmt(r.perPointM, 0, " m")}</td>
-                <td>{fmt(r.topSpeedMs, 1, " m/s")}</td>
+                <td>{dist(r.distanceM)}</td>
+                <td>{dist(r.perPointM)}</td>
+                <td>{r.topSpeedMs === null ? "-" : formatSpeed(r.topSpeedMs, units)}</td>
                 <td>{r.fastRuns}</td>
                 <td>{r.cuts}</td>
                 <td>{passing.get(r.playerId) ? `${passing.get(r.playerId)!.completed}/${passing.get(r.playerId)!.thrown}` : "-"}</td>
@@ -208,7 +211,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
       {rows.length > 0 && (
         <p className="mt-1 text-xs text-soft">
           Throws count where you or the tracker named both players; the tracker&apos;s receiver is often a defender, so check
-          receivers in Throws first. Matched with is the opponent each player was nearest (within 5 m) for longest: on
+          receivers in Throws first. Matched with is the opponent each player was nearest (within {formatDistance(5, units)}) for longest: on
           defence their mark, on offence who marked them.
         </p>
       )}
@@ -231,10 +234,11 @@ export function LinesTable({
   names: Map<string, string>;
   onGo: (t: number) => void;
 }) {
+  const [units] = useUnits();
   return (
     <div className="mt-3">
       <h3 className="text-sm font-semibold">Lines</h3>
-      <p className="text-xs text-soft">Who played each counted point, with their distance in it.</p>
+      <p className="text-xs text-soft">Who played each counted point, with their distance in it ({distanceUnit(units)}).</p>
       <div className="mt-1 overflow-x-auto">
         <table className="text-left text-xs">
           <thead className="text-soft">
@@ -256,7 +260,7 @@ export function LinesTable({
                 <td className="pr-2 text-sm">{names.get(row.playerId) ?? "Unknown"}</td>
                 {row.cells.map((d, k) => (
                   <td key={lines.shots[k]!.n} className={`px-1 text-center ${d === null ? "text-soft" : "bg-accent/15"}`}>
-                    {d === null ? "·" : Math.round(d)}
+                    {d === null ? "·" : Math.round(fromMetres(d, units))}
                   </td>
                 ))}
                 <td className="pl-2 text-sm">{row.points}</td>
@@ -273,6 +277,7 @@ const pctOf = (v: number | null) => (v === null ? "-" : `${Math.round(v * 100)}%
 
 /** Each counted point's team shape: spacing, space control and open space, team A then B. */
 export function TeamsTable({ rows, onGo }: { rows: ShotTeams[]; onGo: (t: number) => void }) {
+  const [units] = useUnits();
   return (
     <div className="mt-3">
       <h3 className="text-sm font-semibold">Teams by point</h3>
@@ -301,12 +306,12 @@ export function TeamsTable({ rows, onGo }: { rows: ShotTeams[]; onGo: (t: number
                     {shot.n}. {formatTime(shot.start)}
                   </button>
                 </td>
-                <td className="px-1">{fmt(teams.A.spacingM2, 0, " m²")}</td>
-                <td className="px-1">{fmt(teams.B.spacingM2, 0, " m²")}</td>
+                <td className="px-1">{teams.A.spacingM2 === null ? "-" : formatArea(teams.A.spacingM2, units)}</td>
+                <td className="px-1">{teams.B.spacingM2 === null ? "-" : formatArea(teams.B.spacingM2, units)}</td>
                 <td className="px-1">{pctOf(teams.A.controlShare)}</td>
                 <td className="px-1">{pctOf(teams.B.controlShare)}</td>
-                <td className="px-1">{fmt(teams.A.openSpaceM, 1, " m")}</td>
-                <td className="px-1">{fmt(teams.B.openSpaceM, 1, " m")}</td>
+                <td className="px-1">{teams.A.openSpaceM === null ? "-" : formatDistance(teams.A.openSpaceM, units, 1)}</td>
+                <td className="px-1">{teams.B.openSpaceM === null ? "-" : formatDistance(teams.B.openSpaceM, units, 1)}</td>
               </tr>
             ))}
           </tbody>

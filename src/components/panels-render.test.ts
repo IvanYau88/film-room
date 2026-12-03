@@ -38,8 +38,10 @@ describe("Lines", () => {
       createElement(LinesTable, { lines: lineGrid(results, new Set([1, 2])), names: new Map([["josh", "Josh"], ["ryan", "Ryan"]]), onGo: noop }),
     );
     expect(html).toContain("Josh");
-    expect(html).toMatch(/Josh<\/td><td[^>]*>210<\/td><td[^>]*>120<\/td><td[^>]*>2<\/td>/);
-    expect(html).toMatch(/Ryan<\/td><td[^>]*>150<\/td><td[^>]*>·<\/td><td[^>]*>1<\/td>/);
+    // In yards by default (210.4 m is 230 yd, 120 m is 131 yd, 150 m is 164 yd).
+    expect(html).toContain("(yd)");
+    expect(html).toMatch(/Josh<\/td><td[^>]*>230<\/td><td[^>]*>131<\/td><td[^>]*>2<\/td>/);
+    expect(html).toMatch(/Ryan<\/td><td[^>]*>164<\/td><td[^>]*>·<\/td><td[^>]*>1<\/td>/);
   });
 });
 
@@ -198,10 +200,11 @@ describe("Find all rows", () => {
 });
 
 describe("cuts panel", () => {
-  it("sums a cut up in km/h, metres and room made", () => {
+  it("sums a cut up in speed, distance and room made, in US units or metric", () => {
     const c = { trackId: 1, startT: 0, peakT: 1, endT: 2, peakSpeedMs: 7, distanceM: 12.4, from: [0, 0], to: [12, 0], separationStartM: 1.2, separationEndM: 6.5 } as never;
-    expect(cutSummary(c)).toBe("25 km/h, 12 m, got 5.3 m from the nearest defender");
-    expect(cutSummary({ ...(c as object), separationEndM: null } as never)).toBe("25 km/h, 12 m");
+    expect(cutSummary(c, "metric")).toBe("25 km/h, 12 m, got 5.3 m from the nearest defender");
+    expect(cutSummary({ ...(c as object), separationEndM: null } as never, "metric")).toBe("25 km/h, 12 m");
+    expect(cutSummary(c)).toBe("16 mph, 14 yd, got 5.8 yd from the nearest defender");
   });
 
   it("asks for a shot before looking", () => {

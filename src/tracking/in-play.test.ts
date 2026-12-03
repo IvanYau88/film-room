@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS, type FrameMapping } from "./field";
-import { inPlayByFrame, MAX_ON_FIELD, onlyInPlay, outsideBy } from "./in-play";
+import { DEEP_WINDOW_SEC, inPlayByFrame, insideBy, MAX_ON_FIELD, onlyInPlay, outsideBy } from "./in-play";
 import type { TrackingFrame } from "./schema";
 
 // A top-down view of a 100 x 37 m field: frame (0..1) to metres, so a point's place is easy to read.
@@ -43,7 +43,38 @@ describe("outsideBy", () => {
   });
 });
 
+describe("insideBy", () => {
+  it("is the distance to the nearest line inside, and negative outside", () => {
+    expect(insideBy(FIELD, [50, 2])).toBe(2);
+    expect(insideBy(FIELD, [99, 20])).toBe(1);
+    expect(insideBy(FIELD, [50, -3])).toBe(-3);
+  });
+});
+
 describe("inPlayByFrame", () => {
+  it("does not count people standing on the sideline, even a little inside the paint", () => {
+    // The sideline crowd, standing on the line or just inside it (a mapping is often a metre or two off).
+    const frames = film(30, () => [
+      [1, 50, 20],
+      [2, 30, 0.5],
+      [3, 60, 1.5],
+      [4, 70, -0.5],
+    ]);
+    for (const set of run(frames)) {
+      expect([...set!].sort()).toEqual([1]);
+    }
+  });
+
+  it("counts a player who works the sideline but gets onto the field during the point", () => {
+    // Along the line all point, except two seconds out at 10 m in, around 10 s.
+    const frames = film(60, (t) => [[1, 50, t >= 10 && t <= 12 ? 10 : 1]]);
+    const result = run(frames);
+    expect(playingAt(result, frames, 5)?.has(1)).toBe(true);
+    expect(playingAt(result, frames, 25)?.has(1)).toBe(true);
+    // Long after the last time they were well inside, standing on the line again: not playing.
+    expect(playingAt(result, frames, 12 + DEEP_WINDOW_SEC + 5)?.has(1)).toBe(false);
+  });
+
   it("counts a player on the field and not someone standing just past the sideline the whole time", () => {
     const frames = film(10, () => [
       [1, 50, 20],
