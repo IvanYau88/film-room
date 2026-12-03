@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { carriedUnsure, clickBox, draftResult, sweepRemove } from "@/components/check-frame";
-import { boxFromCorners, suggestCheckFrames, trainingLabels, type SuggestTrack } from "./detector-checks";
+import { boxFromCorners, hiddenReasons, suggestCheckFrames, trainingLabels, type SuggestTrack } from "./detector-checks";
 
 describe("detector checks", () => {
   it("turns a drag into a box inside the picture, and ignores a click", () => {
@@ -109,5 +109,20 @@ describe("suggestCheckFrames", () => {
     expect(all).toHaveLength(3);
     expect(suggestCheckFrames(tracks, [], [0, 100], new Set(), [all[0]!.t], { perShot: 3 }).map((p) => p.t)).not.toContain(all[0]!.t);
     expect(suggestCheckFrames(tracks, [], [0, 100], new Set(), [], { include: (t) => t > 30 }).every((p) => p.t > 30)).toBe(true);
+  });
+});
+
+describe("hiddenReasons", () => {
+  it("marks tracks the overlay drops as hidden and those it flags off the field as not in play", () => {
+    const all = [{ trackId: 1 }, { trackId: 2 }, { trackId: 3 }];
+    const shown = [{ trackId: 1 }, { trackId: 3, offField: true }];
+    expect([...hiddenReasons(all, shown)]).toEqual([
+      [2, "hidden"],
+      [3, "not-in-play"],
+    ]);
+  });
+
+  it("marks nothing without an overlay frame to compare with", () => {
+    expect(hiddenReasons([{ trackId: 1 }], null).size).toBe(0);
   });
 });

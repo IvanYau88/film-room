@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { loadOverlayFrames } from "./overlay-frames";
 import { formatTime } from "@/lib/clip-range";
-import { boxFromCorners, type CheckBox, type DetectorCheck } from "@/tracking/detector-checks";
+import { boxFromCorners, hiddenReasons, type CheckBox, type DetectorCheck, type HiddenReason } from "@/tracking/detector-checks";
 import { contentRect, frameAt } from "@/tracking/overlay";
 import type { TrackingRunInfo } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
@@ -15,7 +15,8 @@ import { btn, btnPrimary } from "./ui";
  */
 export interface CheckDraft {
   t: number;
-  tracker: { box: CheckBox; removed: boolean; unsure?: boolean }[];
+  /** `why`: the video leaves this person out (`hiddenReasons`); the checker still shows them, drawn grey. */
+  tracker: { box: CheckBox; removed: boolean; unsure?: boolean; trackId?: number; why?: HiddenReason }[];
   added: CheckBox[];
   unsure?: CheckBox[];
 }
@@ -31,10 +32,20 @@ export async function startCheck(
   existing?: DetectorCheck,
   carry?: DetectorCheck,
 ): Promise<CheckDraft | null> {
-  const { frames } = await loadOverlayFrames(`/api/films/${filmId}/tracking/frames?from=${t - 0.5}&to=${t + 0.5}&all=1`);
+  // Everyone the tracker found (?all=1), and what the video shows of them, to mark who it leaves out.
+  const window = `from=${t - 0.5}&to=${t + 0.5}`;
+  const [{ frames }, shownFrames] = await Promise.all([
+    loadOverlayFrames(`/api/films/${filmId}/tracking/frames?${window}&all=1`),
+    loadOverlayFrames(`/api/films/${filmId}/tracking/frames?${window}`).then(
+      (r) => r.frames,
+      () => [],
+    ),
+  ]);
   const frame = frameAt(frames, t, 0.75 / run.processFps + 0.05);
   if (!frame) return null;
-  const tracker = frame.boxes.map((b) => ({ box: b.box as CheckBox, removed: false }));
+  const shown = shownFrames.find((f) => Math.abs(f.t - frame.t) < 1e-3) ?? null;
+  const why = hiddenReasons(frame.boxes, shown?.boxes ?? null);
+  const tracker = frame.boxes.map((b) => ({ box: b.box as CheckBox, removed: false, trackId: b.trackId, why: why.get(b.trackId) }));
   if (!existing) return { t: frame.t, tracker, added: [], unsure: carriedUnsure(carry, tracker.map((x) => x.box)) };
   // Checking again: the saved boxes the tracker also has stay kept (or unsure), the rest of the tracker's are
   // removed, and saved boxes the tracker does not have were added (or drawn as unsure).
@@ -106,15 +117,28 @@ export function draftResult(d: CheckDraft): Omit<DetectorCheck, "id"> {
  * keep it), drag around a person the tracker missed to add them, click an added box to take it away. Shift marks
  * what cannot be told: Shift+click a box, or Shift+drag around a speck, and training skips it.
  */
+const WHY: Record<HiddenReason, string> = {
+  hidden: "hidden on the video as not a player or off the field",
+  "not-in-play": "left off the video here: off the field by the field lines",
+};
+
 export function CheckOverlay({
   run,
   draft,
   onChange,
+  onRestore,
+  onShowNotInPlay,
 }: {
   run: TrackingRunInfo;
   draft: CheckDraft;
   onChange: (d: CheckDraft) => void;
+  /** Put people the coach or the tracker hid back on the video (undo Not a player). */
+  onRestore?: (trackIds: number[]) => void;
+  /** Show people the field mapping puts off the field (Player tracking, "Show people off the field"). */
+  onShowNotInPlay?: () => void;
 }) {
+  const hiddenIds = [...new Set(draft.tracker.flatMap((x) => (x.why === "hidden" && x.trackId != null ? [x.trackId] : [])))];
+  const notInPlay = draft.tracker.filter((x) => x.why === "not-in-play").length;
   const rect = contentRect(run.width, run.height);
   // Left drag draws a missed person (with Shift, an unsure one); right drag sweeps an area and removes every box
   // centred in it.
@@ -166,15 +190,24 @@ export function CheckOverlay({
             key={`t${k}`}
             type="button"
             aria-label={
-              x.unsure ? "Unsure: Shift+click to undo" : x.removed ? "Removed box: keep it after all" : "Not a person: remove this box"
+              x.unsure
+                ? "Unsure: Shift+click to undo"
+                : x.removed
+                  ? "Removed box: keep it after all"
+                  : x.why
+                    ? `Not a person: remove this box (${WHY[x.why]})`
+                    : "Not a person: remove this box"
             }
+            title={x.why && !x.removed && !x.unsure ? `Found by the tracker, ${WHY[x.why]}` : undefined}
             aria-pressed={x.removed}
             className={`absolute rounded-[2px] border-2 ${
               x.unsure
                 ? "border-dotted border-amber-400 bg-amber-400/20"
                 : x.removed
                   ? "border-dashed border-negative bg-negative/20"
-                  : "border-white/90"
+                  : x.why
+                    ? "border-dashed border-zinc-300/80 bg-zinc-400/10"
+                    : "border-white/90"
             }`}
             style={{ ...style(x.box), minWidth: 10, minHeight: 14 }}
             onClick={(e) => onChange({ ...draft, tracker: draft.tracker.map((y, j) => (j === k ? clickBox(y, e.shiftKey) : y)) })}
@@ -213,6 +246,29 @@ export function CheckOverlay({
         Drag around anyone without a box. Click a box that is not a person, or right-drag over several. Can&apos;t tell?
         Shift+click it, or Shift+drag around it.
       </p>
+      {(hiddenIds.length > 0 || notInPlay > 0) && (
+        <div className="absolute bottom-2 left-2 right-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded bg-black/75 px-2 py-1 text-xs text-white sm:right-auto">
+          <span>
+            Grey dashed boxes: the tracker found them, but the video leaves them out
+            {hiddenIds.length > 0 && notInPlay > 0
+              ? ` (${hiddenIds.length} hidden, ${notInPlay} off the field here)`
+              : hiddenIds.length > 0
+                ? " (hidden as not a player or off the field)"
+                : " (off the field here, by the field lines)"}
+            . Training counts them as people unless you remove them.
+          </span>
+          {hiddenIds.length > 0 && onRestore && (
+            <button type="button" className="underline hover:text-positive" onClick={() => onRestore(hiddenIds)}>
+              Put {hiddenIds.length === 1 ? "them" : `all ${hiddenIds.length}`} back on the video
+            </button>
+          )}
+          {notInPlay > 0 && onShowNotInPlay && (
+            <button type="button" className="underline hover:text-positive" onClick={onShowNotInPlay}>
+              Show people off the field
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

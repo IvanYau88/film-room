@@ -1407,7 +1407,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               }}
             >
               {tracking?.run && checkDraft && (
-                <CheckOverlay run={tracking.run} draft={checkDraft} onChange={setCheckDraft} />
+                <CheckOverlay
+                  run={tracking.run}
+                  draft={checkDraft}
+                  onChange={setCheckDraft}
+                  onRestore={(ids) => {
+                    restoreTracks(ids, false);
+                    setCheckDraft((d) => d && { ...d, tracker: d.tracker.map((x) => (x.why === "hidden" ? { ...x, why: undefined } : x)) });
+                  }}
+                  onShowNotInPlay={() => {
+                    setShowOffField(true);
+                    setCheckDraft((d) => d && { ...d, tracker: d.tracker.map((x) => (x.why === "not-in-play" ? { ...x, why: undefined } : x)) });
+                  }}
+                />
               )}
               {tracking?.run && field && started && !drawing && !checkDraft && (
                 <FieldOverlay
