@@ -73,6 +73,79 @@ test("review screen and every tab", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("review layout: panels beside the video, theater puts them below, the divider resizes", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const video = page.locator("[data-youtube-player]").first();
+  const panels = page.getByRole("complementary", { name: "Review panels" });
+  const tabs = page.getByRole("tablist", { name: "Review panels" });
+  const clips = page.getByRole("region", { name: "Saved clips" });
+
+  // Default: the tabs are in a column to the right of the video, the clips under the video.
+  await expect(panels).toBeVisible();
+  await expect(panels.getByRole("tablist")).toBeVisible();
+  const videoBox = (await video.boundingBox())!;
+  expect((await panels.boundingBox())!.x, "panels start right of the video").toBeGreaterThan(videoBox.x + videoBox.width);
+  expect((await clips.boundingBox())!.y, "clips sit below the video").toBeGreaterThan(videoBox.y + videoBox.height);
+  await expect(page.getByRole("tab", { name: /^Clips/ })).toHaveCount(0);
+
+  // The divider widens the column by dragging, and the width survives a reload.
+  const divider = page.getByRole("separator", { name: "Resize the panels beside the video" });
+  const before = (await panels.boundingBox())!.width;
+  const grip = (await divider.boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 - 120, grip.y + 200, { steps: 6 });
+  await page.mouse.up();
+  const wider = (await panels.boundingBox())!.width;
+  expect(wider, "dragging left widens the column").toBeGreaterThan(before + 100);
+  // Arrow keys move it too.
+  await divider.focus();
+  await page.keyboard.press("ArrowRight");
+  expect((await panels.boundingBox())!.width).toBeLessThan(wider);
+  await page.reload();
+  await settle(page);
+  expect(Math.abs((await panels.boundingBox())!.width - (wider - 24)), "the width is remembered").toBeLessThanOrEqual(2);
+  await checkPage(page, "review-sidebar");
+
+  // The open tab is remembered across a reload.
+  const last = page.getByRole("tab").last();
+  const lastLabel = ((await last.textContent()) ?? "").trim();
+  await last.click();
+  await page.reload();
+  await settle(page);
+  await expect(page.getByRole("tab", { name: lastLabel })).toHaveAttribute("aria-selected", "true");
+
+  // Theater: everything moves under the video, with Clips as a tab; T or the button switches back.
+  await page.getByRole("button", { name: /^Theater/ }).click();
+  await expect(panels).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: /^Clips/ })).toBeVisible();
+  const theaterVideo = (await video.boundingBox())!;
+  expect((await tabs.boundingBox())!.y, "tabs sit below the video").toBeGreaterThan(theaterVideo.y + theaterVideo.height);
+  await checkPage(page, "review-theater");
+  await page.keyboard.press("t");
+  await expect(panels).toBeVisible();
+
+  // On a phone everything stacks: video, clips, then the tabs, nothing wider than the screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await settle(page);
+  const phoneVideo = (await video.boundingBox())!;
+  expect((await tabs.boundingBox())!.y, "tabs below the video on a phone").toBeGreaterThan(phoneVideo.y + phoneVideo.height);
+  await expect(divider).toBeHidden();
+  await checkPage(page, "review-phone");
+  expect(errors).toEqual([]);
+});
+
+test("mark end is the highlighted step only after a start is marked", async ({ page }) => {
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const end = page.getByRole("button", { name: /^Mark end/ });
+  await expect(end).not.toHaveClass(/\bbtn-primary\b/);
+  await page.getByRole("button", { name: /^Mark start/ }).click();
+  await expect(end).toHaveClass(/\bbtn-primary\b/);
+});
+
 test("team page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/players");

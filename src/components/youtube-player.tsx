@@ -236,7 +236,7 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
   }, []);
 
   return (
-    <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
+    <div data-youtube-player className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
       <div ref={hostRef} className="absolute inset-0 [&_iframe]:size-full" />
       {children}
     </div>

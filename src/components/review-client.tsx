@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
+import { clampSideWidth, parseSideWidth, SIDE_DEFAULT } from "@/lib/side-width";
 import { loadOverlayFrames } from "./overlay-frames";
 import { completeMark, formatTime } from "@/lib/clip-range";
 import type { Clip, Film, Player } from "@/lib/types";
@@ -30,6 +31,8 @@ import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
+import { SideDivider } from "./side-divider";
+import { storedSetting, useStoredSetting } from "./stored-setting";
 import { CheckOverlay, DetectorTrainingPanel, draftResult, startCheck, type CheckDraft } from "./check-frame";
 import type { DetectorCheck } from "@/tracking/detector-checks";
 import type { Section } from "@/lib/sections";
@@ -69,36 +72,13 @@ const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.loc
 /** Seconds into a shot to pause at: past the cut, where the drone has settled and tracks have started. */
 const SHOT_SETTLE_SEC = 3;
 
-const THEATER_KEY = "film-room:theater";
-const theaterListeners = new Set<() => void>();
-let theaterFallback = true;
-
-/** Theater mode on unless this browser turned it off; storage can be blocked, then it lasts until reload. */
-function readTheater(): boolean {
-  try {
-    const saved = window.localStorage.getItem(THEATER_KEY);
-    return saved === null ? theaterFallback : saved === "1";
-  } catch {
-    return theaterFallback;
-  }
-}
-
-function writeTheater(on: boolean) {
-  theaterFallback = on;
-  try {
-    window.localStorage.setItem(THEATER_KEY, on ? "1" : "0");
-  } catch {
-    // Blocked: the fallback holds it.
-  }
-  theaterListeners.forEach((l) => l());
-}
-
-function subscribeTheater(listener: () => void) {
-  theaterListeners.add(listener);
-  return () => {
-    theaterListeners.delete(listener);
-  };
-}
+// Per-browser review settings (`stored-setting.ts`).
+/** Theater: the video spans the window, with every panel below it. Off by default: the video sits beside a panel column, like YouTube. */
+const theaterSetting = storedSetting<boolean>("film-room:theater", (raw) => raw === "1", (on) => (on ? "1" : "0"));
+/** The tab the coach last opened. */
+const tabSetting = storedSetting<ReviewTab | null>("film-room:review-tab", (raw) => (raw as ReviewTab | null) ?? null, (t) => t);
+/** The width of the panel column beside the video (theater off, desktop). */
+const sideWidthSetting = storedSetting<number>("film-room:side-width", parseSideWidth, (w) => String(w));
 
 export function ReviewClient({ film: initialFilm, initialClips, roster, teams = [], speech, tracking: initialTracking }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
@@ -115,10 +95,23 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [playing, setPlaying] = useState(false);
   // Nothing is drawn over YouTube's poster image: boxes and lines wait for the video's first frame.
   const [started, setStarted] = useState(false);
-  // Theater: the video spans the window (up to the window's height), clips and panels below it. Remembered per browser.
-  const theater = useSyncExternalStore(subscribeTheater, readTheater, () => true);
-  const toggleTheater = useCallback(() => writeTheater(!readTheater()), []);
-  const [tabChoice, setTab] = useState<ReviewTab | null>(null);
+  // Theater off (the default): video and clips on the left, the other panels in a column on the right that the
+  // coach can widen. Theater on: the video spans the window and everything is below it. Remembered per browser.
+  const [theater] = useStoredSetting(theaterSetting, false);
+  const toggleTheater = useCallback(() => theaterSetting.set(!theaterSetting.get()), []);
+  const [tabChoice, setTab] = useStoredSetting(tabSetting, null);
+  const [storedSideWidth, setSideWidth] = useStoredSetting(sideWidthSetting, SIDE_DEFAULT);
+  const [layoutWidth, setLayoutWidth] = useState<number | undefined>(undefined);
+  const [resizing, setResizing] = useState(false);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = layoutRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setLayoutWidth(entry!.contentRect.width));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const sideWidth = clampSideWidth(storedSideWidth, layoutWidth);
   // A tab's panels open when it is shown: in a tab they no longer need folding away.
 
   const [tracking, setTracking] = useState(initialTracking);
@@ -961,8 +954,332 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     </>
   );
 
+  // Naming and the tabs: in the column beside the video, or below it in theater mode and on narrow screens.
+  const sidePanels = (
+    <>
+      {notice && (
+        <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm">
+          {notice.text}
+          {notice.box && notice.atSec !== undefined && (
+            <button
+              type="button"
+              className="font-medium text-accent underline"
+              onClick={() => {
+                setPicked({ box: notice.box!, atSec: notice.atSec! });
+                setNotice(null);
+              }}
+            >
+              Wrong player? Rename the track
+            </button>
+          )}
+          {notice.findPlayerId && tracking?.run && (
+            <button type="button" className="font-medium text-accent underline" onClick={() => findAll(notice.findPlayerId!)}>
+              Find all of {names.get(notice.findPlayerId) ?? "them"}
+            </button>
+          )}
+        </p>
+      )}
+
+      {/* The picked person magnified from the paused video. Kept loaded while paused, so picking the next
+          box only moves the zoom (`Loupe`); hidden when nobody is picked. */}
+      {((panelLoupe && tracking?.run && !playing) || queueItem) && (
+        <div className={picked || queueItem ? "mb-2 flex flex-wrap items-stretch gap-3" : "hidden"}>
+          {panelLoupe && tracking?.run && !playing && (
+            <Loupe
+              videoId={film.youtubeId}
+              atSec={nowSec}
+              box={picked?.box.box ?? null}
+              className="relative aspect-video w-full max-w-md rounded-xl border border-line"
+            />
+          )}
+          {queueItem && (
+            <QueueCard
+              item={queueItem}
+              names={names}
+              busy={queueBusy || busy}
+              onLooksRight={looksRight}
+              onRename={renameOdd}
+              onSkip={skipItem}
+              onOpponent={() => markOpponent(true)}
+              onShow={() => reviewItem(queueItem)}
+            />
+          )}
+        </div>
+      )}
+      {picked && (
+        <TrackIdentify
+          livePicture={panelLoupe}
+          key={`${picked.box.trackId}-${picked.atSec}`}
+          filmId={film.id}
+          likelyVersion={labelVersion}
+          runId={tracking?.run?.id}
+          box={picked.box}
+          atSec={picked.atSec}
+          roster={roster}
+          recent={recent}
+          clip={activeClip}
+          busy={busy}
+          onAssign={assignTrack}
+          onFindAll={findAll}
+          onHide={hideTrack}
+          onOpponent={markOpponent}
+          onCancel={() => setPicked(null)}
+        />
+      )}
+
+      {finding && tracking?.run && (
+        <FindAll
+          key={finding}
+          filmId={film.id}
+          playerId={finding}
+          name={names.get(finding) ?? "this player"}
+          roster={roster}
+          onShow={showTrack}
+          onNamed={onNamedInBulk}
+          onClose={() => {
+            setFinding(null);
+            setShownTrack(null);
+          }}
+        />
+      )}
+
+      {/* Beside the video the column scrolls on its own; the tabs stay at its top. */}
+      <ReviewTabs tabs={tabList} tab={tab} onTab={setTab} className={theater ? "" : "lg:sticky lg:top-0 lg:z-10 lg:bg-chalk"} />
+      <div hidden={tab !== "clips"} data-tab="clips" role="tabpanel" className="space-y-4">
+        {theater && clipsPane}
+      </div>
+      <div hidden={tab !== "name"} data-tab="name" role="tabpanel" className="space-y-4">
+        {tracking?.run && (
+          <NamePlayers
+            state={queue}
+            busy={queueBusy}
+            error={queueError}
+            onStart={startQueue}
+            onStop={() => putQueue(null)}
+            onMarkLikely={(ids) => void markLikelyOpponents(ids, true)}
+            undoCount={lastBatch?.length ?? 0}
+            onUndoLikely={() => lastBatch && void markLikelyOpponents(lastBatch, false)}
+          />
+        )}
+
+        {tracking?.run && (
+          <GameSetup
+            filmId={film.id}
+            runId={tracking.run.id}
+            onOpponents={(ids) => {
+              setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: ids } } : t));
+              setLabelVersion((v) => v + 1);
+            }}
+            onHidden={(ids) => {
+              setPicked(null);
+              setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: ids } } : t));
+              setLabelVersion((v) => v + 1);
+            }}
+          />
+        )}
+
+        {tracking?.run && (
+          <NumbersPanel filmId={film.id} roster={roster} version={labelVersion} onFindAll={findAll} />
+        )}
+
+        {tracking?.run && (
+          <NameMoment
+            filmId={film.id}
+            roster={roster}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
+            onPreview={setMomentNames}
+            onFocus={setMomentFocus}
+            onNamed={() => setLabelVersion((v) => v + 1)}
+          />
+        )}
+
+        {tracking?.run && (
+          <NamingProgressPanel
+            filmId={film.id}
+            roster={roster}
+            version={labelVersion}
+            sections={sections}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
+          />
+        )}
+
+        {tracking?.run && (
+          <CrossingsPanel
+            filmId={film.id}
+            shot={currentShot}
+            names={names}
+            onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
+            onSwap={swapNames}
+            onNamesChanged={() => setLabelVersion((v) => v + 1)}
+            labelVersion={labelVersion}
+            onClearScope={clearNameScope}
+          />
+        )}
+
+        {tracking && (
+          <TrackingPanel
+            filmId={film.id}
+            state={tracking}
+            show={showTracking}
+            onShow={setShowTracking}
+            onChange={(next) => {
+              setTracking(next);
+              // A "Track this film" request moving along changes neither the run nor its names.
+              if (next.run === tracking?.run) return;
+              setPicked(null);
+              setLabelVersion((v) => v + 1);
+            }}
+          />
+        )}
+
+        {tracking?.run && (
+          <DetectorTrainingPanel
+            filmId={film.id}
+            checks={checks}
+            draft={checkDraft}
+            paused={!playing}
+            busy={busy}
+            onCheck={() =>
+              run(async () => {
+                const t = getTime();
+                const near = checks.find((c) => Math.abs(c.t - t) < 0.1);
+                // Unsure areas drawn on the nearest checked frame of this shot start this one too (often the
+                // same background people); a click takes one away.
+                const inShot = currentShot ? checks.filter((c) => c.t >= currentShot.start && c.t < currentShot.end && c !== near) : [];
+                const previous = inShot.sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+                const draft = await startCheck(film.id, tracking.run!, t, near, near ? undefined : previous);
+                if (!draft) throw new Error("No tracking frame here to check");
+                playerRef.current?.pauseAt(draft.t);
+                setCheckDraft(draft);
+              })
+            }
+            onSave={() => void saveCheck()}
+            onCancel={() => setCheckDraft(null)}
+            onDelete={(c) => void deleteCheck(c)}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
+          />
+        )}
+      </div>
+      <div hidden={tab !== "throws"} data-tab="throws" role="tabpanel" className="space-y-4">
+        {throws && throws.throws.length > 0 && (
+          <ThrowsPanel
+            throws={throws.throws}
+            drafted={throws.drafted}
+            roster={roster}
+            busy={busy}
+            onGo={goToThrow}
+            onPickThrower={pickThrower}
+            onPickReceiver={pickReceiver}
+            onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
+            onDraft={draftThrows}
+          />
+        )}
+
+        {tracking?.run && (
+          <CutsPanel
+            filmId={film.id}
+            shot={currentShot}
+            names={names}
+            onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
+            onDraft={draftCut}
+          />
+        )}
+      </div>
+      <div hidden={tab !== "stats"} data-tab="stats" role="tabpanel" className="space-y-4">
+        {tracking?.run && field && (
+          <WorkloadPanel
+            key={tracking.run.id}
+            filmId={film.id}
+            shots={shotsOf(tracking.run.sceneCuts, tracking.run.trackedSpan, tracking.run.youtubeOffsetSec)}
+            roster={roster}
+            anchored={field.anchors.length > 0}
+            anchorTimes={field.anchors.map((a) => a.t + tracking.run!.youtubeOffsetSec)}
+            sections={sections}
+            throws={throws?.throws ?? []}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
+          />
+        )}
+      </div>
+      <div hidden={tab !== "field"} data-tab="field" role="tabpanel" className="space-y-4">
+        {tracking?.run && field && (
+          <FieldPanel
+            filmId={film.id}
+            info={field}
+            roster={roster}
+            nowSec={nowSec}
+            range={activeClip ? { start: activeClip.startSec, end: activeClip.endSec } : null}
+            draft={anchorDraft}
+            showLines={showFieldLines}
+            onShowLines={setShowFieldLines}
+            onDraft={(d) => {
+              if (d && !anchorDraft) playerRef.current?.pauseAt(d.t);
+              setAnchorDraft(d);
+            }}
+            onAnchors={(anchors) => {
+              setFieldData((f) => (f && fieldKey ? { key: fieldKey, info: { ...f.info, anchors } } : f));
+              setFieldVersion((v) => v + 1);
+            }}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
+            preview={fieldPreview?.id ?? null}
+            onPreview={(a) => {
+              setFieldPreview(a ? { id: a.id, t: a.t } : null);
+              if (a) {
+                playerRef.current?.pauseAt(a.t);
+                setShowFieldLines(true);
+              }
+            }}
+          />
+        )}
+      </div>
+      <div hidden={tab !== "practice"} data-tab="practice" role="tabpanel" className="space-y-4">
+        <SectionsPanel
+          sections={sections}
+          nowSec={nowSec}
+          durationSec={film.durationSec ?? null}
+          busy={busy}
+          onSave={saveSections}
+          onGo={(t) => playerRef.current?.pauseAt(t)}
+        />
+
+        <VoicePanel
+          status={voice.status}
+          error={voice.error}
+          interim={voice.interim}
+          loadPercent={voice.loadPercent}
+          processing={voice.processing}
+          heard={voice.heard}
+          activity={activity}
+          roster={roster}
+          provider={voice.provider}
+          providers={providers}
+          unsupported={voice.unsupported}
+          onSelectProvider={voice.selectProvider}
+          onToggle={toggleVoice}
+          onSendText={voice.sendText}
+          onDismissError={voice.clearError}
+        />
+
+        <details className="hidden text-sm text-soft lg:block">
+          <summary className="cursor-pointer font-medium text-ink">Keyboard shortcuts</summary>
+          <p className="mt-1">
+            S mark start, E mark end and add a clip, M toggle voice, D draw on the clip (Ctrl+Z undoes a drawing), T theater mode, Space
+            play or pause, Left and Right skip 5 seconds.
+          </p>
+        </details>
+      </div>
+    </>
+  );
+
   return (
-    <div className={theater ? "grid gap-4" : "grid gap-4 lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_28rem]"}>
+    <div
+      ref={layoutRef}
+      className={
+        theater
+          ? "grid gap-4"
+          : `grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_var(--side-width)] lg:items-start lg:gap-x-3${resizing ? " select-none [&_iframe]:pointer-events-none" : ""}`
+      }
+      style={theater ? undefined : ({ "--side-width": `${sideWidth}px` } as React.CSSProperties)}
+    >
       <div className="min-w-0 space-y-4">
         <FilmHeader film={film} teams={teams} onChange={setFilm} />
 
@@ -1059,9 +1376,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               Mark start
               <kbd className="hidden rounded border border-line px-1 font-mono text-xs text-soft sm:inline">S</kbd>
             </button>
-            <button type="button" className={btnPrimary} onClick={markOut} title="Mark end and add a clip (E)">
+            <button type="button" className={markStart !== null ? btnPrimary : btn} onClick={markOut} title="Mark end and add a clip (E)">
               Mark end
-              <kbd className="hidden rounded border border-accent-ink/40 px-1 font-mono text-xs sm:inline">E</kbd>
+              <kbd className={`hidden rounded border px-1 font-mono text-xs sm:inline ${markStart !== null ? "border-accent-ink/40" : "border-line text-soft"}`}>E</kbd>
             </button>
             <button
               type="button"
@@ -1079,7 +1396,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               className={theater ? btnPrimary : btn}
               aria-pressed={theater}
               onClick={toggleTheater}
-              title="Theater mode: a bigger video, with the panels below it (T)"
+              title={theater ? "Back to the video with the panels beside it (T)" : "Theater mode: a bigger video, with the panels below it (T)"}
             >
               Theater
               <kbd className="hidden rounded border border-line px-1 font-mono text-xs sm:inline">T</kbd>
@@ -1123,29 +1440,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           )}
         </div>
 
-        {notice && (
-          <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm">
-            {notice.text}
-            {notice.box && notice.atSec !== undefined && (
-              <button
-                type="button"
-                className="font-medium text-accent underline"
-                onClick={() => {
-                  setPicked({ box: notice.box!, atSec: notice.atSec! });
-                  setNotice(null);
-                }}
-              >
-                Wrong player? Rename the track
-              </button>
-            )}
-            {notice.findPlayerId && tracking?.run && (
-              <button type="button" className="font-medium text-accent underline" onClick={() => findAll(notice.findPlayerId!)}>
-                Find all of {names.get(notice.findPlayerId) ?? "them"}
-              </button>
-            )}
-          </p>
-        )}
-
         {followClip && tracking?.run && (
           <FollowView
             key={followClip.id}
@@ -1161,69 +1455,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           />
         )}
 
-        {/* The picked person magnified from the paused video. Kept loaded while paused, so picking the next
-            box only moves the zoom (`Loupe`); hidden when nobody is picked. */}
-        {((panelLoupe && tracking?.run && !playing) || queueItem) && (
-          <div className={picked || queueItem ? "mb-2 flex flex-wrap items-stretch gap-3" : "hidden"}>
-            {panelLoupe && tracking?.run && !playing && (
-              <Loupe
-                videoId={film.youtubeId}
-                atSec={nowSec}
-                box={picked?.box.box ?? null}
-                className="relative aspect-video w-full max-w-md rounded-xl border border-line"
-              />
-            )}
-            {queueItem && (
-              <QueueCard
-                item={queueItem}
-                names={names}
-                busy={queueBusy || busy}
-                onLooksRight={looksRight}
-                onRename={renameOdd}
-                onSkip={skipItem}
-                onOpponent={() => markOpponent(true)}
-                onShow={() => reviewItem(queueItem)}
-              />
-            )}
-          </div>
-        )}
-        {picked && (
-          <TrackIdentify
-            livePicture={panelLoupe}
-            key={`${picked.box.trackId}-${picked.atSec}`}
-            filmId={film.id}
-            likelyVersion={labelVersion}
-            runId={tracking?.run?.id}
-            box={picked.box}
-            atSec={picked.atSec}
-            roster={roster}
-            recent={recent}
-            clip={activeClip}
-            busy={busy}
-            onAssign={assignTrack}
-            onFindAll={findAll}
-            onHide={hideTrack}
-            onOpponent={markOpponent}
-            onCancel={() => setPicked(null)}
-          />
-        )}
-
-        {finding && tracking?.run && (
-          <FindAll
-            key={finding}
-            filmId={film.id}
-            playerId={finding}
-            name={names.get(finding) ?? "this player"}
-            roster={roster}
-            onShow={showTrack}
-            onNamed={onNamedInBulk}
-            onClose={() => {
-              setFinding(null);
-              setShownTrack(null);
-            }}
-          />
-        )}
-
         {error && (
           <p role="alert" className="rounded-lg bg-negative-bg p-2.5 text-sm text-negative">
             {error}
@@ -1232,238 +1463,25 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
         {composer && composerPane}
 
-        <ReviewTabs tabs={tabList} tab={tab} onTab={setTab} />
-        <div hidden={tab !== "clips"} data-tab="clips" role="tabpanel" className="space-y-4">
-          {theater && clipsPane}
-        </div>
-        <div hidden={tab !== "name"} data-tab="name" role="tabpanel" className="space-y-4">
-          {tracking?.run && (
-            <NamePlayers
-              state={queue}
-              busy={queueBusy}
-              error={queueError}
-              onStart={startQueue}
-              onStop={() => putQueue(null)}
-              onMarkLikely={(ids) => void markLikelyOpponents(ids, true)}
-              undoCount={lastBatch?.length ?? 0}
-              onUndoLikely={() => lastBatch && void markLikelyOpponents(lastBatch, false)}
-            />
-          )}
-
-          {tracking?.run && (
-            <GameSetup
-              filmId={film.id}
-              runId={tracking.run.id}
-              onOpponents={(ids) => {
-                setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: ids } } : t));
-                setLabelVersion((v) => v + 1);
-              }}
-              onHidden={(ids) => {
-                setPicked(null);
-                setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: ids } } : t));
-                setLabelVersion((v) => v + 1);
-              }}
-            />
-          )}
-
-          {tracking?.run && (
-            <NumbersPanel filmId={film.id} roster={roster} version={labelVersion} onFindAll={findAll} />
-          )}
-
-          {tracking?.run && (
-            <NameMoment
-              filmId={film.id}
-              roster={roster}
-              onGo={(t) => playerRef.current?.pauseAt(t)}
-              onPreview={setMomentNames}
-              onFocus={setMomentFocus}
-              onNamed={() => setLabelVersion((v) => v + 1)}
-            />
-          )}
-
-          {tracking?.run && (
-            <NamingProgressPanel
-              filmId={film.id}
-              roster={roster}
-              version={labelVersion}
-              sections={sections}
-              onGo={(t) => playerRef.current?.pauseAt(t)}
-            />
-          )}
-
-          {tracking?.run && (
-            <CrossingsPanel
-              filmId={film.id}
-              shot={currentShot}
-              names={names}
-              onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
-              onSwap={swapNames}
-              onNamesChanged={() => setLabelVersion((v) => v + 1)}
-              labelVersion={labelVersion}
-              onClearScope={clearNameScope}
-            />
-          )}
-
-          {tracking && (
-            <TrackingPanel
-              filmId={film.id}
-              state={tracking}
-              show={showTracking}
-              onShow={setShowTracking}
-              onChange={(next) => {
-                setTracking(next);
-                // A "Track this film" request moving along changes neither the run nor its names.
-                if (next.run === tracking?.run) return;
-                setPicked(null);
-                setLabelVersion((v) => v + 1);
-              }}
-            />
-          )}
-
-          {tracking?.run && (
-            <DetectorTrainingPanel
-              filmId={film.id}
-              checks={checks}
-              draft={checkDraft}
-              paused={!playing}
-              busy={busy}
-              onCheck={() =>
-                run(async () => {
-                  const t = getTime();
-                  const near = checks.find((c) => Math.abs(c.t - t) < 0.1);
-                  // Unsure areas drawn on the nearest checked frame of this shot start this one too (often the
-                  // same background people); a click takes one away.
-                  const inShot = currentShot ? checks.filter((c) => c.t >= currentShot.start && c.t < currentShot.end && c !== near) : [];
-                  const previous = inShot.sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
-                  const draft = await startCheck(film.id, tracking.run!, t, near, near ? undefined : previous);
-                  if (!draft) throw new Error("No tracking frame here to check");
-                  playerRef.current?.pauseAt(draft.t);
-                  setCheckDraft(draft);
-                })
-              }
-              onSave={() => void saveCheck()}
-              onCancel={() => setCheckDraft(null)}
-              onDelete={(c) => void deleteCheck(c)}
-              onGo={(t) => playerRef.current?.pauseAt(t)}
-            />
-          )}
-        </div>
-        <div hidden={tab !== "throws"} data-tab="throws" role="tabpanel" className="space-y-4">
-          {throws && throws.throws.length > 0 && (
-            <ThrowsPanel
-              throws={throws.throws}
-              drafted={throws.drafted}
-              roster={roster}
-              busy={busy}
-              onGo={goToThrow}
-              onPickThrower={pickThrower}
-              onPickReceiver={pickReceiver}
-              onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
-              onDraft={draftThrows}
-            />
-          )}
-
-          {tracking?.run && (
-            <CutsPanel
-              filmId={film.id}
-              shot={currentShot}
-              names={names}
-              onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
-              onDraft={draftCut}
-            />
-          )}
-        </div>
-        <div hidden={tab !== "stats"} data-tab="stats" role="tabpanel" className="space-y-4">
-          {tracking?.run && field && (
-            <WorkloadPanel
-              key={tracking.run.id}
-              filmId={film.id}
-              shots={shotsOf(tracking.run.sceneCuts, tracking.run.trackedSpan, tracking.run.youtubeOffsetSec)}
-              roster={roster}
-              anchored={field.anchors.length > 0}
-              anchorTimes={field.anchors.map((a) => a.t + tracking.run!.youtubeOffsetSec)}
-              sections={sections}
-              throws={throws?.throws ?? []}
-              onGo={(t) => playerRef.current?.pauseAt(t)}
-            />
-          )}
-        </div>
-        <div hidden={tab !== "field"} data-tab="field" role="tabpanel" className="space-y-4">
-          {tracking?.run && field && (
-            <FieldPanel
-              filmId={film.id}
-              info={field}
-              roster={roster}
-              nowSec={nowSec}
-              range={activeClip ? { start: activeClip.startSec, end: activeClip.endSec } : null}
-              draft={anchorDraft}
-              showLines={showFieldLines}
-              onShowLines={setShowFieldLines}
-              onDraft={(d) => {
-                if (d && !anchorDraft) playerRef.current?.pauseAt(d.t);
-                setAnchorDraft(d);
-              }}
-              onAnchors={(anchors) => {
-                setFieldData((f) => (f && fieldKey ? { key: fieldKey, info: { ...f.info, anchors } } : f));
-                setFieldVersion((v) => v + 1);
-              }}
-              onGo={(t) => playerRef.current?.pauseAt(t)}
-              preview={fieldPreview?.id ?? null}
-              onPreview={(a) => {
-                setFieldPreview(a ? { id: a.id, t: a.t } : null);
-                if (a) {
-                  playerRef.current?.pauseAt(a.t);
-                  setShowFieldLines(true);
-                }
-              }}
-            />
-          )}
-        </div>
-        <div hidden={tab !== "practice"} data-tab="practice" role="tabpanel" className="space-y-4">
-          <SectionsPanel
-            sections={sections}
-            nowSec={nowSec}
-            durationSec={film.durationSec ?? null}
-            busy={busy}
-            onSave={saveSections}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-          />
-
-          <VoicePanel
-            status={voice.status}
-            error={voice.error}
-            interim={voice.interim}
-            loadPercent={voice.loadPercent}
-            processing={voice.processing}
-            heard={voice.heard}
-            activity={activity}
-            roster={roster}
-            provider={voice.provider}
-            providers={providers}
-            unsupported={voice.unsupported}
-            onSelectProvider={voice.selectProvider}
-            onToggle={toggleVoice}
-            onSendText={voice.sendText}
-            onDismissError={voice.clearError}
-          />
-
-          <details className="hidden text-sm text-soft lg:block">
-            <summary className="cursor-pointer font-medium text-ink">Keyboard shortcuts</summary>
-            <p className="mt-1">
-              S mark start, E mark end and add a clip, M toggle voice, D draw on the clip (Ctrl+Z undoes a drawing), T theater mode, Space
-              play or pause, Left and Right skip 5 seconds.
-            </p>
-          </details>
-        </div>
+        {theater ? sidePanels : clipsPane}
       </div>
 
       {!theater && (
-      <aside
-        aria-label="Clips"
-        className="min-w-0 space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:pr-1"
-      >
-        {clipsPane}
-      </aside>
+        <>
+          <SideDivider
+            layout={layoutRef}
+            width={sideWidth}
+            max={clampSideWidth(Infinity, layoutWidth)}
+            onChange={setSideWidth}
+            onDragging={setResizing}
+          />
+          <aside
+            aria-label="Review panels"
+            className="min-w-0 space-y-4 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
+          >
+            {sidePanels}
+          </aside>
+        </>
       )}
     </div>
   );
