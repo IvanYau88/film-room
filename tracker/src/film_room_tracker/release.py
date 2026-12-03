@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from film_room_tracker import video
-from film_room_tracker.disc import DiscCandidate, DiscFinder, DiscPoint, Flight, _fit_velocity
+from film_room_tracker.disc import DiscCandidate, DiscFinder, DiscPoint, Flight, _fill_gaps, _fit_velocity
 
 _NO_BOXES = np.zeros((0, 4), dtype=np.float32)
 # Points of the flight's own start used to measure its velocity.
@@ -97,6 +97,45 @@ def follow_back(
     return found
 
 
+def follow_forward(
+    end: Sequence[DiscPoint],
+    frames: Sequence[tuple[float, Sequence[DiscCandidate]]],
+    **gates: float,
+) -> list[DiscPoint]:
+    """Points after the flight's last point, earliest first: `follow_back` run on the flight with time
+    reversed, so the same gates walk forward toward the catch. `end` is the flight's observed points,
+    earliest first."""
+    mirrored = [replace(p, t=-p.t) for p in reversed(end)]
+    flipped = [(-t, [replace(c, t=-c.t) for c in cands]) for t, cands in reversed(frames)]
+    found = follow_back(mirrored, flipped, **gates)  # type: ignore[arg-type]
+    return [replace(p, t=-p.t) for p in found]
+
+
+def fill_inside(
+    observed: Sequence[DiscPoint],
+    frames: Sequence[tuple[float, Sequence[DiscCandidate]]],
+    gate: float,
+    tol: float,
+) -> list[DiscPoint]:
+    """Points for frames inside the flight that have none (the disc behind or past a player): the blob
+    nearest where the flight puts the disc, halfway along its neighbours, if one is within `gate`."""
+    times = [p.t for p in observed]
+    out: list[DiscPoint] = []
+    for t, cands in frames:
+        if not cands or t <= times[0] + tol or t >= times[-1] - tol:
+            continue
+        k = bisect.bisect_left(times, t)
+        a, b = observed[k - 1], observed[k]
+        if min(t - a.t, b.t - t) < tol:
+            continue  # the frame already has its point
+        f = (t - a.t) / (b.t - a.t)
+        px, py = a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f
+        best = min(cands, key=lambda c: math.hypot(c.x - px, c.y - py))
+        if math.hypot(best.x - px, best.y - py) <= gate:
+            out.append(DiscPoint(best.t, best.x, best.y))
+    return out
+
+
 def find_releases(
     flights: list[Flight],
     path: Path,
@@ -105,13 +144,14 @@ def find_releases(
     process_fps: float,
     scene_cuts: Sequence[float] = (),
 ) -> None:
-    """Set `release` on every flight whose start can be followed back through the pixels.
+    """Set `release` on every flight whose start can be followed back through the pixels and, with
+    `extend_search`, add the points found forward toward the catch and in the flight's own gaps.
 
-    `finder` is the run's disc finder (its settings and sizes are reused), `frame_times` every processed
-    frame's t, and `path` the video it came from, read again in short windows before each flight.
+    `finder` is the run's disc finder (its settings and sizes are reused), `frame_times` every frame the
+    disc was looked for, and `path` the video it came from, read again in short windows around each flight.
     """
     s = finder.section
-    if not s.release_search or not flights:
+    if not (s.release_search or s.extend_search) or not flights:
         return
     period = 1.0 / process_fps
     lead = s.release_max_sec + 2 * period  # one frame more to compare the earliest with
@@ -121,7 +161,16 @@ def find_releases(
         t0 = f.observed[0].t
         k = bisect.bisect_right(cuts, t0 + 1e-6)
         start = max(t0 - lead, cuts[k - 1]) if k else t0 - lead  # a shot cut ends the look back
-        windows.append((max(0.0, start) - 0.25 * period, t0 + 0.25 * period))
+        if s.extend_search:
+            # The whole flight and the stretch after it, up to the next cut, for the look forward.
+            t1 = f.observed[-1].t
+            nxt = bisect.bisect_right(cuts, t1 + 1e-6)
+            stop = (
+                min(t1 + s.extend_max_sec, cuts[nxt] - period) if nxt < len(cuts) else t1 + s.extend_max_sec
+            )
+        else:
+            stop = t0
+        windows.append((max(0.0, start) - 0.25 * period, stop + 0.25 * period))
     seen: list[list[tuple[float, list[DiscCandidate]]]] = [[] for _ in flights]
     last_t = [-1.0] * len(flights)
     tol = 0.25 * period
@@ -136,18 +185,35 @@ def find_releases(
         t = last_t[n] = frame_times[j]
         assert probe is not None
         seen[n].append((t, probe.update(rgb, j, t, _NO_BOXES)))
+    gate = s.release_gate_px * finder.k
     for f, frames in zip(flights, seen, strict=True):
-        back = follow_back(
-            f.observed,
-            frames,
-            gate=s.release_gate_px * finder.k,
-            max_sec=s.release_max_sec,
-            max_misses=s.release_max_misses,
-            min_cos=s.release_min_cos,
-            min_speed_ratio=s.release_min_speed_ratio,
-        )
-        if back:
-            f.release = smoothed_release(back, f.observed)
+        observed = f.observed
+        if s.release_search:
+            back = follow_back(
+                observed,
+                frames,
+                gate=gate,
+                max_sec=s.release_max_sec,
+                max_misses=s.release_max_misses,
+                min_cos=s.release_min_cos,
+                min_speed_ratio=s.release_min_speed_ratio,
+            )
+            if back:
+                f.release = smoothed_release(back, observed)
+        if s.extend_search:
+            ahead = follow_forward(
+                observed,
+                frames,
+                gate=gate,
+                max_sec=s.extend_max_sec,
+                max_misses=s.release_max_misses,
+                min_cos=s.release_min_cos,
+                min_speed_ratio=s.release_min_speed_ratio,
+            )
+            inside = fill_inside(observed, frames, gate, tol)
+            if ahead or inside:
+                points = sorted([*observed, *inside, *ahead], key=lambda p: p.t)
+                f.points = _fill_gaps(points, list(frame_times))
 
 
 # Constant-velocity smoother for the release: process noise (pixels per second squared) lets a disc slow

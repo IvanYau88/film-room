@@ -6,8 +6,8 @@ throws to a result tracked without them, and to try disc settings (`--set disc.<
 throws in seconds instead of a full tracking run. The tracks, their IDs and every box stay as they were;
 only the header's `disc` changes.
 
-The finder sees the result's processed frames only. It was tuned at 15 a second; a result tracked at 7.5
-gives it half the sightings, and short flights may not reach `min_points`.
+The finder looks at `disc.fps` frames a second (30 by default), whatever rate the result was tracked at,
+with the boxes of the tracked frames around each frame standing in for the players.
 """
 
 from __future__ import annotations
@@ -75,7 +75,6 @@ def add_throws(
     frames, thumbs = output.read_chunks(result_dir, header)
     width, height = header["video"]["width"], header["video"]["height"]
     pipeline = header["pipeline"]
-    process_fps = float(pipeline["process_fps"])
     window = pipeline["window"]
     roi = pipeline["tiling"].get("roi")
     roi_px = np.array([[x * width, y * height] for x, y in roi], dtype=np.float32) if roi else None
@@ -84,28 +83,22 @@ def add_throws(
         profile.disc, width, height, profile.footage.reference_height_px, (lo_px * hi_px) ** 0.5, roi_px
     )
     cuts = sorted(header.get("scene_cuts") or [])
-    by_index = {f["i"]: f for f in frames}
-    started = time.monotonic()
-    processed: list[float] = []
-    last_t: float | None = None
-    for frame in video.iter_frames(
-        video_path, stride=pipeline["frame_stride"], start_sec=window["start_sec"], end_sec=window["end_sec"]
-    ):
-        entry = by_index.get(frame.index)
-        if entry is None:
-            continue
-        if last_t is not None and any(last_t < c <= frame.t for c in cuts):
-            finder.reset()
-        last_t = frame.t
-        xyxy = np.array(
+    boxes = {
+        f["i"]: np.array(
             [
                 [x * width, y * height, (x + w) * width, (y + h) * height]
-                for x, y, w, h in (d["box"] for d in entry["dets"])
+                for x, y, w, h in (d["box"] for d in f["dets"])
             ],
-            dtype=np.float64,
+            dtype=np.float32,
         ).reshape(-1, 4)
-        finder.update(frame.rgb, frame.index, frame.t, xyxy)
-        processed.append(frame.t)
+        for f in frames
+    }
+    # Every frame the disc's rate asks for (`disc.fps`), with the boxes of the tracked frames around it; never
+    # fewer than the result's own tracked frames.
+    step = min(disc.disc_stride(float(header["video"]["fps"]), profile.disc), int(pipeline["frame_stride"]))
+    started = time.monotonic()
+    processed = disc.scan_video(video_path, finder, step, window["start_sec"], window["end_sec"], boxes, cuts)
+    process_fps = float(header["video"]["fps"]) / step
     if finder.repeated_frames > len(processed) / 3:
         log.warning(
             "%d of %d processed frames repeat the one before: this video stutters (a screen capture?), so "
