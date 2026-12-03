@@ -582,8 +582,9 @@ export function sameOrientation(H: Mat3, pts: Vec2[]): boolean {
 export interface FrameMapping {
   /** Frame (normalized) to field (metres) at this frame. */
   homography: Mat3;
+  /** The anchor it came from: the nearer one when two were blended (`blendMappings`; both are on one field). */
   anchorId: string;
-  /** Seconds between this frame and its anchor. */
+  /** Seconds between this frame and its anchor (the nearer one when blended). */
   carrySec: number;
 }
 
@@ -599,13 +600,60 @@ export interface CarryOptions {
 export const DEFAULT_MAX_CARRY_SEC = 90;
 
 /**
+ * Two anchors that disagree by more than this (median over the ground in view, metres) are not blended: one of
+ * them is wrong, and mixing would spread its error over the whole stretch. The nearer one is used, as without a
+ * second anchor.
+ */
+export const MAX_BLEND_GAP_M = 8;
+
+/** Ground points of the picture compared and refitted when blending: a grid over the frame. */
+const BLEND_GRID: Vec2[] = [0.05, 0.275, 0.5, 0.725, 0.95].flatMap((y) => [0.05, 0.275, 0.5, 0.725, 0.95].map((x): Vec2 => [x, y]));
+/** Points mapped farther than this outside the field (metres) are sky, stands or a mapping blown up: left out. */
+const BLEND_REACH_M = 60;
+
+/**
+ * A frame reached by an anchor before it and one after it: the two mappings mixed, the nearer one weighing more,
+ * so the mapping slides from one anchor to the other through the stretch instead of jumping halfway, and the
+ * drift the camera motion piles up is shared out between them. Each anchor's mapping is exact at its own frame,
+ * and the carried one wanders as the motion errors add up; weighing by time spreads the difference evenly.
+ * Null when they cannot be mixed (other fields, too few ground points in view, or they disagree by more than
+ * `MAX_BLEND_GAP_M`): the caller keeps the nearer one.
+ */
+export function blendMappings(early: FrameMapping, late: FrameMapping, field: FieldSpec): Mat3 | null {
+  const total = early.carrySec + late.carrySec;
+  if (total <= 0) return null;
+  const w = early.carrySec / total; // weight of the later anchor
+  const inReach = ([x, y]: Vec2) =>
+    x > -BLEND_REACH_M && x < field.length + BLEND_REACH_M && y > -BLEND_REACH_M && y < field.width + BLEND_REACH_M;
+  const from: Vec2[] = [];
+  const to: Vec2[] = [];
+  const gaps: number[] = [];
+  for (const p of BLEND_GRID) {
+    if (!sameOrientation(early.homography, [p, [0.5, 0.5]]) || !sameOrientation(late.homography, [p, [0.5, 0.5]])) continue;
+    const a = apply(early.homography, p);
+    const b = apply(late.homography, p);
+    if (!a || !b || !inReach(a) || !inReach(b)) continue;
+    from.push(p);
+    to.push([a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]);
+    gaps.push(Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  if (from.length < 6) return null;
+  gaps.sort((x, y) => x - y);
+  if (gaps[Math.floor(gaps.length / 2)]! > MAX_BLEND_GAP_M) return null;
+  const H = solveHomography(from, to);
+  return H && sameOrientation(H, from) ? H : null;
+}
+
+/**
  * The field mapping of every frame, carried from the nearest anchor in the same unbroken stretch of the shot.
  * `frames` must be in time order and include every processed frame of the stretches asked about (frames
  * are emitted for every processed frame when the run recorded camera motion). Null where no anchor reaches.
  */
 export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], options: CarryOptions): (FrameMapping | null)[] {
   const maxCarry = options.maxCarrySec ?? DEFAULT_MAX_CARRY_SEC;
-  const out: (FrameMapping | null)[] = frames.map(() => null);
+  // Per frame, the nearest anchor at or before it and the nearest one after it.
+  const early: (FrameMapping | null)[] = frames.map(() => null);
+  const late: (FrameMapping | null)[] = frames.map(() => null);
   const cuts = [...options.sceneCuts].sort((a, b) => a - b);
   const sceneOf = (t: number) => cuts.filter((c) => c <= t).length;
 
@@ -643,8 +691,9 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
       const offer = (k: number, Hk: Mat3) => {
         const carry = Math.abs(frames[k]!.t - frames[ak]!.t);
         if (carry > maxCarry) return false;
-        const cur = out[k];
-        if (!cur || carry < cur.carrySec) out[k] = { homography: Hk, anchorId: a.id, carrySec: carry };
+        const side = ak <= k ? early : late;
+        const cur = side[k];
+        if (!cur || carry < cur.carrySec) side[k] = { homography: Hk, anchorId: a.id, carrySec: carry };
         return true;
       };
       offer(ak, H);
@@ -663,7 +712,19 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
       }
     }
   }
-  return out;
+
+  const fieldOf = new Map(checked.map(({ a }) => [a.id, a]));
+  return frames.map((_, k) => {
+    const e = early[k] ?? null;
+    const l = late[k] ?? null;
+    if (!e || !l) return e ?? l;
+    const nearer = e.carrySec <= l.carrySec ? e : l;
+    const ea = fieldOf.get(e.anchorId)!;
+    const la = fieldOf.get(l.anchorId)!;
+    const sameField = ea.field === la.field && (ea.size?.length ?? 0) === (la.size?.length ?? 0) && (ea.size?.width ?? 0) === (la.size?.width ?? 0);
+    const H = sameField ? blendMappings(e, l, anchorField(ea)) : null;
+    return H ? { ...nearer, homography: H } : nearer;
+  });
 }
 
 /** Where a box's feet are: bottom centre, normalized. */
