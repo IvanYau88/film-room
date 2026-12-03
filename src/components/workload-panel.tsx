@@ -22,6 +22,7 @@ import {
   type ShotTeams,
 } from "@/tracking/workload";
 import { btn } from "./ui";
+import { Fold } from "./fold";
 
 interface Props {
   filmId: string;
@@ -98,18 +99,23 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
   const unmapped = results.filter((r) => r.mappedShare < 0.5).map((r) => r.shot.n);
 
   return (
-    <section aria-label="Workload" className="glass rounded-xl p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+    <Fold
+      id="workload"
+      label="Workload"
+      title={
         <h2 className="text-base font-semibold">
           Workload and player stats{" "}
           <span className="font-normal text-soft">
             ({shots.length} shot{shots.length === 1 ? "" : "s"})
           </span>
         </h2>
+      }
+      actions={
         <button type="button" className={btn} disabled={!anchored || progress !== null || shots.length === 0} onClick={measure}>
           {results.length ? "Measure again" : "Measure every shot"}
         </button>
-      </div>
+      }
+    >
       <p className="mt-1 text-xs text-soft">
         Each drone shot is usually a point. Untick drills and breaks. Numbers are for named players, on the field map only, and
         are estimates; a fast run is {(FAST_RUN_MS * 3.6).toFixed(0)} km/h or more.
@@ -211,7 +217,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
       {results.length > 0 && rows.length === 0 && !progress && (
         <p className="mt-2 text-xs text-soft">No named players on the field map in the counted shots yet. Name players first.</p>
       )}
-    </section>
+    </Fold>
   );
 }
 

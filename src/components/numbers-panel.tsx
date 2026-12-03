@@ -48,7 +48,7 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
   const total = info.players.reduce((s, p) => s + p.tracks, 0);
 
   return (
-    <details className="glass rounded-xl p-3 text-sm" open={total > 0}>
+    <details data-fold="numbers" className="glass rounded-xl p-3 text-sm" open={total > 0}>
       <summary className="cursor-pointer font-semibold text-ink">
         Name by number{total > 0 && <span className="font-normal text-soft"> ({total} {total === 1 ? "track" : "tracks"})</span>}
       </summary>

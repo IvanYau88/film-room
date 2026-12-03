@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
 import { ourTeamOnly } from "@/lib/teams";
-import { clampSideWidth, parseSideWidth, SIDE_DEFAULT } from "@/lib/side-width";
+import { clampSideWidth, minSideWidth, parseSideWidth, SIDE_DEFAULT, sideWidthFor } from "@/lib/side-width";
 import { loadOverlayFrames } from "./overlay-frames";
 import { completeMark, formatTime } from "@/lib/clip-range";
 import type { Clip, Film, Player } from "@/lib/types";
@@ -32,6 +32,7 @@ import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
+import { useFoldMemory } from "./fold";
 import { SideDivider } from "./side-divider";
 import { storedSetting, useStoredSetting } from "./stored-setting";
 import { CheckOverlay, DetectorTrainingPanel, draftResult, startCheck, type CheckDraft } from "./check-frame";
@@ -103,6 +104,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [tabChoice, setTab] = useStoredSetting(tabSetting, null);
   const [storedSideWidth, setSideWidth] = useStoredSetting(sideWidthSetting, SIDE_DEFAULT);
   const [layoutWidth, setLayoutWidth] = useState<number | undefined>(undefined);
+  const [viewportHeight, setViewportHeight] = useState<number | undefined>(undefined);
   const [resizing, setResizing] = useState(false);
   const layoutRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -110,10 +112,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => setLayoutWidth(entry!.contentRect.width));
     observer.observe(el);
-    return () => observer.disconnect();
+    const onResize = () => setViewportHeight(window.innerHeight);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
-  const sideWidth = clampSideWidth(storedSideWidth, layoutWidth);
-  // A tab's panels open when it is shown: in a tab they no longer need folding away.
+  const sideWidth = sideWidthFor(storedSideWidth, layoutWidth, viewportHeight);
 
   const [tracking, setTracking] = useState(initialTracking);
   const [showTracking, setShowTracking] = useState(true);
@@ -126,7 +133,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
   /** Players named in this session, most recent first: the naming panel lists them first. */
   const [recent, setRecent] = useState<string[]>([]);
-  const [notice, setNotice] = useState<{ text: string; box?: OverlayBox; atSec?: number; findPlayerId?: string } | null>(null);
+  // A line after an action; `actions` are quick fixes for it (Undo, "Other team instead").
+  const [notice, setNotice] = useState<{
+    text: string;
+    box?: OverlayBox;
+    atSec?: number;
+    findPlayerId?: string;
+    actions?: { label: string; run: () => void }[];
+    /** Stays as the naming queue moves on (the answer to an Undo). */
+    keep?: boolean;
+  } | null>(null);
   // "Find all of <name>": the player being looked for, and the track a row of that list is showing.
   const [finding, setFinding] = useState<string | null>(null);
   const [shownTrack, setShownTrack] = useState<number | null>(null);
@@ -464,7 +480,44 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       setPicked(null);
       setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: res.hiddenTracks } } : t));
       setLabelVersion((v) => v + 1);
-      setNotice({ text: `Track ${trackId} is not a player. Restore it from "Show hidden" in Player tracking.` });
+      setNotice({
+        text: "Marked as not a player for the whole film.",
+        actions: [
+          { label: "Undo", run: () => restoreTracks([trackId], false) },
+          { label: "Other team instead", run: () => restoreTracks([trackId], true) },
+        ],
+      });
+    });
+  };
+
+  // Undo "Not a player" (one box, or everyone a "Hide area" caught): back on screen, as a player or as the other team.
+  const restoreTracks = (trackIds: number[], asOpponent: boolean) => {
+    if (!tracking?.run || trackIds.length === 0) return;
+    void run(async () => {
+      const ids = trackIds.slice(0, 500);
+      const res = await api<{ hiddenTracks: number[] }>(`/api/films/${film.id}/tracking/hidden`, {
+        method: "PUT",
+        body: { trackIds: ids, hidden: false },
+      });
+      const opp = asOpponent
+        ? await api<{ opponentTracks: number[] }>(`/api/films/${film.id}/tracking/opponents`, {
+            method: "PUT",
+            body: { trackIds: ids, opponent: true },
+          })
+        : null;
+      setTracking((t) =>
+        t?.run ? { ...t, run: { ...t.run, hiddenTracks: res.hiddenTracks, opponentTracks: opp?.opponentTracks ?? t.run.opponentTracks } } : t,
+      );
+      setLabelVersion((v) => v + 1);
+      void refreshQueue({});
+      setNotice({
+        text: asOpponent
+          ? "Back on screen, marked as the other team."
+          : ids.length === 1
+            ? "Back on screen as a player."
+            : `${ids.length} people back on screen.`,
+        keep: true,
+      });
     });
   };
 
@@ -481,7 +534,24 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       setPicked(null);
       setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: res.opponentTracks } } : t));
       setLabelVersion((v) => v + 1);
-      setNotice({ text: opponent ? `Track ${trackId} is an opponent.` : `Track ${trackId} is no longer marked as an opponent.` });
+      setNotice({
+        text: opponent ? "Marked as the other team." : "No longer marked as the other team.",
+        actions: opponent ? [{ label: "Undo", run: () => unmarkOpponent(trackId) }] : undefined,
+      });
+    });
+  };
+
+  const unmarkOpponent = (trackId: number) => {
+    if (!tracking?.run) return;
+    void run(async () => {
+      const res = await api<{ opponentTracks: number[] }>(`/api/films/${film.id}/tracking/opponents`, {
+        method: "PUT",
+        body: { trackIds: [trackId], opponent: false },
+      });
+      setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: res.opponentTracks } } : t));
+      setLabelVersion((v) => v + 1);
+      void refreshQueue({});
+      setNotice({ text: "No longer marked as the other team.", keep: true });
     });
   };
 
@@ -510,7 +580,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     const at = Math.min(item.startT + 0.5, (item.startT + item.endT) / 2);
     playerRef.current?.pauseAt(at);
     setShowTracking(true);
-    setNotice(null);
+    // An answer that can be undone ("Not a player" by mistake) stays on screen as the queue moves on.
+    setNotice((n) => (n?.actions || n?.keep ? n : null));
     void loadOverlayFrames(`/api/films/${film.id}/tracking/frames?from=${at - 0.5}&to=${at + 0.5}`)
       .then(({ frames }) => {
         const near = [...frames].sort((a, b) => Math.abs(a.t - at) - Math.abs(b.t - at));
@@ -664,16 +735,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const hideArea = (boxes: OverlayBox[], area: Area, atSec: number) => {
     if (!tracking?.run) return;
     void run(async () => {
+      const before = new Set(tracking.run!.hiddenTracks);
       const res = await api<{ hiddenTracks: number[]; count: number }>(`/api/films/${film.id}/tracking/hidden`, {
         method: "PUT",
         body: { area, atSec, trackIds: boxes.map((b) => b.trackId) },
       });
       const n = res.count;
+      const newlyHidden = res.hiddenTracks.filter((t) => !before.has(t));
       setPicked(null);
       setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: res.hiddenTracks } } : t));
       setLabelVersion((v) => v + 1);
       setNotice({
-        text: `Hid ${n} ${n === 1 ? "person" : "people"} standing there over this shot, as the drone moves (whole tracks). Restore any from "Show hidden" in Player tracking.`,
+        text: `Hid ${n} ${n === 1 ? "person" : "people"} standing there over this shot, as the drone moves. Restore any one from "Show hidden" in Player tracking.`,
+        actions: newlyHidden.length ? [{ label: "Undo", run: () => restoreTracks(newlyHidden, false) }] : undefined,
       });
     });
   };
@@ -874,12 +948,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     ];
   // The tab the coach chose, while it is offered; else Clips beside a theater-sized video, else naming.
   const tab: ReviewTab = tabList.some((t) => t.key === tabChoice) ? tabChoice! : tabList[0]!.key;
-  // A tab's panels open when it is shown: inside a tab there is no need to fold them away.
-  useEffect(() => {
-    document.querySelectorAll<HTMLDetailsElement>(`[data-tab="${tab}"] > details`).forEach((d) => {
-      d.open = true;
-    });
-  }, [tab]);
+  // Each panel stays folded or open as the coach left it, per browser (`fold.tsx`).
+  useFoldMemory(layoutRef);
 
   const composerPane = composer ? (
     <section aria-label="New clip" className="glass glass-accent rounded-xl p-3">
@@ -980,6 +1050,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               Find all of {names.get(notice.findPlayerId) ?? "them"}
             </button>
           )}
+          {notice.actions?.map((a) => (
+            <button key={a.label} type="button" className={btn} disabled={busy} onClick={a.run}>
+              {a.label}
+            </button>
+          ))}
         </p>
       )}
 
@@ -1282,7 +1357,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       className={
         theater
           ? "grid gap-4"
-          : `grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_var(--side-width)] lg:items-start lg:gap-x-3${resizing ? " select-none [&_iframe]:pointer-events-none" : ""}`
+          : // Out of the page's 80rem column to the window's width (less a gutter), so wide screens are used.
+            `grid gap-4 lg:mx-[calc(50%-50vw+1.5rem)] lg:grid-cols-[minmax(0,1fr)_auto_var(--side-width)] lg:items-start lg:gap-x-3${resizing ? " select-none [&_iframe]:pointer-events-none" : ""}`
       }
       style={theater ? undefined : ({ "--side-width": `${sideWidth}px` } as React.CSSProperties)}
     >
@@ -1479,6 +1555,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           <SideDivider
             layout={layoutRef}
             width={sideWidth}
+            min={minSideWidth(layoutWidth, viewportHeight)}
             max={clampSideWidth(Infinity, layoutWidth)}
             onChange={setSideWidth}
             onDragging={setResizing}

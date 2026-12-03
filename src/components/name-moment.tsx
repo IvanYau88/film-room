@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { isOurs } from "@/lib/teams";
 import type { Player } from "@/lib/types";
 import { btn, btnPrimary, field } from "./ui";
+import { Fold } from "./fold";
 
 interface MomentTrack {
   trackId: number;
@@ -142,11 +143,13 @@ export function NameMoment({
   }
 
   return (
-    <section className="glass rounded-xl p-3 text-sm" aria-label="Name everyone here">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold text-ink">Name everyone here</h3>
-        {done > 0 && <span className="text-xs text-soft">{done} named this sitting</span>}
-      </div>
+    <Fold
+      id="name-everyone"
+      label="Name everyone here"
+      className="text-sm"
+      title={<h3 className="font-semibold text-ink">Name everyone here</h3>}
+      actions={done > 0 && <span className="text-xs text-soft">{done} named this sitting</span>}
+    >
       {!moment && (
         <div className="mt-2 space-y-2">
           <p className="text-xs text-soft">
@@ -246,6 +249,6 @@ export function NameMoment({
           {error}
         </p>
       )}
-    </section>
+    </Fold>
   );
 }

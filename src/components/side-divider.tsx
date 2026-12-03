@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type RefObject } from "react";
-import { clampSideWidth, SIDE_DEFAULT, SIDE_MIN, SIDE_STEP } from "@/lib/side-width";
+import { clampSideWidth, SIDE_DEFAULT, SIDE_STEP } from "@/lib/side-width";
 
 /**
  * The line between the video and the right-hand column: drag it, or focus it and use the arrow keys, to give
@@ -10,6 +10,7 @@ import { clampSideWidth, SIDE_DEFAULT, SIDE_MIN, SIDE_STEP } from "@/lib/side-wi
 export function SideDivider({
   layout,
   width,
+  min,
   max,
   onChange,
   onDragging,
@@ -17,7 +18,8 @@ export function SideDivider({
   /** The grid holding video, divider and column; the column's right edge is its right edge. */
   layout: RefObject<HTMLElement | null>;
   width: number;
-  /** The widest the column can be in the layout now, for screen readers. */
+  /** The narrowest and widest the column can be in the layout now (the video is held to the window's height). */
+  min: number;
   max: number;
   onChange: (width: number) => void;
   /** While dragging, the page stops the YouTube frame from swallowing the pointer. */
@@ -41,7 +43,7 @@ export function SideDivider({
       aria-orientation="vertical"
       aria-label="Resize the panels beside the video"
       aria-valuenow={width}
-      aria-valuemin={SIDE_MIN}
+      aria-valuemin={min}
       aria-valuemax={max}
       title="Drag to resize. Double-click to reset."
       tabIndex={0}
@@ -57,7 +59,7 @@ export function SideDivider({
       onPointerMove={(e) => {
         if (!start.current) return;
         // Dragging left widens the column on the right.
-        onChange(clampSideWidth(start.current.width + start.current.x - e.clientX, layoutWidth()));
+        onChange(Math.max(min, clampSideWidth(start.current.width + start.current.x - e.clientX, layoutWidth())));
       }}
       onPointerUp={finish}
       onPointerCancel={finish}
@@ -67,10 +69,10 @@ export function SideDivider({
         const step = e.key === "ArrowLeft" ? SIDE_STEP : e.key === "ArrowRight" ? -SIDE_STEP : 0;
         if (e.key === "Home" || e.key === "End") {
           e.preventDefault();
-          onChange(clampSideWidth(e.key === "Home" ? Infinity : SIDE_MIN, layoutWidth()));
+          onChange(e.key === "Home" ? max : min);
         } else if (step) {
           e.preventDefault();
-          onChange(clampSideWidth(width + step, layoutWidth()));
+          onChange(Math.max(min, clampSideWidth(width + step, layoutWidth())));
         }
       }}
     >
