@@ -94,4 +94,19 @@ describe("runCheck", () => {
     const s = runCheck(tracks, truth, [], ASPECT, [], DEFAULT_LINKS, { budget: Infinity, setMinLogOdds: null, hidden: new Set([6]) });
     expect(s.truthSec).toBeCloseTo(58 - 9.5);
   });
+
+  it("uses the numbers in Name everyone here when the coach starts with it", () => {
+    // Nobody is named yet and nobody looks like anyone: only the numbers can name them.
+    const numbered = tracks.map((t) => (t.trackId <= 3 ? { ...t, jersey: { "24": 6 } } : t.trackId <= 6 ? { ...t, jersey: { "10": 6 } } : t));
+    const roster = [
+      { id: "ana", team: "BBQ", number: "24" },
+      { id: "bo", team: "BBQ", number: "10" },
+    ];
+    const opts = { budget: 2, setMinLogOdds: 0, roster, numberLogOdds: 4, order: "set-first" as const };
+    const s = runCheck(numbered, truth, [], ASPECT, [], DEFAULT_LINKS, opts);
+    const without = runCheck(numbered, truth, [], ASPECT, [], DEFAULT_LINKS, { ...opts, numberLogOdds: null });
+    expect(s.setClicks).toBeGreaterThan(0);
+    expect(s.rightSec).toBeGreaterThan(without.rightSec);
+    expect(s.wrongSec).toBeCloseTo(0);
+  });
 });

@@ -21,6 +21,9 @@ interface NumbersInfo {
   players: NumberSummary[];
 }
 
+/** Stays under the site's 4.5 MB request cap. */
+const MAX_READS_BYTES = 4 * 1024 * 1024;
+
 const minutes = (sec: number) => (sec >= 60 ? `${(sec / 60).toFixed(1)} min` : `${Math.round(sec)} s`);
 
 /**
@@ -31,6 +34,8 @@ const minutes = (sec: number) => (sec >= 60 ? `${(sec / 60).toFixed(1)} min` : `
 export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
   const [info, setInfo] = useState<NumbersInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(0);
+  const [note, setNote] = useState<string | null>(null);
 
   useEffect(() => {
     let stale = false;
@@ -40,10 +45,56 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
     return () => {
       stale = true;
     };
-  }, [filmId, version]);
+  }, [filmId, version, loaded]);
+
+  /** A number reads file (`scripts/number-votes.ts`): replaces the reads added to this film before. */
+  async function loadReads(file: File) {
+    setNote(null);
+    if (file.size > MAX_READS_BYTES) return setNote("That file is over 4 MB. Make it from fewer reads.");
+    try {
+      const votes = JSON.parse(await file.text()) as unknown;
+      const { tracks } = await api<{ tracks: number }>(`/api/films/${filmId}/tracking/numbers`, {
+        method: "PUT",
+        body: { votes, replace: true },
+      });
+      setNote(`Number reads added on ${tracks} ${tracks === 1 ? "track" : "tracks"}.`);
+      setLoaded((n) => n + 1);
+    } catch (e) {
+      setNote(e instanceof SyntaxError ? "That is not a number reads file." : e instanceof Error ? e.message : "Could not add the reads");
+    }
+  }
+  const readsInput = (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-soft">
+      <label className={`${btn} cursor-pointer whitespace-nowrap`}>
+        {info?.hasReads ? "Replace number reads" : "Add number reads"}
+        <input
+          type="file"
+          accept=".json,application/json"
+          aria-label="Number reads file"
+          className="sr-only"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void loadReads(f);
+          }}
+        />
+      </label>
+      {note && <span role="status">{note}</span>}
+    </div>
+  );
 
   if (error) return <p className="text-xs text-negative">{error}</p>;
-  if (!info?.hasReads) return null;
+  if (!info) return null;
+  if (!info.hasReads)
+    return (
+      <details data-fold="numbers" className="glass rounded-xl p-3 text-sm">
+        <summary className="cursor-pointer font-semibold text-ink">Name by number</summary>
+        <div className="mt-2 space-y-2">
+          <p className="text-xs text-soft">No jersey numbers were read on this film yet.</p>
+          {readsInput}
+        </div>
+      </details>
+    );
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const total = info.players.reduce((s, p) => s + p.tracks, 0);
 
@@ -82,6 +133,7 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
             </ul>
           </>
         )}
+        {readsInput}
       </div>
     </details>
   );

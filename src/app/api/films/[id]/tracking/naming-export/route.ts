@@ -5,8 +5,9 @@ import { requireCoach } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
 /**
- * Everything the naming replay reads (`replay.ts`), as one JSON file: track ends, the coach's names and
- * "Not them" answers, cuts, hidden tracks and the frame size. For tuning the link model offline. Coach-only;
+ * Everything the naming replay (`replay.ts`) and the naming check (`check.ts`) read, as one JSON file: track
+ * ends, the coach's names and "Not them" answers, cuts, hidden and opponent tracks, jersey number reads and the
+ * frame size. For tuning the link model offline. Coach-only;
  * player ids only, no player names.
  */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
@@ -15,11 +16,12 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
-  const [tracks, labels, rejected, nameChecks] = await Promise.all([
+  const [tracks, labels, rejected, nameChecks, jerseyVotes] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),
     repo.listTrackRejections(run.id),
     repo.getNameChecks(run.id),
+    repo.getJerseyVotes(run.id),
   ]);
   return NextResponse.json({
     filmId: id,
@@ -28,6 +30,10 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
     sceneCuts: run.sceneCuts,
     appearanceMethod: run.appearanceMethod,
     hidden: notToName(run),
+    // Which of those are the other team (the rest are not players), for the naming check's opponent guess.
+    opponentTracks: run.opponentTracks,
+    // Number reads added after import (PUT .../tracking/numbers), {trackId: {number: reads}}.
+    jerseyVotes,
     tracks,
     labels,
     rejected: [...rejected].map(([playerId, ids]) => ({ playerId, trackIds: [...ids] })),

@@ -231,6 +231,22 @@ test("theme switch survives a reload", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", after);
 });
 
+// Before "Name everyone here": its set now names the track wearing #7 from the number read.
+test("name by number: a player's number read on a track opens their Find all", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const list = page.getByRole("list", { name: "Players by number" });
+  await expect(list).toContainText("#7");
+  await expect(list).toContainText(seed.numberedName);
+  await checkPage(page, "name-by-number");
+  await list.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText("#7 read 4 times")).toBeVisible();
+  await checkPage(page, "name-by-number-find");
+  expect(errors).toEqual([]);
+});
+
 test("name everyone here proposes a set and confirms it", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
@@ -364,20 +380,5 @@ test("a slip of Not a player is undone in one click, or turned into the other te
   await checkPage(page, "not-a-player-undo");
   await notice.getByRole("button", { name: "Other team instead" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Back on screen, marked as the other team." })).toBeVisible();
-  expect(errors).toEqual([]);
-});
-
-test("name by number: a player's number read on a track opens their Find all", async ({ page }) => {
-  const errors = watchErrors(page);
-  await page.goto(`/films/${seed.filmId}`);
-  await settle(page);
-  await page.getByRole("tab", { name: /^Name/ }).click();
-  const list = page.getByRole("list", { name: "Players by number" });
-  await expect(list).toContainText("#7");
-  await expect(list).toContainText(seed.numberedName);
-  await checkPage(page, "name-by-number");
-  await list.getByRole("button", { name: "Check" }).click();
-  await expect(page.getByText("#7 read 4 times")).toBeVisible();
-  await checkPage(page, "name-by-number-find");
   expect(errors).toEqual([]);
 });

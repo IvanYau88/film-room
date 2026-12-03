@@ -30,7 +30,7 @@ type Choice = string | "not" | "later";
 
 /**
  * "Name everyone here" (`solveMoment`): the moment with the most unnamed players, paused, with a name proposed
- * for each by looks (every player once). The proposals show on the boxes; the coach changes any that are wrong
+ * for each by jersey number and looks (every player once). The proposals show on the boxes; the coach changes any that are wrong
  * and confirms the set with one click. A changed or turned-down proposal is remembered as "Not them".
  */
 export function NameMoment({
@@ -153,7 +153,7 @@ export function NameMoment({
       {!moment && (
         <div className="mt-2 space-y-2">
           <p className="text-xs text-soft">
-            Pauses where the most players are unnamed and proposes a name for each by how they look, every player once.
+            Pauses where the most players are unnamed and proposes a name for each by their jersey number and how they look, every player once.
             Fix any that are wrong, then confirm them all with one click.
           </p>
           <button type="button" className={btnPrimary} disabled={busy} onClick={() => void load(later)}>
