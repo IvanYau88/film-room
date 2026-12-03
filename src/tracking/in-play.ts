@@ -8,8 +8,10 @@
  *   distance a mapping can be trusted (`MAX_EXCURSION_M`);
  * - within `IN_PLAY_MARGIN_M` of the lines no longer than `STEP_OUT_SEC` from being inside (walking off
  *   after the point, just before stepping on).
- * Someone who stands close to the lines but never steps in is never in play. Frames with no field mapping
- * cannot be judged: everyone there counts (`null`).
+ * And only someone who really plays: at least `DEEP_SEC` at least `DEEP_M` inside the lines within
+ * `DEEP_WINDOW_SEC` either side. People standing on the sideline, a step either side of the paint (and a
+ * mapping is often a metre or two off), never get that far in; everyone playing a point does. Frames with
+ * no field mapping cannot be judged: everyone there counts (`null`).
  *
  * At most `MAX_ON_FIELD` people are in play at once (7 a side): above that, named players first, then the
  * people in play the longest in that drone shot (`sceneCuts`).
@@ -25,6 +27,12 @@ export const STEP_OUT_SEC = 3;
 export const MAX_EXCURSION_M = 8;
 /** Seven a side. */
 export const MAX_ON_FIELD = 14;
+/** "Really on the field": this far inside every line... */
+export const DEEP_M = 3;
+/** ...for at least this long... */
+export const DEEP_SEC = 1;
+/** ...within this many seconds either side of the moment. */
+export const DEEP_WINDOW_SEC = 20;
 
 export interface InPlayOptions {
   /** Tracks hidden as Not a player: never in play. */
@@ -34,6 +42,12 @@ export interface InPlayOptions {
   /** Scene cuts (file time): the time in play that decides who is kept is counted per shot. */
   sceneCuts?: readonly number[];
   maxOnField?: number;
+}
+
+/** How far inside the field's lines a point is, to the nearest line, metres; negative outside. */
+export function insideBy(field: FieldSpec, [x, y]: readonly [number, number]): number {
+  const out = outsideBy(field, [x, y]);
+  return out > 0 ? -out : Math.min(x, field.length - x, y, field.width - y);
 }
 
 /** How far outside the field's lines a point is, metres; 0 inside. */
@@ -48,6 +62,8 @@ interface Sample {
   t: number;
   /** Metres outside the lines. */
   out: number;
+  /** At least `DEEP_M` inside the lines. */
+  deep: boolean;
 }
 
 const shotOf = (cuts: readonly number[], t: number) => {
@@ -79,7 +95,7 @@ export function inPlayByFrame(
       const p = apply(m.homography, feet(det.box));
       if (!p) continue;
       const list = samples.get(det.track_id) ?? [];
-      list.push({ k, t: frame.t, out: outsideBy(field, p) });
+      list.push({ k, t: frame.t, out: outsideBy(field, p), deep: insideBy(field, p) >= DEEP_M });
       samples.set(det.track_id, list);
     }
   }
@@ -102,7 +118,18 @@ export function inPlayByFrame(
       if (list[i]!.out === 0) next = list[i]!.t;
       nextIn[i] = next;
     }
+    // Seconds deep inside the field, summed in time order, to ask "deep enough near this moment?" quickly.
+    const deepSum: number[] = [0];
     for (const [i, s] of list.entries()) {
+      const dt = i + 1 < list.length ? Math.min(list[i + 1]!.t - s.t, 1) : 0;
+      deepSum.push(deepSum[i]! + (s.deep ? dt : 0));
+    }
+    let lo = 0;
+    let hi = 0;
+    for (const [i, s] of list.entries()) {
+      while (list[lo]!.t < s.t - DEEP_WINDOW_SEC) lo++;
+      while (hi < list.length && list[hi]!.t <= s.t + DEEP_WINDOW_SEC) hi++;
+      if (deepSum[hi]! - deepSum[lo]! < DEEP_SEC) continue;
       const before = s.t - prevIn[i]!;
       const after = nextIn[i]! - s.t;
       const inPlay =

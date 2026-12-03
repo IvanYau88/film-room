@@ -709,6 +709,38 @@ def cmd_throws(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_disc_label(args: argparse.Namespace) -> int:
+    from film_room_tracker.disc_label import label_video
+
+    try:
+        labels = label_video(
+            Path(args.video), Path(args.output), args.start, args.end, every=args.every, screen_w=args.width
+        )
+    except ValueError as e:
+        raise CliError(str(e)) from e
+    counts: dict[str, int] = {}
+    for lab in labels.labels:
+        counts[lab.state] = counts.get(lab.state, 0) + 1
+    print(json.dumps({"output": args.output, "labelled": len(labels.labels), **counts}))
+    return 0
+
+
+def cmd_disc_score(args: argparse.Namespace) -> int:
+    from film_room_tracker.disc_eval import flights_from_header, format_score, load_labels, score
+
+    header = json.loads((Path(args.result) / "header.json").read_text(encoding="utf-8"))
+    labels = load_labels(Path(args.labels))
+    if labels.video.get("sha256") and labels.video["sha256"] != header["video"].get("sha256"):
+        raise CliError("the labels were made on another file than the one this result was tracked from")
+    if not header.get("disc"):
+        raise CliError(
+            "this result has no disc flights: track with --set disc.enabled=true, or run `tracker throws`"
+        )
+    report = score(labels, flights_from_header(header), args.tolerance)
+    print(json.dumps(report.to_json()) if args.json else format_score(report))
+    return 0
+
+
 def cmd_retag(args: argparse.Namespace) -> int:
     from film_room_tracker.retag import retag
 
@@ -955,6 +987,36 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
     p.add_argument("-o", "--output", help="write here instead of over the result directory")
     p.set_defaults(func=cmd_throws)
+
+    p = sub.add_parser(
+        "disc-label",
+        help="click the disc frame by frame on the original video, to score the disc finder (opens a window)",
+    )
+    p.add_argument("video", help="the original video file (the one results are tracked from)")
+    p.add_argument("-o", "--output", required=True, help="label file (JSON); an existing one is carried on")
+    p.add_argument("--start", type=float, required=True, help="seconds into the file")
+    p.add_argument(
+        "--end", type=float, required=True, help="seconds into the file (at most 300 s after --start)"
+    )
+    p.add_argument(
+        "--every", type=int, default=2, help="label every Nth frame (default 2: 15 a second at 30 fps)"
+    )
+    p.add_argument("--width", type=int, default=1600, help="window width in pixels (default 1600)")
+    p.set_defaults(func=cmd_disc_label)
+
+    p = sub.add_parser(
+        "disc-score", help="score a result's disc flights against a label file from disc-label"
+    )
+    p.add_argument("result", help="result directory (header.json and chunks/)")
+    p.add_argument("labels", help="label file from `tracker disc-label`")
+    p.add_argument(
+        "--tolerance",
+        type=float,
+        default=0.012,
+        help="a hit is this share of the frame height away (default 0.012)",
+    )
+    p.add_argument("--json", action="store_true", help="print the numbers as JSON")
+    p.set_defaults(func=cmd_disc_score)
 
     p = sub.add_parser(
         "retag",

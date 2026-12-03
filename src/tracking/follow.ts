@@ -196,6 +196,20 @@ export class FollowCamera {
   }
 }
 
+/** Closest zoom for placing field anchors: an eighth of the picture fills the player. */
+export const MIN_ZOOM_SIZE = 1 / 8;
+
+/**
+ * Zoom by `factor` (below 1 zooms in) around a point of the view (`at`, fractions of what is on screen now),
+ * keeping that point under the pointer, as maps do. Never past the picture's edges or `minSize`.
+ */
+export function zoomCropAt(crop: Crop, at: readonly [number, number], factor: number, minSize = MIN_ZOOM_SIZE): Crop {
+  const size = clamp(crop.size * factor, minSize, 1);
+  const fx = crop.x + at[0] * crop.size;
+  const fy = crop.y + at[1] * crop.size;
+  return { x: clamp(fx - at[0] * size, 0, 1 - size), y: clamp(fy - at[1] * size, 0, 1 - size), size };
+}
+
 /**
  * CSS transform (with transform-origin 0 0) that shows `crop` of an element filling its container.
  * `fit` scales an element laid out at another size down to the container first: the YouTube embed is

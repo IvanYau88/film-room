@@ -193,6 +193,20 @@ class DiscSection(_Strict):
     """
 
     enabled: bool = False
+    # How often the disc is looked for (capped at the video's frame rate), in its own pass over the video
+    # when that is more often than players are tracked. 15 a second gave a short pass 4 or 5 sightings,
+    # too few to keep (`min_points`); 30 doubles them. Each frame is compared with the one `compare_sec`
+    # before it, not the one just before, so the disc moves as far between the two as the thresholds
+    # below were tuned for at 15 a second (and a slow disc does not cancel itself out).
+    fps: float = Field(default=30.0, gt=0)
+    compare_sec: float = Field(default=1 / 15, gt=0)
+    # Look at the full frame. Otherwise frames are shrunk until a typical player is 48 px tall, which on
+    # 4K drone footage halves a far disc's few pixels.
+    full_resolution: bool = True
+    # A pixel must also be this many grey levels brighter than the ground around it (a 31 px average), on
+    # top of `min_luma`. Off (0) by default: for sunlit grass, where a fixed `min_luma` either lets the
+    # whole field through or keeps the disc out. Score values with `tracker disc-score` before relying on one.
+    min_contrast: float = Field(default=0, ge=0, lt=255)
     # Warp the previous frame onto this one before comparing them, so a drifting drone does not make
     # the whole field look as if it moved.
     cmc: bool = True
@@ -271,6 +285,12 @@ class DiscSection(_Strict):
     release_max_misses: int = Field(default=2, ge=1)
     release_min_cos: float = Field(default=0.8, gt=0, le=1)
     release_min_speed_ratio: float = Field(default=0.5, gt=0, le=1)
+    # The same careful look, also forward from a flight's last point toward the catch (for at most
+    # `extend_max_sec`) and inside the flight where frames have no point (behind or past a player): blobs
+    # with the release thresholds and no player-box mask, within `release_gate_px` of where the flight puts
+    # the disc. Without it a flight ends where the disc first nears a player.
+    extend_search: bool = True
+    extend_max_sec: float = Field(default=0.8, gt=0)
     # Thrower candidates are scored by how far each track's box is from the release (or, when the search
     # found nothing, from the traced-back path): a Gaussian of `owner_reach_sigma_box_h` box heights against
     # a phantom "nobody" track `owner_none_box_h` away. The previous flight's receiver, if that flight ended

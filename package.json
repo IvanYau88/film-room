@@ -18,6 +18,7 @@
     "tracking:import": "tsx scripts/import-tracking.ts",
     "tracking:score": "tsx scripts/score-tracking.ts",
     "tracking:replay": "tsx scripts/replay-naming.ts",
+    "naming:check": "tsx scripts/naming-check.ts",
     "tracker:lint": "tracker/scripts/uv.sh run --frozen ruff check && tracker/scripts/uv.sh run --frozen ruff format --check",
     "tracker:test": "tracker/scripts/uv.sh run --frozen pytest -q",
     "e2e": "playwright test"

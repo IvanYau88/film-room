@@ -193,8 +193,14 @@ def test_the_field_polygon_limits_where_the_disc_is_looked_for() -> None:
     assert found and all(c.y > 180 for c in found)
 
 
+def test_looks_at_the_full_frame_unless_asked_to_shrink_it() -> None:
+    assert DiscFinder(_section(), 3840, 2160, reference_height_px=2160, typical_player_px=96).scale == 1.0
+
+
 def test_shrinks_large_frames_but_reports_source_pixels() -> None:
-    finder = DiscFinder(_section(), 3840, 2160, reference_height_px=2160, typical_player_px=96)
+    finder = DiscFinder(
+        _section(full_resolution=False), 3840, 2160, reference_height_px=2160, typical_player_px=96
+    )
     assert finder.scale == pytest.approx(0.5)
     world = np.full((2160, 3840, 3), 40, dtype=np.uint8)
     found = []
@@ -867,3 +873,85 @@ def test_a_near_disc_streak_counts_beside_tall_players_only() -> None:
     assert found_with(box_h=100) == 1  # players 2.8 times the typical height
     assert found_with(box_h=30) == 0  # far players: the profile's 32 px limit holds
     assert found_with(box_h=100, growth=1.0) == 0  # growth off
+
+
+# ------------------------------------------------------------------- every frame, forward and inside
+
+
+def test_every_frame_is_compared_with_the_one_a_fifteenth_of_a_second_before() -> None:
+    # 30 frames a second of a disc moving 4 px a frame: next to the frame just before, it overlaps itself and
+    # cancels out; against the one two frames before it stands clear, in every frame after the first two.
+    world = _texture()
+    finder = _finder()
+    found = []
+    for k in range(10):
+        img = _frame(world, (100, 100))
+        _disc_at(img, 100 + 4 * k, 180)
+        found += finder.update(img, k, k / FPS, NO_BOXES)
+    assert [c.i for c in found] == list(range(2, 10))
+    assert [round(c.x) for c in found] == pytest.approx([100 + 4 * k for k in range(2, 10)], abs=2)
+
+
+def test_frames_between_tracked_ones_get_both_neighbours_boxes() -> None:
+    a = np.array([[0, 0, 10, 10]], dtype=np.float32)
+    b = np.array([[5, 0, 15, 10]], dtype=np.float32)
+    boxes = {10: a, 12: b, 14: np.zeros((0, 4), dtype=np.float32)}
+    idx = sorted(boxes)
+    assert disc.boxes_between(boxes, idx, 11).tolist() == [[0, 0, 10, 10], [5, 0, 15, 10]]
+    assert disc.boxes_between(boxes, idx, 12).tolist() == [[5, 0, 15, 10]]
+    assert disc.boxes_between(boxes, idx, 13).tolist() == [[5, 0, 15, 10]]
+    assert disc.boxes_between(boxes, idx, 99).shape == (0, 4)
+
+
+def _cands(points: list[tuple[float, float, float]]) -> list[tuple[float, list[DiscCandidate]]]:
+    return [(t, [DiscCandidate(round(t * 30), t, x, y, 10, 200)]) for t, x, y in points]
+
+
+def test_following_forward_walks_on_toward_the_catch() -> None:
+    flight = [DiscPoint(k / 15, 100 + 20 * k, 200) for k in range(6)]  # 300 px a second, to the right
+    after = _cands([(6 / 15, 220, 200), (7 / 15, 240, 201), (8 / 15, 400, 200)])  # the last is far off
+    found = release.follow_forward(
+        flight, after, gate=10, max_sec=1.0, max_misses=2, min_cos=0.8, min_speed_ratio=0.5
+    )
+    assert [(round(p.t, 3), round(p.x)) for p in found] == [(0.4, 220), (0.467, 240)]
+
+
+def test_gaps_inside_a_flight_are_filled_near_its_path_only() -> None:
+    flight = [DiscPoint(0.0, 100, 200), DiscPoint(0.2, 140, 200), DiscPoint(0.4, 180, 200)]
+    frames = _cands([(0.1, 121, 201), (0.3, 175, 230)])  # one on the path, one 30 px off it
+    found = release.fill_inside(flight, frames, gate=10, tol=0.01)
+    assert [(p.t, p.x) for p in found] == [(0.1, 121)]
+
+
+def _real_1505_every_frame() -> tuple[list[Flight], list[float]]:
+    """The 15:05 throw looked for in every frame (30 a second), the GPU run's boxes from the frames around."""
+    meta = json.loads((REAL_1505 / "boxes.json").read_text())
+    w, h = meta["width"], meta["height"]
+    boxes = {
+        int(k): np.array([b[1:] for b in v], dtype=np.float32).reshape(-1, 4)
+        for k, v in meta["boxes"].items()
+    }
+    profile = load_profile("drone-night").with_overrides({"disc.enabled": True})
+    lo, hi = profile.player_px_at(h)
+    finder = DiscFinder(profile.disc, w, h, profile.footage.reference_height_px, (lo * hi) ** 0.5)
+    times = disc.scan_video(REAL_1505 / "clip.mp4", finder, 1, 0.0, None, boxes)
+    tracks: dict[int, RawTrack] = {}
+    for i, here in meta["boxes"].items():
+        for track_id, *box in here:
+            tracks.setdefault(track_id, RawTrack(track_id=track_id)).obs.append(
+                Obs(i=int(i), t=int(i) / 29.97, box=np.array(box), conf=0.9)
+            )
+    flights = link_flights(finder.candidates, times, finder.link_params(29.97))
+    release.find_releases(flights, REAL_1505 / "clip.mp4", finder, times, 29.97)
+    assign_owners(
+        flights, [tr for tr in tracks.values() if tr.obs.sort(key=lambda o: o.t) is None], finder.section
+    )
+    return flights, times
+
+
+def test_real_1505_throw_at_every_frame_has_more_sightings_and_the_same_thrower() -> None:
+    at_15, _ = _real_1505(release_search=True)
+    every, _ = _real_1505_every_frame()
+    (f,) = every
+    assert len(f.observed) > len(at_15[0].observed)
+    assert f.thrower_track_id == 14

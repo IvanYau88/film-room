@@ -1,0 +1,29 @@
+{
+  "film": "bbq",
+  "team": "Texas BBQ",
+  "label": "main 8f3c079, app as of 2026-12-03",
+  "date": "2026-12-03",
+  "board": {
+    "named": 32.00138377754291,
+    "clicksPerPoint": 25,
+    "wrong": 0,
+    "throws": 47.95918367346939,
+    "detail": {
+      "budget": 5,
+      "points": 22,
+      "truthSec": 9423,
+      "rightSec": 3016,
+      "wrongSec": 0,
+      "clicksInBudget": 92,
+      "suggestClicks": 9,
+      "setClicks": 23,
+      "handClicks": 60,
+      "fullClicks": 550,
+      "fullWrongPct": 2.07,
+      "thrower": "23/50",
+      "receiver": "24/48",
+      "picked": "0/3",
+      "throwsCeilingPct": 96.9
+    }
+  }
+}

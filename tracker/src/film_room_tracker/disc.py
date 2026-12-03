@@ -33,11 +33,13 @@ import itertools
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
 
+from film_room_tracker import video
 from film_room_tracker.postprocess import RawTrack
 from film_room_tracker.profiles import DiscSection
 
@@ -211,7 +213,10 @@ class DiscFinder:
         self.width, self.height = width, height
         self.reference_height_px, self.typical_player_px = reference_height_px, typical_player_px
         self.k = height / reference_height_px  # profile pixels -> source pixels
-        self.scale = min(1.0, WORK_PLAYER_PX / max(typical_player_px, 1e-6))  # source -> work pixels
+        # Source -> work pixels: the full frame unless the profile asks for the old shrink to 48 px players.
+        self.scale = (
+            1.0 if section.full_resolution else min(1.0, WORK_PLAYER_PX / max(typical_player_px, 1e-6))
+        )
         self.work_size = (max(1, round(width * self.scale)), max(1, round(height * self.scale)))
         px = self.k * self.scale  # profile pixels -> work pixels
         self._min_area = section.min_area_px * px * px
@@ -226,8 +231,10 @@ class DiscFinder:
             mask = np.zeros((self.work_size[1], self.work_size[0]), dtype=np.uint8)
             cv2.fillPoly(mask, [np.round(np.asarray(roi_px) * self.scale).astype(np.int32)], 1)
             self._roi_mask = mask
-        self._prev: np.ndarray | None = None
-        self._prev_boxes = np.zeros((0, 4), dtype=np.float32)
+        # Recent frames (t, grey, grown boxes), newest last: each frame is compared with the one about
+        # `compare_sec` before it, and checked for being a repeat of the one just before.
+        self._history: list[tuple[float, np.ndarray, np.ndarray]] = []
+        self._contrast_k = max(3, round(31 * px) | 1)
         self.candidates: list[DiscCandidate] = []
         self.noisy_frames = 0
         self.repeated_frames = 0
@@ -254,8 +261,17 @@ class DiscFinder:
         return DiscFinder(relaxed, self.width, self.height, self.reference_height_px, self.typical_player_px)
 
     def reset(self) -> None:
-        """Forget the previous frame (a scene cut: comparing across it is meaningless)."""
-        self._prev = None
+        """Forget the previous frames (a scene cut: comparing across it is meaningless)."""
+        self._history = []
+
+    def _reference(self, t: float) -> tuple[float, np.ndarray, np.ndarray] | None:
+        """The frame to compare the frame at t with: the newest one at least `compare_sec` earlier (less a
+        quarter of a typical frame step, so rounding in frame times never skips the right one)."""
+        lag = self.section.compare_sec
+        for entry in reversed(self._history):
+            if t - entry[0] >= lag * 0.75:
+                return entry
+        return None
 
     def _grey(self, rgb: np.ndarray) -> np.ndarray:
         grey = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
@@ -268,15 +284,20 @@ class DiscFinder:
         s = self.section
         grey = self._grey(rgb)
         boxes = _grow(np.asarray(player_xyxy, dtype=np.float32).reshape(-1, 4), s.box_margin)
-        if self._prev is not None and _repeats(self._prev, grey):
+        if self._history and _repeats(self._history[-1][1], grey):
             # A repeated frame (a stuttering screen capture repeats most frames): nothing in it is newly
             # bright, so the disc would vanish. Keep comparing with the last frame that changed.
             self.repeated_frames += 1
             return []
-        prev, self._prev = self._prev, grey
-        prev_boxes, self._prev_boxes = self._prev_boxes, boxes
-        if prev is None:
+        ref = self._reference(t)
+        self._history.append((t, grey, boxes))
+        # Keep what the next frames may still compare with.
+        keep_from = t - 2 * self.section.compare_sec
+        while len(self._history) > 2 and self._history[1][0] <= keep_from:
+            self._history.pop(0)
+        if ref is None:
             return []
+        _, prev, prev_boxes = ref
         w, h = self.work_size
         valid: np.ndarray | None = None
         shift = 0.0
@@ -294,6 +315,10 @@ class DiscFinder:
         prev_near = cv2.dilate(prev, self._near) if self._near is not None else prev
         rise = cv2.subtract(grey, prev_near)
         fresh = (rise >= s.min_rise) & (grey >= s.min_luma)
+        if s.min_contrast > 0:
+            # Brighter than the ground around it, not just bright: sunlit grass is bright everywhere.
+            ground = cv2.blur(grey, (self._contrast_k, self._contrast_k))
+            fresh &= cv2.subtract(grey, ground) >= s.min_contrast
         changed = cv2.absdiff(grey, prev) >= s.min_rise
         if valid is not None:
             fresh &= valid.astype(bool)
@@ -380,6 +405,47 @@ class DiscFinder:
 
     def header_params(self, process_fps: float) -> dict[str, Any]:
         return {**self.section.model_dump(), "work_scale": round(self.scale, 4), "process_fps": process_fps}
+
+
+def disc_stride(video_fps: float, section: DiscSection) -> int:
+    """Every how many source frames the disc is looked for: `section.fps` a second, at most every frame."""
+    return max(1, round(video_fps / min(section.fps, video_fps)))
+
+
+def boxes_between(boxes: dict[int, np.ndarray], indices: list[int], i: int) -> np.ndarray:
+    """Player boxes for source frame i from the tracked frames around it (`indices` sorted): both
+    neighbours' boxes together, so a player moving between them stays masked at frame i."""
+    k = bisect.bisect_left(indices, i)
+    near = [indices[j] for j in (k - 1, k) if 0 <= j < len(indices)]
+    if k < len(indices) and indices[k] == i:
+        near = [i]
+    parts = [boxes[j] for j in near if len(boxes[j])]
+    return np.concatenate(parts).astype(np.float32) if parts else np.zeros((0, 4), dtype=np.float32)
+
+
+def scan_video(
+    path: Path,
+    finder: DiscFinder,
+    stride: int,
+    start_sec: float,
+    end_sec: float | None,
+    boxes: dict[int, np.ndarray],
+    scene_cuts: list[float] | tuple[float, ...] = (),
+) -> list[float]:
+    """Look for the disc in every `stride`-th frame of the video, with the player boxes of the tracked
+    frames around each (`boxes`: source frame index -> xyxy source pixels). Returns the frame times seen,
+    for `link_flights`. Used when the disc is looked for more often than players are tracked."""
+    indices = sorted(boxes)
+    cuts = sorted(scene_cuts)
+    seen: list[float] = []
+    last_t: float | None = None
+    for frame in video.iter_frames(path, stride=stride, start_sec=start_sec, end_sec=end_sec):
+        if last_t is not None and any(last_t < c <= frame.t for c in cuts):
+            finder.reset()
+        last_t = frame.t
+        finder.update(frame.rgb, frame.index, frame.t, boxes_between(boxes, indices, frame.index))
+        seen.append(frame.t)
+    return seen
 
 
 # ---------------------------------------------------------------------------------------------- linking

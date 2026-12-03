@@ -280,6 +280,11 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             if profile.disc.enabled
             else None
         )
+        # The disc gets its own pass at its own rate when that is more often than players are tracked;
+        # then the loop below only records each tracked frame's boxes for it.
+        disc_step = disc.disc_stride(info.fps, profile.disc)
+        disc_pass = disc_finder is not None and disc_step < stride
+        disc_boxes: dict[int, np.ndarray] = {}
         motion = camera.MotionRecorder(info.width, info.height) if profile.camera.enabled else None
         cams: dict[int, tuple[float, list[float] | None]] = {}
         field_params = field_filter.params_of(profile.field) if profile.field.enabled else None
@@ -382,7 +387,9 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                         disc_finder.reset()
                 if motion is not None:
                     cams[frame.index] = (frame.t, motion.update(frame.rgb, item.cut))
-                if disc_finder is not None:
+                if disc_pass:
+                    disc_boxes[frame.index] = np.asarray(last_xyxy, dtype=np.float32).reshape(-1, 4)
+                elif disc_finder is not None:
                     # Between detections the players' last boxes stand in (they move a few px a frame).
                     disc_finder.update(frame.rgb, frame.index, frame.t, last_xyxy)
                 processed.append((frame.index, frame.t))
@@ -495,22 +502,28 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
 
     disc_doc: dict[str, Any] | None = None
     if disc_finder is not None:
+        if disc_pass:
+            hooks.on_phase("finalizing", "looking for the disc in every frame")
+            disc_times = disc.scan_video(
+                path, disc_finder, disc_step, spec.start_sec, spec.end_sec, disc_boxes, scene_cuts
+            )
+            disc_fps = info.fps / disc_step
+        else:
+            disc_times, disc_fps = [t for _, t in processed], process_fps
         flights = disc.link_flights(
-            disc_finder.candidates,
-            [t for _, t in processed],
-            disc_finder.link_params(process_fps, tuple(scene_cuts)),
+            disc_finder.candidates, disc_times, disc_finder.link_params(disc_fps, tuple(scene_cuts))
         )
         found = len(flights)
         flights = disc.drop_riders(flights, on_field, profile.disc)
         if found > len(flights):
             log.info("disc: %d flight(s) moving with a player dropped", found - len(flights))
         hooks.on_phase("finalizing", "following the disc back to the release")
-        release.find_releases(flights, path, disc_finder, [t for _, t in processed], process_fps, scene_cuts)
+        release.find_releases(flights, path, disc_finder, disc_times, disc_fps, scene_cuts)
         disc.assign_owners(flights, on_field, profile.disc)
         disc_doc = disc.to_document(
             flights,
             len(disc_finder.candidates),
-            disc_finder.header_params(round(process_fps, 6)),
+            disc_finder.header_params(round(disc_fps, 6)),
             info.width,
             info.height,
         )

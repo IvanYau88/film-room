@@ -1,0 +1,97 @@
+import { describe, expect, it } from "vitest";
+import { runCheck, scoreThrows, scoreTime, type CheckThrow } from "./check";
+import type { Box, TrackEnds, TrackLabel } from "./labels";
+import { DEFAULT_LINKS } from "./links";
+
+const ASPECT = 16 / 9;
+const box = (cx: number, cy: number, h = 0.1): Box => [cx - h / 3 / ASPECT, cy - h / 2, h / 3 / ASPECT, h];
+const track = (trackId: number, firstT: number, lastT: number, cx: number, cy: number): TrackEnds => ({
+  trackId,
+  firstT,
+  lastT,
+  firstBox: box(cx, cy),
+  lastBox: box(cx, cy),
+  lastVel: [0, 0],
+  team: null,
+});
+const label = (trackId: number, playerId: string, startT: number, endT: number): TrackLabel => ({
+  id: `l${trackId}-${startT}`,
+  trackId,
+  playerId,
+  startT,
+  endT,
+});
+
+describe("scoreTime", () => {
+  it("counts right and wrong player-seconds", () => {
+    const truth = [label(1, "ana", 0, 10), label(2, "bo", 0, 10)];
+    // Track 1 right; track 2 named Ana, wrong.
+    const s = scoreTime(truth, [label(1, "ana", 0, 10), label(2, "ana", 0, 10)]);
+    expect(s).toEqual({ truthSec: 20, rightSec: 10, namedSec: 20, wrongSec: 10 });
+  });
+
+  it("counts a whole-track name past a swap as wrong after it", () => {
+    const truth = [label(1, "ana", 0, 6), label(1, "bo", 6, 10)];
+    const s = scoreTime(truth, [label(1, "ana", 0, 10)]);
+    expect(s.rightSec).toBe(6);
+    expect(s.wrongSec).toBe(4);
+  });
+});
+
+describe("scoreThrows", () => {
+  const th = (over: Partial<CheckThrow>): CheckThrow => ({
+    flightId: 1,
+    releaseT: 5,
+    catchT: 7,
+    throwerTrack: 1,
+    receiverTrack: 2,
+    thrower: "ana",
+    receiver: "bo",
+    throwerPicked: false,
+    receiverPicked: false,
+    ...over,
+  });
+  it("reads each end from the names on the tracker's tracks", () => {
+    const given = [label(1, "ana", 0, 10), label(2, "bo", 0, 10)];
+    const s = scoreThrows([th({}), th({ flightId: 2, throwerTrack: 2, throwerPicked: true })], given);
+    expect(s.thrower).toEqual({ right: 1, of: 2 });
+    expect(s.receiver).toEqual({ right: 2, of: 2 });
+    expect(s.picked).toEqual({ right: 0, of: 1 });
+  });
+});
+
+describe("runCheck", () => {
+  // Two players, far apart, each broken into three tracks on the same spot, plus a stranger.
+  const tracks = [
+    track(1, 0, 10, 0.2, 0.5),
+    track(2, 10.5, 20, 0.2, 0.5),
+    track(3, 20.5, 30, 0.2, 0.5),
+    track(4, 0, 10, 0.8, 0.5),
+    track(5, 10.5, 20, 0.8, 0.5),
+    track(6, 20.5, 30, 0.8, 0.5),
+    track(7, 0, 30, 0.5, 0.1),
+  ];
+  const truth = tracks.filter((t) => t.trackId <= 6).map((t) => label(t.trackId, t.trackId <= 3 ? "ana" : "bo", t.firstT, t.lastT));
+  const run = (budget: number) => runCheck(tracks, truth, [], ASPECT, [], DEFAULT_LINKS, { budget, setMinLogOdds: null });
+
+  it("names everything with no budget, and never names someone the coach did not", () => {
+    const s = run(Infinity);
+    expect(s.points).toBe(1);
+    expect(s.rightSec).toBeCloseTo(s.truthSec);
+    expect(s.wrongSec).toBeCloseTo(0);
+    // Two by hand (2 clicks each), then the breaks accepted.
+    expect(s.handClicks).toBe(4);
+  });
+
+  it("stops at the budget", () => {
+    const s = run(2);
+    expect(s.clicks).toBeLessThanOrEqual(2);
+    expect(s.rightSec).toBeLessThan(s.truthSec);
+    expect(s.rightSec).toBeGreaterThan(0);
+  });
+
+  it("leaves hidden tracks out of the answer key", () => {
+    const s = runCheck(tracks, truth, [], ASPECT, [], DEFAULT_LINKS, { budget: Infinity, setMinLogOdds: null, hidden: new Set([6]) });
+    expect(s.truthSec).toBeCloseTo(58 - 9.5);
+  });
+});

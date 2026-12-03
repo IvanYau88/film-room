@@ -387,6 +387,37 @@ test("distances and speeds are in US units, and the top bar switches them to met
   expect(errors).toEqual([]);
 });
 
+test("zoom in on the video while placing a field anchor, and back out", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Field/ }).click();
+  await page.getByRole("button", { name: "Anchor this frame" }).click();
+  const stage = page.locator("[data-youtube-player] > div").first();
+  const zoomIn = page.getByRole("button", { name: "Zoom in" });
+  await expect(zoomIn).toBeVisible();
+  await expect(stage).not.toHaveAttribute("style", /scale/);
+
+  // The wheel zooms around the pointer; the buttons zoom from the centre.
+  const box = (await page.locator("[data-youtube-player]").boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.4);
+  await page.mouse.wheel(0, -300);
+  await expect(stage).toHaveAttribute("style", /scale/);
+  await zoomIn.click();
+  await expect(page.locator("[data-youtube-player]")).toContainText(/\dx/);
+  await checkPage(page, "anchor-zoom");
+  await page.getByRole("button", { name: "Whole picture" }).click();
+  await expect(stage).not.toHaveAttribute("style", /scale/);
+
+  // Zoomed in, cancelling the anchor puts the whole picture back.
+  await zoomIn.click();
+  await expect(stage).toHaveAttribute("style", /scale/);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(zoomIn).toHaveCount(0);
+  await expect(stage).not.toHaveAttribute("style", /scale/);
+  expect(errors).toEqual([]);
+});
+
 test("name by number: a player's number read on a track opens their Find all", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
