@@ -325,6 +325,35 @@ test("people off the field: the tracking says who is in play, and the coach can 
   expect(errors).toEqual([]);
 });
 
+test("checking a frame: people the video hides show as grey boxes, and can be put back", async ({ page }) => {
+  const errors = watchErrors(page);
+  // Hide someone in the first frame, as "Not a player" does.
+  const res = await page.request.get(`/api/films/${seed.filmId}/tracking/frames?from=0&to=0.5&all=1`);
+  const packed = (await res.json()) as { frames: [number, number[][]][] };
+  const trackId = packed.frames[0]![1][0]![0]!;
+  const hide = await page.request.put(`/api/films/${seed.filmId}/tracking/hidden`, { data: { trackId, hidden: true } });
+  expect(hide.ok()).toBe(true);
+
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const panel = page.locator('details[data-fold="train-detector"]');
+  const check = page.getByRole("button", { name: "Check this frame" });
+  await expect(async () => {
+    if (!(await panel.evaluate((d) => (d as HTMLDetailsElement).open))) await panel.locator("summary").first().click();
+    await expect(check).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await check.click();
+  const overlay = page.getByLabel("Checking this frame");
+  await expect(overlay.getByRole("button", { name: /hidden on the video as not a player/ }).first()).toBeVisible();
+  await checkPage(page, "check-frame-hidden");
+  await overlay.getByRole("button", { name: /back on the video/ }).click();
+  await expect(page.getByRole("status").filter({ hasText: /back on screen/i })).toBeVisible();
+  await expect(overlay.getByRole("button", { name: /hidden on the video as not a player/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(errors).toEqual([]);
+});
+
 test("follow a player on the main video, and stop", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

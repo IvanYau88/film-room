@@ -129,3 +129,26 @@ export function suggestCheckFrames(
   }
   return picked.sort((a, b) => a.t - b.t);
 }
+
+/**
+ * Why the video leaves a person out, for the frame checker (which shows everyone the tracker found):
+ * "hidden" for a track the coach marked Not a player or the tracker tagged off the field (the overlay drops it),
+ * "not-in-play" for someone the field mapping puts off the field at that moment (`in-play.ts`).
+ */
+export type HiddenReason = "hidden" | "not-in-play";
+
+export function hiddenReasons(
+  all: readonly { trackId: number }[],
+  shown: readonly { trackId: number; offField?: boolean }[] | null,
+): Map<number, HiddenReason> {
+  const out = new Map<number, HiddenReason>();
+  // No overlay frame to compare with: nothing can be said, so nothing is marked.
+  if (!shown) return out;
+  const onVideo = new Map(shown.map((b) => [b.trackId, b.offField === true]));
+  for (const { trackId } of all) {
+    const off = onVideo.get(trackId);
+    if (off === undefined) out.set(trackId, "hidden");
+    else if (off) out.set(trackId, "not-in-play");
+  }
+  return out;
+}
