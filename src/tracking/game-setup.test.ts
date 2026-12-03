@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS, IDENTITY, type FrameMapping, type Mat3 } from "./field";
-import { MIN_MAPPED_BOXES, offField, offFieldTracks, shirtGroups, shirtTracks } from "./game-setup";
+import { markedShirt, MIN_MAPPED_BOXES, offField, offFieldTracks, shirtGroups, shirtTracks } from "./game-setup";
 import type { TrackingFrame } from "./schema";
 
 const usau = FIELDS.usau;
@@ -25,6 +25,15 @@ describe("shirt groups", () => {
   it("marks only confident tracks, never skipped ones", () => {
     expect(shirtTracks(header, "A")).toEqual([1, 2]);
     expect(shirtTracks(header, "A", new Set([2]))).toEqual([1]);
+  });
+  it("reads back which shirt was marked as the other team", () => {
+    expect(markedShirt(header, [])).toBeNull();
+    expect(markedShirt(header, [4])).toBe("B");
+    // A named track is left out when marking, so half the group is enough.
+    expect(markedShirt(header, [1])).toBe("A");
+    // Marks on boxes outside the confident groups (unsure shirts, no shirt) mark no group.
+    expect(markedShirt(header, [3, 5])).toBeNull();
+    expect(markedShirt({ tracks: [] }, [1])).toBeNull();
   });
   it("has no groups when the tracker did not split teams", () => {
     expect(shirtGroups({ tracks: [{ track_id: 1, team: null }] })).toEqual([]);

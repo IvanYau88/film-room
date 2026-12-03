@@ -7,6 +7,7 @@ import type { Player } from "@/lib/types";
 import type { SpeechProviderId } from "@/voice/provider";
 import type { VoiceStatus } from "@/voice/use-voice-agent";
 import { btn, field, MicIcon } from "./ui";
+import { Fold } from "./fold";
 
 interface Props {
   status: VoiceStatus;
@@ -98,18 +99,18 @@ export function VoicePanel({
   const idle = status === "idle";
 
   return (
-    <section aria-label="Voice tagging" className="glass rounded-xl p-3 sm:p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold">Voice tagging</h2>
-          <p className="text-sm text-soft">
-            {listening
-              ? "Listening. Talk about a play, name the player, and a clip is drafted for you."
-              : "Talk through the film and clips are drafted for you to confirm. The agent only hears you, not the video."}
-          </p>
-        </div>
-        <MicButton status={status} loadPercent={loadPercent} disabled={unsupported !== null} onToggle={onToggle} />
-      </div>
+    <Fold
+      id="voice"
+      label="Voice tagging"
+      className="sm:p-4"
+      title={<h2 className="text-base font-semibold">Voice tagging</h2>}
+      actions={<MicButton status={status} loadPercent={loadPercent} disabled={unsupported !== null} onToggle={onToggle} />}
+    >
+      <p className="mt-1 text-sm text-soft">
+        {listening
+          ? "Listening. Talk about a play, name the player, and a clip is drafted for you."
+          : "Talk through the film and clips are drafted for you to confirm. The agent only hears you, not the video."}
+      </p>
 
       {providers.length > 1 && (
         <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
@@ -215,6 +216,6 @@ export function VoicePanel({
           ))}
         </ul>
       )}
-    </section>
+    </Fold>
   );
 }

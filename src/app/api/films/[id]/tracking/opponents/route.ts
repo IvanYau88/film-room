@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
-import { shirtGroups, shirtTracks } from "@/tracking/game-setup";
+import { markedShirt, shirtGroups, shirtTracks } from "@/tracking/game-setup";
 import { requireCoach } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
@@ -18,14 +18,18 @@ const bodySchema = z.union([
   z.object({ shirt: z.enum(["A", "B"]), opponent: z.boolean() }),
 ]);
 
-/** The tracker's two shirt groups with their colours (`shirtGroups`), for marking the other team in one click. */
+/**
+ * The tracker's two shirt groups with their colours (`shirtGroups`), for marking the other team in one click,
+ * and which one is marked now (`markedShirt`), so the panel shows it after a reload.
+ */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
-  return NextResponse.json({ groups: shirtGroups(await repo.getTrackingHeader(run.id)) });
+  const header = await repo.getTrackingHeader(run.id);
+  return NextResponse.json({ groups: shirtGroups(header), marked: markedShirt(header, run.opponentTracks) });
 });
 
 /**

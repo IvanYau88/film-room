@@ -56,6 +56,23 @@ export function shirtTracks(header: Record<string, unknown>, label: ShirtGroup, 
     .sort((a, b) => a - b);
 }
 
+/**
+ * The shirt group the coach marked as the other team, read back from the marks themselves so it holds after a
+ * reload: the group with at least half its confident tracks marked (named tracks are skipped when marking, and
+ * single boxes can be marked or unmarked by hand). Null when neither is.
+ */
+export function markedShirt(header: Record<string, unknown>, opponentTracks: readonly number[]): ShirtGroup | null {
+  const marked = new Set(opponentTracks);
+  let best: { label: ShirtGroup; share: number } | null = null;
+  for (const label of ["A", "B"] as const) {
+    const tracks = shirtTracks(header, label);
+    if (!tracks.length) continue;
+    const share = tracks.filter((t) => marked.has(t)).length / tracks.length;
+    if (share >= 0.5 && (!best || share > best.share)) best = { label, share };
+  }
+  return best?.label ?? null;
+}
+
 /** Feet this far outside the field lines count as off it: room for cones off the paint and mapping error. */
 export const OFF_FIELD_MARGIN_M = 3;
 /** A track is off the field when its feet are off it in at least this share of its mapped frames. */

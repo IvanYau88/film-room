@@ -65,7 +65,8 @@ test("review screen and every tab", async ({ page }) => {
   await expect(page.getByText("November 9, 2026")).toBeVisible();
   await checkPage(page, "review");
   for (const tab of await page.getByRole("tab").all()) {
-    const label = ((await tab.textContent()) ?? "").trim().split(/\s/)[0]!;
+    // The tab's word only: a count like "0/20" must not end up in the file name.
+    const label = ((await tab.textContent()) ?? "").trim().match(/^[A-Za-z]+/)?.[0] ?? "tab";
     await tab.click();
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await checkPage(page, `review-${label.toLowerCase()}`);
@@ -134,6 +135,63 @@ test("review layout: panels beside the video, theater puts them below, the divid
   expect((await tabs.boundingBox())!.y, "tabs below the video on a phone").toBeGreaterThan(phoneVideo.y + phoneVideo.height);
   await expect(divider).toBeHidden();
   await checkPage(page, "review-phone");
+  expect(errors).toEqual([]);
+});
+
+test("panels fold and stay folded; the throws list resizes and stays that size", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const throws = page.locator('details[data-fold="throws"]');
+  await expect(throws).toHaveAttribute("open", "");
+
+  // Drag the handle under the list down: the list may show more, and keeps that after a reload.
+  const list = throws.locator(".overflow-y-auto").first();
+  const maxHeight = () => list.evaluate((el) => parseFloat((el as HTMLElement).style.maxHeight));
+  const before = await maxHeight();
+  const grip = (await page.getByRole("separator", { name: "Resize the throws list" }).boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 + 200, { steps: 6 });
+  await page.mouse.up();
+  const taller = await maxHeight();
+  expect(taller, "dragging down lets the list grow").toBeGreaterThan(before + 150);
+
+  // Folding the panel by its title is remembered too.
+  await throws.locator("summary h2").click();
+  await expect(throws).not.toHaveAttribute("open", "");
+  await page.reload();
+  await settle(page);
+  await expect(page.getByRole("tab", { name: /^Throws/ })).toHaveAttribute("aria-selected", "true");
+  await expect(throws).not.toHaveAttribute("open", "");
+  await throws.locator("summary h2").click();
+  await expect(throws).toHaveAttribute("open", "");
+  expect(await maxHeight()).toBe(taller);
+
+  // A control in a panel's title line works without folding the panel.
+  await page.getByRole("tab", { name: /^Field/ }).click();
+  const field = page.locator('details[data-fold="field"]');
+  await expect(field).toHaveAttribute("open", "");
+  await field.getByRole("checkbox", { name: "Show field lines" }).click();
+  await expect(field).toHaveAttribute("open", "");
+  await checkPage(page, "review-folds");
+  expect(errors).toEqual([]);
+});
+
+test("review layout fills a wide window, with the video no taller than the window", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 2000, height: 993 });
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const video = (await page.locator("[data-youtube-player]").first().boundingBox())!;
+  const panels = (await page.getByRole("complementary", { name: "Review panels" }).boundingBox())!;
+  expect(video.x, "the layout starts near the window's left edge").toBeLessThan(60);
+  expect(panels.x + panels.width, "the panel column reaches near the right edge").toBeGreaterThan(2000 - 60);
+  const buttons = (await page.getByRole("button", { name: /^Mark start/ }).boundingBox())!;
+  expect(video.y + video.height, "the whole video is in view").toBeLessThanOrEqual(993);
+  expect(buttons.y + buttons.height, "and so are the buttons under it").toBeLessThanOrEqual(993);
+  await checkPage(page, "review-wide");
   expect(errors).toEqual([]);
 });
 
@@ -226,7 +284,17 @@ test("game film: the other team is marked by shirt colour in one click", async (
   await checkPage(page, "game-setup");
   await mark.click();
   await expect(page.getByRole("status").filter({ hasText: /as the other team/ })).toBeVisible();
-  await page.getByRole("button", { name: "Undo" }).click();
+  // The choice holds after a reload: that shirt still says it is the other team, with Undo beside it.
+  await page.reload();
+  await settle(page);
+  const setup = page.locator('details:has(summary:text("Game film: other team and sidelines"))');
+  // Open the panel only if it is folded (asked of the panel itself, not of text that may still be loading).
+  await expect(async () => {
+    if (!(await setup.evaluate((d) => (d as HTMLDetailsElement).open))) await summary.click();
+    await expect(setup.getByText("the other team", { exact: true })).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(setup.getByRole("button", { name: "Other team" })).toBeDisabled();
+  await setup.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("status").filter({ hasText: /Took the other-team mark off/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -245,11 +313,12 @@ test("people off the field: the tracking says who is in play, and the coach can 
   await settle(page);
   await page.getByRole("tab", { name: /^Name/ }).click();
   const show = page.getByRole("checkbox", { name: "Show people off the field" });
-  const summary = page.locator("summary", { hasText: "Player tracking" });
+  // Open Player tracking only if it is folded (asked of the panel, not of a checkbox that may still be loading).
+  const panel = page.locator('details[data-fold="player-tracking"]');
   await expect(async () => {
-    if (!(await show.isVisible())) await summary.click();
-    await expect(show).toBeVisible({ timeout: 1000 });
-  }).toPass();
+    if (!(await panel.evaluate((d) => (d as HTMLDetailsElement).open))) await panel.locator("summary").first().click();
+    await expect(show).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
   await expect(show).not.toBeChecked();
   await show.check();
   await expect(show).toBeChecked();
@@ -273,6 +342,28 @@ test("follow a player on the main video, and stop", async ({ page }) => {
   await page.getByRole("button", { name: "Stop following" }).click();
   await expect(label).toHaveCount(0);
   await expect(stage).not.toHaveAttribute("style", /width: 300%/);
+  expect(errors).toEqual([]);
+});
+
+test("a slip of Not a player is undone in one click, or turned into the other team", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  await page.getByRole("button", { name: "Name players", exact: true }).click();
+  const notPlayer = page.getByRole("button", { name: "Not a player", exact: true });
+  const notice = page.getByRole("status").filter({ hasText: "Marked as not a player" });
+
+  await notPlayer.click();
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Back on screen as a player." })).toBeVisible();
+
+  await notPlayer.click();
+  await expect(notice).toBeVisible();
+  await checkPage(page, "not-a-player-undo");
+  await notice.getByRole("button", { name: "Other team instead" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Back on screen, marked as the other team." })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

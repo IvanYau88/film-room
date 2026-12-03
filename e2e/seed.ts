@@ -1,6 +1,6 @@
 // Seeds the end-to-end run's own embedded database (PGLITE_DIR, never the developer's .data/pglite) with one
 // film that exercises the review screen: the real 45 s tracking fixture, a named player, a player named on two
-// boxes at once, a field anchor and a clip. Writes the ids the tests need to e2e/.seed.json. Run by playwright.config.ts before `next dev`.
+// boxes at once, a field anchor, disc flights and a clip. Writes the ids the tests need to e2e/.seed.json. Run by playwright.config.ts before `next dev`.
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connectPglite, migrateAndSeed } from "../src/db/connect";
 import { createRepo } from "../src/db/repo";
@@ -15,6 +15,26 @@ const source: TrackingSource = {
   header: async () => {
     const header = JSON.parse(readFileSync(new URL("header.json", FIXTURE), "utf8"));
     header.chunks.items = header.chunks.items.slice(0, 1); // only the first chunk is in the fixtures
+    // Twenty short disc flights in the first chunk, so the Throws panel has a list to scroll.
+    header.disc = {
+      method: "motion",
+      version: 1,
+      params: {},
+      candidates: 40,
+      flights: Array.from({ length: 20 }, (_, i) => ({
+        flight_id: i + 1,
+        first_t: 0.5 + i * 0.45,
+        last_t: 0.8 + i * 0.45,
+        points: [
+          { t: 0.5 + i * 0.45, xy: [0.3, 0.5] },
+          { t: 0.8 + i * 0.45, xy: [0.6, 0.45] },
+        ],
+        speed: 0.8,
+        thrower_track_id: null,
+        receiver_track_id: null,
+        estimate: true,
+      })),
+    };
     return header;
   },
   chunk: async () => readFileSync(new URL("0000.json.gz", FIXTURE)),
