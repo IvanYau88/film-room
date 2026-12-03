@@ -12,6 +12,7 @@ import {
   playerPath,
   playersInFrames,
   targetCrop,
+  zoomCropAt,
 } from "./follow";
 import type { Box, TrackLabel } from "./labels";
 import type { TrackingFrame } from "./schema";
@@ -182,5 +183,22 @@ describe("following on the whole film", () => {
     expect(followStatus(frames, "p1", 2)).toBe("off-field");
     expect(followStatus(frames, "p1", 3)).toBe("not-in-shot");
     expect(followStatus(frames, "p1", 9)).toBe("not-in-shot");
+  });
+});
+
+describe("zoomCropAt", () => {
+  it("zooms in around the pointer, keeping that spot under it", () => {
+    const c = zoomCropAt(FULL_FRAME, [0.25, 0.5], 0.5);
+    expect(c.size).toBe(0.5);
+    // The spot at a quarter across stays a quarter across the zoomed view.
+    expect(c.x + 0.25 * c.size).toBeCloseTo(0.25);
+    expect(c.y + 0.5 * c.size).toBeCloseTo(0.5);
+  });
+
+  it("stays inside the picture and between the closest zoom and the whole picture", () => {
+    expect(zoomCropAt(FULL_FRAME, [0, 0], 0.01).size).toBeCloseTo(1 / 8);
+    expect(zoomCropAt({ x: 0.5, y: 0.5, size: 0.5 }, [1, 1], 4)).toEqual(FULL_FRAME);
+    const edge = zoomCropAt({ x: 0.7, y: 0.7, size: 0.3 }, [1, 1], 1.2);
+    expect(edge.x + edge.size).toBeLessThanOrEqual(1);
   });
 });

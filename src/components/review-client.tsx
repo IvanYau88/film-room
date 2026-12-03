@@ -32,6 +32,7 @@ import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
+import { AnchorZoom } from "./anchor-zoom";
 import { MainFollow } from "./main-follow";
 import { useFoldMemory } from "./fold";
 import { SideDivider } from "./side-divider";
@@ -1387,7 +1388,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               videoId={film.youtubeId}
               stageRef={stageRef}
               front={
-                followId && tracking?.run ? (
+                // Placing a field anchor: zoom in on the marks (`AnchorZoom`); it takes over from following.
+                anchorDraft ? (
+                  <AnchorZoom getStage={getStage} />
+                ) : followId && tracking?.run ? (
                   <MainFollow
                     filmId={film.id}
                     run={tracking.run}
