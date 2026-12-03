@@ -4,6 +4,7 @@ import { formatTime } from "@/lib/clip-range";
 import type { OddName } from "@/tracking/odd-names";
 import type { QueueItem } from "@/tracking/queue";
 import { btn, btnPrimary } from "./ui";
+import { Fold } from "./fold";
 
 /** Where "Name players" is in this sitting: the queue as last fetched, the item shown, and the answers so far. */
 export interface QueueState {
@@ -53,8 +54,7 @@ export function NamePlayers({
 }) {
   const current = currentItem(state);
   return (
-    <section className="glass rounded-xl p-3 text-sm" aria-label="Name players">
-      <h3 className="font-semibold text-ink">Name players</h3>
+    <Fold id="name-players" label="Name players" className="text-sm" title={<h3 className="font-semibold text-ink">Name players</h3>}>
       <div className="mt-2 space-y-2">
         <p className="text-xs text-soft">
           One person at a time, paused and magnified: names that look wrong first, then the unnamed tracks that name the most
@@ -100,7 +100,7 @@ export function NamePlayers({
           </p>
         )}
       </div>
-    </section>
+    </Fold>
   );
 }
 

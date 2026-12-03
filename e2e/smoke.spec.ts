@@ -65,7 +65,8 @@ test("review screen and every tab", async ({ page }) => {
   await expect(page.getByText("November 9, 2026")).toBeVisible();
   await checkPage(page, "review");
   for (const tab of await page.getByRole("tab").all()) {
-    const label = ((await tab.textContent()) ?? "").trim().split(/\s/)[0]!;
+    // The tab's word only: a count like "0/20" must not end up in the file name.
+    const label = ((await tab.textContent()) ?? "").trim().match(/^[A-Za-z]+/)?.[0] ?? "tab";
     await tab.click();
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await checkPage(page, `review-${label.toLowerCase()}`);
@@ -134,6 +135,63 @@ test("review layout: panels beside the video, theater puts them below, the divid
   expect((await tabs.boundingBox())!.y, "tabs below the video on a phone").toBeGreaterThan(phoneVideo.y + phoneVideo.height);
   await expect(divider).toBeHidden();
   await checkPage(page, "review-phone");
+  expect(errors).toEqual([]);
+});
+
+test("panels fold and stay folded; the throws list resizes and stays that size", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const throws = page.locator('details[data-fold="throws"]');
+  await expect(throws).toHaveAttribute("open", "");
+
+  // Drag the handle under the list down: the list may show more, and keeps that after a reload.
+  const list = throws.locator(".overflow-y-auto").first();
+  const maxHeight = () => list.evaluate((el) => parseFloat((el as HTMLElement).style.maxHeight));
+  const before = await maxHeight();
+  const grip = (await page.getByRole("separator", { name: "Resize the throws list" }).boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 + 200, { steps: 6 });
+  await page.mouse.up();
+  const taller = await maxHeight();
+  expect(taller, "dragging down lets the list grow").toBeGreaterThan(before + 150);
+
+  // Folding the panel by its title is remembered too.
+  await throws.locator("summary h2").click();
+  await expect(throws).not.toHaveAttribute("open", "");
+  await page.reload();
+  await settle(page);
+  await expect(page.getByRole("tab", { name: /^Throws/ })).toHaveAttribute("aria-selected", "true");
+  await expect(throws).not.toHaveAttribute("open", "");
+  await throws.locator("summary h2").click();
+  await expect(throws).toHaveAttribute("open", "");
+  expect(await maxHeight()).toBe(taller);
+
+  // A control in a panel's title line works without folding the panel.
+  await page.getByRole("tab", { name: /^Field/ }).click();
+  const field = page.locator('details[data-fold="field"]');
+  await expect(field).toHaveAttribute("open", "");
+  await field.getByRole("checkbox", { name: "Show field lines" }).click();
+  await expect(field).toHaveAttribute("open", "");
+  await checkPage(page, "review-folds");
+  expect(errors).toEqual([]);
+});
+
+test("review layout fills a wide window, with the video no taller than the window", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 2000, height: 993 });
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const video = (await page.locator("[data-youtube-player]").first().boundingBox())!;
+  const panels = (await page.getByRole("complementary", { name: "Review panels" }).boundingBox())!;
+  expect(video.x, "the layout starts near the window's left edge").toBeLessThan(60);
+  expect(panels.x + panels.width, "the panel column reaches near the right edge").toBeGreaterThan(2000 - 60);
+  const buttons = (await page.getByRole("button", { name: /^Mark start/ }).boundingBox())!;
+  expect(video.y + video.height, "the whole video is in view").toBeLessThanOrEqual(993);
+  expect(buttons.y + buttons.height, "and so are the buttons under it").toBeLessThanOrEqual(993);
+  await checkPage(page, "review-wide");
   expect(errors).toEqual([]);
 });
 

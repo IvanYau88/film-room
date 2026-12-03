@@ -56,7 +56,7 @@ export function NamingProgressPanel({ filmId, roster, version, sections = [], on
   const unnamed = roster.filter((p) => !data.players.some((x) => x.playerId === p.id));
 
   return (
-    <details className="glass rounded-xl p-3 text-sm">
+    <details data-fold="naming-progress" className="glass rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">
         Naming progress <span className="font-normal text-soft">({pct(data.namedSec, data.trackedSec)}% of tracked time named)</span>
       </summary>
