@@ -270,3 +270,60 @@ describe("soccer pitch paint", () => {
     close(apply(m!.homography, seen(VIEW, [70, 10])), [70, 10], 1e-2);
   });
 });
+
+describe("blending the anchors before and after a frame", () => {
+  // The drone drifts sideways; the motion the tracker recorded is a little off every frame, so a carried
+  // mapping wanders away from the paint the longer it is carried.
+  const n = 91;
+  const frames: TrackingFrame[] = [];
+  const views: Mat3[] = [];
+  let view = FIELD_TO_IMAGE;
+  for (let k = 0; k < n; k++) {
+    const step: Mat3 = [1, 0, 0.002, 0, 1, -0.001, 0, 0, 1];
+    if (k > 0) view = mul(step, view);
+    views.push(view);
+    frames.push({ i: k, t: k / 15, dets: [], cam: k === 0 ? null : [1, 0, 0.0024, 0, 1, -0.0008, 0, 0] });
+  }
+  const target: Vec2 = [50, 18];
+  const at = (maps: ReturnType<typeof carryAnchors>, k: number): Vec2 => apply(maps[k]!.homography, seen(views[k]!, target))!;
+  const dist = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const start = anchor(frames[0]!.t, views[0]!, "start");
+  const end = anchor(frames[n - 1]!.t, views[n - 1]!, "end");
+  const fromStart = carryAnchors(frames, [start], { sceneCuts: [] });
+  const fromEnd = carryAnchors(frames, [end], { sceneCuts: [] });
+
+  it("slides from one anchor to the other instead of jumping halfway, and shares out the drift", () => {
+    const both = carryAnchors(frames, [start, end], { sceneCuts: [] });
+    close(at(both, 0), target);
+    close(at(both, n - 1), target);
+    // Nearest anchor only: the player seems to leap metres where the anchor changes.
+    expect(dist(at(fromStart, 45), at(fromEnd, 46))).toBeGreaterThan(2);
+    let worstStep = 0;
+    let worst = 0;
+    let worstNearest = 0;
+    for (let k = 0; k < n; k++) {
+      if (k > 0) worstStep = Math.max(worstStep, dist(at(both, k), at(both, k - 1)));
+      worst = Math.max(worst, dist(at(both, k), target));
+      worstNearest = Math.max(worstNearest, dist(at(k <= 45 ? fromStart : fromEnd, k), target));
+    }
+    expect(worstStep).toBeLessThan(0.3);
+    expect(worst).toBeLessThan(worstNearest / 2);
+    expect(both[30]!.anchorId).toBe("start");
+    expect(both[60]!.anchorId).toBe("end");
+    expect(both[60]!.carrySec).toBeCloseTo(30 / 15);
+  });
+
+  it("keeps the nearer anchor when the two disagree by metres (one is wrong)", () => {
+    const shifted = anchor(frames[n - 1]!.t, mul(views[n - 1]!, [1, 0, 20, 0, 1, 0, 0, 0, 1]), "wrong");
+    const both = carryAnchors(frames, [start, shifted], { sceneCuts: [] });
+    const fromWrong = carryAnchors(frames, [shifted], { sceneCuts: [] });
+    close(at(both, 30), at(fromStart, 30));
+    close(at(both, 60), at(fromWrong, 60));
+  });
+
+  it("blends nothing across a scene cut", () => {
+    const both = carryAnchors(frames, [start, end], { sceneCuts: [frames[40]!.t] });
+    close(at(both, 30), at(fromStart, 30));
+    expect(both[30]!.anchorId).toBe("start");
+  });
+});
