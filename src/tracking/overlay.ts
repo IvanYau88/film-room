@@ -12,26 +12,32 @@ export function buildOverlayFrames(
   tracks: TrackEnds[],
   hidden: readonly number[] = [],
   opponents: readonly number[] = [],
+  /** Per frame (file time): who is in play there (`inPlayByFrame`); a frame not in it cannot be judged. */
+  inPlay?: ReadonlyMap<number, ReadonlySet<number>>,
 ): OverlayFrame[] {
   const team = new Map(tracks.map((t) => [t.trackId, t.team]));
   const notPlayers = hiddenSet(hidden);
   const theirs = new Set(opponents);
-  return frames.map((f) => ({
-    t: f.t + offsetSec,
-    boxes: f.dets.filter((d) => !notPlayers.has(d.track_id)).map((d) => {
-      const playerId = labelAt(labels, d.track_id, f.t)?.playerId ?? null;
-      const opponent = theirs.has(d.track_id);
-      return {
-        trackId: d.track_id,
-        box: d.box,
-        interp: d.interp === true,
-        playerId,
-        suggestion: playerId || opponent ? null : (suggestions.get(d.track_id) ?? null),
-        team: team.get(d.track_id) ?? null,
-        opponent,
-      };
-    }),
-  }));
+  return frames.map((f) => {
+    const playing = inPlay?.get(f.t);
+    return {
+      t: f.t + offsetSec,
+      boxes: f.dets.filter((d) => !notPlayers.has(d.track_id)).map((d) => {
+        const playerId = labelAt(labels, d.track_id, f.t)?.playerId ?? null;
+        const opponent = theirs.has(d.track_id);
+        return {
+          trackId: d.track_id,
+          box: d.box,
+          interp: d.interp === true,
+          playerId,
+          suggestion: playerId || opponent ? null : (suggestions.get(d.track_id) ?? null),
+          team: team.get(d.track_id) ?? null,
+          opponent,
+          ...(playing && !playing.has(d.track_id) ? { offField: true } : {}),
+        };
+      }),
+    };
+  });
 }
 
 /** The frame to draw at YouTube time t: the nearest one, if it is within `maxGapSec`. */
@@ -97,8 +103,8 @@ export interface PackedOverlay {
   players: string[];
   /** Per track: team, opponent, suggestion. */
   tracks: Record<string, [OverlayBox["team"], boolean, Suggestion | null]>;
-  /** Each frame: t and its boxes as [trackId, x, y, w, h, interp (0/1), player index or -1]. */
-  frames: [number, [number, number, number, number, number, number, number][]][];
+  /** Each frame: t and its boxes as [trackId, x, y, w, h, interp (0/1), player index or -1, off the field (0/1)]. */
+  frames: [number, [number, number, number, number, number, number, number, number][]][];
 }
 
 /** Boxes are fractions of the frame: 4 decimals is a fifth of a pixel at 1080p. */
@@ -124,7 +130,7 @@ export function packOverlayFrames(frames: readonly OverlayFrame[]): PackedOverla
         }
       }
       const [x, y, w, h] = b.box;
-      return [b.trackId, round4(x), round4(y), round4(w), round4(h), b.interp ? 1 : 0, p];
+      return [b.trackId, round4(x), round4(y), round4(w), round4(h), b.interp ? 1 : 0, p, b.offField ? 1 : 0];
     }),
   ]);
   return { players, tracks, frames: out };
@@ -133,7 +139,7 @@ export function packOverlayFrames(frames: readonly OverlayFrame[]): PackedOverla
 export function unpackOverlayFrames(packed: PackedOverlay): OverlayFrame[] {
   return packed.frames.map(([t, boxes]) => ({
     t,
-    boxes: boxes.map(([trackId, x, y, w, h, interp, p]) => {
+    boxes: boxes.map(([trackId, x, y, w, h, interp, p, off]) => {
       const [team, opponent, suggestion] = packed.tracks[trackId] ?? [null, false, null];
       const playerId = p >= 0 ? (packed.players[p] ?? null) : null;
       return {
@@ -144,6 +150,7 @@ export function unpackOverlayFrames(packed: PackedOverlay): OverlayFrame[] {
         suggestion: playerId || opponent ? null : suggestion,
         team,
         opponent,
+        ...(off === 1 ? { offField: true } : {}),
       };
     }),
   }));

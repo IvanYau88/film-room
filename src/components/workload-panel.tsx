@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import { SECTION_LABELS, sectionOver, type Section } from "@/lib/sections";
+import { isOurs } from "@/lib/teams";
 import type { Player } from "@/lib/types";
 import { FAST_RUN_MS } from "@/tracking/field-metrics";
 import type { Throw } from "@/tracking/throws";
@@ -35,6 +36,8 @@ interface Props {
   sections?: Section[];
   /** The film's throws, for throws and catches per player. */
   throws?: Throw[];
+  /** A game against another team: the player numbers are for our team only. */
+  ourTeamOnly?: boolean;
   onGo: (t: number) => void;
 }
 
@@ -44,7 +47,7 @@ const fmt = (v: number | null, digits: number, unit: string) => (v === null ? "-
  * Workload by point: each drone shot measured on the field map, and per named player the points played, distance,
  * top speed and fast runs over the shots the coach counts (drills and breaks unticked).
  */
-export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [], sections = [], throws = [], onGo }: Props) {
+export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [], sections = [], throws = [], ourTeamOnly = false, onGo }: Props) {
   const [results, setResults] = useState<ShotResult[]>([]);
   // The coach's ticks and unticks; a shot with none follows its section (breaks are not workload).
   const [ticks, setTicks] = useState<Map<number, boolean>>(() => new Map());
@@ -84,8 +87,12 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
 
   const toggle = (n: number) => setTicks((t) => new Map(t).set(n, !counted.has(n)));
 
-  const rows = workload(results, counted);
-  const lines = lineGrid(results, counted);
+  // In a game the numbers are for our team (`ourTeamOnly` in `src/lib/teams.ts`); opponents named on their
+  // film are left out.
+  const ours = new Set(roster.filter((p) => !ourTeamOnly || isOurs(p)).map((p) => p.id));
+  const rows = workload(results, counted).filter((r) => ours.has(r.playerId));
+  const grid = lineGrid(results, counted);
+  const lines = { ...grid, rows: grid.rows.filter((r) => ours.has(r.playerId)) };
   const onWhom = matchupsOver(results, counted);
   const passing = throwStats(throws, shots, counted);
   const teamRows = teamsByShot(results, counted);
