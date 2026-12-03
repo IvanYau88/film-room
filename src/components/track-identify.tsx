@@ -21,8 +21,6 @@ interface Props {
   box: OverlayBox;
   atSec: number;
   roster: Player[];
-  /** Players named most recently, most recent first: listed first, since the same few players fill a shot. */
-  recent?: string[];
   /** The clip being reviewed at this moment, if any: the named player can be added to it too. */
   clip: Clip | null;
   busy: boolean;
@@ -37,7 +35,7 @@ interface Props {
 }
 
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = false, box, atSec, roster, recent = [], clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
+export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = false, box, atSec, roster, clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -115,10 +113,10 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   }, [busy]);
   const [swapping, setSwapping] = useState(false);
   const filterRef = useRef<HTMLInputElement>(null);
-  // The likeliest players first, then recently named ones, then the rest in roster order; typing narrows the
-  // list, and Enter picks the first.
-  const rank = new Map([...likely, ...recent.filter((id) => !likely.includes(id))].map((id, i) => [id, i]));
-  const ordered = [...roster].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+  // The roster in alphabetical order, so every name stays in the same place from one box to the next (the
+  // likeliest players are the "Likely" picks above, keys 1 to 3); typing narrows the list, and Enter picks
+  // the first.
+  const ordered = [...roster].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
   const wanted = filter.trim().toLowerCase();
   const shown = wanted ? ordered.filter((p) => p.name.toLowerCase().includes(wanted)) : ordered;
   // With a mouse and keyboard, typing a name right away is the quick way; on a phone it would only pop the keyboard.

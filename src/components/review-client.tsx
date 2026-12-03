@@ -136,8 +136,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   /** Practice sections of this film (`src/lib/sections.ts`), read once the screen opens. */
   const [sections, setSections] = useState<Section[]>([]);
 
-  /** Players named in this session, most recent first: the naming panel lists them first. */
-  const [recent, setRecent] = useState<string[]>([]);
   // A line after an action; `actions` are quick fixes for it (Undo, "Other team instead").
   const [notice, setNotice] = useState<{
     text: string;
@@ -424,7 +422,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       text: name ? `Track ${box.trackId} is ${name}${addToClip ? ", added to the clip" : ""}.` : `Cleared track ${box.trackId}.`,
       findPlayerId: playerId ?? undefined,
     });
-    if (playerId) setRecent((r) => [playerId, ...r.filter((x) => x !== playerId)].slice(0, 15));
     // "Name players": naming the item's box answers it; once the name is saved, the queue moves on.
     const item = currentItem(queueRef.current);
     const answers = item?.trackId === box.trackId ? item : null;
@@ -1099,7 +1096,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           box={picked.box}
           atSec={picked.atSec}
           roster={roster}
-          recent={recent}
           clip={activeClip}
           busy={busy}
           onAssign={assignTrack}
