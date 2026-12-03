@@ -1,6 +1,6 @@
 import type { Repo } from "@/db/repo";
 import { anchorField, apply, carryAnchors, DEFAULT_MAX_CARRY_SEC, FIELDS, fieldLines, invert, type FieldAnchor, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
-import { inPlayByFrame } from "./in-play";
+import { inPlayByFrame, offFieldTracks, trackInPlay } from "./in-play";
 import type { TrackingFrame } from "./schema";
 import type { TrackingRunInfo } from "./types";
 
@@ -62,6 +62,31 @@ export async function loadInPlay(
     if (set && f.t >= fromT && f.t <= toT) out.set(f.t, set);
   }
   return out;
+}
+
+/** Each run's off-field tracks, while its anchors and hidden tracks stay the same: reading every frame takes seconds. */
+const offFieldCache = new Map<string, { key: string; tracks: Set<number> }>();
+
+/**
+ * Tracks off the field for naming (`offFieldTracks`): mapped long enough and rarely in play, as the bench and
+ * the sideline are. Empty when the film has no field anchors. Reads every frame of the run once per set of
+ * anchors.
+ */
+export async function loadOffField(repo: Repo, run: TrackingRunInfo): Promise<Set<number>> {
+  const anchors = (await repo.listFieldAnchors(run.id)).filter((a) => !a.proposed);
+  if (!anchors.length) return new Set();
+  const key = JSON.stringify([anchors.map((a) => a.id).sort(), [...run.hiddenTracks].sort((a, b) => a - b)]);
+  const hit = offFieldCache.get(run.id);
+  if (hit?.key === key) return hit.tracks;
+  const window = await loadFieldWindow(repo, run, 0, Number.MAX_SAFE_INTEGER);
+  const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
+  const inPlay = inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {
+    hidden: new Set(run.hiddenTracks),
+    sceneCuts: run.sceneCuts,
+  });
+  const tracks = offFieldTracks(trackInPlay(window.frames, inPlay));
+  offFieldCache.set(run.id, { key, tracks });
+  return tracks;
 }
 
 /** The field the mappings in a window were anchored on (the most used one), WFDF when there is none. */

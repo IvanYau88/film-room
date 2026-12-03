@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import type { Box, TrackEnds } from "./labels";
+import { DEFAULT_LINKS } from "./links";
+import { proposeMoment, type MomentInput } from "./moment";
+
+const box = (cx: number): Box => [cx - 0.01, 0.4, 0.02, 0.1];
+const track = (trackId: number, firstT: number, lastT: number, cx: number): TrackEnds => ({
+  trackId,
+  firstT,
+  lastT,
+  firstBox: box(cx),
+  lastBox: box(cx),
+  lastVel: [0, 0],
+  team: null,
+});
+
+describe("proposeMoment", () => {
+  const tracks = [track(1, 0, 10, 0.2), track(2, 0, 10, 0.5), track(3, 0, 10, 0.8), track(4, 20, 30, 0.5)];
+  const input: MomentInput = {
+    tracks,
+    allTracks: tracks,
+    named: [],
+    ourPlayers: new Set(["ana"]),
+    opponentTracks: [],
+    playerLooks: new Map(),
+    playerTeams: new Map(),
+    rejected: new Map(),
+    params: DEFAULT_LINKS,
+  };
+
+  it("leaves off-field tracks out of the set", () => {
+    const all = proposeMoment(input);
+    expect(all.here.map((t) => t.trackId)).toEqual([1, 2, 3]);
+    const some = proposeMoment({ ...input, offField: new Set([2]) });
+    expect(some.open.map((t) => t.trackId)).toEqual([1, 3, 4]);
+    expect(some.here.map((t) => t.trackId)).toEqual([1, 3]);
+  });
+
+  it("finds nobody when everyone left is off the field", () => {
+    expect(proposeMoment({ ...input, offField: new Set([1, 2, 3, 4]) }).at).toBeNull();
+  });
+});

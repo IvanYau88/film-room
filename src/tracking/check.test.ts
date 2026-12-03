@@ -109,4 +109,22 @@ describe("runCheck", () => {
     expect(s.rightSec).toBeGreaterThan(without.rightSec);
     expect(s.wrongSec).toBeCloseTo(0);
   });
+
+  it("scores the field only when off-field tracks are known, and keeps them out of sets", () => {
+    const numbered = tracks.map((t) => (t.trackId <= 3 ? { ...t, jersey: { "24": 6 } } : t.trackId <= 6 ? { ...t, jersey: { "10": 6 } } : t));
+    const roster = [
+      { id: "ana", team: "BBQ", number: "24" },
+      { id: "bo", team: "BBQ", number: "10" },
+    ];
+    const opts = { budget: 2, setMinLogOdds: 0, roster, numberLogOdds: 4, order: "set-first" as const, offField: new Set([4, 5, 6]) };
+    const s = runCheck(numbered, truth, [], ASPECT, [], DEFAULT_LINKS, opts);
+    // Bo's tracks are off the field: out of the on-field answer key and never in a set.
+    expect(s.onField!.truthSec).toBeCloseTo(29);
+    expect(s.onField!.rightSec).toBeGreaterThan(0);
+    // Nothing off the field was named: every right second is on it.
+    expect(s.rightSec).toBeCloseTo(s.onField!.rightSec);
+    const kept = runCheck(numbered, truth, [], ASPECT, [], DEFAULT_LINKS, { ...opts, setsSkipOffField: false });
+    expect(kept.rightSec).toBeGreaterThan(s.rightSec);
+    expect(runCheck(numbered, truth, [], ASPECT, [], DEFAULT_LINKS, { ...opts, offField: undefined }).onField).toBeNull();
+  });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS, type FrameMapping } from "./field";
-import { DEEP_WINDOW_SEC, inPlayByFrame, insideBy, MAX_ON_FIELD, onlyInPlay, outsideBy } from "./in-play";
+import { DEEP_WINDOW_SEC, inPlayByFrame, insideBy, MAX_ON_FIELD, OFF_FIELD_MIN_FRAMES, offFieldTracks, onlyInPlay, outsideBy, trackInPlay } from "./in-play";
 import type { TrackingFrame } from "./schema";
 
 // A top-down view of a 100 x 37 m field: frame (0..1) to metres, so a point's place is easy to read.
@@ -143,5 +143,41 @@ describe("inPlayByFrame", () => {
     ]);
     const kept = onlyInPlay(frames, run(frames));
     expect(kept.every((f) => f.dets.map((d) => d.track_id).join() === "1")).toBe(true);
+  });
+});
+
+describe("trackInPlay and offFieldTracks", () => {
+  it("counts mapped and in-play frames per track, skipping frames that cannot be judged", () => {
+    const frames = film(1, () => [
+      [1, 50, 18],
+      [2, 50, -5],
+    ]);
+    const inPlay = [new Set([1]), null, new Set([1, 2])];
+    const c = trackInPlay(frames, inPlay);
+    expect(c.get(1)).toEqual({ mapped: 2, inPlay: 2 });
+    expect(c.get(2)).toEqual({ mapped: 2, inPlay: 1 });
+  });
+
+  it("calls a track off the field when it is mapped long enough and rarely in play", () => {
+    const n = OFF_FIELD_MIN_FRAMES;
+    const off = offFieldTracks(
+      new Map([
+        [1, { mapped: n, inPlay: 0 }], // the bench
+        [2, { mapped: n, inPlay: n }], // a player
+        [3, { mapped: n - 1, inPlay: 0 }], // too short to judge
+        [4, { mapped: 100, inPlay: 19 }], // stepped on for a moment
+        [5, { mapped: 100, inPlay: 20 }],
+      ]),
+    );
+    expect([...off].sort()).toEqual([1, 4]);
+  });
+
+  it("finds the sideline from mapped feet", () => {
+    // Track 1 plays, track 2 stands 5 m off the sideline the whole time.
+    const frames = film(10, () => [
+      [1, 50, 18],
+      [2, 50, -5],
+    ]);
+    expect([...offFieldTracks(trackInPlay(frames, run(frames)))]).toEqual([2]);
   });
 });
