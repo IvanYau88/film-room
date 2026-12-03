@@ -37,6 +37,13 @@ interface Props {
   muted?: boolean;
   /** Drawn over the video (tracking boxes, drawings); it must pass clicks through where it draws nothing. */
   children?: ReactNode;
+  /**
+   * The layer holding the embed and `children` (overlays, drawings), so a follow view can zoom them as one
+   * (`MainFollow`). Fills the player box unless something sizes and transforms it.
+   */
+  stageRef?: Ref<HTMLDivElement>;
+  /** Drawn over the video but outside the stage, so a zoom does not scale it (the follow label). */
+  front?: ReactNode;
 }
 
 let apiPromise: Promise<void> | undefined;
@@ -67,7 +74,7 @@ function endHold(hold: { current: Hold | null }) {
 /** Beyond this many seconds past a clip's end the viewer has seeked on purpose; stop enforcing the stop. */
 const SEEK_AWAY_SECONDS = 1.5;
 
-export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, muted = false, children }: Props) {
+export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, muted = false, children, stageRef, front }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YT.Player | null>(null);
   const readyRef = useRef(false);
@@ -237,8 +244,11 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
 
   return (
     <div data-youtube-player className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
-      <div ref={hostRef} className="absolute inset-0 [&_iframe]:size-full" />
-      {children}
+      <div ref={stageRef} className="absolute left-0 top-0 size-full origin-top-left">
+        <div ref={hostRef} className="absolute inset-0 [&_iframe]:size-full" />
+        {children}
+      </div>
+      {front}
     </div>
   );
 }

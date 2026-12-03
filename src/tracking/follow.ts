@@ -93,6 +93,33 @@ export function boxOnPath(path: PathPoint[], t: number, maxGapSec = 0.6): Box | 
   return near.sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0]?.box ?? null;
 }
 
+/**
+ * Following a player on the whole film: their boxes in these frames, in the 16:9 player box, leaving out the
+ * moments they are off the field (`in-play.ts`), so the camera eases out while they stand on the sideline.
+ */
+export function followPath(frames: OverlayFrame[], playerId: string, rect: { x: number; y: number; w: number; h: number }): PathPoint[] {
+  const out: PathPoint[] = [];
+  for (const f of frames) {
+    const b = f.boxes.find((x) => x.playerId === playerId && !x.offField);
+    if (b) out.push({ t: f.t, box: intoPlayerBox(b.box, rect) });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+export type FollowStatus = "following" | "off-field" | "not-in-shot";
+
+/** What the followed player is doing at YouTube time t: on the field, on the sideline, or not tracked here. */
+export function followStatus(frames: OverlayFrame[], playerId: string, t: number, maxGapSec = 0.6): FollowStatus {
+  let best: { dt: number; offField: boolean } | null = null;
+  for (const f of frames) {
+    const dt = Math.abs(f.t - t);
+    if (dt > maxGapSec || (best && dt >= best.dt)) continue;
+    const b = f.boxes.find((x) => x.playerId === playerId);
+    if (b) best = { dt, offField: b.offField === true };
+  }
+  return !best ? "not-in-shot" : best.offField ? "off-field" : "following";
+}
+
 /** Players labelled anywhere in these frames, most often seen first. */
 export function playersInFrames(frames: OverlayFrame[]): string[] {
   const seen = new Map<string, number>();
