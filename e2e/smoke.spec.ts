@@ -231,6 +231,28 @@ test("game film: the other team is marked by shirt colour in one click", async (
   expect(errors).toEqual([]);
 });
 
+test("a slip of Not a player is undone in one click, or turned into the other team", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  await page.getByRole("button", { name: "Name players", exact: true }).click();
+  const notPlayer = page.getByRole("button", { name: "Not a player", exact: true });
+  const notice = page.getByRole("status").filter({ hasText: "Marked as not a player" });
+
+  await notPlayer.click();
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Back on screen as a player." })).toBeVisible();
+
+  await notPlayer.click();
+  await expect(notice).toBeVisible();
+  await checkPage(page, "not-a-player-undo");
+  await notice.getByRole("button", { name: "Other team instead" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Back on screen, marked as the other team." })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("name by number: a player's number read on a track opens their Find all", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
