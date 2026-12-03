@@ -1,5 +1,6 @@
 import type { Repo } from "@/db/repo";
 import { anchorField, apply, carryAnchors, DEFAULT_MAX_CARRY_SEC, FIELDS, fieldLines, invert, type FieldAnchor, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
+import { inPlayByFrame } from "./in-play";
 import type { TrackingFrame } from "./schema";
 import type { TrackingRunInfo } from "./types";
 
@@ -30,6 +31,37 @@ export async function loadFieldWindow(repo: Repo, run: TrackingRunInfo, fromT: n
     mappings.push(all[k] ?? null);
   }
   return { frames, mappings, anchors };
+}
+
+/** Seconds of film read either side of a window to judge who is in play at its edges and who has played longest. */
+const IN_PLAY_CONTEXT_SEC = 30;
+
+/**
+ * Who is in play in each frame between fromT and toT (file time), by frame time (`inPlayByFrame`). Null when
+ * the film has no field anchors yet: nobody can be judged. Frames with no mapping are left out of the map.
+ */
+export async function loadInPlay(
+  repo: Repo,
+  run: TrackingRunInfo,
+  fromT: number,
+  toT: number,
+  named: ReadonlySet<number>,
+): Promise<Map<number, Set<number>> | null> {
+  const anchors = (await repo.listFieldAnchors(run.id)).filter((a) => !a.proposed);
+  if (!anchors.length) return null;
+  const window = await loadFieldWindow(repo, run, Math.max(0, fromT - IN_PLAY_CONTEXT_SEC), toT + IN_PLAY_CONTEXT_SEC);
+  const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
+  const inPlay = inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {
+    hidden: new Set(run.hiddenTracks),
+    named,
+    sceneCuts: run.sceneCuts,
+  });
+  const out = new Map<number, Set<number>>();
+  for (const [k, f] of window.frames.entries()) {
+    const set = inPlay[k];
+    if (set && f.t >= fromT && f.t <= toT) out.set(f.t, set);
+  }
+  return out;
 }
 
 /** The field the mappings in a window were anchored on (the most used one), WFDF when there is none. */

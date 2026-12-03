@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
+import { loadInPlay } from "@/tracking/field-load";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
 import { buildOverlayFrames, packOverlayFrames } from "@/tracking/overlay";
@@ -46,9 +47,11 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   });
   // ?all=1 keeps people the coach or the tracker hid (bench, sideline): for checking frames, every person counts.
   const all = url.searchParams.get("all") === "1";
+  // Who is on the field at each moment, where the field is mapped: the overlay leaves the sideline out.
+  const inPlay = all ? null : await loadInPlay(repo, run, from - offset, to - offset, new Set(named.map((l) => l.trackId)));
   return NextResponse.json(
     packOverlayFrames(
-      buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden, run.opponentTracks),
+      buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden, run.opponentTracks, inPlay ?? undefined),
     ),
   );
 });

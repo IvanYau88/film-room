@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import { FIELDS, type FrameMapping } from "./field";
+import { inPlayByFrame, MAX_ON_FIELD, onlyInPlay, outsideBy } from "./in-play";
+import type { TrackingFrame } from "./schema";
+
+// A top-down view of a 100 x 37 m field: frame (0..1) to metres, so a point's place is easy to read.
+const FIELD = FIELDS.wfdf;
+const MAP: FrameMapping = { homography: [100, 0, 0, 0, 37, 0, 0, 0, 1], anchorId: "a", carrySec: 0 };
+const W = 0.01;
+const H = 0.04;
+
+/** A box whose feet are at (x, y) metres on the field. */
+const at = (trackId: number, x: number, y: number) => ({
+  track_id: trackId,
+  box: [x / 100 - W / 2, y / 37 - H, W, H] as [number, number, number, number],
+  conf: 0.9,
+});
+
+/** Frames every 0.5 s; `where(t)` places each track. */
+function film(seconds: number, where: (t: number) => [number, number, number][]): TrackingFrame[] {
+  const out: TrackingFrame[] = [];
+  for (let i = 0; i * 0.5 <= seconds; i++) {
+    const t = i * 0.5;
+    out.push({ i, t, dets: where(t).map(([id, x, y]) => at(id, x, y)) } as TrackingFrame);
+  }
+  return out;
+}
+
+const run = (frames: TrackingFrame[], opts = {}) =>
+  inPlayByFrame(
+    frames,
+    frames.map(() => MAP),
+    () => FIELD,
+    opts,
+  );
+const playingAt = (result: (Set<number> | null)[], frames: TrackingFrame[], t: number) => result[frames.findIndex((f) => f.t === t)];
+
+describe("outsideBy", () => {
+  it("is zero inside the lines and the distance past them outside", () => {
+    expect(outsideBy(FIELD, [50, 20])).toBe(0);
+    expect(outsideBy(FIELD, [50, -2])).toBe(2);
+    expect(outsideBy(FIELD, [103, 41])).toBeCloseTo(5);
+  });
+});
+
+describe("inPlayByFrame", () => {
+  it("counts a player on the field and not someone standing just past the sideline the whole time", () => {
+    const frames = film(10, () => [
+      [1, 50, 20],
+      [2, 50, -1],
+    ]);
+    const result = run(frames);
+    for (const set of result) {
+      expect(set?.has(1)).toBe(true);
+      expect(set?.has(2)).toBe(false);
+    }
+  });
+
+  it("keeps a player who steps out of bounds for a moment and comes back", () => {
+    // Out to 4 m past the line from 4 s to 5.5 s, then back in.
+    const frames = film(10, (t) => [[1, 50, t >= 4 && t <= 5.5 ? -4 : 5]]);
+    expect(run(frames).every((s) => s?.has(1))).toBe(true);
+  });
+
+  it("drops a player who walks off and stays on the sideline", () => {
+    // In until 3 s, then 1.5 m past the line for good.
+    const frames = film(12, (t) => [[1, 50, t <= 3 ? 5 : -1.5]]);
+    const result = run(frames);
+    expect(playingAt(result, frames, 3)?.has(1)).toBe(true);
+    // Just off the line, right after leaving: still walking off the point.
+    expect(playingAt(result, frames, 5)?.has(1)).toBe(true);
+    expect(playingAt(result, frames, 9)?.has(1)).toBe(false);
+  });
+
+  it("never counts someone far out, even briefly", () => {
+    const frames = film(6, (t) => [[1, 50, t === 3 ? -20 : 5]]);
+    expect(playingAt(run(frames), frames, 3)?.has(1)).toBe(false);
+  });
+
+  it("cannot judge a frame with no field mapping, and leaves hidden tracks out", () => {
+    const frames = film(2, () => [
+      [1, 50, 20],
+      [2, 40, 20],
+    ]);
+    const result = inPlayByFrame(
+      frames,
+      frames.map((_, k) => (k === 0 ? null : MAP)),
+      () => FIELD,
+      { hidden: new Set([2]) },
+    );
+    expect(result[0]).toBeNull();
+    expect(result[1]?.has(1)).toBe(true);
+    expect(result[1]?.has(2)).toBe(false);
+  });
+
+  it("keeps at most 14: named players first, then whoever has been on longest this shot", () => {
+    // 16 people inside; tracks 15 and 16 come on late; track 16 is named.
+    const frames = film(10, (t) =>
+      Array.from({ length: 16 }, (_, n) => [n + 1, 10 + n * 5, 20] as [number, number, number]).filter(([id]) => id <= 14 || t >= 8),
+    );
+    const result = run(frames, { named: new Set([16]) });
+    const end = playingAt(result, frames, 10)!;
+    expect(end.size).toBe(MAX_ON_FIELD);
+    expect(end.has(16)).toBe(true);
+    expect(end.has(15)).toBe(false);
+  });
+
+  it("leaves only the people in play in the frames", () => {
+    const frames = film(1, () => [
+      [1, 50, 20],
+      [2, 50, -1],
+    ]);
+    const kept = onlyInPlay(frames, run(frames));
+    expect(kept.every((f) => f.dets.map((d) => d.track_id).join() === "1")).toBe(true);
+  });
+});

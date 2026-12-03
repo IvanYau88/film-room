@@ -70,6 +70,8 @@ export interface OverlayBox {
   team: TrackEnds["team"];
   /** Marked as the other team: never offered a name. */
   opponent: boolean;
+  /** Off the field at this moment (sideline, bench: `in-play.ts`); drawn only when the coach asks for them. */
+  offField?: boolean;
 }
 
 export interface OverlayFrame {

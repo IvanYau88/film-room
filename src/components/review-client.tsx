@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
+import { ourTeamOnly } from "@/lib/teams";
 import { clampSideWidth, parseSideWidth, SIDE_DEFAULT } from "@/lib/side-width";
 import { loadOverlayFrames } from "./overlay-frames";
 import { completeMark, formatTime } from "@/lib/clip-range";
@@ -116,6 +117,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
   const [tracking, setTracking] = useState(initialTracking);
   const [showTracking, setShowTracking] = useState(true);
+  // Sideline people are left off the video where the field is mapped (`in-play.ts`), unless the coach asks.
+  const [showOffField, setShowOffField] = useState(false);
   const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
   const [labelVersion, setLabelVersion] = useState(0);
   /** Practice sections of this film (`src/lib/sections.ts`), read once the screen opens. */
@@ -1122,6 +1125,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             state={tracking}
             show={showTracking}
             onShow={setShowTracking}
+            showOffField={showOffField}
+            onShowOffField={setShowOffField}
             onChange={(next) => {
               setTracking(next);
               // A "Track this film" request moving along changes neither the run nor its names.
@@ -1196,6 +1201,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             anchorTimes={field.anchors.map((a) => a.t + tracking.run!.youtubeOffsetSec)}
             sections={sections}
             throws={throws?.throws ?? []}
+            ourTeamOnly={ourTeamOnly(film)}
             onGo={(t) => playerRef.current?.pauseAt(t)}
           />
         )}
@@ -1325,6 +1331,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               )}
               {tracking?.run && showTracking && started && !drawing && !anchorDraft && !checkDraft && (
                 <TrackingOverlay
+                  showOffField={showOffField}
+                  fieldVersion={fieldVersion}
                   filmId={film.id}
                   run={tracking.run}
                   roster={roster}

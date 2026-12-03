@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filmTeams, isOurs, otherTeams, rosterFor } from "./teams";
+import { filmTeams, isOurs, otherTeams, rosterFor, ourTeamOnly } from "./teams";
 
 const players = [
   { id: "1", name: "Connor" },
@@ -23,5 +23,12 @@ describe("teams", () => {
   it("tells our players from other teams and lists the other teams", () => {
     expect(players.map(isOurs)).toEqual([true, false, false, true]);
     expect(otherTeams(players)).toEqual(["Carleton", "Colorado"]);
+  });
+
+  it("counts only our team in a game, and everyone in a practice or scouting film", () => {
+    expect(ourTeamOnly({ teams: ["", "Carleton"] })).toBe(true);
+    expect(ourTeamOnly({})).toBe(false);
+    expect(ourTeamOnly({ teams: [""] })).toBe(false);
+    expect(ourTeamOnly({ teams: ["Colorado", "Carleton"] })).toBe(false);
   });
 });

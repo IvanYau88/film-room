@@ -4,6 +4,8 @@ import { detectCuts, possessionFromFlights } from "@/tracking/cuts";
 import { fieldMetrics } from "@/tracking/field-metrics";
 import { matchups, namer } from "@/tracking/matchups";
 import { loadFieldWindow, windowField } from "@/tracking/field-load";
+import { inPlayByFrame, onlyInPlay } from "@/tracking/in-play";
+import { anchorField } from "@/tracking/field";
 import { requireCoach } from "@/tracking/server";
 import { trackTeams } from "@/tracking/teams";
 import { toFileTime } from "@/tracking/schema";
@@ -40,10 +42,20 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     repo.getDiscFlights(run.id),
   ]);
   const teams = trackTeams(tracks, labels, run.opponentTracks);
+  // Only the people on the field count: the sideline walking up and down is not play (`in-play.ts`).
+  const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
+  const playing = onlyInPlay(
+    window.frames,
+    inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {
+      hidden: new Set(run.hiddenTracks),
+      named: new Set(labels.map((l) => l.trackId)),
+      sceneCuts: run.sceneCuts,
+    }),
+  );
   const field = windowField(window);
   const hidden = new Set(run.hiddenTracks);
   const metrics = fieldMetrics({
-    frames: window.frames,
+    frames: playing,
     mappings: window.mappings,
     field,
     teams,
@@ -53,7 +65,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const nameAt = namer(labels);
   const cuts = new Map<string, number>();
   for (const c of detectCuts({
-    frames: window.frames,
+    frames: playing,
     mappings: window.mappings,
     field,
     teams,

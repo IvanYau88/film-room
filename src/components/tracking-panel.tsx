@@ -23,11 +23,14 @@ interface Props {
   state: TrackingState;
   show: boolean;
   onShow: (show: boolean) => void;
+  /** People off the field at a moment (sideline, bench) are left off the video unless this is on. */
+  showOffField?: boolean;
+  onShowOffField?: (show: boolean) => void;
   onChange: (state: TrackingState) => void;
 }
 
 /** Import and sync for a film's tracking. Rendered only for the coach, while tracking is enabled. */
-export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) {
+export function TrackingPanel({ filmId, state, show, onShow, showOffField = false, onShowOffField, onChange }: Props) {
   const [jobId, setJobId] = useState("");
   const [offset, setOffset] = useState(state.run ? String(state.run.youtubeOffsetSec) : "0");
   const [busy, setBusy] = useState(false);
@@ -207,6 +210,12 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
               <input type="checkbox" checked={show} onChange={(e) => onShow(e.target.checked)} />
               Show tracked players when paused
             </label>
+            {onShowOffField && (
+              <label className="flex items-center gap-2" title="Where the field is mapped, people off it (sideline, bench, the next line) are left off the video and out of the numbers">
+                <input type="checkbox" checked={showOffField} onChange={(e) => onShowOffField(e.target.checked)} />
+                Show people off the field
+              </label>
+            )}
             {hiddenCount > 0 && (
               <div className="space-y-2">
                 <label className="flex items-center gap-2">

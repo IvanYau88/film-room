@@ -231,6 +231,31 @@ test("game film: the other team is marked by shirt colour in one click", async (
   expect(errors).toEqual([]);
 });
 
+test("people off the field: the tracking says who is in play, and the coach can show them", async ({ page }) => {
+  const errors = watchErrors(page);
+  // Every box sent to the overlay says whether that person is on the field at that moment (the seed maps it).
+  const res = await page.request.get(`/api/films/${seed.filmId}/tracking/frames?from=0&to=10`);
+  expect(res.ok()).toBe(true);
+  const packed = (await res.json()) as { frames: [number, number[][]][] };
+  const boxes = packed.frames.flatMap(([, b]) => b);
+  expect(boxes.length).toBeGreaterThan(0);
+  expect(boxes.every((b) => b.length === 8 && (b[7] === 0 || b[7] === 1))).toBe(true);
+
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const show = page.getByRole("checkbox", { name: "Show people off the field" });
+  const summary = page.locator("summary", { hasText: "Player tracking" });
+  await expect(async () => {
+    if (!(await show.isVisible())) await summary.click();
+    await expect(show).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await expect(show).not.toBeChecked();
+  await show.check();
+  await expect(show).toBeChecked();
+  expect(errors).toEqual([]);
+});
+
 test("name by number: a player's number read on a track opens their Find all", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

@@ -48,6 +48,10 @@ interface Props {
   videoId?: string;
   /** A track to follow in its own colour, paused and playing ("Name players": the person in question). */
   focusTrack?: number | null;
+  /** Draw people off the field (sideline, bench) too; off by default. */
+  showOffField?: boolean;
+  /** Changes when the field mapping changes, so who is in play is read again. */
+  fieldVersion?: number;
 }
 
 /** Unnamed boxes whose centre is inside the area [x1, y1, x2, y2] (fractions of the picture). */
@@ -81,6 +85,8 @@ export function TrackingOverlay({
   onPausedFrame,
   videoId,
   focusTrack = null,
+  showOffField = false,
+  fieldVersion = 0,
 }: Props) {
   // "Hide area" mode: the next drag over the picture picks the people to hide.
   const [hiding, setHiding] = useState(false);
@@ -101,7 +107,7 @@ export function TrackingOverlay({
     setHovered(null);
   };
   // Cached windows belong to one set of labels and one offset; a change starts a fresh cache.
-  const cacheKey = `${run.id}:${run.youtubeOffsetSec}:${version}`;
+  const cacheKey = `${run.id}:${run.youtubeOffsetSec}:${version}:${fieldVersion}:${showOffField ? 1 : 0}`;
   const [cache, setCache] = useState<{ key: string; windows: Map<number, OverlayFrame[]> }>({ key: "", windows: new Map() });
   const [error, setError] = useState<string | null>(null);
   const loading = useRef(new Set<string>());
@@ -122,7 +128,9 @@ export function TrackingOverlay({
       if (windows?.has(start) || loading.current.has(id)) continue;
       loading.current.add(id);
       loadOverlayFrames(`/api/films/${filmId}/tracking/frames?from=${start - 1}&to=${start + WINDOW_SEC + 1}`)
-        .then(({ frames }) => {
+        .then(({ frames: all }) => {
+          // People off the field at that moment are left off the video unless the coach asks for them.
+          const frames = showOffField ? all : all.map((f) => ({ ...f, boxes: f.boxes.filter((b) => !b.offField) }));
           setError(null);
           setCache((c) => ({
             key: cacheKey,
@@ -132,7 +140,7 @@ export function TrackingOverlay({
         .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load tracking"))
         .finally(() => loading.current.delete(id));
     }
-  }, [paused, live, windowStart, windows, filmId, cacheKey]);
+  }, [paused, live, windowStart, windows, filmId, cacheKey, showOffField]);
 
   // The paused frame's boxes, for loading their "Likely" lists ahead (fresh boxes only, once per frame).
   const pausedFrame = paused && windows ? frameAt(windows.get(windowStart) ?? [], nowSec, 0.75 / run.processFps + 0.05) : null;
