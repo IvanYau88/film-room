@@ -16,18 +16,22 @@ async function load(filmId: string) {
   return { repo, run };
 }
 
-/** The hidden tracks on the YouTube clock, with why each is hidden, for the Show hidden list. */
+/**
+ * The hidden tracks on the YouTube clock, with why each is hidden, for the Show hidden list: the ones the coach
+ * hid first (a slip of "Not a player" is the one to find), then the tracker's, each in film order.
+ */
 async function hiddenTracks(filmId: string): Promise<HiddenTrack[]> {
   const { repo, run } = await load(filmId);
   const hidden = new Set(run.hiddenTracks);
   return (await repo.getTrackEnds(run.id))
     .filter((t) => hidden.has(t.trackId))
-    .map((t) => ({
+    .map((t): HiddenTrack => ({
       trackId: t.trackId,
       reason: t.offField ?? "coach",
       startSec: t.firstT + run.youtubeOffsetSec,
       endSec: t.lastT + run.youtubeOffsetSec,
-    }));
+    }))
+    .sort((a, b) => Number(a.reason !== "coach") - Number(b.reason !== "coach") || a.startSec - b.startSec);
 }
 
 export const GET = route(async (_req: Request, { params }: Ctx) => {
