@@ -119,7 +119,7 @@ export function TrackingPanel({ filmId, state, show, onShow, onChange }: Props) 
     });
 
   return (
-    <details className="glass rounded-xl p-3 text-sm" open={!state.run || requestActive || helperState.request?.status === "failed" || throwsMissing(helperState.request, state.run)}>
+    <details data-fold="player-tracking" className="glass rounded-xl p-3 text-sm" open={!state.run || requestActive || helperState.request?.status === "failed" || throwsMissing(helperState.request, state.run)}>
       <summary className="cursor-pointer font-semibold text-ink">
         Player tracking
         <span className="ml-2 font-normal text-soft">

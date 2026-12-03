@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
-import { clampSideWidth, parseSideWidth, SIDE_DEFAULT } from "@/lib/side-width";
+import { clampSideWidth, minSideWidth, parseSideWidth, SIDE_DEFAULT, sideWidthFor } from "@/lib/side-width";
 import { loadOverlayFrames } from "./overlay-frames";
 import { completeMark, formatTime } from "@/lib/clip-range";
 import type { Clip, Film, Player } from "@/lib/types";
@@ -31,6 +31,7 @@ import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
+import { useFoldMemory } from "./fold";
 import { SideDivider } from "./side-divider";
 import { storedSetting, useStoredSetting } from "./stored-setting";
 import { CheckOverlay, DetectorTrainingPanel, draftResult, startCheck, type CheckDraft } from "./check-frame";
@@ -102,6 +103,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [tabChoice, setTab] = useStoredSetting(tabSetting, null);
   const [storedSideWidth, setSideWidth] = useStoredSetting(sideWidthSetting, SIDE_DEFAULT);
   const [layoutWidth, setLayoutWidth] = useState<number | undefined>(undefined);
+  const [viewportHeight, setViewportHeight] = useState<number | undefined>(undefined);
   const [resizing, setResizing] = useState(false);
   const layoutRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -109,10 +111,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => setLayoutWidth(entry!.contentRect.width));
     observer.observe(el);
-    return () => observer.disconnect();
+    const onResize = () => setViewportHeight(window.innerHeight);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
-  const sideWidth = clampSideWidth(storedSideWidth, layoutWidth);
-  // A tab's panels open when it is shown: in a tab they no longer need folding away.
+  const sideWidth = sideWidthFor(storedSideWidth, layoutWidth, viewportHeight);
 
   const [tracking, setTracking] = useState(initialTracking);
   const [showTracking, setShowTracking] = useState(true);
@@ -938,12 +945,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     ];
   // The tab the coach chose, while it is offered; else Clips beside a theater-sized video, else naming.
   const tab: ReviewTab = tabList.some((t) => t.key === tabChoice) ? tabChoice! : tabList[0]!.key;
-  // A tab's panels open when it is shown: inside a tab there is no need to fold them away.
-  useEffect(() => {
-    document.querySelectorAll<HTMLDetailsElement>(`[data-tab="${tab}"] > details`).forEach((d) => {
-      d.open = true;
-    });
-  }, [tab]);
+  // Each panel stays folded or open as the coach left it, per browser (`fold.tsx`).
+  useFoldMemory(layoutRef);
 
   const composerPane = composer ? (
     <section aria-label="New clip" className="glass glass-accent rounded-xl p-3">
@@ -1348,7 +1351,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       className={
         theater
           ? "grid gap-4"
-          : `grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_var(--side-width)] lg:items-start lg:gap-x-3${resizing ? " select-none [&_iframe]:pointer-events-none" : ""}`
+          : // Out of the page's 80rem column to the window's width (less a gutter), so wide screens are used.
+            `grid gap-4 lg:mx-[calc(50%-50vw+1.5rem)] lg:grid-cols-[minmax(0,1fr)_auto_var(--side-width)] lg:items-start lg:gap-x-3${resizing ? " select-none [&_iframe]:pointer-events-none" : ""}`
       }
       style={theater ? undefined : ({ "--side-width": `${sideWidth}px` } as React.CSSProperties)}
     >
@@ -1543,6 +1547,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           <SideDivider
             layout={layoutRef}
             width={sideWidth}
+            min={minSideWidth(layoutWidth, viewportHeight)}
             max={clampSideWidth(Infinity, layoutWidth)}
             onChange={setSideWidth}
             onDragging={setResizing}

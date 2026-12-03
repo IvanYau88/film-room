@@ -28,8 +28,12 @@ export function GameSetup({ filmId, runId, onOpponents, onHidden }: Props) {
 
   useEffect(() => {
     let stale = false;
-    api<{ groups: ShirtGroupInfo[] }>(`/api/films/${filmId}/tracking/opponents`)
-      .then((r) => !stale && setGroups(r.groups))
+    api<{ groups: ShirtGroupInfo[]; marked: ShirtGroup | null }>(`/api/films/${filmId}/tracking/opponents`)
+      .then((r) => {
+        if (stale) return;
+        setGroups(r.groups);
+        setMarked(r.marked);
+      })
       .catch(() => !stale && setGroups([]));
     return () => {
       stale = true;
@@ -73,7 +77,7 @@ export function GameSetup({ filmId, runId, onOpponents, onHidden }: Props) {
     });
 
   return (
-    <details className="glass rounded-xl p-3 text-sm">
+    <details data-fold="game-setup" className="glass rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">Game film: other team and sidelines</summary>
       <div className="mt-2 space-y-3">
         {groups && groups.length === 2 ? (
@@ -92,6 +96,7 @@ export function GameSetup({ filmId, runId, onOpponents, onHidden }: Props) {
                   />
                   <span>
                     {shade(g.color)} shirts <span className="text-soft">({g.tracks} tracks)</span>
+                    {marked === g.label && <span className="ml-1 font-medium text-accent">the other team</span>}
                   </span>
                   {marked === g.label ? (
                     <button type="button" className={btn} disabled={busy} onClick={() => markShirt(g, false)}>
