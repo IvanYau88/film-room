@@ -4,18 +4,14 @@ import { isOurs } from "@/lib/teams";
 import { getRepo } from "@/db";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
-import { opponentScores, VERY_LIKELY } from "@/tracking/opponent-guess";
-import { busiestMoment } from "@/tracking/progress";
-import { MIN_UNNAMED_SEC } from "@/tracking/queue";
+import { NUMBER_LOG_ODDS, proposeMoment } from "@/tracking/moment";
+import { withJersey } from "@/tracking/numbers";
 import { requireCoach } from "@/tracking/server";
-import { solveMoment } from "@/tracking/solver";
 import { cachedLinks } from "@/tracking/suggest-cache";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 /** Above this log-odds a proposed name is shown as likely, below it as a maybe. */
 const LIKELY_LOG_ODDS = 2;
-/** Proposals below this log-odds are not made (`replay-export.ts` on 8 named practices: the fewest clicks). */
-const MIN_LOG_ODDS = -1;
 const MAX_SKIP = 2000;
 
 const ids = (v: string | null) => (v ? v.split(",").filter(Boolean).map(Number) : []);
@@ -24,13 +20,14 @@ async function load(id: string) {
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
-  const [tracks, labels, rejected, players] = await Promise.all([
+  const [tracks, labels, rejected, players, votes] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),
     repo.listTrackRejections(run.id),
     repo.listPlayers(),
+    repo.getJerseyVotes(run.id),
   ]);
-  return { repo, run, tracks, labels, rejected, players };
+  return { repo, run, tracks, labels, rejected, players, votes };
 }
 
 /**
@@ -43,7 +40,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const skip = new Set(ids(new URL(req.url).searchParams.get("skip")));
   if (skip.size > MAX_SKIP || ![...skip].every(Number.isInteger)) throw new HttpError(400, "skip must be track ids");
-  const { run, tracks, labels, rejected, players } = await load(id);
+  const { run, tracks, labels, rejected, players, votes } = await load(id);
   const hidden = notToName(run);
   const named = visibleLabels(labels, hidden);
   const { ctx } = cachedLinks({
@@ -56,47 +53,38 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     aspect: run.width / run.height,
     params: linkParamsFor(run.appearanceMethod),
   });
-
-  // The other team is never offered: tracks marked or named as theirs, and ones the guess is very sure of.
-  const ourPlayers = new Set(players.filter(isOurs).map((p) => p.id));
-  const theirs = new Set(run.opponentTracks);
-  for (const l of named) if (!ourPlayers.has(l.playerId)) theirs.add(l.trackId);
-  const ours = new Set(named.filter((l) => ourPlayers.has(l.playerId) && !theirs.has(l.trackId)).map((l) => l.trackId));
-  const opponent = opponentScores(
-    tracks.filter((t) => !run.hiddenTracks.includes(t.trackId)),
-    ours,
-    theirs,
-  );
-  const labelled = new Set(named.map((l) => l.trackId));
+  const ours = players.filter(isOurs);
+  const numbered = ours.filter((p) => p.number);
   const hiddenSet = new Set(hidden);
-  const open = ctx.tracks.filter(
-    (t) =>
-      !hiddenSet.has(t.trackId) &&
-      !theirs.has(t.trackId) &&
-      !labelled.has(t.trackId) &&
-      !skip.has(t.trackId) &&
-      (opponent.get(t.trackId) ?? 0) < VERY_LIKELY &&
-      t.lastT - t.firstT >= MIN_UNNAMED_SEC,
-  );
-  const at = busiestMoment(
-    open.map((t) => [t.firstT, t.lastT] as const),
-    -Infinity,
-    Infinity,
-  );
-  if (!at) return NextResponse.json({ atSec: null, tracks: [], left: 0, busy: [] });
-  const here = open.filter((t) => t.firstT <= at.t && at.t <= t.lastT);
-  const looks = new Map([...ctx.playerLooks].filter(([p]) => ourPlayers.has(p)));
-  const picks = solveMoment(here, named, looks, ctx.playerTeams, {
-    params: ctx.params,
+  const { at, open, here, picks } = proposeMoment({
+    tracks: withJersey(
+      ctx.tracks.filter((t) => !hiddenSet.has(t.trackId)),
+      votes,
+    ),
+    allTracks: tracks.filter((t) => !run.hiddenTracks.includes(t.trackId)),
+    named,
+    ourPlayers: new Set(ours.map((p) => p.id)),
+    opponentTracks: run.opponentTracks,
+    playerLooks: ctx.playerLooks,
+    playerTeams: ctx.playerTeams,
     rejected,
-    minLogOdds: MIN_LOG_ODDS,
+    params: ctx.params,
+    skip,
+    numbers: numbered.length
+      ? {
+          byPlayer: new Map(numbered.map((p) => [p.id, p.number!])),
+          roster: new Set(numbered.map((p) => p.number!)),
+          logOdds: NUMBER_LOG_ODDS,
+        }
+      : null,
   });
+  if (at === null) return NextResponse.json({ atSec: null, tracks: [], left: 0, busy: [] });
   const byTrack = new Map(picks.map((p) => [p.trackId, p]));
   const offset = run.youtubeOffsetSec;
   // Players already named on someone else on screen at that moment: not offered in the picker.
-  const busy = [...new Set(named.filter((l) => l.startT <= at.t && at.t <= l.endT).map((l) => l.playerId))];
+  const busy = [...new Set(named.filter((l) => l.startT <= at && at <= l.endT).map((l) => l.playerId))];
   return NextResponse.json({
-    atSec: at.t + offset,
+    atSec: at + offset,
     left: open.length,
     busy,
     tracks: here

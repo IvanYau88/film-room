@@ -4,13 +4,17 @@ import { parseArgs } from "node:util";
 import { runCheck, scoreThrows, type CheckScore, type CheckThrow } from "../src/tracking/check";
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
 import { linkParamsFor } from "../src/tracking/links";
+import { MOMENT_MIN_LOG_ODDS, NUMBER_LOG_ODDS } from "../src/tracking/moment";
+import { withJersey } from "../src/tracking/numbers";
 
 // The naming check (`src/tracking/check.ts`) on one film's exports, with no database. The folder holds, from the
 // live site as the coach: naming-<film>.json (GET /api/films/<id>/tracking/naming-export), throws-<film>.json
 // (GET .../tracking/throws) and players-<film>.json (GET /api/players), plus optionally the tracker's result
 // folder (header.json, for the tracker's receiver where the coach picked another).
 //   npx tsx scripts/naming-check.ts --dir "<Film Room>/bbq" --film bbq --team "Texas BBQ" [--budget 5]
-//     [--baseline scripts/naming-check.baseline.json] [--save]
+//     [--votes VOTES.json] [--order set-first|suggest-first] [--sets N|off] [--set-numbers N|off]
+//     [--find SEED,ROUNDS|off] [--baseline scripts/naming-check.baseline.json] [--save --label TEXT]
+// Defaults are the app as it is: its set threshold and number weight, the export's number reads.
 // Prints the four numbers; with a baseline, the change from it, and exits 1 when the wrong-name rate rose.
 const { values } = parseArgs({
   options: {
@@ -18,11 +22,21 @@ const { values } = parseArgs({
     film: { type: "string", default: "bbq" },
     team: { type: "string", default: "Texas BBQ" },
     budget: { type: "string", default: "5" },
-    sets: { type: "string", default: "0" },
+    // "Name everyone here" threshold (log-odds); "off" leaves sets out. Default: the app's.
+    sets: { type: "string", default: String(MOMENT_MIN_LOG_ODDS) },
+    // "Find all" after a first pass: "SEED,ROUNDS" (clicks a point first, then rounds of Find all); "off" for none.
+    find: { type: "string", default: "off" },
     header: { type: "string" },
     baseline: { type: "string", default: "scripts/naming-check.baseline.json" },
     save: { type: "boolean", default: false },
     label: { type: "string", default: "" },
+    // Jersey number reads per track, {trackId: {number: reads}}, as PUT .../tracking/numbers takes them, in
+    // place of the export's own (`jerseyVotes`).
+    votes: { type: "string" },
+    // "Name everyone here" weighs roster numbers at these log-odds ("off" leaves them out). Default: the app's.
+    "set-numbers": { type: "string", default: String(NUMBER_LOG_ODDS) },
+    // What the coach does first in a point: "set-first" (Name everyone here) or "suggest-first".
+    order: { type: "string", default: "set-first" },
   },
 });
 if (!values.dir) {
@@ -38,8 +52,14 @@ const naming = read<{
   hidden: number[];
   tracks: TrackEnds[];
   labels: TrackLabel[];
+  jerseyVotes?: Record<string, Record<string, number>>;
 }>(`naming-${values.film}.json`);
-const { players } = read<{ players: { id: string; team?: string }[] }>(`players-${values.film}.json`);
+const { players } = read<{ players: { id: string; team?: string; number?: string }[] }>(`players-${values.film}.json`);
+const votes = values.votes
+  ? (JSON.parse(readFileSync(values.votes, "utf8")) as Record<string, Record<string, number>>)
+  : (naming.jerseyVotes ?? {});
+const hasVotes = Object.keys(votes).length > 0;
+naming.tracks = withJersey(naming.tracks, votes);
 const { throws } = read<{
   throws: {
     flightId: number;
@@ -83,8 +103,19 @@ const params = linkParamsFor(naming.appearanceMethod);
 const aspect = naming.width / naming.height;
 const hidden = new Set(naming.hidden);
 const sets = values.sets === "off" ? null : Number(values.sets);
+if (values.find !== "off" && !/^\d+,\d+$/.test(values.find)) throw new Error('--find takes "SEED,ROUNDS" or "off"');
+const [seed, rounds] = values.find === "off" ? [null, null] : values.find.split(",").map(Number);
+const find = seed === null || seed === undefined ? null : { seedPerPoint: seed, rounds: rounds ?? 4 };
 const run = (budget: number) =>
-  runCheck(naming.tracks, truth, naming.sceneCuts, aspect, checkThrows, params, { budget, setMinLogOdds: sets, hidden });
+  runCheck(naming.tracks, truth, naming.sceneCuts, aspect, checkThrows, params, {
+    budget,
+    setMinLogOdds: sets,
+    hidden,
+    find,
+    roster: players.filter((p) => (p.team ?? "") === values.team),
+    numberLogOdds: values["set-numbers"] === "off" || !hasVotes ? null : Number(values["set-numbers"]),
+    order: values.order === "set-first" ? "set-first" : "suggest-first",
+  });
 
 const started = Date.now();
 const budgeted = run(Number(values.budget));
@@ -113,6 +144,11 @@ const board = (b: CheckScore, f: CheckScore): Board => ({
     suggestClicks: b.suggestClicks,
     setClicks: b.setClicks,
     handClicks: b.handClicks,
+    findClicks: b.findClicks,
+    find: values.find,
+    votes: hasVotes ? "yes" : "no",
+    setNumbers: values["set-numbers"],
+    order: values.order,
     fullClicks: f.clicks,
     fullWrongPct: Number(pct(f.wrongSec, f.namedSec).toFixed(2)),
     thrower: `${b.throws.thrower.right}/${b.throws.thrower.of}`,

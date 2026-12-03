@@ -12,6 +12,16 @@
  */
 import type { TrackEnds, TrackLabel } from "./labels";
 import { DEFAULT_LINKS, lookDistance, lookLogRatio, type LinkParams } from "./links";
+import { rosterNumber, type NumberRules } from "./numbers";
+
+/** Jersey numbers for a set: each player's own, every number on the team, and how sure a read is. */
+export interface MomentNumbers {
+  byPlayer: ReadonlyMap<string, string>;
+  roster: ReadonlySet<string>;
+  /** Log-odds a track saying a player's number adds for them. */
+  logOdds: number;
+  rules?: NumberRules;
+}
 
 export interface SolverParams {
   /** How often the tracker's team read agrees for one player (0.5 ignores it, the measured best). */
@@ -105,14 +115,18 @@ export function solveMoment(
     solver = DEFAULT_SOLVER,
     rejected = new Map(),
     minLogOdds = 0,
+    numbers = null,
   }: {
     params?: LinkParams;
     solver?: SolverParams;
     rejected?: ReadonlyMap<string, ReadonlySet<number>>;
     minLogOdds?: number;
+    /** With numbers, a track saying a player's number is them (named yet or not), and not a teammate. */
+    numbers?: MomentNumbers | null;
   } = {},
 ): MomentPick[] {
-  const players = [...playerLooks.keys()];
+  const players = [...new Set([...playerLooks.keys(), ...(numbers?.byPlayer.keys() ?? [])])];
+  const said = new Map(tracks.map((t) => [t.trackId, numbers ? rosterNumber(t, numbers.roster, numbers.rules)?.number : undefined]));
   const busy = (player: string, t: TrackEnds) =>
     labels.some(
       (l) =>
@@ -124,7 +138,12 @@ export function solveMoment(
   const odds = tracks.map((t) =>
     players.map((p) => {
       if (rejected.get(p)?.has(t.trackId) || busy(p, t)) return -Infinity;
+      const n = said.get(t.trackId);
+      const own = numbers?.byPlayer.get(p);
+      // A teammate's number rules the player out; their own is strong evidence, with the look or without.
+      if (n && n !== own) return -Infinity;
       const d = lookDistance(t.look, playerLooks.get(p));
+      if (n && n === own) return numbers!.logOdds + (d === null ? 0 : Math.max(0, lookLogRatio(d, params)));
       if (d === null) return -Infinity;
       let team = 0;
       const want = playerTeams.get(p);

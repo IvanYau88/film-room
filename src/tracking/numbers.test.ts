@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrackEnds } from "./labels";
-import { findNumbers, numberMatches, numberSummary, parseRosterLine, saysOtherNumber, trackNumber, withJersey } from "./numbers";
+import { findNumbers, numberMatches, numberSummary, parseRosterLine, rosterNumber, saysOtherNumber, trackNumber, withJersey } from "./numbers";
 
 const t = (trackId: number, firstT: number, lastT: number, jersey?: Record<string, number>): TrackEnds => ({
   trackId,
@@ -101,5 +101,20 @@ describe("withJersey and parseRosterLine", () => {
     expect(parseRosterLine("  Jared #00 ")).toEqual({ name: "Jared", number: "00" });
     expect(parseRosterLine("Zach W")).toEqual({ name: "Zach W" });
     expect(parseRosterLine("#4")).toEqual({ name: "#4" });
+  });
+});
+
+describe("rosterNumber", () => {
+  const roster = new Set(["24", "4", "5", "00"]);
+  it("does not trust a lone digit that is part of a teammate's number", () => {
+    // "4" leads, but 24 is on the roster: half of 24 reads as 4.
+    expect(rosterNumber(t(1, 0, 1, { "4": 9, "24": 1 }), roster)).toBeNull();
+    expect(rosterNumber(t(2, 0, 1, { "4": 2, "24": 5 }), roster)?.number).toBe("24");
+  });
+  it("trusts a lone digit nobody else's number contains, at the two-digit margin", () => {
+    expect(rosterNumber(t(3, 0, 1, { "5": 2 }), roster)?.number).toBe("5");
+  });
+  it("reads only numbers on the roster", () => {
+    expect(rosterNumber(t(4, 0, 1, { "77": 9, "00": 3 }), roster)?.number).toBe("00");
   });
 });

@@ -87,6 +87,20 @@ describe("solveMoment", () => {
     expect(picks.find((p) => p.trackId === 2)?.playerId).not.toBe("alex");
   });
 
+  it("names a track saying a player's number, with no look and before they are named", () => {
+    const numbers = { byPlayer: new Map([["kai", "24"], ["sam", "5"]]), roster: new Set(["24", "5"]), logOdds: 4 };
+    const saying = (id: number, n: string): TrackEnds => ({ ...track(id, [0, 0]), look: undefined, jersey: { [n]: 6 } });
+    const picks = solveMoment([saying(1, "24"), { ...track(2, [0, 0]), jersey: { "5": 6 } }], [], looks, new Map(), { numbers });
+    expect(Object.fromEntries(picks.map((p) => [p.trackId, p.playerId]))).toEqual({ 1: "kai", 2: "sam" });
+  });
+
+  it("never offers a player for a track saying a teammate's number", () => {
+    const numbers = { byPlayer: new Map([["sam", "5"], ["kai", "24"]]), roster: new Set(["24", "5"]), logOdds: 4 };
+    // Looks exactly like Sam, but wears 24.
+    const picks = solveMoment([{ ...track(1, [0, 0]), jersey: { "24": 6 } }], [], looks, new Map(), { numbers });
+    expect(picks.map((p) => p.playerId)).toEqual(["kai"]);
+  });
+
   it("leaves out a person nobody looks enough like", () => {
     const picks = solveMoment([track(1, [9, 9])], [], looks, new Map(), { minLogOdds: 0 });
     expect(picks).toEqual([]);

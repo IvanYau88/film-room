@@ -8,9 +8,9 @@
  *
  * - every link suggestion (`suggestLabels`) on one of the coach's tracks is answered: right (alone or as one
  *   of two offered) is one click and names the whole track, wrong is a "Not them" click;
- * - with nothing right to accept, "Name everyone here" (`solveMoment`) proposes a set at the moment with the
- *   most unnamed people (all of them, not only the coach's): each wrong proposal is turned down (a click) and
- *   the set is confirmed (a click), only when the budget covers all of that;
+ * - with nothing right to accept (or first, with `order` "set-first"), "Name everyone here" proposes a set in
+ *   the point, exactly as the app does (`proposeMoment`): each wrong proposal is turned down (a click) and the
+ *   set is confirmed (a click), only when the budget covers all of that;
  * - otherwise the coach names one of their tracks by hand (two clicks: the box, then the name).
  *
  * The coach checks each name before accepting it, so a wrong name gets in only where the app names more than
@@ -24,9 +24,11 @@
  */
 import type { TrackEnds, TrackLabel } from "./labels";
 import { DEFAULT_LINKS, linkContext, suggestLabels, type LinkParams } from "./links";
+import { DEFAULT_FIND, findPlayer } from "./find";
 import { learnLooks } from "./look-metric";
-import { busiestMoment } from "./progress";
-import { solveMoment, type SolverParams } from "./solver";
+import { findNumbers } from "./numbers";
+import { proposeMoment } from "./moment";
+import type { MomentNumbers, SolverParams } from "./solver";
 
 /** One throw: the tracker's tracks at both ends and the coach's players there. */
 export interface CheckThrow {
@@ -51,6 +53,17 @@ export interface CheckOptions {
   setMinLogOdds: number | null;
   solver?: SolverParams;
   hidden?: ReadonlySet<number>;
+  /** Work "Find all" after a first pass of `seedPerPoint` clicks a point; null names point by point only. */
+  find?: { seedPerPoint: number; rounds: number } | null;
+  /**
+   * The team's roster with jersey numbers: "Find all" then weighs number reads (`numbers.ts`) as the app does,
+   * and is worked for every numbered player (from "Name by number"), named yet or not.
+   */
+  roster?: ReadonlyArray<{ id: string; team?: string; number?: string }>;
+  /** "Name everyone here" weighs roster numbers (`MomentNumbers`) at these log-odds; null leaves them out. */
+  numberLogOdds?: number | null;
+  /** What the coach tries first in a point: the suggestions (as the app lists them) or "Name everyone here". */
+  order?: "suggest-first" | "set-first";
 }
 
 export interface CheckScore {
@@ -64,6 +77,7 @@ export interface CheckScore {
   suggestClicks: number;
   setClicks: number;
   handClicks: number;
+  findClicks: number;
   throws: { thrower: Tally; receiver: Tally; picked: Tally };
 }
 
@@ -133,8 +147,12 @@ export function scoreThrows(throws: readonly CheckThrow[], given: readonly Track
 }
 
 /**
- * Name the film as the simulated coach would, point by point, within the click budget. Returns the names
- * given (each a whole track) and the clicks spent.
+ * Name the film as the simulated coach would, within the click budget (`budget` a point on average). Without
+ * `find`, each point gets its own `budget` clicks, in film order. With `find`, the coach first spends up to
+ * `seedPerPoint` clicks in each point, then works "Find all" for each named player (open the list: a click;
+ * "Yes to here" on the last right row before the first wrong one: a click; or "Not them" on a wrong first
+ * row: a click), round after round, then spends what is left point by point. Returns the names given (each a
+ * whole track) and the clicks spent.
  */
 export function simulateNaming(
   tracks: readonly TrackEnds[],
@@ -142,9 +160,15 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, solver, hidden = new Set() }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first" }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
+  const numbered = roster.filter((p) => p.number);
+  const ourPlayers = new Set(roster.map((p) => p.id));
+  const momentNumbers: MomentNumbers | null =
+    numberLogOdds !== null && numbered.length
+      ? { byPlayer: new Map(numbered.map((p) => [p.id, p.number!])), roster: new Set(numbered.map((p) => p.number!)), logOdds: numberLogOdds }
+      : null;
   const truthBy = groupByTrack(truthLabels);
   // A track is the coach's when they named it where it starts (the name a glance at the box gives).
   const truth = new Map<number, string>();
@@ -163,43 +187,46 @@ export function simulateNaming(
     const s = shotOf(t.firstT);
     byShot.set(s, [...(byShot.get(s) ?? []), t]);
   }
+  const shots = [...byShot.keys()].sort((a, b) => a - b).filter((s) => byShot.get(s)!.some((t) => truth.has(t.trackId)));
+  const points = shots.length;
+  const filmBudget = budget * points;
 
   const given: TrackLabel[] = [];
+  const named = new Set<number>();
   const rejected = new Map<string, Set<number>>();
   const reject = (playerId: string, trackId: number) => rejected.set(playerId, (rejected.get(playerId) ?? new Set()).add(trackId));
-  const seen: TrackEnds[] = [];
-  let points = 0;
-  let suggestClicks = 0;
-  let setClicks = 0;
-  let handClicks = 0;
-  const name = (t: TrackEnds, playerId: string) =>
+  const clicks = { suggest: 0, set: 0, hand: 0, find: 0 };
+  const spentAll = () => clicks.suggest + clicks.set + clicks.hand + clicks.find;
+  const name = (t: TrackEnds, playerId: string) => {
     given.push({ id: `g${t.trackId}`, trackId: t.trackId, playerId, startT: t.firstT, endT: t.lastT });
+    named.add(t.trackId);
+  };
 
-  for (const shot of [...byShot.keys()].sort((a, b) => a - b)) {
+  /** Name in one point with at most `limit` clicks (and what the film has left). */
+  const pointPass = (shot: number, limit: number) => {
     const inShot = byShot.get(shot)!;
-    const todo = new Set(inShot.filter((t) => truth.has(t.trackId)).map((t) => t.trackId));
-    if (todo.size === 0) continue;
-    points++;
-    let spent = 0;
-    const left = () => budget - spent;
-    const learned = learnLooks([...seen, ...inShot], given, cuts, params);
+    const todo = new Set(inShot.filter((t) => truth.has(t.trackId) && !named.has(t.trackId)).map((t) => t.trackId));
+    if (todo.size === 0) return;
+    const before = spentAll();
+    const left = () => Math.min(limit - (spentAll() - before), filmBudget - spentAll());
+    if (left() <= 0) return;
+    // Looks from every point named so far, and this one.
+    const seen = visible.filter((t) => named.has(t.trackId) || shotOf(t.firstT) === shot);
+    const learned = learnLooks(seen, given, cuts, params);
     const byId = new Map(learned.tracks.map((t) => [t.trackId, t]));
     const pool = learned.tracks;
-    const named = new Set(given.map((g) => g.trackId));
 
-    while (todo.size > 0 && left() > 0) {
-      // Suggestions first.
+    /** Answer every suggestion on the coach's tracks; how many were right. */
+    const suggest = () => {
       let right = 0;
       const suggestions = suggestLabels(pool, given, cuts, aspect, learned.params, rejected);
-      for (const id of [...todo].sort((a, b) => a - b)) {
+      for (const id of [...todo].sort((x, y) => x - y)) {
         const s = suggestions.get(id);
         if (!s || left() <= 0) continue;
-        spent++;
-        suggestClicks++;
+        clicks.suggest++;
         const want = truth.get(id)!;
         if (s.playerId === want || s.alternative?.playerId === want) {
           name(byId.get(id)!, want);
-          named.add(id);
           todo.delete(id);
           right++;
         } else {
@@ -207,54 +234,105 @@ export function simulateNaming(
           if (s.alternative) reject(s.alternative.playerId, id);
         }
       }
-      if (right > 0 || todo.size === 0 || left() <= 0) continue;
+      return right;
+    };
+    /** "Name everyone here" at the busiest moment of everyone unnamed in the point; whether it named anyone. */
+    const set = () => {
+      if (setMinLogOdds === null) return false;
+      const ctx = linkContext(pool, given, cuts, aspect, learned.params, rejected);
+      const { here, picks } = proposeMoment({
+        tracks: pool,
+        allTracks: visible,
+        named: given,
+        ourPlayers,
+        opponentTracks: [],
+        playerLooks: ctx.playerLooks,
+        playerTeams: ctx.playerTeams,
+        rejected,
+        params: learned.params,
+        from: shot === 0 ? -Infinity : cuts[shot - 1]!,
+        to: shot < cuts.length ? cuts[shot]! : Infinity,
+        numbers: momentNumbers,
+        minLogOdds: setMinLogOdds,
+      });
+      if (here.length < 2) return false;
+      const rightPicks = picks.filter((p) => truth.get(p.trackId) === p.playerId);
+      const cost = picks.length - rightPicks.length + 1;
+      if (rightPicks.length === 0 || cost > left()) return false;
+      clicks.set += cost;
+      for (const p of picks) {
+        if (truth.get(p.trackId) === p.playerId) {
+          name(byId.get(p.trackId)!, p.playerId);
+          todo.delete(p.trackId);
+        } else reject(p.playerId, p.trackId);
+      }
+      return true;
+    };
+    /** By hand: the coach's longest unnamed track in the point. */
+    const hand = () => {
+      if (left() < HAND_CLICKS) return false;
+      const t = [...todo].map((id) => byId.get(id)!).reduce((x, y) => (y.lastT - y.firstT > x.lastT - x.firstT ? y : x));
+      clicks.hand += HAND_CLICKS;
+      name(t, truth.get(t.trackId)!);
+      todo.delete(t.trackId);
+      return true;
+    };
 
-      // A set at the busiest moment of everyone unnamed in the point.
-      if (setMinLogOdds !== null) {
-        const unnamed = inShot.filter((t) => !named.has(t.trackId));
-        const at = busiestMoment(
-          unnamed.map((t) => [t.firstT, t.lastT] as const),
-          -Infinity,
-          Infinity,
+    while (todo.size > 0 && left() > 0) {
+      if (order === "set-first") {
+        if (set()) continue;
+        if (suggest() > 0) continue;
+      } else {
+        if (suggest() > 0) continue;
+        if (todo.size === 0 || left() <= 0) continue;
+        if (set()) continue;
+      }
+      if (todo.size === 0 || left() <= 0) continue;
+      if (!hand()) break;
+    }
+  };
+
+  /** "Find all" for every named player, round after round, until a round names nothing. */
+  const findPass = (rounds: number) => {
+    const done = new Set<string>();
+    for (let round = 0; round < rounds; round++) {
+      let gained = 0;
+      const numbered = roster.filter((p) => p.number).map((p) => p.id);
+      const players = [...new Set([...given.map((g) => g.playerId), ...numbered])].filter((p) => !done.has(p));
+      for (const player of players) {
+        if (filmBudget - spentAll() < 2) return;
+        const learned = learnLooks(visible, given, cuts, params);
+        const numbers = roster.length ? findNumbers(roster, player) : null;
+        const rows = findPlayer(player, learned.tracks, given, cuts, aspect, rejected, learned.params, DEFAULT_FIND, numbers).candidates.filter(
+          (c) => c.likely && c.conflictsWith === null,
         );
-        const here = at ? unnamed.filter((t) => t.firstT <= at.t && at.t <= t.lastT).map((t) => byId.get(t.trackId)!) : [];
-        if (here.length > 1) {
-          const ctx = linkContext(pool, given, cuts, aspect, learned.params, rejected);
-          const picks = solveMoment(here, given, ctx.playerLooks, ctx.playerTeams, {
-            params: learned.params,
-            solver,
-            rejected,
-            minLogOdds: setMinLogOdds,
-          });
-          const rightPicks = picks.filter((p) => truth.get(p.trackId) === p.playerId);
-          const cost = picks.length - rightPicks.length + 1;
-          if (rightPicks.length > 0 && cost <= left()) {
-            spent += cost;
-            setClicks += cost;
-            for (const p of picks) {
-              if (truth.get(p.trackId) === p.playerId) {
-                name(byId.get(p.trackId)!, p.playerId);
-                named.add(p.trackId);
-                todo.delete(p.trackId);
-              } else reject(p.playerId, p.trackId);
-            }
-            continue;
-          }
+        if (rows.length === 0) {
+          done.add(player);
+          continue;
+        }
+        let k = 0;
+        while (k < rows.length && truth.get(rows[k]!.trackId) === player) k++;
+        clicks.find += 2;
+        if (k > 0) {
+          const byId = new Map(learned.tracks.map((t) => [t.trackId, t]));
+          for (const row of rows.slice(0, k)) name(byId.get(row.trackId)!, player);
+          gained += k;
+        } else {
+          reject(player, rows[0]!.trackId);
         }
       }
-
-      // By hand: the coach's longest unnamed track in the point.
-      if (left() < HAND_CLICKS) break;
-      const t = [...todo].map((id) => byId.get(id)!).reduce((a, b) => (b.lastT - b.firstT > a.lastT - a.firstT ? b : a));
-      spent += HAND_CLICKS;
-      handClicks += HAND_CLICKS;
-      name(t, truth.get(t.trackId)!);
-      named.add(t.trackId);
-      todo.delete(t.trackId);
+      if (gained === 0) return;
     }
-    seen.push(...inShot.filter((t) => named.has(t.trackId)));
+  };
+
+  if (find) {
+    for (const shot of shots) pointPass(shot, find.seedPerPoint);
+    findPass(find.rounds);
+    for (const shot of shots) pointPass(shot, Infinity);
+  } else {
+    for (const shot of shots) pointPass(shot, budget);
   }
-  return { given, points, suggestClicks, setClicks, handClicks };
+  return { given, points, suggestClicks: clicks.suggest, setClicks: clicks.set, handClicks: clicks.hand, findClicks: clicks.find };
 }
 
 /** Run the check: simulate the coach within the budget and score the names it gave. */
@@ -270,7 +348,7 @@ export function runCheck(
   const hidden = options.hidden ?? new Set<number>();
   const truth = truthLabels.filter((l) => !hidden.has(l.trackId));
   const sim = simulateNaming(tracks, truth, sceneCuts, aspect, params, options);
-  const clicks = sim.suggestClicks + sim.setClicks + sim.handClicks;
+  const clicks = sim.suggestClicks + sim.setClicks + sim.handClicks + sim.findClicks;
   return {
     points: sim.points,
     ...scoreTime(truth, sim.given),
@@ -278,6 +356,7 @@ export function runCheck(
     suggestClicks: sim.suggestClicks,
     setClicks: sim.setClicks,
     handClicks: sim.handClicks,
+    findClicks: sim.findClicks,
     throws: scoreThrows(throws, sim.given),
   };
 }

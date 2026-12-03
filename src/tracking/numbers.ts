@@ -41,6 +41,21 @@ export function trackNumber(t: Pick<TrackEnds, "jersey">, rules: NumberRules = D
   return margin >= need ? { number: top[0], votes: top[1], margin } : null;
 }
 
+/**
+ * The roster number a track says, reading only numbers someone on the team wears. A lone digit that is part
+ * of a teammate's two-digit number (4 when 24 is on the roster) does not count: on drone film half of a
+ * two-digit number reads as one, which made a third of the reads on the BBQ film wrong.
+ */
+export function rosterNumber(
+  t: Pick<TrackEnds, "jersey">,
+  roster: ReadonlySet<string>,
+  rules: NumberRules = DEFAULT_NUMBER_RULES,
+): TrackNumber | null {
+  const trusted = (n: string) => roster.has(n) && (n.length === 2 || ![...roster].some((r) => r !== n && r.includes(n)));
+  const jersey = Object.fromEntries(Object.entries(t.jersey ?? {}).filter(([n]) => trusted(n)));
+  return trackNumber({ jersey }, { ...rules, minMarginSingle: rules.minMargin });
+}
+
 export interface NumberMatch extends TrackNumber {
   trackId: number;
   /** File time. */
