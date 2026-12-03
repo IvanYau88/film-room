@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { ShirtGroup, ShirtGroupInfo } from "@/tracking/game-setup";
 import { btn } from "./ui";
+import { formatDistance } from "@/lib/units";
+import { useUnits } from "./units";
 
 interface Props {
   filmId: string;
@@ -20,6 +22,7 @@ const shade = ([r, g, b]: [number, number, number]) => (0.299 * r + 0.587 * g + 
  * field (`src/tracking/game-setup.ts`). Both are undone from the same panel or box by box.
  */
 export function GameSetup({ filmId, runId, onOpponents, onHidden }: Props) {
+  const [units] = useUnits();
   const [groups, setGroups] = useState<ShirtGroupInfo[] | null>(null);
   const [marked, setMarked] = useState<ShirtGroup | null>(null);
   const [busy, setBusy] = useState(false);
@@ -116,7 +119,7 @@ export function GameSetup({ filmId, runId, onOpponents, onHidden }: Props) {
         )}
         <div className="space-y-1.5">
           <p className="text-xs text-soft">
-            Sidelines: with the field mapped (Field panel), hide everyone whose feet stay more than 3 m outside the field
+            Sidelines: with the field mapped (Field panel), hide everyone whose feet stay more than {formatDistance(3, units)} outside the field
             lines, over the whole film. Goes by where people stand, so a player standing still on the field is never caught.
           </p>
           <button type="button" className={btn} disabled={busy} onClick={hideOffField}>
