@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
-import { ourTeamOnly } from "@/lib/teams";
+import { isOurs, ourTeamOnly } from "@/lib/teams";
 import { clampSideWidth, minSideWidth, parseSideWidth, SIDE_DEFAULT, sideWidthFor } from "@/lib/side-width";
 import { loadOverlayFrames } from "./overlay-frames";
 import { completeMark, formatTime } from "@/lib/clip-range";
@@ -32,6 +32,7 @@ import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
+import { MainFollow } from "./main-follow";
 import { useFoldMemory } from "./fold";
 import { SideDivider } from "./side-divider";
 import { storedSetting, useStoredSetting } from "./stored-setting";
@@ -124,6 +125,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
   const [tracking, setTracking] = useState(initialTracking);
   const [showTracking, setShowTracking] = useState(true);
+  // Follow one player on the main video (`MainFollow`): the embed and its overlays zoom onto them.
+  const [followId, setFollowId] = useState<string | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const getStage = useCallback(() => stageRef.current, []);
   // Sideline people are left off the video where the field is mapped (`in-play.ts`), unless the coach asks.
   const [showOffField, setShowOffField] = useState(false);
   const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
@@ -1380,6 +1385,20 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             <YouTubePlayer
               ref={playerRef}
               videoId={film.youtubeId}
+              stageRef={stageRef}
+              front={
+                followId && tracking?.run ? (
+                  <MainFollow
+                    filmId={film.id}
+                    run={tracking.run}
+                    playerId={followId}
+                    name={names.get(followId) ?? "Player"}
+                    player={playerRef}
+                    getStage={getStage}
+                    version={labelVersion}
+                  />
+                ) : null
+              }
               onReady={onReady}
               onTick={(t, isPlaying, hasStarted) => {
                 setNowSec(t);
@@ -1485,6 +1504,32 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               Theater
               <kbd className="hidden rounded border border-line px-1 font-mono text-xs sm:inline">T</kbd>
             </button>
+            {tracking?.run && (
+              // Follow a player on the main video; in a game, only our team is offered.
+              <span className="flex items-center gap-1">
+                <select
+                  aria-label="Follow a player"
+                  title="Zoom the video onto one player as it plays; it zooms back out while they are off the field"
+                  className={`${field} w-auto min-w-36 text-sm ${followId ? "border-accent" : ""}`}
+                  value={followId ?? ""}
+                  onChange={(e) => setFollowId(e.target.value || null)}
+                >
+                  <option value="">Follow a player…</option>
+                  {roster
+                    .filter((p) => !ourTeamOnly(film) || isOurs(p))
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        Follow {p.name}
+                      </option>
+                    ))}
+                </select>
+                {followId && (
+                  <button type="button" className={btn} onClick={() => setFollowId(null)}>
+                    Stop following
+                  </button>
+                )}
+              </span>
+            )}
             {shots.length > 1 && (
               <span className="flex items-center gap-1">
                 <button type="button" className={btn} onClick={() => jumpShot(-1)} title="Previous drone shot ([)" aria-label="Previous shot">

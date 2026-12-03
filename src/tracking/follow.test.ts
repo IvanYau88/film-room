@@ -4,6 +4,8 @@ import {
   cropTransform,
   DEFAULT_CAMERA,
   FollowCamera,
+  followPath,
+  followStatus,
   FULL_FRAME,
   labelledIn,
   pathOf,
@@ -156,5 +158,29 @@ describe("playerPath", () => {
 describe("cropTransform", () => {
   it("fits an element laid out at another size before zooming", () => {
     expect(cropTransform({ x: 0.25, y: 0.5, size: 0.5 }, 0.25)).toBe("scale(0.5) translate(-25%, -50%)");
+  });
+});
+
+describe("following on the whole film", () => {
+  const box: Box = [0.4, 0.4, 0.05, 0.1];
+  const off = (f: OverlayFrame): OverlayFrame => ({ ...f, boxes: f.boxes.map((b) => ({ ...b, offField: true })) });
+  const frames = [frame(1, [["p1", box]]), off(frame(2, [["p1", box]])), frame(3, [["p2", box]])];
+  const whole = { x: 0, y: 0, w: 1, h: 1 };
+
+  it("follows the player only while they are on the field", () => {
+    expect(followPath(frames, "p1", whole).map((p) => p.t)).toEqual([1]);
+  });
+
+  it("puts the boxes in the 16:9 player box YouTube letterboxes the video in", () => {
+    // A 4:3 video sits in the middle three quarters of the player box.
+    const [p] = followPath(frames, "p1", { x: 0.125, y: 0, w: 0.75, h: 1 });
+    expect(p!.box[0]).toBeCloseTo(0.125 + 0.4 * 0.75);
+  });
+
+  it("says whether the player is followed, on the sideline, or not tracked at that moment", () => {
+    expect(followStatus(frames, "p1", 1)).toBe("following");
+    expect(followStatus(frames, "p1", 2)).toBe("off-field");
+    expect(followStatus(frames, "p1", 3)).toBe("not-in-shot");
+    expect(followStatus(frames, "p1", 9)).toBe("not-in-shot");
   });
 });

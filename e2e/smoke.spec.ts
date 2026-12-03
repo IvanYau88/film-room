@@ -325,6 +325,26 @@ test("people off the field: the tracking says who is in play, and the coach can 
   expect(errors).toEqual([]);
 });
 
+test("follow a player on the main video, and stop", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const picker = page.getByRole("combobox", { name: "Follow a player" });
+  await expect(picker).toBeVisible();
+  const option = await picker.locator("option").nth(1).getAttribute("value");
+  await picker.selectOption(option!);
+  const label = page.locator("[data-youtube-player]").getByRole("status");
+  await expect(label).toContainText(/Following|off the field|not in this shot/);
+  // The embed and its overlays are laid out large to be zoomed (`EMBED_SCALE`).
+  const stage = page.locator("[data-youtube-player] > div").first();
+  await expect(stage).toHaveAttribute("style", /width: 300%/);
+  await checkPage(page, "follow-main-video");
+  await page.getByRole("button", { name: "Stop following" }).click();
+  await expect(label).toHaveCount(0);
+  await expect(stage).not.toHaveAttribute("style", /width: 300%/);
+  expect(errors).toEqual([]);
+});
+
 test("a slip of Not a player is undone in one click, or turned into the other team", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
