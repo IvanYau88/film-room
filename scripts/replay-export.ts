@@ -1,3 +1,4 @@
+import type { AppearanceLinks } from "../src/tracking/schema";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
@@ -33,8 +34,9 @@ for (const file of positionals) {
     width: number;
     height: number;
     appearanceMethod?: string | null;
+  appearanceLinks?: AppearanceLinks | null;
   };
-  const params = linkParamsFor(doc.appearanceMethod);
+  const params = linkParamsFor(doc.appearanceMethod, doc.appearanceLinks);
   console.log(`\n${file}`);
   console.log("variant                                   named  accepted  by hand  wrong  clicks  clicks/track");
   for (const [name, opts] of variants) {

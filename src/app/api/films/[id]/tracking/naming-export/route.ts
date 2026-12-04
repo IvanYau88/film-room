@@ -31,6 +31,8 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
     height: run.height,
     sceneCuts: run.sceneCuts,
     appearanceMethod: run.appearanceMethod,
+    // The look model's own link numbers, when it carries them (`linkParamsFor`).
+    appearanceLinks: run.appearanceLinks ?? null,
     hidden: notToName(run),
     // Which of those are the other team (the rest are not players), for the naming check's opponent guess.
     opponentTracks: run.opponentTracks,

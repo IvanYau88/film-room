@@ -685,6 +685,78 @@
               "description": "\"reid-cnn\" or \"reid-clip\": a short id of the trained model file",
               "type": "string",
               "maxLength": 64
+            },
+            "links": {
+              "description": "The model's own link numbers, fitted on a film it never trained on (`tracker reid-train --holdout`): used in place of the method's defaults, since every retrain spreads distances differently",
+              "type": "object",
+              "properties": {
+                "look_same": {
+                  "type": "object",
+                  "properties": {
+                    "mean": {
+                      "type": "number",
+                      "minimum": -10,
+                      "maximum": 10
+                    },
+                    "sd": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 10
+                    }
+                  },
+                  "required": [
+                    "mean",
+                    "sd"
+                  ],
+                  "additionalProperties": false,
+                  "description": "A named track's first half against its second half"
+                },
+                "look_diff": {
+                  "type": "object",
+                  "properties": {
+                    "mean": {
+                      "type": "number",
+                      "minimum": -10,
+                      "maximum": 10
+                    },
+                    "sd": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 10
+                    }
+                  },
+                  "required": [
+                    "mean",
+                    "sd"
+                  ],
+                  "additionalProperties": false,
+                  "description": "Two named tracks of different players on screen together"
+                },
+                "end_look_max_distance": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 100,
+                  "description": "Where the two normals cross: a track end looking further than this from the track is someone else"
+                },
+                "same_pairs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "diff_pairs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "look_same",
+                "look_diff",
+                "end_look_max_distance",
+                "same_pairs",
+                "diff_pairs"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

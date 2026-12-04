@@ -54,7 +54,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     rejected,
     sceneCuts: run.sceneCuts,
     aspect: run.width / run.height,
-    params: linkParamsFor(run.appearanceMethod),
+    params: linkParamsFor(run.appearanceMethod, run.appearanceLinks),
   });
   const ours = players.filter(isOurs);
   const numbered = ours.filter((p) => p.number);

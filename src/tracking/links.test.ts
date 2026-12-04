@@ -534,4 +534,22 @@ describe("linkParamsFor", () => {
     expect(linkParamsFor("region-lab-lda")).toBe(DEFAULT_LINKS);
     expect(linkParamsFor(null)).toBe(DEFAULT_LINKS);
   });
+
+  it("uses a retrained model's own numbers when it carries enough pairs", () => {
+    const links = {
+      look_same: { mean: -0.9, sd: 0.4 },
+      look_diff: { mean: 0.1, sd: 0.25 },
+      end_look_max_distance: 0.7,
+      same_pairs: 120,
+      diff_pairs: 900,
+    };
+    const p = linkParamsFor("reid-clip", links);
+    expect(p.lookSame).toEqual({ mean: -0.9, sd: 0.4 });
+    expect(p.lookDiff).toEqual({ mean: 0.1, sd: 0.25 });
+    expect(p.endLookMaxDistance).toBe(0.7);
+    expect(p.swapPrior).toBe(DEFAULT_LINKS.swapPrior);
+    // Too few pairs to trust, or colour looks (which compare on another scale): the method's numbers.
+    expect(linkParamsFor("reid-clip", { ...links, same_pairs: 5 }).lookSame).toEqual(REID_CLIP_LOOKS.lookSame);
+    expect(linkParamsFor("region-lab-lda", links)).toBe(DEFAULT_LINKS);
+  });
 });

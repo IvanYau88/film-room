@@ -43,7 +43,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     rejected,
     sceneCuts: run.sceneCuts,
     aspect: run.width / run.height,
-    params: linkParamsFor(run.appearanceMethod),
+    params: linkParamsFor(run.appearanceMethod, run.appearanceLinks),
   });
   // ?all=1 keeps people the coach or the tracker hid (bench, sideline): for checking frames, every person counts.
   const all = url.searchParams.get("all") === "1";

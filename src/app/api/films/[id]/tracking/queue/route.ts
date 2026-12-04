@@ -50,7 +50,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     rejected,
     sceneCuts: run.sceneCuts,
     aspect: run.width / run.height,
-    params: linkParamsFor(run.appearanceMethod),
+    params: linkParamsFor(run.appearanceMethod, run.appearanceLinks),
   });
   // Answered tracks: named one of ours, or marked (or named) as the other team.
   const ourPlayers = new Set(players.filter(isOurs).map((p) => p.id));

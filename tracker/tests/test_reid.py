@@ -1,6 +1,7 @@
 """reid.py without PyTorch: crops, the coach's names, and writing looks into a result with a fake network."""
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -203,3 +204,128 @@ def test_a_crossing_is_checked_when_each_track_looks_like_the_other_before() -> 
     assert reid.swap_checks(_frames_crossing(), samples(red, blue), spans) == []
     # A track that ends at the crossing is a break, not a swap.
     assert reid.swap_checks(_frames_crossing(), samples(blue, red), {**spans, 2: (0.0, 5.0)}) == []
+
+
+# ---- retraining: crops of two people, link numbers per model, the held-out gate ----
+
+
+def test_overlap_share_is_the_most_of_a_box_another_covers() -> None:
+    assert reid.overlap_share([0, 0, 1, 1], []) == 0.0
+    assert reid.overlap_share([0, 0, 1, 1], [[0.5, 0, 1, 1], [0.9, 0.9, 1, 1]]) == pytest.approx(0.5)
+    assert reid.overlap_share([0, 0, 1, 1], [[2, 2, 1, 1]]) == 0.0
+
+
+def test_link_numbers_cross_between_the_same_and_different_player_distances() -> None:
+    links = reid.fit_links([-1.0, -0.8, -0.9, -1.1], [0.2, 0.3, 0.1, 0.25, 0.15])
+    assert links["look_same"]["mean"] == pytest.approx(-0.95, abs=1e-3)
+    assert links["look_diff"]["mean"] == pytest.approx(0.2, abs=1e-3)
+    cross = math.log(links["end_look_max_distance"])
+    assert -0.95 < cross < 0.2
+    assert (links["same_pairs"], links["diff_pairs"]) == (4, 5)
+
+
+def _names_for(header: dict, path: Path) -> Path:
+    """Every track named, by its rank across the frame where it starts within its shot: p0 is leftmost."""
+    cuts = header.get("scene_cuts") or []
+    shot = lambda t: sum(1 for c in cuts if c <= t["first_t"])  # noqa: E731
+    labels = []
+    for s in {shot(t) for t in header["tracks"]}:
+        here = sorted((t for t in header["tracks"] if shot(t) == s), key=lambda t: t["first_t"])
+        for k, t in enumerate(here):
+            labels.append(
+                {"trackId": t["track_id"], "playerId": f"p{k}", "startT": t["first_t"], "endT": t["last_t"]}
+            )
+    path.write_text(json.dumps({"tracks": [], "hidden": [], "labels": labels}))
+    return path
+
+
+def test_evaluate_scores_named_tracks_from_earlier_shots_and_fits_link_numbers(
+    fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    from .conftest import DEFAULT_PLAYERS, write_synthetic_video
+
+    video = write_synthetic_video(
+        tmp_path / "cut.mp4", DEFAULT_PLAYERS, seconds=6.0, cut=(3.0, DEFAULT_PLAYERS)
+    )
+    out = tmp_path / "run"
+    header = run_pipeline(_spec(video, fake_profile, tmp_path), out).header
+    names = _names_for(header, tmp_path / "names.json")
+    scored = reid.evaluate(_mean_colour, out, video, names)
+    assert 0.0 <= scored["right_first"] <= 1.0
+    assert set(scored["right_at"]) == {"50", "75", "90"}
+    links = scored["links"]
+    assert links["same_pairs"] > 0 and links["diff_pairs"] > 0
+    assert links["end_look_max_distance"] > 0
+
+
+def test_embed_writes_the_models_own_link_numbers(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    out = tmp_path / "old"
+    run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), out)
+
+    def model(images: np.ndarray) -> np.ndarray:
+        return _mean_colour(images)
+
+    model.links = reid.fit_links([-1.0, -0.8, -0.9], [0.2, 0.3, 0.1])  # type: ignore[attr-defined]
+    header = reid.embed(out, synthetic_video, model, tmp_path / "new", model_id="abc123")
+    validate("header", header)
+    assert header["pipeline"]["appearance"]["links"]["same_pairs"] == 3
+    # A model without them writes none, and the app uses the method's own numbers.
+    plain = reid.embed(out, synthetic_video, _mean_colour, tmp_path / "plain")
+    assert "links" not in plain["pipeline"]["appearance"]
+
+
+@pytest.mark.ml
+@needs_torch
+def test_batch_hard_pushes_apart_the_closest_other_player() -> None:
+    torch = pytest.importorskip("torch")
+    emb = torch.tensor([[1.0, 0.0], [0.9, 0.1], [0.95, 0.05], [0.0, 1.0]])
+    labels = torch.tensor([0, 0, 1, 1])
+    assert float(reid._batch_hard(emb, labels, 0.3)) > 0
+    apart = torch.tensor([[1.0, 0.0], [0.99, 0.01], [0.0, 1.0], [0.01, 0.99]])
+    assert float(reid._batch_hard(apart, labels, 0.3)) == 0.0
+
+
+@pytest.mark.ml
+@needs_torch
+def test_retrain_saves_link_numbers_and_sets_aside_a_worse_model(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("torch")
+    from .conftest import DEFAULT_PLAYERS, write_synthetic_video
+
+    train_run = tmp_path / "train"
+    header = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), train_run).header
+    names = _names_for(header, tmp_path / "names-train.json")
+    held_video = write_synthetic_video(
+        tmp_path / "held.mp4", DEFAULT_PLAYERS, seconds=6.0, cut=(3.0, DEFAULT_PLAYERS)
+    )
+    held_run = tmp_path / "held"
+    held_header = run_pipeline(_spec(held_video, fake_profile, tmp_path / "m2"), held_run).header
+    held = (held_run, held_video, _names_for(held_header, tmp_path / "names-held.json"))
+
+    with pytest.raises(ValueError, match="held-out film is also a training film"):
+        reid.train(
+            [(train_run, synthetic_video, names)],
+            tmp_path / "x.pt",
+            holdout=(train_run, synthetic_video, names),
+        )
+
+    baseline = tmp_path / "current.pt"
+    reid.train([(train_run, synthetic_video, names)], baseline, epochs=1, batch=8, recipe="v1")
+    model = tmp_path / "new.pt"
+    report = reid.train([(train_run, synthetic_video, names)], model, epochs=1, batch=8, holdout=held)
+    assert report["recipe"] == "v2" and "holdout" in report
+    embedder, _ = reid.load_embedder(model)
+    assert embedder.links["same_pairs"] > 0  # type: ignore[attr-defined]
+
+    # Worse than the model in use on the held-out film (scored first, then the baseline): set aside.
+    real = reid.evaluate
+    scores = iter([0.5, 0.9])
+    monkeypatch.setattr(reid, "evaluate", lambda e, *film: real(e, *film) | {"right_first": next(scores)})
+    worse = tmp_path / "worse.pt"
+    report = reid.train(
+        [(train_run, synthetic_video, names)], worse, epochs=1, batch=8, holdout=held, baseline=baseline
+    )
+    assert "rejected" in report and not worse.exists() and (tmp_path / "worse.rejected.pt").exists()

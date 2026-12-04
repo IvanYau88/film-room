@@ -642,6 +642,12 @@ def cmd_reid_train(args: argparse.Namespace) -> int:
         )
         return 2
     films = [(Path(r), Path(v), Path(n)) for r, v, n in args.film]
+    holdout = (Path(args.holdout[0]), Path(args.holdout[1]), Path(args.holdout[2])) if args.holdout else None
+    if holdout is None:
+        log.warning(
+            "no --holdout: the model is not scored and carries no link numbers of its own, so the app weighs "
+            "its looks by the numbers of an earlier model"
+        )
     report = reid.train(
         films,
         Path(args.output),
@@ -649,8 +655,41 @@ def cmd_reid_train(args: argparse.Namespace) -> int:
         confirmed_weight=args.confirmed_weight,
         on_epoch=lambda e, loss: log.info("epoch %d: loss %.3f", e + 1, loss),
         backbone=args.backbone,
+        recipe=args.recipe,
+        holdout=holdout,
+        baseline=Path(args.baseline) if args.baseline else None,
     )
     print(json.dumps(report))
+    if "rejected" in report:
+        print(
+            f"Not saved as {args.output}: worse than {args.baseline} on the held-out film (kept as "
+            f"{report['rejected']}). Keep using {args.baseline}.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def cmd_reid_eval(args: argparse.Namespace) -> int:
+    from film_room_tracker import reid
+
+    try:
+        embedder, model_id = reid.load_embedder(Path(args.model))
+    except ImportError:
+        print(
+            "reid-eval needs PyTorch: set the tracker up with scripts/windows.sh or scripts/cuda.sh",
+            file=sys.stderr,
+        )
+        return 2
+    seen = json.loads((Path(args.result) / "header.json").read_text(encoding="utf-8"))["video"]["sha256"]
+    if seen in reid.trained_on(Path(args.model)):
+        log.warning("%s trained on this film: its score here says little about other films", args.model)
+    print(
+        json.dumps(
+            {"model": model_id}
+            | reid.evaluate(embedder, Path(args.result), Path(args.video), Path(args.names))
+        )
+    )
     return 0
 
 
@@ -1005,7 +1044,36 @@ def build_parser() -> argparse.ArgumentParser:
         default=2.0,
         help="how much a name confirmed in Check names counts against an ordinary one (default 2)",
     )
+    p.add_argument(
+        "--recipe",
+        choices=["v1", "v2"],
+        default="v2",
+        help="v2: crops of two people left out, a class per player per night, teammates pushed apart, "
+        "balanced batches, occlusion (default); v1: the first models' recipe, to compare",
+    )
+    p.add_argument(
+        "--holdout",
+        nargs=3,
+        metavar=("RESULT", "VIDEO", "NAMES"),
+        help="a named film left out of training: the model is scored there and its link numbers fitted "
+        "there and saved with it (strongly advised)",
+    )
+    p.add_argument(
+        "--baseline",
+        help="the model in use: with --holdout, a new model that does worse on the held-out film is not "
+        "written to --output (exit code 1)",
+    )
     p.set_defaults(func=cmd_reid_train)
+
+    p = sub.add_parser(
+        "reid-eval",
+        help="score a reid-train model on a named film: right player first, and its link numbers there",
+    )
+    p.add_argument("--model", required=True, help="model file from reid-train")
+    p.add_argument("--result", required=True, help="the film's result directory")
+    p.add_argument("--video", required=True, help="the film's video file")
+    p.add_argument("--names", required=True, help="the film's naming export (JSON)")
+    p.set_defaults(func=cmd_reid_eval)
 
     p = sub.add_parser(
         "reid",

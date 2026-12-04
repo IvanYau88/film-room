@@ -33,7 +33,7 @@ async function listFor(repo: Repo, filmId: string, playerId: string): Promise<Fi
   const tracks = visibleTracks(allTracks, notToName(run));
   const labels = visibleLabels(allLabels, notToName(run));
   // Looks are compared the way the coach's names on this film say works best (`look-metric.ts`).
-  const learned = learnLooks(tracks, labels, run.sceneCuts, linkParamsFor(run.appearanceMethod));
+  const learned = learnLooks(tracks, labels, run.sceneCuts, linkParamsFor(run.appearanceMethod, run.appearanceLinks));
   const found = findPlayer(
     playerId,
     learned.tracks,

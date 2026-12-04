@@ -1,3 +1,4 @@
+import type { AppearanceLinks } from "./schema";
 import type { FindCandidate } from "./find";
 import type { Box, Suggestion, TrackEnds, TrackLabel } from "./labels";
 import type { LookEval } from "./look-metric";
@@ -35,6 +36,8 @@ export interface TrackingRunInfo {
   cameraMotion: boolean;
   /** How the run's tracks were read for looks (`pipeline.appearance.method`), or null when they were not. */
   appearanceMethod: string | null;
+  /** The look model's own link numbers (`pipeline.appearance.links`), when it carries them; see `linkParamsFor`. */
+  appearanceLinks?: AppearanceLinks | null;
   importedAt: string;
   /**
    * Only on the answer to an import that replaced another tracking of the film: the coach's names moved over
@@ -46,7 +49,7 @@ export interface TrackingRunInfo {
 /** The part of `TrackingRunInfo` read from the run's tracks and header (`tracking_runs.summary`). */
 export type RunSummary = Pick<
   TrackingRunInfo,
-  "trackedSpan" | "trackCount" | "offFieldTracks" | "throwCount" | "discTracked" | "cameraMotion" | "appearanceMethod"
+  "trackedSpan" | "trackCount" | "offFieldTracks" | "throwCount" | "discTracked" | "cameraMotion" | "appearanceMethod" | "appearanceLinks"
 >;
 
 /** A track that is hidden, for the Show hidden list. Times are YouTube time. */

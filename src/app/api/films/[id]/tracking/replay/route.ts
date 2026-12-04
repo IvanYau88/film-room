@@ -42,7 +42,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     labels,
     run.sceneCuts,
     run.width / run.height,
-    { ...linkParamsFor(run.appearanceMethod), ...variant },
+    { ...linkParamsFor(run.appearanceMethod, run.appearanceLinks), ...variant },
     { hidden: new Set(notToName(run)), deadline: started + BUDGET_MS, pick },
   );
   return NextResponse.json({ ...result, variant, pick, seconds: (Date.now() - started) / 1000 });

@@ -23,7 +23,7 @@ import { carriedHidden, carryNames, sameTracking } from "@/tracking/carry";
 import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
 import { anchorField, checkAnchor, type FieldAnchor, type FieldId, type Mat3, type PitchSize, type VenueMatch } from "@/tracking/field";
-import type { TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
+import type { AppearanceLinks, TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
 import type { RunSummary, TrackingRequestKind } from "@/tracking/types";
 
@@ -118,7 +118,7 @@ export function runSummary(tracks: TrackEnds[], header: Record<string, unknown>)
     if (t.lastT > last) last = t.lastT;
     if (t.offField) offField++;
   }
-  const pipeline = header.pipeline as { camera_motion?: unknown; appearance?: { method?: unknown } } | undefined;
+  const pipeline = header.pipeline as { camera_motion?: unknown; appearance?: { method?: unknown; links?: AppearanceLinks } } | undefined;
   return {
     trackedSpan: tracks.length ? [first, last] : [0, 0],
     trackCount: tracks.length,
@@ -127,6 +127,7 @@ export function runSummary(tracks: TrackEnds[], header: Record<string, unknown>)
     discTracked: header.disc !== undefined,
     cameraMotion: pipeline?.camera_motion !== undefined,
     appearanceMethod: (pipeline?.appearance?.method as string | undefined) ?? null,
+    appearanceLinks: pipeline?.appearance?.links ?? null,
   };
 }
 
