@@ -23,14 +23,14 @@ export async function Header() {
   return (
     // Sticks on desktop only: on phones the video is what sticks to the top (review and player pages).
     <header className="glass-float z-30 lg:sticky lg:top-0">
-      <div className="mx-auto flex h-14 w-full max-w-7xl items-center justify-between gap-2 px-4 sm:px-6">
+      <div className="flex h-14 w-full items-center justify-between gap-2 px-4 sm:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-2 text-lg font-semibold tracking-tight">
           <span aria-hidden className="grid size-6 place-items-center rounded-full bg-accent text-accent-ink shadow-(--accent-glow)">
             <span className="size-2 rounded-full border-2 border-accent-ink" />
           </span>
           Film Room
         </Link>
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1 sm:gap-2">
           {signedIn && (
             <nav className="flex min-w-0 items-center gap-1" aria-label="Main">
               {links.map((l) => (

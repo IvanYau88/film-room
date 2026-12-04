@@ -340,6 +340,13 @@ h3 {
   .field:disabled {
     opacity: 0.5;
   }
+  /* A select's open list is drawn by the browser on an opaque sheet, and the field's see-through glass
+     background would leave light text on a white sheet in the dark theme: give the options a solid one. */
+  select option,
+  select optgroup {
+    background-color: color-mix(in srgb, var(--ink) 6%, var(--chalk));
+    color: var(--ink);
+  }
 
   .nav-link {
     border-radius: var(--radius-control);
