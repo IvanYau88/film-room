@@ -59,6 +59,60 @@ export interface FieldMapWindow {
   flights: MapFlight[];
 }
 
+/** A disc flight as the tracker writes it: file time and normalized picture points. */
+export interface FlightIn {
+  flight_id: number;
+  first_t: number;
+  last_t: number;
+  points: readonly { t: number; xy: readonly [number, number] }[];
+  receiver_track_id: number | null;
+  thrower_track_id: number | null;
+}
+
+/**
+ * A flight's points on the field (file time, metres), each through the mapping of the nearest mapped frame.
+ * The disc is in the air, so where it projects onto the ground is a little off; near enough to draw.
+ */
+export function flightOnField(
+  f: FlightIn,
+  frames: readonly TrackingFrame[],
+  mappings: readonly (FrameMapping | null)[],
+  field: FieldSpec,
+): { t: number; at: Vec2 }[] {
+  const out: { t: number; at: Vec2 }[] = [];
+  for (const p of f.points) {
+    const k = nearestMapped(frames, mappings, p.t);
+    const h = k >= 0 ? mappings[k]!.homography : null;
+    const at = h ? onMapPoint(h, [p.xy[0], p.xy[1]], field, mirrors(h)) : null;
+    if (at && onMap(field, at)) out.push({ t: p.t, at });
+  }
+  return out;
+}
+
+/**
+ * How far each flight went on the field, metres from its first to its last mapped point (release to catch,
+ * near enough). Only flights wholly inside the frames, so a throw split across two windows is measured once,
+ * in the window that holds it.
+ */
+export function throwLengths(
+  flights: readonly FlightIn[],
+  frames: readonly TrackingFrame[],
+  mappings: readonly (FrameMapping | null)[],
+  field: FieldSpec,
+): { flightId: number; m: number }[] {
+  const from = frames[0]?.t ?? Infinity;
+  const to = frames.at(-1)?.t ?? -Infinity;
+  const out: { flightId: number; m: number }[] = [];
+  for (const f of flights) {
+    if (f.first_t < from || f.last_t > to) continue;
+    const pts = flightOnField(f, frames, mappings, field);
+    if (pts.length < 2) continue;
+    const [a, b] = [pts[0]!.at, pts.at(-1)!.at];
+    out.push({ flightId: f.flight_id, m: Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) * 10) / 10 });
+  }
+  return out;
+}
+
 export interface MapInput {
   frames: readonly TrackingFrame[];
   mappings: readonly (FrameMapping | null)[];
@@ -69,14 +123,7 @@ export interface MapInput {
   inPlay?: readonly (Set<number> | null)[];
   hidden?: ReadonlySet<number>;
   /** Disc flights of the run, file time and normalized picture points. */
-  flights?: readonly {
-    flight_id: number;
-    first_t: number;
-    last_t: number;
-    points: readonly { t: number; xy: readonly [number, number] }[];
-    receiver_track_id: number | null;
-    thrower_track_id: number | null;
-  }[];
+  flights?: readonly FlightIn[];
   /** The coach's thrower picks by flight id (a track, or a roster player with no track). */
   picks?: Readonly<Record<string, number | { playerId: string }>>;
   /** Seconds to add to file time for YouTube time. */
@@ -150,14 +197,7 @@ export function buildFieldMap({ frames, mappings, field, teams, nameAt, inPlay, 
   const mapFlights: MapFlight[] = [];
   for (const f of flights) {
     if (f.last_t < from || f.first_t > to) continue;
-    const points: MapDiscPoint[] = [];
-    for (const p of f.points) {
-      const k = nearestMapped(frames, mappings, p.t);
-      // The disc is in the air, so where it projects onto the ground is a little off; near enough to draw.
-      const h = k >= 0 ? mappings[k]!.homography : null;
-      const at = h ? onMapPoint(h, [p.xy[0], p.xy[1]], field, mirrors(h)) : null;
-      if (at && onMap(field, at)) points.push({ t: round1(p.t + offsetSec), at: round(at) });
-    }
+    const points: MapDiscPoint[] = flightOnField(f, frames, mappings, field).map((p) => ({ t: round1(p.t + offsetSec), at: round(p.at) }));
     const pick = picks[String(f.flight_id)];
     const throwerTrackId = typeof pick === "number" ? pick : typeof pick === "object" ? null : f.thrower_track_id;
     if (points.length >= 2) mapFlights.push({ flightId: f.flight_id, points, receiverTrackId: f.receiver_track_id, throwerTrackId });

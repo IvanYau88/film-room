@@ -9,11 +9,13 @@ import type { Player } from "@/lib/types";
 import { FAST_RUN_MS } from "@/tracking/field-metrics";
 import type { Throw } from "@/tracking/throws";
 import {
+  lengthsOver,
   lineGrid,
   matchupsOver,
   partsOf,
   shotResult,
   teamsByShot,
+
   throwStats,
   workload,
   type ShotPart,
@@ -75,6 +77,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
             players: m.players,
             matchups: m.matchups,
             cuts: m.cuts,
+            throwLengths: m.throwLengths,
             teams: m.teams,
           });
         }
@@ -97,7 +100,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
   const grid = lineGrid(results, counted);
   const lines = { ...grid, rows: grid.rows.filter((r) => ours.has(r.playerId)) };
   const onWhom = matchupsOver(results, counted);
-  const passing = throwStats(throws, shots, counted);
+  const passing = throwStats(throws, shots, counted, lengthsOver(results));
   const teamRows = teamsByShot(results, counted);
   const unmapped = results.filter((r) => r.mappedShare < 0.5).map((r) => r.shot.n);
 
@@ -181,6 +184,9 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
               <th className="font-normal">Fast runs</th>
               <th className="font-normal" title="Cuts, and how many were well timed: no better moment to go within a second either way">Cuts</th>
               <th className="font-normal" title="Completed of thrown (incomplete marked by you)">Throws</th>
+              <th className="font-normal" title="Mean and longest field length of their completed throws, where the throw was on the field map">
+                Throw length
+              </th>
               <th className="font-normal">Catches</th>
               <th className="font-normal" title={`The opponent they were nearest to most, within ${formatDistance(5, units)}`}>Matched with</th>
             </tr>
@@ -196,6 +202,11 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
                 <td>{r.fastRuns}</td>
                 <td>{r.cutsGraded > 0 ? `${r.cuts} (${r.cutsOnTime} on time)` : r.cuts}</td>
                 <td>{passing.get(r.playerId) ? `${passing.get(r.playerId)!.completed}/${passing.get(r.playerId)!.thrown}` : "-"}</td>
+                <td>
+                  {passing.get(r.playerId)?.meanCompletedM != null
+                    ? `${dist(passing.get(r.playerId)!.meanCompletedM!)} / ${dist(passing.get(r.playerId)!.longestCompletedM!)}`
+                    : "-"}
+                </td>
                 <td>{passing.get(r.playerId)?.caught ?? 0}</td>
                 <td className="text-xs">
                   {(onWhom.get(r.playerId) ?? [])

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { detectCuts, possessionFromFlights } from "@/tracking/cuts";
+import { throwLengths } from "@/tracking/field-map";
 import { fieldMetrics } from "@/tracking/field-metrics";
 import { matchups, namer } from "@/tracking/matchups";
 import { loadFieldWindow, windowField } from "@/tracking/field-load";
@@ -83,6 +84,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   return NextResponse.json({
     matchups: matchups(metrics.samples, nameAt),
     cuts: [...cuts].map(([playerId, count]) => ({ playerId, ...count })),
+    throwLengths: throwLengths(disc.flights, window.frames, window.mappings, field),
     field: field.id,
     ...metrics,
     players: metrics.players.map((p) => ({ ...p, playerId: namedOver(labels, p.trackId, fromT, toT) })),

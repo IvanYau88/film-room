@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Throw, ThrowEnd } from "./throws";
 import {
+  lengthsOver,
   lineGrid,
   matchupsOver,
   partsOf,
@@ -141,10 +142,21 @@ describe("player stats", () => {
   it("counts throws and catches in the counted shots", () => {
     const end = (playerId: string | null): ThrowEnd => ({ trackId: null, playerId }) as ThrowEnd;
     const t = (startSec: number, thrower: string | null, receiver: string | null, incomplete = false) =>
-      ({ startSec, releaseSec: null, thrower: end(thrower), receiver: end(receiver), incomplete }) as unknown as Throw;
+      ({ flightId: startSec, startSec, releaseSec: null, thrower: end(thrower), receiver: end(receiver), incomplete }) as unknown as Throw;
     const throws = [t(10, "josh", "ryan"), t(20, "ryan", "josh"), t(30, "josh", null, true), t(40, "josh", null), t(120, "josh", "ryan")];
     const s = throwStats(throws, [a, b], new Set([1]));
-    expect(s.get("josh")).toEqual({ playerId: "josh", thrown: 3, completed: 1, incomplete: 1, caught: 1 });
-    expect(s.get("ryan")).toEqual({ playerId: "ryan", thrown: 1, completed: 1, incomplete: 0, caught: 1 });
+    const none = { meanCompletedM: null, longestCompletedM: null };
+    expect(s.get("josh")).toEqual({ playerId: "josh", thrown: 3, completed: 1, incomplete: 1, caught: 1, ...none });
+    expect(s.get("ryan")).toEqual({ playerId: "ryan", thrown: 1, completed: 1, incomplete: 0, caught: 1, ...none });
+    // Lengths count for completed throws only: the incomplete one (30) and the uncounted shot's (120) are left out.
+    const measured = throwStats(throws, [a, b], new Set([1]), new Map([[10, 20], [20, 35], [30, 50], [120, 60]]));
+    expect(measured.get("josh")).toMatchObject({ meanCompletedM: 20, longestCompletedM: 20 });
+    expect(measured.get("ryan")).toMatchObject({ meanCompletedM: 35, longestCompletedM: 35 });
+  });
+
+  it("keeps each flight's length once across shots", () => {
+    const r1 = shotResult(a, [{ mappedShare: 1, seconds: 60, players: [], throwLengths: [{ flightId: 1, m: 20 }] }]);
+    const r2 = shotResult(b, [{ mappedShare: 1, seconds: 60, players: [], throwLengths: [{ flightId: 1, m: 25 }, { flightId: 2, m: 30 }] }]);
+    expect(lengthsOver([r1, r2])).toEqual(new Map([[1, 20], [2, 30]]));
   });
 });
