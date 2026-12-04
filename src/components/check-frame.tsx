@@ -213,6 +213,23 @@ export function CheckOverlay({
             onClick={(e) => onChange({ ...draft, tracker: draft.tracker.map((y, j) => (j === k ? clickBox(y, e.shiftKey) : y)) })}
           />
         ))}
+        {onRestore &&
+          draft.tracker.map((x, k) =>
+            // One hidden person back on the video as a player, right on their box (the note's button puts back all).
+            x.why === "hidden" && x.trackId != null && !x.removed && !x.unsure ? (
+              <button
+                key={`r${k}`}
+                type="button"
+                aria-label={`Restore as a player: track ${x.trackId}`}
+                title="Put this person back on the video as a player, so they can be named"
+                className="absolute z-10 -translate-y-full whitespace-nowrap rounded-[3px] bg-zinc-200 px-1.5 py-0.5 text-[11px] font-medium leading-none text-zinc-900 shadow hover:bg-white"
+                style={{ left: `${x.box[0] * 100}%`, top: `calc(${x.box[1] * 100}% - 2px)` }}
+                onClick={() => onRestore([x.trackId!])}
+              >
+                Restore
+              </button>
+            ) : null,
+          )}
         {draft.added.map((b, k) => (
           <button
             key={`a${k}`}

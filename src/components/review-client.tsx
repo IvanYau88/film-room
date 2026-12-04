@@ -1413,7 +1413,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   onChange={setCheckDraft}
                   onRestore={(ids) => {
                     restoreTracks(ids, false);
-                    setCheckDraft((d) => d && { ...d, tracker: d.tracker.map((x) => (x.why === "hidden" ? { ...x, why: undefined } : x)) });
+                    const back = new Set(ids);
+                    setCheckDraft(
+                      (d) =>
+                        d && {
+                          ...d,
+                          tracker: d.tracker.map((x) =>
+                            x.why === "hidden" && x.trackId != null && back.has(x.trackId) ? { ...x, why: undefined } : x,
+                          ),
+                        },
+                    );
                   }}
                   onShowNotInPlay={() => {
                     setShowOffField(true);
