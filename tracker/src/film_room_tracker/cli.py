@@ -645,9 +645,10 @@ def cmd_reid_train(args: argparse.Namespace) -> int:
     report = reid.train(
         films,
         Path(args.output),
-        epochs=args.epochs,
+        epochs=args.epochs or (12 if args.backbone == "clip" else 10),
         confirmed_weight=args.confirmed_weight,
         on_epoch=lambda e, loss: log.info("epoch %d: loss %.3f", e + 1, loss),
+        backbone=args.backbone,
     )
     print(json.dumps(report))
     return 0
@@ -990,7 +991,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="a tracked film: result directory, its video file, and the app's naming export (JSON); repeat",
     )
     p.add_argument("-o", "--output", required=True, help="model file to write, e.g. reid.pt")
-    p.add_argument("--epochs", type=int, default=10)
+    p.add_argument(
+        "--backbone",
+        choices=["small", "clip"],
+        default="small",
+        help="small: trained from nothing, CPU (reid-cnn); clip: CLIP ViT-B/16 fine-tuned, GPU and "
+        "scripts/cuda.sh setup-clip (reid-clip, better on a held-out film)",
+    )
+    p.add_argument("--epochs", type=int, help="default 10 (small) or 12 (clip)")
     p.add_argument(
         "--confirmed-weight",
         type=float,

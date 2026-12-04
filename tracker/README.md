@@ -406,7 +406,11 @@ tracker reid-train --film RESULT_DIR VIDEO NAMES.json [--film ...] -o reid.pt   
 tracker reid RESULT_DIR --video VIDEO --model reid.pt                            # about 5 min for a 28-minute film
 ```
 
-Then upload the result again: it is the same tracking, so the coach's names stay as they are. The app picks the link numbers for `reid-cnn` (`REID_LOOKS` in `src/tracking/links.ts`).
+Then upload the result again: it is the same tracking, so the coach's names stay as they are.
+
+**CLIP backbone (`reid-clip`, better, GPU).** `tracker reid-train --backbone clip` fine-tunes CLIP ViT-B/16 (OpenAI weights through open_clip, MIT) on the same crops instead of training the small network from nothing; `tracker reid` then writes looks with method `reid-clip`, which the app reads with its own link numbers (`REID_CLIP_LOOKS` in `src/tracking/links.ts`). It needs a GPU and open_clip: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-clip`. On a rented RTX 4090, training on seven films (108,348 crops) took 17 minutes and writing looks into a film one to four. The model file is 170 MB.
+
+Trained on the seven named films but 10-21 and scored on 10-21 (`scripts/reid-compare/run_clip.sh`, 2026-12-04, model a6cae25cee43): 88% of named tracks in later shots on the right player first, against 84% for the reid-cnn looks in use; 97% right on the 90% it is surest of, against 91%. The link numbers were fitted on 10-21 too (`scripts/reid-compare/fit_looks.py`), so a naming check on 10-21 now flatters them a little. The app picks the link numbers for `reid-cnn` (`REID_LOOKS` in `src/tracking/links.ts`).
 
 What it bought on the 11-11 practice, trained on its first 13 shots and 11-9 and tested on the 14 shots after:
 - Ranking players by look alone for a player's first track in a shot: right first 76% (63% for the colour look), in the top three 87% (79%).

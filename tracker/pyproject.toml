@@ -75,6 +75,8 @@ rocm-sdk-core = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/roc
 rocm-sdk-libraries-custom = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl", marker = "sys_platform == 'win32'" }
 
 [tool.ruff]
+# One-off GPU experiment scripts, kept as they ran (README "Looks learned from names").
+extend-exclude = ["scripts/reid-compare"]
 line-length = 110
 target-version = "py312"
 src = ["src", "tests"]

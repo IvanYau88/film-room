@@ -7,6 +7,7 @@ import {
   linkContext,
   linkLogLikelihood,
   linkParamsFor,
+  REID_CLIP_LOOKS,
   REID_LOOKS,
   shortlist,
   lookDistance,
@@ -527,6 +528,9 @@ describe("break suggestions with the drone's motion", () => {
 describe("linkParamsFor", () => {
   it("uses the reid look numbers for runs read with reid-cnn, the colour ones otherwise", () => {
     expect(linkParamsFor("reid-cnn").lookSame).toEqual(REID_LOOKS.lookSame);
+    expect(linkParamsFor("reid-clip").lookDiff).toEqual(REID_CLIP_LOOKS.lookDiff);
+    expect(linkParamsFor("reid-clip").endLookMaxDistance).toBe(REID_CLIP_LOOKS.endLookMaxDistance);
+    expect(linkParamsFor("reid-clip").swapPrior).toBe(DEFAULT_LINKS.swapPrior);
     expect(linkParamsFor("region-lab-lda")).toBe(DEFAULT_LINKS);
     expect(linkParamsFor(null)).toBe(DEFAULT_LINKS);
   });

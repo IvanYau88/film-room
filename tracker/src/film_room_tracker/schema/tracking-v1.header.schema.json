@@ -682,7 +682,7 @@
               "minimum": 0
             },
             "model": {
-              "description": "\"reid-cnn\": a short id of the trained model file",
+              "description": "\"reid-cnn\" or \"reid-clip\": a short id of the trained model file",
               "type": "string",
               "maxLength": 64
             }

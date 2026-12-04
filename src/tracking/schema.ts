@@ -72,6 +72,9 @@ export const APPEARANCE_VERSION = 1;
 /** Looks learned from the coach's names (`tracker reid`): unit vectors, compared by Euclidean distance too. */
 export const REID_METHOD = "reid-cnn";
 export const REID_VERSION = 1;
+/** The same looks from CLIP ViT-B/16 fine-tuned on the names (`tracker reid-train --backbone clip`). */
+export const REID_CLIP_METHOD = "reid-clip";
+export const REID_CLIP_VERSION = 1;
 /** Longest appearance vector accepted. */
 const MAX_APPEARANCE_DIMS = 64;
 /** Largest thumbnail strip accepted, in base64 characters (about 48 KB of JPEG). */
@@ -272,7 +275,11 @@ export const pipelineSchema = z.object({
       sample_every_sec: z.number().positive(),
       min_samples: positiveInt,
       wall_sec: seconds.optional().describe("Time the run spent reading appearance"),
-      model: z.string().max(64).optional().describe(`"${REID_METHOD}": a short id of the trained model file`),
+      model: z
+        .string()
+        .max(64)
+        .optional()
+        .describe(`"${REID_METHOD}" or "${REID_CLIP_METHOD}": a short id of the trained model file`),
     })
     .optional()
     .describe(
