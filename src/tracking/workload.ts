@@ -70,6 +70,8 @@ export interface ShotResult {
   matchups: Matchup[];
   /** Cuts per named player in the shot. */
   cuts: Map<string, number>;
+  /** Of those, how many had a timing grade and how many were on time (`cut-timing.ts`). */
+  cutTiming: Map<string, { graded: number; onTime: number }>;
   /** Per team: spacing, space control and open space, averaged over the shot's mapped time. */
   teams: Record<Team, TeamMetrics>;
 }
@@ -80,7 +82,7 @@ export interface ShotPart {
   seconds: number;
   players: NamedMetrics[];
   matchups?: Matchup[];
-  cuts?: { playerId: string; n: number }[];
+  cuts?: { playerId: string; n: number; graded?: number; onTime?: number }[];
   teams?: Record<Team, TeamMetrics>;
 }
 
@@ -102,12 +104,19 @@ function weighted(parts: readonly ShotPart[], pick: (p: ShotPart) => number | nu
 export function shotResult(shot: Shot, parts: ShotPart[]): ShotResult {
   const players = new Map<string, ShotWork>();
   const cuts = new Map<string, number>();
+  const cutTiming = new Map<string, { graded: number; onTime: number }>();
   let mapped = 0;
   let seconds = 0;
   for (const part of parts) {
     mapped += part.mappedShare * part.seconds;
     seconds += part.seconds;
-    for (const c of part.cuts ?? []) cuts.set(c.playerId, (cuts.get(c.playerId) ?? 0) + c.n);
+    for (const c of part.cuts ?? []) {
+      cuts.set(c.playerId, (cuts.get(c.playerId) ?? 0) + c.n);
+      const t = cutTiming.get(c.playerId) ?? { graded: 0, onTime: 0 };
+      t.graded += c.graded ?? 0;
+      t.onTime += c.onTime ?? 0;
+      cutTiming.set(c.playerId, t);
+    }
     for (const p of part.players) {
       if (!p.playerId) continue;
       const w = players.get(p.playerId) ?? { distanceM: 0, topSpeedMs: null, fastRuns: 0, mappedSec: 0 };
@@ -129,6 +138,7 @@ export function shotResult(shot: Shot, parts: ShotPart[]): ShotResult {
     players,
     matchups: addMatchups(parts.map((p) => p.matchups ?? [])),
     cuts,
+    cutTiming,
     teams: { A: team("A"), B: team("B") },
   };
 }
@@ -154,6 +164,9 @@ export interface PlayerWorkload {
   fastRuns: number;
   /** Cuts in the counted shots (`cuts.ts`). */
   cuts: number;
+  /** Of those, the ones with a timing grade, and the ones on time (`cut-timing.ts`). */
+  cutsGraded: number;
+  cutsOnTime: number;
 }
 
 /** Totals per named player over the shots the coach counts as points, most points then most distance first. */
@@ -163,9 +176,11 @@ export function workload(results: readonly ShotResult[], counted: ReadonlySet<nu
     if (!counted.has(r.shot.n)) continue;
     for (const [playerId, w] of r.players) {
       if (!played(w, r.shot)) continue;
-      const t = totals.get(playerId) ?? { playerId, points: 0, distanceM: 0, perPointM: 0, topSpeedMs: null, fastRuns: 0, cuts: 0 };
+      const t = totals.get(playerId) ?? { playerId, points: 0, distanceM: 0, perPointM: 0, topSpeedMs: null, fastRuns: 0, cuts: 0, cutsGraded: 0, cutsOnTime: 0 };
       t.points += 1;
       t.cuts += r.cuts.get(playerId) ?? 0;
+      t.cutsGraded += r.cutTiming?.get(playerId)?.graded ?? 0;
+      t.cutsOnTime += r.cutTiming?.get(playerId)?.onTime ?? 0;
       t.distanceM += w.distanceM;
       t.fastRuns += w.fastRuns;
       if (w.topSpeedMs !== null && (t.topSpeedMs === null || w.topSpeedMs > t.topSpeedMs)) t.topSpeedMs = w.topSpeedMs;
