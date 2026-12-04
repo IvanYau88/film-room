@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS, type FrameMapping } from "./field";
-import { buildFieldMap, discOnMap, LANE_RANGE_M, markPairs, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
+import { buildFieldMap, discOnMap, LANE_RANGE_M, markPairs, mirrors, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
 import type { TrackingFrame } from "./schema";
 
 const field = FIELDS.wfdf;
@@ -35,6 +35,20 @@ describe("field map", () => {
     expect(map.frames[0]!.t).toBe(5);
     // Track 2 is hidden, 3 is not in play, 9 is far off the field.
     expect(map.frames[0]!.players).toEqual([{ trackId: 1, team: "A", playerId: "ana", at: [20, 10] }]);
+  });
+
+  it("keeps the camera's left on the left when an anchor's sidelines are the other way round", () => {
+    // The same picture, anchored with sideline 1 at the top of the picture and then at the bottom.
+    const straight = { anchorId: "a", carrySec: 0, homography: [100, 0, 0, 0, 37, 0, 0, 0, 1] } as unknown as FrameMapping;
+    const across = { anchorId: "b", carrySec: 0, homography: [100, 0, 0, 0, -37, 37, 0, 0, 1] } as unknown as FrameMapping;
+    expect(mirrors(straight.homography)).toBe(false);
+    expect(mirrors(across.homography)).toBe(true);
+    const at = (m: FrameMapping) =>
+      buildFieldMap({ frames: [frame(0, [[1, 20, 10]])].map((f) => ({ ...f, dets: [{ ...f.dets[0]!, box: [0.195, 0.2, 0.01, 0.05] }] })), mappings: [m], field, teams: new Map(), nameAt: () => null, offsetSec: 0 })
+        .frames[0]!.players[0]!.at;
+    // Feet at (0.2, 0.25) of the picture: a quarter of the way down, whichever way the anchor was clicked.
+    expect(at(straight)).toEqual([20, 9.25]);
+    expect(at(across)).toEqual([20, 9.25]);
   });
 
   it("leaves out frames with no mapping and projects the disc onto the field", () => {
