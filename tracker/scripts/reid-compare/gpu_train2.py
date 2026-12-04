@@ -53,6 +53,34 @@ def evaluate(A, feats, export):
     return f"{top1}/{n} first ({100 * top1 / max(n, 1):.0f}%), top 3 {100 * top3 / max(n, 1):.0f}%, surest 75%: {sure:.0f}% right"
 
 
+def score_all(A, feats, export):
+    """Every named track in a later shot, nearest player from earlier shots; right at shares answered."""
+    ex = json.load(open(export)); tr = {t["trackId"]: t for t in ex["tracks"]}
+    tp = {int(t): int(p) for p, t in zip(A["player"], A["track"])}
+    ts = {int(t): int(s) for s, t in zip(A["shot"], A["track"])}
+    u = lambda v: v / (np.linalg.norm(v) + 1e-9)  # noqa: E731
+    rows = []
+    for q in tp:
+        s = ts[q]
+        if s < 1 or q not in feats or q not in tr:
+            continue
+        gal = defaultdict(list)
+        for t in tp:
+            if ts[t] < s and t in feats:
+                gal[tp[t]].append(feats[t])
+        if tp[q] not in gal:
+            continue
+        qa, qb = tr[q]["firstT"], tr[q]["lastT"]
+        busy = {tp[t] for t in tp if t != q and ts[t] == s and t in tr and tr[t]["firstT"] <= qb and qa <= tr[t]["lastT"]}
+        c = [k for k in gal if k == tp[q] or k not in busy]
+        d = {k: float(np.linalg.norm(u(feats[q]) - u(np.mean(gal[k], 0)))) for k in c}
+        o = sorted(c, key=d.get)
+        rows.append((o[0] == tp[q], d[o[1]] - d[o[0]] if len(o) > 1 else 9))
+    rows.sort(key=lambda r: -r[1]); n = len(rows)
+    return f"all {n} tracks right at share answered " + "  ".join(
+        f"{int(f * 100)}%:{100 * np.mean([r[0] for r in rows[:max(1, int(f * n))]]):.0f}" for f in (0.5, 0.75, 0.9, 1.0))
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--train", nargs="+", required=True)
@@ -74,11 +102,11 @@ if __name__ == "__main__":
     print("device", g.dev, "train crops", len(imgs), "players", len(names), "test crops", len(T["images"]), flush=True)
     ex = json.load(open(a.test[1]))
     look = {t["trackId"]: np.array(t["look"]) for t in ex["tracks"] if t.get("look")}
-    print(f"production look ({ex.get('appearanceMethod')}):", evaluate(T, look, a.test[1]), flush=True)
+    print(f"production look ({ex.get('appearanceMethod')}):", evaluate(T, look, a.test[1]), "|", score_all(T, look, a.test[1]), flush=True)
     if a.color:
         h = json.load(open(a.color))
         col = {t["track_id"]: np.array(t["appearance"]["vector"]) for t in h["tracks"] if (t.get("appearance") or {}).get("vector")}
-        print("colour look:", evaluate(T, col, a.test[1]), flush=True)
+        print("colour look:", evaluate(T, col, a.test[1]), "|", score_all(T, col, a.test[1]), flush=True)
     for kind in a.models:
         ep, lr = {"small": (10, 2e-3), "resnet50": (12, 3.5e-4), "clip": (12, 1e-5)}[kind]
         model = g.Small(len(names)) if kind == "small" else g.Backbone(kind, len(names))
@@ -86,5 +114,5 @@ if __name__ == "__main__":
         model = g.train(model, imgs, labs, max(1, round(ep * a.epochs_scale)), lr)
         E = g.embed_all(model, T["images"])
         feats = {int(t): E[T["track"] == t].mean(0) for t in np.unique(T["track"])}
-        print(f"{kind}:", evaluate(T, feats, a.test[1]), f"({time.time() - t0:.0f}s)", flush=True)
+        print(f"{kind}:", evaluate(T, feats, a.test[1]), "|", score_all(T, feats, a.test[1]), f"({time.time() - t0:.0f}s)", flush=True)
         torch.save(model.state_dict(), f"reid-{kind}.pt")

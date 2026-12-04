@@ -431,8 +431,10 @@ npx tsx scripts/score-looks.ts NAMES.json   # right first, top three, mean rank,
 | Small network | 2 films | 89% | 81% | 92% / 87% |
 | ResNet-50 (ImageNet) | 2 films | 90% | 85% | 96% / 89% |
 | CLIP ViT-B/16 (OpenAI) | 2 films | 94% | 91% | 99% / 93% |
+| Small network | 7 films | 90% | 84% | 93% / 89% |
+| CLIP ViT-B/16 (OpenAI) | 7 films (108,158 crops, 23 players) | 95% | 90% | 99% / 92% |
 
-CLIP fine-tuned on two films beats the model in use trained on seven. One held-out film and 97 tracks (one track is about 1 point), so the next step is to train it on every named film but 10-21 and score again before it replaces `reid-cnn`. CLIP's weights are MIT-licensed (open_clip). Rerun:
+CLIP fine-tuned on two films beats the model in use trained on seven, and training it on all seven named films (10-26 to 11-14 but 10-21, `run_all.sh`, about 25 minutes) holds it there: 90% right first on every named track against 84%, and 99% right on the three quarters it is surest of. More films did not move it further, so the gain is the pretrained backbone, not the data. The small network trained the same way lands on 84%, the number of the model in use, which checks the setup. Still one held-out film and 97 tracks (one track is about 1 point). CLIP's weights are MIT-licensed (open_clip). Rerun:
 
 ```bash
 # on the GPU box, in one folder: the crops from earlier runs (crops-1109j.npz, crops-1111j.npz), 1021.webm, run1021/, names-1021.json

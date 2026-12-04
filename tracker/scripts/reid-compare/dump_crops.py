@@ -7,7 +7,7 @@ import io, json, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from film_room_tracker.reid import iter_samples, load_names
+from film_room_tracker.reid import _check_video, iter_samples, load_names
 
 if sys.argv[1] == "--merge":
     parts_ = [np.load(f) for f in sys.argv[3:]]
@@ -22,6 +22,7 @@ if sys.argv[1] == "--merge":
     print(sys.argv[2], "crops", len(pl), "players", len(ids), "tracks", len(set(tr))); sys.exit()
 result, video, names_path, out = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
 header = json.loads((result / "header.json").read_text())
+_check_video(header, video)
 if len(sys.argv) > 6:
     a, b = float(sys.argv[5]), float(sys.argv[6])
     w = header["pipeline"]["window"]
