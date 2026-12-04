@@ -8,7 +8,7 @@
  * Vtiming) come later; this finds the cuts and says how much room each one made.
  */
 import { apply, feet, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
-import { smoothPath, splitAtJumps, type Team } from "./field-metrics";
+import { dropSinglePointSpikes, smoothPath, splitAtJumps, type Team } from "./field-metrics";
 import type { TrackingFrame } from "./schema";
 
 export interface CutParams {
@@ -74,10 +74,10 @@ function velocities(path: Pt[], half: number): (Vec2 | null)[] {
   return path.map((pt, k) => {
     let a = k;
     let b = k;
-    while (a > 0 && pt.t - path[a - 1]!.t <= half) a--;
-    while (b < path.length - 1 && path[b + 1]!.t - pt.t <= half) b++;
+    while (a > 0 && pt.t - path[a - 1]!.t <= half + 1e-6) a--;
+    while (b < path.length - 1 && path[b + 1]!.t - pt.t <= half + 1e-6) b++;
     const dt = path[b]!.t - path[a]!.t;
-    if (dt < half) return null;
+    if (dt < half - 1e-6) return null;
     return [(path[b]!.p[0] - path[a]!.p[0]) / dt, (path[b]!.p[1] - path[a]!.p[1]) / dt];
   });
 }
@@ -94,8 +94,8 @@ export function cutsOnPath(trackId: number, path: Pt[], possession: readonly Pos
     // Acceleration from the velocities around k.
     let a = k;
     let b = k;
-    while (a > 0 && path[k]!.t - path[a - 1]!.t <= params.diffHalfSec) a--;
-    while (b < path.length - 1 && path[b + 1]!.t - path[k]!.t <= params.diffHalfSec) b++;
+    while (a > 0 && path[k]!.t - path[a - 1]!.t <= params.diffHalfSec + 1e-6) a--;
+    while (b < path.length - 1 && path[b + 1]!.t - path[k]!.t <= params.diffHalfSec + 1e-6) b++;
     const va = v[a];
     const vb = v[b];
     const vk = v[k];
@@ -172,7 +172,12 @@ export function detectCuts({ frames, mappings, field, teams, hidden, possession 
       const p = apply(m.homography, feet(det.box));
       if (!p || p[0] < -MARGIN_M || p[0] > field.length + MARGIN_M || p[1] < -MARGIN_M || p[1] > field.width + MARGIN_M) continue;
       here.set(det.track_id, p);
-      paths.set(det.track_id, [...(paths.get(det.track_id) ?? []), { t: frame.t, p }]);
+      let list = paths.get(det.track_id);
+      if (!list) {
+        list = [];
+        paths.set(det.track_id, list);
+      }
+      list.push({ t: frame.t, p });
     }
     at.set(frame.t, here);
   }
@@ -187,7 +192,7 @@ export function detectCuts({ frames, mappings, field, teams, hidden, possession 
   };
   const cuts: Cut[] = [];
   for (const [trackId, raw] of paths) {
-    for (const piece of splitAtJumps(raw)) {
+    for (const piece of splitAtJumps(dropSinglePointSpikes(raw))) {
       if (piece.length < 5) continue;
       for (const c of cutsOnPath(trackId, smoothPath(piece), possession, params)) {
         cuts.push({ ...c, separationStartM: separation(trackId, c.startT), separationEndM: separation(trackId, c.endT) });
@@ -216,8 +221,8 @@ export function possessionFromFlights(
     const pick = picks[String(f.flight_id)];
     const thrower = typeof pick === "object" ? null : (pick ?? f.thrower_track_id);
     const release = f.release?.t ?? f.first_t;
-    if (thrower) out.push({ trackId: thrower, fromT: release - HELD_BEFORE_RELEASE_SEC, toT: release });
-    if (f.receiver_track_id) out.push({ trackId: f.receiver_track_id, fromT: f.last_t, toT: f.last_t + HELD_AFTER_CATCH_SEC });
+    if (thrower !== null && thrower !== undefined) out.push({ trackId: thrower, fromT: release - HELD_BEFORE_RELEASE_SEC, toT: release });
+    if (f.receiver_track_id !== null) out.push({ trackId: f.receiver_track_id, fromT: f.last_t, toT: f.last_t + HELD_AFTER_CATCH_SEC });
   }
   return out;
 }

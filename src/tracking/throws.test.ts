@@ -213,4 +213,30 @@ describe("discAt", () => {
     expect(discAt(throws, 12.1)).toBeNull();
     expect(discAt(throws, 12)!.xy).toEqual([0.6, 0.5]);
   });
+
+  it("ignores flights with empty points", () => {
+    const empty = resolveThrows([{ ...flight(2, 10, 12, 1, 2), points: [] }], 0, []);
+    expect(discAt(empty, 11)).toBeNull();
+  });
+});
+
+describe("nextThrower with releaseSec", () => {
+  it("uses releaseSec when available to check NEXT_THROW_MAX_SEC", () => {
+    const labels = [label(12, "josh", 0, 30), label(9, "noah", 0, 30)];
+    const first = flight(1, 1, 2, 12, 9);
+    // Next flight starts at 10.2s (> 8s after 2s), but its release was at 9.8s (<= 8s after 2s).
+    const second: TrackingDiscFlight = {
+      ...flight(2, 10.2, 11.5, 9, 12),
+      release: { t: 9.8, xy: [0.2, 0.5] },
+    };
+    const [a] = resolveThrows([first, second], 0, labels);
+    expect(a!.nextThrower).toBe("noah");
+  });
+
+  it("leaves nextThrower null on throws marked incomplete", () => {
+    const labels = [label(12, "josh", 0, 30), label(9, "noah", 0, 30)];
+    const [a] = resolveThrows([flight(1, 1, 2, 12, 9), flight(2, 4, 5, 9, 12)], 0, labels, {}, [], { "1": null });
+    expect(a!.incomplete).toBe(true);
+    expect(a!.nextThrower).toBeNull();
+  });
 });
