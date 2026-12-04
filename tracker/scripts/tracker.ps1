@@ -21,7 +21,8 @@
 #>
 # No declared parameters on purpose: every argument (including ones like -o) goes to `tracker`.
 # Settings: FILM_ROOM_TRACKER_HOME (the folder above), FILM_ROOM_TRACKER_NO_SYNC=1 (skip `uv sync`),
-# FILM_ROOM_TRACKER_OPENVINO=1 (add Intel's OpenVINO plugin for `--device openvino` / `openvino-gpu`).
+# FILM_ROOM_TRACKER_OPENVINO=1 (add Intel's OpenVINO plugin for `--device openvino` / `openvino-gpu`),
+# FILM_ROOM_TRACKER_TRAIN=1 (add RF-DETR's trainer and Albumentations, for `tracker finetune`).
 $TrackerArgs = $args
 $TrackerHome = if ($env:FILM_ROOM_TRACKER_HOME) { $env:FILM_ROOM_TRACKER_HOME } else { Join-Path $env:LOCALAPPDATA 'film-room-tracker' }
 $ErrorActionPreference = 'Stop'
@@ -66,7 +67,7 @@ $env:PYTHONUTF8 = '1'
 if ($env:FILM_ROOM_TRACKER_NO_SYNC -ne '1') {
   $SyncArgs = @('sync', '--project', $Src, '--locked', '--extra', 'ml', '--no-dev', '--quiet')
   # The OpenVINO plugin is not in the lock file; --inexact keeps sync from removing it again.
-  if ($env:FILM_ROOM_TRACKER_OPENVINO -eq '1') { $SyncArgs += '--inexact' }
+  if ($env:FILM_ROOM_TRACKER_OPENVINO -eq '1' -or $env:FILM_ROOM_TRACKER_TRAIN -eq '1') { $SyncArgs += '--inexact' }
   & $Uv @SyncArgs
   if ($LASTEXITCODE -ne 0) { throw "uv sync failed (exit $LASTEXITCODE)" }
   if ($env:FILM_ROOM_TRACKER_OPENVINO -eq '1') {
@@ -75,6 +76,15 @@ if ($env:FILM_ROOM_TRACKER_NO_SYNC -ne '1') {
     $Python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
     & $Uv pip install --python $Python --no-deps --quiet 'onnxruntime-ep-openvino>=1.8,<2'
     if ($LASTEXITCODE -ne 0) { throw "installing the OpenVINO plugin failed (exit $LASTEXITCODE)" }
+  }
+  if ($env:FILM_ROOM_TRACKER_TRAIN -eq '1') {
+    # Not in the lock file. Pinned to the torch and torchvision already installed, so AMD's ROCm builds
+    # are never swapped for plain ones from PyPI.
+    $Python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
+    $Pins = Join-Path $TrackerHome 'train-pins.txt'
+    & $Python -c "import importlib.metadata as m; print('torch==' + m.version('torch')); print('torchvision==' + m.version('torchvision'))" | Set-Content -Encoding ascii $Pins
+    & $Uv pip install --python $Python --quiet --constraint $Pins 'rfdetr[train,loggers]==1.11.2' 'albumentations==2.0.8'
+    if ($LASTEXITCODE -ne 0) { throw "installing the trainer failed (exit $LASTEXITCODE)" }
   }
 }
 

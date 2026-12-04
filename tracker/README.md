@@ -505,6 +505,13 @@ tracker/scripts/cuda.sh finetune \
   -o ~/film-room-detector
 ```
 
+On Windows with the AMD GPU, set `FILM_ROOM_TRACKER_TRAIN=1` so `tracker.ps1` adds the trainer (kept on AMD's ROCm build of PyTorch), and train on the GPU with `--train-device cuda` (ROCm answers to `cuda` in PyTorch):
+
+```powershell
+$env:FILM_ROOM_TRACKER_TRAIN = '1'
+powershell -ExecutionPolicy Bypass -File tracker\scripts	racker.ps1 finetune --film 11-11.webm labels-11-11.json --test 11-25.webm labels-11-25.json -o C:ilm-room-detector
+```
+
 What it does (`finetune.py`):
 
 - **Splits so the score means something.** Frames a second apart in one shot are near copies, so testing on shots the model trained on flatters it. The `--test` night (or, without it, the last `--film` when there are two or more) is never trained on. Training picks its best epoch, and the new detector's threshold is set, on whole shots held out of the training nights, never on the test frames. With a single night, whole shots are held out for the test and the report says the score is optimistic.
