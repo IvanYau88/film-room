@@ -634,7 +634,7 @@ After stitching, `crossings.py` finds every pair of tracks whose boxes overlappe
 - **Decision.** A seed is sure when, in each of the last 3 frames, one box holds at least half its mask, no other box more than 20%, and the mask's size is sane. A sure mask that ends on another track claims that track's boxes from where it settled there. Claims are applied only when every frame still has each id at most once: two continuing tracks swapped back, or a cut tail joined back to its head. Unsure, empty or clashing masks change nothing.
 - **Afterwards.** Appearance and thumbnails are read again for the changed result when it had them. `masks.json` lists every window, its seeds, where each mask landed and the outcome (`clean`, `swap`, `unsure`, `conflict`, `no-clear-seed`, `too-long`, `too-wide`).
 
-Setup on an NVIDIA machine: `scripts/cuda.sh setup`, then `SAM2_BUILD_CUDA=0 uv pip install sam2`; checkpoints download into `models/sam2` on first use. Untested on ROCm.
+Setup on an NVIDIA machine: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-masks` (SAM 2.1 built against the CUDA torch, without its optional CUDA extension); checkpoints download into `models/sam2` on first use. Untested on ROCm. `scripts/masks-test.sh RESULT VIDEO NAMES.json` does the setup, a 20-window look, the whole film and `score-names` before and after in one go.
 
 ```bash
 tracker masks out/practice --video practice.mp4 -o out/practice-masks --max-windows 50   # a quick look

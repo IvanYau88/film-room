@@ -646,7 +646,7 @@ def cmd_masks(args: argparse.Namespace) -> int:
         except ImportError:
             print(
                 "masks needs PyTorch and SAM 2: set up with scripts/cuda.sh (or windows.sh), then "
-                "`uv pip install sam2`; or pass --model color for a dry run",
+                "`scripts/cuda.sh setup-masks`; or pass --model color for a dry run",
                 file=sys.stderr,
             )
             return 2
