@@ -130,8 +130,10 @@ export function resolveThrows(
     })
     .sort((a, b) => a.startSec - b.startSec)
     .map((t, k, all) => {
+      if (t.incomplete) return t;
       const next = all[k + 1];
-      const soon = next && next.startSec - t.endSec <= NEXT_THROW_MAX_SEC;
+      const nextAt = next ? (next.releaseSec ?? next.startSec) : Infinity;
+      const soon = next && nextAt - t.endSec <= NEXT_THROW_MAX_SEC;
       return soon && next.thrower.playerId ? { ...t, nextThrower: next.thrower.playerId } : t;
     });
 }
@@ -201,6 +203,7 @@ export function discAt(
   for (const th of throws) {
     if (t < th.startSec || t > th.endSec) continue;
     const pts = th.points;
+    if (pts.length === 0) continue;
     let i = pts.findIndex((p) => p.t >= t);
     if (i < 0) i = pts.length - 1;
     const b = pts[i]!;

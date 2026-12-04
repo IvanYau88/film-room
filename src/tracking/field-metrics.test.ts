@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS, type FrameMapping, type Mat3, type Vec2 } from "./field";
-import { fieldMetrics, groundPerPixel, hullArea, MAX_SPEED_RES_M, pathStats, playerStats, smoothPath, spaceControl, splitAtJumps } from "./field-metrics";
+import { dropSinglePointSpikes, fieldMetrics, groundPerPixel, hullArea, MAX_SPEED_RES_M, pathStats, playerStats, smoothPath, spaceControl, splitAtJumps } from "./field-metrics";
 import type { TrackingFrame } from "./schema";
 
 const field = FIELDS.wfdf;
@@ -174,5 +174,20 @@ describe("identity jumps", () => {
     expect(s.jumps).toBe(1);
     // The jump is not distance run either.
     expect(s.distanceM).toBeLessThan(1.5 * 40 * 0.133);
+  });
+
+  it("drops a single-frame bad-box spike without severing the track or counting a jump", () => {
+    // Player runs steadily at 4 m/s, with one bad-box frame jumping 10 m away and returning next frame.
+    const path = Array.from({ length: 30 }, (_, k) => {
+      const t = k * 0.1;
+      const p: Vec2 = k === 15 ? [40, 30] : [10 + 4 * t, 10];
+      return { t, p };
+    });
+    expect(dropSinglePointSpikes(path)).toHaveLength(29);
+    const s = playerStats(path);
+    expect(s.jumps).toBe(0);
+    expect(s.topSpeedMs!).toBeCloseTo(4, 0);
+    expect(s.distanceM).toBeGreaterThan(10);
+    expect(s.distanceM).toBeLessThan(12.5);
   });
 });

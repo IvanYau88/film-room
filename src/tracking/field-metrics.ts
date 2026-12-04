@@ -115,12 +115,30 @@ export function smoothPath(path: PathPoint[]): PathPoint[] {
     const win = path.slice(Math.max(0, k - 2), k + 3).filter((q) => Math.abs(q.t - pt.t) <= MAX_STEP_GAP_SEC * 2);
     return { t: pt.t, p: [median(win.map((q) => q.p[0])), median(win.map((q) => q.p[1]))] as Vec2 };
   });
-  return med.map((pt, k) => {
-    const win = med.filter((q) => Math.abs(q.t - pt.t) <= SMOOTH_HALF_SEC);
-    const x = win.reduce((s, q) => s + q.p[0], 0) / win.length;
-    const y = win.reduce((s, q) => s + q.p[1], 0) / win.length;
-    return path[k]!.res === undefined ? { t: pt.t, p: [x, y] } : { t: pt.t, p: [x, y], res: path[k]!.res };
-  });
+  // Sliding window over time-ordered `med` points for O(n) smoothing.
+  const out: PathPoint[] = [];
+  let lo = 0;
+  let hi = 0;
+  let sumX = 0;
+  let sumY = 0;
+  for (let k = 0; k < med.length; k++) {
+    const t = med[k]!.t;
+    while (hi < med.length && med[hi]!.t - t <= SMOOTH_HALF_SEC) {
+      sumX += med[hi]!.p[0];
+      sumY += med[hi]!.p[1];
+      hi++;
+    }
+    while (lo < hi && t - med[lo]!.t > SMOOTH_HALF_SEC) {
+      sumX -= med[lo]!.p[0];
+      sumY -= med[lo]!.p[1];
+      lo++;
+    }
+    const count = hi - lo;
+    const avg: Vec2 = [sumX / count, sumY / count];
+    const res = path[k]!.res;
+    out.push(res === undefined ? { t, p: avg } : { t, p: avg, res });
+  }
+  return out;
 }
 
 /** Distance run and top speed along a smoothed path; steps across gaps or faster than MAX_SPEED_MS are left out. */
@@ -169,6 +187,35 @@ export function pathStats(path: PathPoint[]): {
   return { distanceM, topSpeedMs: top, mappedSec, coarseSec, fastRuns };
 }
 
+function stepSpeed(a: PathPoint, b: PathPoint): number {
+  const dt = b.t - a.t;
+  return dt > 0 ? Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1]) / dt : Infinity;
+}
+
+/**
+ * Drop isolated single-frame bad-box spikes (`A -> B -> A`) before splitting at identity swaps.
+ * Without this, a one-frame glitch severs a continuous track into three pieces and counts two fake jumps.
+ */
+export function dropSinglePointSpikes(path: PathPoint[]): PathPoint[] {
+  if (path.length < 3) return path;
+  const out: PathPoint[] = [path[0]!];
+  for (let k = 1; k < path.length - 1; k++) {
+    const prev = out.at(-1)!;
+    const cur = path[k]!;
+    const next = path[k + 1]!;
+    const bridgeDt = next.t - prev.t;
+    const isSpike =
+      stepSpeed(prev, cur) > MAX_SPEED_MS &&
+      stepSpeed(cur, next) > MAX_SPEED_MS &&
+      bridgeDt > 0 &&
+      bridgeDt <= MAX_STEP_GAP_SEC &&
+      stepSpeed(prev, next) <= MAX_SPEED_MS;
+    if (!isSpike) out.push(cur);
+  }
+  out.push(path.at(-1)!);
+  return out;
+}
+
 /**
  * Cut a raw path wherever one step is faster than anyone runs: that is the track jumping to another person
  * (an identity swap) or a bad box. Smoothing across such a jump spreads it over its neighbours, where it
@@ -179,13 +226,9 @@ export function splitAtJumps(path: PathPoint[]): PathPoint[][] {
   let cur: PathPoint[] = [];
   for (const pt of path) {
     const prev = cur.at(-1);
-    if (prev) {
-      const dt = pt.t - prev.t;
-      const v = dt > 0 ? Math.hypot(pt.p[0] - prev.p[0], pt.p[1] - prev.p[1]) / dt : Infinity;
-      if (v > MAX_SPEED_MS) {
-        pieces.push(cur);
-        cur = [];
-      }
+    if (prev && stepSpeed(prev, pt) > MAX_SPEED_MS) {
+      pieces.push(cur);
+      cur = [];
     }
     cur.push(pt);
   }
@@ -193,9 +236,9 @@ export function splitAtJumps(path: PathPoint[]): PathPoint[][] {
   return pieces;
 }
 
-/** `pathStats` over the pieces of a path split at jumps, added up. */
+/** `pathStats` over the pieces of a path split at jumps (after dropping single-frame spikes), added up. */
 export function playerStats(path: PathPoint[]): ReturnType<typeof pathStats> & { jumps: number } {
-  const pieces = splitAtJumps(path);
+  const pieces = splitAtJumps(dropSinglePointSpikes(path));
   const parts = pieces.map((p) => pathStats(smoothPath(p)));
   const tops = parts.map((p) => p.topSpeedMs).filter((v): v is number => v !== null);
   return {

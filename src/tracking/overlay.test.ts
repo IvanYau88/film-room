@@ -107,6 +107,7 @@ describe("boxesAt", () => {
   });
 
   it("holds the nearest frame at the edges and gives nothing in a gap", () => {
+    expect(boxesAt(frames, 10, 0.2)!.boxes.map((b) => b.box[0])).toEqual([0.1, 0.5]);
     expect(boxesAt(frames, 10.3, 0.2)!.boxes.map((b) => b.box[0])).toEqual([0.2, 0.9]);
     expect(boxesAt(frames, 11, 0.2)).toBeNull();
     expect(boxesAt([], 10, 0.2)).toBeNull();

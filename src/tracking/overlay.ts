@@ -40,10 +40,25 @@ export function buildOverlayFrames(
   });
 }
 
+/** First index in time-ordered `frames` with `t >= target`. */
+function lowerBound(frames: readonly OverlayFrame[], target: number): number {
+  let lo = 0;
+  let hi = frames.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (frames[mid]!.t < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /** The frame to draw at YouTube time t: the nearest one, if it is within `maxGapSec`. */
 export function frameAt(frames: OverlayFrame[], t: number, maxGapSec: number): OverlayFrame | null {
-  let best: OverlayFrame | null = null;
-  for (const f of frames) if (!best || Math.abs(f.t - t) < Math.abs(best.t - t)) best = f;
+  if (frames.length === 0) return null;
+  const idx = lowerBound(frames, t);
+  const a = idx > 0 ? frames[idx - 1]! : null;
+  const b = idx < frames.length ? frames[idx]! : null;
+  const best = a && b ? (t - a.t <= b.t - t ? a : b) : (a ?? b);
   return best && Math.abs(best.t - t) <= maxGapSec ? best : null;
 }
 
@@ -67,12 +82,11 @@ export function contentRect(width: number, height: number, playerAspect = 16 / 9
  * Null when no frame is within `maxGapSec` (a gap in the tracking, or frames not loaded yet).
  */
 export function boxesAt(frames: readonly OverlayFrame[], t: number, maxGapSec: number): OverlayFrame | null {
-  let before: OverlayFrame | null = null;
-  let after: OverlayFrame | null = null;
-  for (const f of frames) {
-    if (f.t <= t && (!before || f.t > before.t)) before = f;
-    if (f.t >= t && (!after || f.t < after.t)) after = f;
-  }
+  if (frames.length === 0) return null;
+  const idx = lowerBound(frames, t);
+  const exact = idx < frames.length && frames[idx]!.t === t ? frames[idx]! : null;
+  let before: OverlayFrame | null = exact ?? (idx > 0 ? frames[idx - 1]! : null);
+  let after: OverlayFrame | null = exact ?? (idx < frames.length ? frames[idx]! : null);
   const near = (f: OverlayFrame | null) => f !== null && Math.abs(f.t - t) <= maxGapSec;
   if (!near(before)) before = null;
   if (!near(after)) after = null;
