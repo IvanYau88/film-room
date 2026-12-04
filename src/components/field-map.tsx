@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useId, useMemo, useState, type RefObject } from "react";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { fieldLines, type Vec2 } from "@/tracking/field";
-import { discOnMap, markPairs, playersAt, type FieldMapWindow, type MapPlayer } from "@/tracking/field-map";
+import { discOnMap, markPairs, openLanes, playersAt, type FieldMapWindow, type MapPlayer } from "@/tracking/field-map";
 import type { Team } from "@/tracking/field-metrics";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
@@ -24,11 +24,24 @@ const COLOURS = {
   grass: "#24573a",
   endzone: "#1d4a31",
   chalk: "rgb(255 255 255 / 0.75)",
+  // Used when the tracker read no shirt colours, or two too alike to tell apart.
   A: "#4f8ff7",
   B: "#f5a524",
   unknown: "#9aa4b5",
   disc: "#ffffff",
 };
+/** Two shirt colours closer than this (RGB distance) are drawn in the fixed colours instead. */
+const MIN_COLOUR_GAP = 60;
+
+type Rgb = [number, number, number];
+
+/** Each team's dot colour: the film's shirt colours when the tracker read two that differ, else the fixed ones. */
+export function teamColours(colors: Partial<Record<Team, Rgb>> | undefined): Record<Team, string> {
+  const a = colors?.A;
+  const b = colors?.B;
+  if (!a || !b || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < MIN_COLOUR_GAP) return { A: COLOURS.A, B: COLOURS.B };
+  return { A: `rgb(${a.join(" ")})`, B: `rgb(${b.join(" ")})` };
+}
 
 interface Props {
   filmId: string;
@@ -39,7 +52,7 @@ interface Props {
   version: string;
 }
 
-type MapResponse = FieldMapWindow & { opponentsMarked: boolean };
+type MapResponse = FieldMapWindow & { opponentsMarked: boolean; colors?: Partial<Record<Team, Rgb>> };
 
 /**
  * Films whose map is turned end for end, per browser: the coach lines the map up with the camera's side of
@@ -133,6 +146,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
     for (const w of windows.values()) for (const f of w.flights) if (!seen.has(f.flightId)) seen.set(f.flightId, f);
     return [...seen.values()];
   }, [windows]);
+  const glow = `map-glow-${useId().replace(/:/g, "")}`;
   const placed = playersAt(frames, t);
   const found = discOnMap(flights, placed, t);
 
@@ -145,6 +159,13 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   const players = placed.map((p) => ({ ...p, at: turn(p.at) }));
   const pairs = markPairs(players);
   const disc = found && { ...found, at: turn(found.at), trail: found.trail.map(turn) };
+  const colours = teamColours(current.colors);
+  // Open space: from the player holding the disc, the cones the other team leaves (`openLanes`).
+  const holder = disc?.holder != null ? players.find((p) => p.trackId === disc.holder) : undefined;
+  const lanes =
+    disc && holder?.team
+      ? openLanes(disc.at, players.filter((p) => p.team !== null && p.team !== holder.team).map((p) => p.at), field)
+      : null;
   const pad = 4;
   const view = `${-pad} ${-pad} ${field.length + 2 * pad} ${field.width + 2 * pad}`;
   const ours = current.opponentsMarked ? oursOf(players) : null;
@@ -157,8 +178,21 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
         viewBox={view}
         className="w-full rounded-lg"
         role="img"
-        aria-label={`Field map: ${players.length} players${disc ? ", the disc" : ""}`}
+        aria-label={`Field map: ${players.length} players${disc ? ", the disc" : ""}${lanes ? ", open space" : ""}`}
       >
+        <defs>
+          {/* A soft white halo, so dots of any shirt colour stand out on the grass. */}
+          <filter id={glow} x="-100%" y="-100%" width="300%" height="300%">
+            <feMorphology in="SourceAlpha" operator="dilate" radius="0.25" result="grown" />
+            <feGaussianBlur in="grown" stdDeviation="0.45" result="blur" />
+            <feFlood floodColor="#ffffff" floodOpacity="0.85" />
+            <feComposite in2="blur" operator="in" result="halo" />
+            <feMerge>
+              <feMergeNode in="halo" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
         <rect x={-pad} y={-pad} width={field.length + 2 * pad} height={field.width + 2 * pad} fill={COLOURS.grass} />
         {field.endzone > 0 && (
           <>
@@ -169,6 +203,18 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
         {fieldLines(field).map(([a, b]) => [turn(a), turn(b)] as const).map(([a, b], k) => (
           <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={COLOURS.chalk} strokeWidth={0.25} />
         ))}
+        {lanes && holder?.team && (
+          <polygon
+            data-open-space
+            points={lanes.map(([x, y]) => `${x},${y}`).join(" ")}
+            fill={colours[holder.team]}
+            fillOpacity={0.22}
+            stroke={colours[holder.team]}
+            strokeOpacity={0.55}
+            strokeWidth={0.2}
+            strokeLinejoin="round"
+          />
+        )}
         {pairs.map(([a, b]) => (
           <line
             key={`${a.trackId}-${b.trackId}`}
@@ -183,7 +229,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
           />
         ))}
         {players.map((p) => (
-          <Dot key={p.trackId} p={p} name={p.playerId ? names.get(p.playerId) ?? null : null} />
+          <Dot key={p.trackId} p={p} colour={p.team ? colours[p.team] : COLOURS.unknown} glow={glow} name={p.playerId ? names.get(p.playerId) ?? null : null} />
         ))}
         {disc && (
           <g data-disc>
@@ -198,14 +244,23 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
                 strokeLinejoin="round"
               />
             )}
-            <circle cx={disc.at[0]} cy={disc.at[1]} r={disc.flying ? 1.1 : 0.9} fill={COLOURS.disc} stroke="#111827" strokeWidth={0.15} />
+            {/* Held, it sits at the holder's shoulder so their dot still shows. */}
+            <circle
+              cx={disc.at[0] + (disc.holder !== null ? 1.2 : 0)}
+              cy={disc.at[1] - (disc.holder !== null ? 1.2 : 0)}
+              r={0.7}
+              fill={COLOURS.disc}
+              stroke="#111827"
+              strokeWidth={0.12}
+              filter={`url(#${glow})`}
+            />
           </g>
         )}
       </svg>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-soft">
         {(["A", "B"] as const).map((team) => (
           <span key={team} className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="inline-block size-2.5 rounded-full" style={{ background: COLOURS[team] }} />
+            <span aria-hidden className="inline-block size-2.5 rounded-full ring-1 ring-white/80" style={{ background: colours[team] }} />
             {teamLabel(team)} <span className="tabular-nums">{counts[team]}</span>
           </span>
         ))}
@@ -214,8 +269,12 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
           Marking (within 5 m)
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="inline-block size-2 rounded-full border border-current bg-white" />
+          <span aria-hidden className="inline-block size-1.5 rounded-full bg-white ring-1 ring-black/40" />
           Disc
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span aria-hidden className="inline-block size-2.5 rounded-sm bg-white/25 ring-1 ring-white/50" />
+          Open space from the disc
         </span>
         <button
           type="button"
@@ -228,8 +287,9 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
         </button>
       </div>
       <p className="text-xs text-soft">
-        From the field mapping and shirt colours: an estimate. Mapped moments only; the disc is shown in flight and with the
-        catcher until the next throw.
+        From the field mapping and shirt colours: an estimate. Mapped moments only. Between throws the disc is shown with
+        the catcher or the next thrower, whoever is nearer in time. Open space is where a throw from the disc gets before
+        a defender is in the way, shaded in the colour of the team with the disc.
       </p>
     </div>
   );
@@ -247,12 +307,11 @@ function oursOf(players: readonly MapPlayer[]): Team | null {
   return a === b ? null : a > b ? "A" : "B";
 }
 
-function Dot({ p, name }: { p: MapPlayer; name: string | null }) {
-  const colour = p.team ? COLOURS[p.team] : COLOURS.unknown;
+function Dot({ p, colour, glow, name }: { p: MapPlayer; colour: string; glow: string; name: string | null }) {
   const first = name?.split(" ")[0] ?? null;
   return (
     <g data-player={p.team ?? "unknown"}>
-      <circle cx={p.at[0]} cy={p.at[1]} r={1.5} fill={colour} stroke="#0b1220" strokeWidth={0.3} />
+      <circle cx={p.at[0]} cy={p.at[1]} r={1.4} fill={colour} stroke="#ffffff" strokeWidth={0.3} filter={`url(#${glow})`} />
       {first && (
         <text
           x={p.at[0]}

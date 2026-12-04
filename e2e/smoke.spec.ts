@@ -424,6 +424,8 @@ test("the map shows everyone on a diagram of the field, in their team's colours"
   const map = page.locator("[data-field-map]");
   await expect(map.getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
   expect(await map.locator("[data-player]").count()).toBeGreaterThan(0);
+  // The disc is shown between throws too (the first throw starts half a second in).
+  await expect(map.locator("[data-disc]")).toHaveCount(1);
   await expect(map).toContainText("Marking (within 5 m)");
   await checkPage(page, "field-map");
   // Flip ends turns the map end for end, and the film remembers it.
