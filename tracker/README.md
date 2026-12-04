@@ -643,7 +643,7 @@ tracker score-names out/practice-masks out/practice naming.json                 
 
 What it can reach, from the coach's names on 10-21 (run1021, 915 tracks, 115 named; boxes only, no model run yet): of 99 places a named player moves to a new track, about 65 are across a scene cut and 14 more are gaps over 3 s, which masks cannot follow. That leaves 17 breaks within a shot under 3 s, and none of the named tracks holds two players (no swap inside a track). Gap windows reach 12 of the 17 with the head track seeded (6 with the first settings, 1.5 s and 3 heights), in 268 windows and about 11,000 model frames, against 12,110 tracked frames in the film. Near windows (`--near`) added 38,000 model frames and none of the 17.
 
-The model has not run on real footage yet. Score it with `score-names` against the 10-21 names: `switches` should drop and `purity` must not. A fix here moves at most about a sixth of the coach's re-naming on that film; cuts and long gaps are the rest.
+Measured once on 10-21 with SAM 2.1 small on an RTX 4090 (11 minutes): IDF1 0.828 to 0.856, but switches 30 to 37 and purity 1.000 to 0.990. Of the changes that touch named tracks, 8 joined the right player and 4 the wrong one, so it does not ship as is (`IMPOSSIBLE.md`). A fix here moves at most about a sixth of the coach's re-naming on that film; cuts and long gaps are the rest.
 
 ### Shirt switches (games)
 
