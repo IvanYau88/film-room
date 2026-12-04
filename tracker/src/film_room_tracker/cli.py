@@ -741,6 +741,40 @@ def cmd_disc_score(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_disc_train(args: argparse.Namespace) -> int:
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        print(
+            "disc-train needs PyTorch: set the tracker up with scripts/windows.sh or scripts/cuda.sh",
+            file=sys.stderr,
+        )
+        return 2
+    from film_room_tracker import disc_net
+
+    pairs = [(Path(lab), Path(vid)) for lab, vid in args.film]
+    report = disc_net.train(
+        pairs,
+        Path(args.output),
+        epochs=args.epochs,
+        batch=args.batch,
+        per_flight=args.per_flight,
+        cache=Path(args.cache) if args.cache else None,
+        on_epoch=lambda e, loss, val: log.info(
+            "epoch %d: loss %.4f, held-back frames: %d found, %d missed, %d false at %.1f (F1 %.3f)",
+            e + 1,
+            loss,
+            val["hits"],
+            val["misses"],
+            val["false"],
+            val["threshold"],
+            val["f1"],
+        ),
+    )
+    print(json.dumps(report))
+    return 0
+
+
 def cmd_retag(args: argparse.Namespace) -> int:
     from film_room_tracker.retag import retag
 
@@ -1017,6 +1051,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--json", action="store_true", help="print the numbers as JSON")
     p.set_defaults(func=cmd_disc_score)
+
+    p = sub.add_parser(
+        "disc-train",
+        help="train the disc network on disc-label files (needs a GPU); use it with --set disc.method=net",
+    )
+    p.add_argument(
+        "--film",
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("LABELS", "VIDEO"),
+        help="a label file from `tracker disc-label` and the video it was made on; repeat",
+    )
+    p.add_argument("-o", "--output", required=True, help="model file to write, e.g. disc.pt")
+    p.add_argument("--epochs", type=int, default=30)
+    p.add_argument("--batch", type=int, default=16)
+    p.add_argument("--per-flight", type=int, default=2, help="training crops around each disc in flight")
+    p.add_argument("--cache", help="where to keep the training crops (default: next to the model)")
+    p.set_defaults(func=cmd_disc_train)
 
     p = sub.add_parser(
         "retag",
