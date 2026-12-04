@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { resolveThrows } from "@/tracking/throws";
 import { lineGrid, shotResult, type NamedMetrics } from "@/tracking/workload";
 import { ThrowsPanel } from "./throws-panel";
-import { CutsPanel, cutSummary } from "./cuts-panel";
+import { CutsPanel, cutSummary, timingLabel } from "./cuts-panel";
 import { SectionsPanel } from "./sections-panel";
 import { FindRow } from "./find-all";
 import { TrackIdentify } from "./track-identify";
@@ -205,6 +205,13 @@ describe("cuts panel", () => {
     expect(cutSummary(c, "metric")).toBe("25 km/h, 12 m, got 5.3 m from the nearest defender");
     expect(cutSummary({ ...(c as object), separationEndM: null } as never, "metric")).toBe("25 km/h, 12 m");
     expect(cutSummary(c)).toBe("16 mph, 14 yd, got 5.8 yd from the nearest defender");
+  });
+  it("says whether a cut was on time, late or early", () => {
+    const timing = (grade: string, bestShiftSec: number) => ({ timing: { grade, bestShiftSec, score: -0.2, markerTrackId: 2 } }) as never;
+    expect(timingLabel({ timing: null })).toBeNull();
+    expect(timingLabel(timing("on-time", 0))).toBe("on time");
+    expect(timingLabel(timing("late", -0.4))).toBe("late: 0.4 s sooner was more open");
+    expect(timingLabel(timing("early", 0.6))).toBe("early: 0.6 s later was more open");
   });
 
   it("asks for a shot before looking", () => {

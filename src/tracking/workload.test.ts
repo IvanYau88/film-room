@@ -73,9 +73,9 @@ describe("workload", () => {
       shotResult(b, [{ mappedShare: 1, seconds: 60, players: [metrics("josh", 120, 6.5, 2, 50), metrics("ryan", 5, null, 0, 3)] }]),
     ];
     expect(workload(results, new Set([1, 2]))).toEqual([
-      { playerId: "josh", points: 2, distanceM: 320, perPointM: 160, topSpeedMs: 6.5, fastRuns: 5, cuts: 0 },
+      { playerId: "josh", points: 2, distanceM: 320, perPointM: 160, topSpeedMs: 6.5, fastRuns: 5, cuts: 0, cutsGraded: 0, cutsOnTime: 0 },
       // Ryan was barely on the field in shot 2: one point.
-      { playerId: "ryan", points: 1, distanceM: 150, perPointM: 150, topSpeedMs: 5, fastRuns: 1, cuts: 0 },
+      { playerId: "ryan", points: 1, distanceM: 150, perPointM: 150, topSpeedMs: 5, fastRuns: 1, cuts: 0, cutsGraded: 0, cutsOnTime: 0 },
     ]);
     expect(lineGrid(results, new Set([1, 2]))).toEqual({
       shots: [a, b],
@@ -86,7 +86,7 @@ describe("workload", () => {
     });
     expect(lineGrid(results, new Set([2])).rows).toEqual([{ playerId: "josh", cells: [120], points: 1 }]);
     // Shot 1 left out (a drill).
-    expect(workload(results, new Set([2]))).toEqual([{ playerId: "josh", points: 1, distanceM: 120, perPointM: 120, topSpeedMs: 6.5, fastRuns: 2, cuts: 0 }]);
+    expect(workload(results, new Set([2]))).toEqual([{ playerId: "josh", points: 1, distanceM: 120, perPointM: 120, topSpeedMs: 6.5, fastRuns: 2, cuts: 0, cutsGraded: 0, cutsOnTime: 0 }]);
   });
 });
 
@@ -112,7 +112,7 @@ describe("player stats", () => {
         mappedShare: 1,
         seconds: 60,
         players: [josh(100, 50)],
-        cuts: [{ playerId: "josh", n: 2 }],
+        cuts: [{ playerId: "josh", n: 2, graded: 2, onTime: 1 }],
         matchups: [{ playerId: "josh", opponentId: "ryan", sec: 20 }],
         teams: { A: team(400, 0.6, 4), B: team(300, 0.4, 3) },
       },
@@ -130,6 +130,8 @@ describe("player stats", () => {
     expect(r.teams.A.spacingM2).toBe(300);
     expect(r.teams.A.controlShare).toBeCloseTo(0.5);
     expect(workload([r], new Set([1]))[0]!.cuts).toBe(3);
+    // The second part has no timing numbers (an older answer): only the first part's are counted.
+    expect(workload([r], new Set([1]))[0]).toMatchObject({ cutsGraded: 2, cutsOnTime: 1 });
     // Kian's 3 s is under the 5 s floor.
     expect(matchupsOver([r], new Set([1])).get("josh")).toEqual([{ playerId: "josh", opponentId: "ryan", sec: 24 }]);
     expect(matchupsOver([r], new Set())).toEqual(new Map());

@@ -179,7 +179,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
               <th className="font-normal">Per point</th>
               <th className="font-normal">Top speed</th>
               <th className="font-normal">Fast runs</th>
-              <th className="font-normal">Cuts</th>
+              <th className="font-normal" title="Cuts, and how many were well timed: no better moment to go within a second either way">Cuts</th>
               <th className="font-normal" title="Completed of thrown (incomplete marked by you)">Throws</th>
               <th className="font-normal">Catches</th>
               <th className="font-normal" title={`The opponent they were nearest to most, within ${formatDistance(5, units)}`}>Matched with</th>
@@ -194,7 +194,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
                 <td>{dist(r.perPointM)}</td>
                 <td>{r.topSpeedMs === null ? "-" : formatSpeed(r.topSpeedMs, units)}</td>
                 <td>{r.fastRuns}</td>
-                <td>{r.cuts}</td>
+                <td>{r.cutsGraded > 0 ? `${r.cuts} (${r.cutsOnTime} on time)` : r.cuts}</td>
                 <td>{passing.get(r.playerId) ? `${passing.get(r.playerId)!.completed}/${passing.get(r.playerId)!.thrown}` : "-"}</td>
                 <td>{passing.get(r.playerId)?.caught ?? 0}</td>
                 <td className="text-xs">
