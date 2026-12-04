@@ -428,6 +428,16 @@ test("the map shows everyone on a diagram of the field, in their team's colours"
   await expect(map.locator("[data-disc]")).toHaveCount(1);
   await expect(map).toContainText("Marking (within 5 m)");
   await checkPage(page, "field-map");
+  // Clicking a dot follows that player (a ring, and their path once they have moved); clicking again stops.
+  await map.locator("[data-player]").first().click();
+  await expect(map.locator("[data-followed]")).toHaveCount(1);
+  await map.getByRole("button", { name: "+5 s" }).click();
+  await checkPage(page, "field-map-follow");
+  const download = page.waitForEvent("download");
+  await map.getByRole("button", { name: "Save image" }).click();
+  expect((await download).suggestedFilename()).toMatch(/^field-map-\d+m\d{2}s\.png$/);
+  await map.locator("[data-followed]").click();
+  await expect(map.locator("[data-followed]")).toHaveCount(0);
   // Rotate turns the map a quarter turn (the field stands upright), and the film remembers it with the colours.
   const svg = map.locator("svg[role=img]");
   const aspect = async () => {

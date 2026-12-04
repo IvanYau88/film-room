@@ -200,6 +200,43 @@ export function playersAt(frames: readonly MapFrame[], t: number): MapPlayer[] {
   return out;
 }
 
+/** Seconds of a followed player's path drawn behind them. */
+export const FOLLOW_TRAIL_SEC = 5;
+
+/** Who the coach follows on the map: a named player (across their tracks), or one unnamed track. */
+export type Followed = { playerId: string } | { trackId: number };
+
+export function isFollowed(p: Pick<MapPlayer, "playerId" | "trackId">, who: Followed | null): boolean {
+  if (!who) return false;
+  return "playerId" in who ? p.playerId === who.playerId : p.playerId === null && p.trackId === who.trackId;
+}
+
+/**
+ * A followed player's path over the `sec` up to t, from the position frames, ending where they are at t. Breaks
+ * where they were not on the map for over a second (each piece is drawn on its own), so a gap is not a run.
+ */
+export function followPath(frames: readonly MapFrame[], who: Followed, t: number, sec = FOLLOW_TRAIL_SEC): Vec2[][] {
+  const pieces: Vec2[][] = [];
+  let cur: Vec2[] = [];
+  let lastT = -Infinity;
+  for (const f of frames) {
+    if (f.t < t - sec) continue;
+    if (f.t > t) break;
+    const p = f.players.find((q) => isFollowed(q, who));
+    if (!p) continue;
+    if (f.t - lastT > 1 && cur.length) {
+      pieces.push(cur);
+      cur = [];
+    }
+    cur.push(p.at);
+    lastT = f.t;
+  }
+  const now = playersAt(frames, t).find((q) => isFollowed(q, who));
+  if (now && cur.length && t - lastT <= 1) cur.push(now.at);
+  if (cur.length) pieces.push(cur);
+  return pieces.filter((piece) => piece.length > 1);
+}
+
 /**
  * Who is marking whom: each player's nearest opponent within MATCHUP_MAX_M, as the matchup numbers count it
  * (`matchups.ts`). A pair is listed once, our team's player first when teams are known.
