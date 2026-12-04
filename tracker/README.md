@@ -792,6 +792,24 @@ throws found (a run of in-the-air frames, found with 3 hits or half of its frame
 A label file belongs to one file (its SHA-256 is recorded) and scores only results tracked from it.
 A couple of minutes from each kind of footage (a night practice, a day game) is enough to compare settings; every change to the finder should be scored on them before and after.
 
+### A learned disc finder (`disc.method`)
+
+The motion finder above looks for a small bright thing that moved. It misses a disc against a white shirt, a bright sky or sunlit grass, and it finds the odd bright sock.
+`tracker disc-train` learns the disc from the same label files instead (`src/film_room_tracker/disc_net.py`, needs PyTorch: `scripts/uv.sh sync --extra ml`): a small U-Net in the style of TrackNet looks at three frames a thirtieth of a second apart (shrunk to 1080 lines) and draws a heat map of where the disc is in the middle one.
+Held discs are left out of its lesson (it should not learn that a disc in a hand is no disc, nor that it is one); every fifth 10-second stretch of the labels is kept back to check it, and the heat level that gives the best F1 on those frames is saved in the model.
+
+```bash
+tracker disc-train --film game-disc.json game.mp4 --film day-disc.json day.mp4 -o disc.pt   # a GPU makes this minutes, not hours
+tracker throws RESULT_DIR --video game.mp4 --set disc.method=both --set disc.net_model=disc.pt
+tracker disc-score RESULT_DIR test-disc.json   # labels it was not trained on
+```
+
+`disc.method` is `motion` (the default; the network is not used), `net` (the network alone; the motion finder is not run) or `both` (both, the motion finder's point kept where they agree).
+The network's points go through the same linking, release and thrower steps as the motion finder's; the motion finder's noise checks (tiny, faint points while the camera moves) do not apply to them.
+`disc.net_threshold` overrides the model's heat level, and `disc.net_skip_boxes = false` keeps points inside player boxes (they are dropped by default, as for the motion finder).
+The result records the model's id (`disc.params.net_model`, the first 12 hex digits of its SHA-256), so a score always says which model it was.
+A model is only as good as its labels: a few hundred in-the-air frames from each kind of footage is a start, and a model must be scored on labels it was not trained on before it becomes a profile's default.
+
 ## Development
 
 ```bash

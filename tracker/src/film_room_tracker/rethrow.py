@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-from film_room_tracker import disc, output, release, video
+from film_room_tracker import disc, disc_net, output, release, video
 from film_room_tracker.postprocess import Obs, RawTrack
 from film_room_tracker.profiles import load_profile
 
@@ -96,9 +96,13 @@ def add_throws(
     # Every frame the disc's rate asks for (`disc.fps`), with the boxes of the tracked frames around it; never
     # fewer than the result's own tracked frames.
     step = min(disc.disc_stride(float(header["video"]["fps"]), profile.disc), int(pipeline["frame_stride"]))
-    started = time.monotonic()
-    processed = disc.scan_video(video_path, finder, step, window["start_sec"], window["end_sec"], boxes, cuts)
     process_fps = float(header["video"]["fps"]) / step
+    net = disc_net.finder_for(profile.disc, width, height, process_fps, roi_px)
+    started = time.monotonic()
+    processed = disc.scan_video(
+        video_path, finder, step, window["start_sec"], window["end_sec"], boxes, cuts, net=net
+    )
+    candidates = disc_net.candidates_of(profile.disc, finder.candidates, net, height)
     if finder.repeated_frames > len(processed) / 3:
         log.warning(
             "%d of %d processed frames repeat the one before: this video stutters (a screen capture?), so "
@@ -110,16 +114,15 @@ def add_throws(
             else 0.0,
         )
     tracks = tracks_from_frames(header, frames)
-    flights = disc.link_flights(finder.candidates, processed, finder.link_params(process_fps, tuple(cuts)))
+    flights = disc.link_flights(candidates, processed, finder.link_params(process_fps, tuple(cuts)))
     found = len(flights)
     flights = disc.drop_riders(flights, tracks, profile.disc)
     if found > len(flights):
         log.info("throws: %d flight(s) moving with a player dropped", found - len(flights))
     release.find_releases(flights, video_path, finder, processed, process_fps, cuts)
     disc.assign_owners(flights, tracks, profile.disc)
-    header["disc"] = disc.to_document(
-        flights, len(finder.candidates), finder.header_params(round(process_fps, 6)), width, height
-    )
+    params = finder.header_params(round(process_fps, 6)) | (net.header_params() if net else {})
+    header["disc"] = disc.to_document(flights, len(candidates), params, width, height)
     base_header = {k: v for k, v in header.items() if k != "chunks"}
     output.write_result(
         out_dir,
@@ -132,7 +135,7 @@ def add_throws(
     log.info(
         "throws: %d candidates (%d noisy and %d repeated frames skipped), %d flights, "
         "%d followed back, %.1fs",
-        len(finder.candidates),
+        len(candidates),
         finder.noisy_frames,
         finder.repeated_frames,
         len(flights),

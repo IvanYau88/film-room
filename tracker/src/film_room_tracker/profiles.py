@@ -193,6 +193,16 @@ class DiscSection(_Strict):
     """
 
     enabled: bool = False
+    # Which finder proposes the disc: "motion" (newly bright blobs, `disc.py`), "net" (a network trained on
+    # `tracker disc-label` files with `tracker disc-train`, `disc_net.py`) or "both" (their candidates
+    # together). "net" and "both" need PyTorch and `net_model`; score them with `tracker disc-score`.
+    method: Literal["motion", "net", "both"] = "motion"
+    net_model: str | None = None
+    # Peak height that counts as a disc; unset uses the one the model chose on its held-back frames.
+    net_threshold: float | None = Field(default=None, gt=0, lt=1)
+    # Drop the network's candidates inside player boxes (grown by `box_margin`), as the motion finder does:
+    # white shoes and shirts. Off lets it find the disc leaving the hand, at the risk of more false ones.
+    net_skip_boxes: bool = True
     # How often the disc is looked for (capped at the video's frame rate), in its own pass over the video
     # when that is more often than players are tracked. 15 a second gave a short pass 4 or 5 sightings,
     # too few to keep (`min_points`); 30 doubles them. Each frame is compared with the one `compare_sec`
