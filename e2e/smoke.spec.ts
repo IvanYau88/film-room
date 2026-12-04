@@ -341,7 +341,7 @@ test("people off the field: the tracking says who is in play, and the coach can 
   expect(errors).toEqual([]);
 });
 
-test("checking a frame: people the video hides show as grey boxes, and can be put back", async ({ page }) => {
+test("checking a frame: people the video hides show as grey boxes, and can be put back one by one", async ({ page }) => {
   const errors = watchErrors(page);
   // Hide someone in the first frame, as "Not a player" does.
   const res = await page.request.get(`/api/films/${seed.filmId}/tracking/frames?from=0&to=0.5&all=1`);
@@ -363,9 +363,13 @@ test("checking a frame: people the video hides show as grey boxes, and can be pu
   const overlay = page.getByLabel("Checking this frame");
   await expect(overlay.getByRole("button", { name: /hidden on the video as not a player/ }).first()).toBeVisible();
   await checkPage(page, "check-frame-hidden");
-  await overlay.getByRole("button", { name: /back on the video/ }).click();
-  await expect(page.getByRole("status").filter({ hasText: /back on screen/i })).toBeVisible();
+  // Restore right on the box puts that one person back (the note's button puts back everyone hidden here).
+  const restore = overlay.getByRole("button", { name: `Restore as a player: track ${trackId}` });
+  await expect(overlay.getByRole("button", { name: /back on the video/ })).toBeVisible();
+  await restore.click();
+  await expect(page.getByRole("status").filter({ hasText: /back on screen as a player/i })).toBeVisible();
   await expect(overlay.getByRole("button", { name: /hidden on the video as not a player/ })).toHaveCount(0);
+  await expect(restore).toHaveCount(0);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(errors).toEqual([]);
 });
