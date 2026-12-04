@@ -1,11 +1,15 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { runCheck, scoreThrows, type CheckScore, type CheckThrow } from "../src/tracking/check";
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
-import { linkParamsFor } from "../src/tracking/links";
+import { linkParamsFor, type LinkParams } from "../src/tracking/links";
 import { MOMENT_MIN_LOG_ODDS, NUMBER_LOG_ODDS } from "../src/tracking/moment";
 import { withJersey } from "../src/tracking/numbers";
+import { anchorField, carryAnchors, type FieldAnchor } from "../src/tracking/field";
+import { readChunk } from "../src/tracking/import";
+import { inPlayByFrame, offFieldTracks, trackInPlay } from "../src/tracking/in-play";
+import type { TrackingFrame } from "../src/tracking/schema";
 
 // The naming check (`src/tracking/check.ts`) on one film's exports, with no database. The folder holds, from the
 // live site as the coach: naming-<film>.json (GET /api/films/<id>/tracking/naming-export), throws-<film>.json
@@ -37,6 +41,17 @@ const { values } = parseArgs({
     "set-numbers": { type: "string", default: String(NUMBER_LOG_ODDS) },
     // What the coach does first in a point: "set-first" (Name everyone here) or "suggest-first".
     order: { type: "string", default: "set-first" },
+    // The coach's field anchors (GET .../tracking/field saved as a file), to judge who is off the field when the
+    // export has no `offField`; needs the tracker's result folder (--result, or found under --dir).
+    field: { type: "string" },
+    result: { type: "string" },
+    // Older exports lump the other team in with hidden tracks: "shirt" takes the hidden tracks in the shirt group
+    // the team's named tracks are not in as the other team's marks.
+    opponents: { type: "string", default: "shirt" },
+    // Whether "Name everyone here" leaves the off-field tracks out ("off": as the app did before).
+    "sets-off-field": { type: "string", default: "on" },
+    // Link settings over the run's own (`LinkParams`), as JSON: to try a look model before the app has it.
+    links: { type: "string" },
   },
 });
 if (!values.dir) {
@@ -53,6 +68,8 @@ const naming = read<{
   tracks: TrackEnds[];
   labels: TrackLabel[];
   jerseyVotes?: Record<string, Record<string, number>>;
+  offField?: number[];
+  opponentTracks?: number[];
 }>(`naming-${values.film}.json`);
 const { players } = read<{ players: { id: string; team?: string; number?: string }[] }>(`players-${values.film}.json`);
 const votes = values.votes
@@ -99,7 +116,9 @@ const checkThrows: CheckThrow[] = throws.map((t) => ({
   receiverPicked: t.receiverPicked,
 }));
 
-const params = linkParamsFor(naming.appearanceMethod);
+const opponentTracks = naming.opponentTracks ?? (values.opponents === "shirt" ? opponentsByShirt() : []);
+const offField = naming.offField ? new Set(naming.offField) : values.field ? offFieldFromFiles(values.field) : new Set<number>();
+const params = { ...linkParamsFor(naming.appearanceMethod), ...(values.links ? (JSON.parse(values.links) as Partial<LinkParams>) : {}) };
 const aspect = naming.width / naming.height;
 const hidden = new Set(naming.hidden);
 const sets = values.sets === "off" ? null : Number(values.sets);
@@ -115,6 +134,9 @@ const run = (budget: number) =>
     roster: players.filter((p) => (p.team ?? "") === values.team),
     numberLogOdds: values["set-numbers"] === "off" || !hasVotes ? null : Number(values["set-numbers"]),
     order: values.order === "set-first" ? "set-first" : "suggest-first",
+    offField,
+    setsSkipOffField: values["sets-off-field"] !== "off",
+    opponentTracks,
   });
 
 const started = Date.now();
@@ -129,14 +151,19 @@ interface Board {
   detail: Record<string, number | string>;
 }
 const pct = (a: number, b: number) => (b > 0 ? (100 * a) / b : 0);
+// (a) and (c) on the field when the field mapping says who is (the goal is on-field time), else on every name.
 const board = (b: CheckScore, f: CheckScore): Board => ({
-  named: pct(b.rightSec, b.truthSec),
+  named: b.onField ? pct(b.onField.rightSec, b.onField.truthSec) : pct(b.rightSec, b.truthSec),
   clicksPerPoint: f.clicks / Math.max(1, f.points),
-  wrong: pct(b.wrongSec, b.namedSec),
+  wrong: b.onField ? pct(b.onField.wrongSec, b.onField.namedSec) : pct(b.wrongSec, b.namedSec),
   throws: pct(b.throws.thrower.right + b.throws.receiver.right, b.throws.thrower.of + b.throws.receiver.of),
   detail: {
     budget: Number(values.budget),
     points: b.points,
+    scoredOn: b.onField ? "on-field names" : "all names",
+    onFieldTruthSec: b.onField ? Math.round(b.onField.truthSec) : "-",
+    allNamesPct: Number(pct(b.rightSec, b.truthSec).toFixed(1)),
+    allWrongPct: Number(pct(b.wrongSec, b.namedSec).toFixed(2)),
     truthSec: Math.round(b.truthSec),
     rightSec: Math.round(b.rightSec),
     wrongSec: Math.round(b.wrongSec),
@@ -149,6 +176,9 @@ const board = (b: CheckScore, f: CheckScore): Board => ({
     votes: hasVotes ? "yes" : "no",
     setNumbers: values["set-numbers"],
     order: values.order,
+    offField: offField.size,
+    setsOffField: values["sets-off-field"],
+    opponents: naming.opponentTracks ? `export ${opponentTracks.length}` : `${values.opponents} ${opponentTracks.length}`,
     fullClicks: f.clicks,
     fullWrongPct: Number(pct(f.wrongSec, f.namedSec).toFixed(2)),
     thrower: `${b.throws.thrower.right}/${b.throws.thrower.of}`,
@@ -183,6 +213,50 @@ if (values.save) {
 } else if (base && now.wrong > base.wrong + 0.005) {
   console.error(`wrong names rose: ${base.wrong.toFixed(2)}% -> ${now.wrong.toFixed(2)}%. This change does not ship.`);
   process.exit(1);
+}
+
+/** Hidden tracks in the other shirt group (the tracker's `team`) than most of the team's named tracks. */
+function opponentsByShirt(): number[] {
+  const byId = new Map(naming.tracks.map((t) => [t.trackId, t]));
+  const groups = new Map<string, number>();
+  for (const l of truth) {
+    const g = byId.get(l.trackId)?.team;
+    if (g === "A" || g === "B") groups.set(g, (groups.get(g) ?? 0) + 1);
+  }
+  const ours = [...groups.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!ours) return [];
+  return naming.hidden.filter((id) => {
+    const g = byId.get(id)?.team;
+    return (g === "A" || g === "B") && g !== ours;
+  });
+}
+
+/** Off-field tracks from the coach's anchors and the tracker's frames, as the app's `loadOffField` finds them. */
+function offFieldFromFiles(fieldFile: string): Set<number> {
+  const resultDir = values.result ?? dirname(headerPath ?? "");
+  if (!resultDir) throw new Error("--field needs --result (the tracker's result folder)");
+  const header = JSON.parse(readFileSync(join(resultDir, "header.json"), "utf8")) as {
+    sync?: { youtube_offset_sec?: number };
+    pipeline?: { camera_motion?: unknown };
+  };
+  const offset = header.sync?.youtube_offset_sec ?? 0;
+  const { anchors } = JSON.parse(readFileSync(fieldFile, "utf8")) as { anchors: FieldAnchor[] };
+  const accepted = anchors.filter((a) => !a.proposed).map((a) => ({ ...a, t: a.t - offset }));
+  const chunkDir = join(resultDir, "chunks");
+  const frames: TrackingFrame[] = readdirSync(chunkDir)
+    .filter((f) => f.endsWith(".json.gz"))
+    .sort()
+    .flatMap((f) => readChunk(readFileSync(join(chunkDir, f))));
+  const mappings = carryAnchors(frames, accepted, { sceneCuts: naming.sceneCuts, assumeStill: !header.pipeline?.camera_motion });
+  const fields = new Map(accepted.map((a) => [a.id, anchorField(a)]));
+  const inPlay = inPlayByFrame(frames, mappings, (m) => fields.get(m.anchorId) ?? null, {
+    hidden: new Set(naming.hidden),
+    sceneCuts: naming.sceneCuts,
+  });
+  const mapped = mappings.filter(Boolean).length;
+  const out = offFieldTracks(trackInPlay(frames, inPlay));
+  console.log(`field: ${accepted.length} anchors map ${mapped} of ${frames.length} frames; ${out.size} tracks off the field`);
+  return out;
 }
 
 function findHeader(dir: string): string | undefined {

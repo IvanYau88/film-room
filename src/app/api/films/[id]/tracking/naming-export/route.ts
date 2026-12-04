@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
+import { loadOffField } from "@/tracking/field-load";
 import { notToName } from "@/tracking/hidden";
 import { requireCoach } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../_lib";
@@ -16,12 +17,13 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
-  const [tracks, labels, rejected, nameChecks, jerseyVotes] = await Promise.all([
+  const [tracks, labels, rejected, nameChecks, jerseyVotes, offField] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),
     repo.listTrackRejections(run.id),
     repo.getNameChecks(run.id),
     repo.getJerseyVotes(run.id),
+    loadOffField(repo, run),
   ]);
   return NextResponse.json({
     filmId: id,
@@ -34,6 +36,8 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
     opponentTracks: run.opponentTracks,
     // Number reads added after import (PUT .../tracking/numbers), {trackId: {number: reads}}.
     jerseyVotes,
+    // Tracks judged off the field from the field mapping (the bench, the sideline), which sets leave out.
+    offField: [...offField],
     tracks,
     labels,
     rejected: [...rejected].map(([playerId, ids]) => ({ playerId, trackIds: [...ids] })),

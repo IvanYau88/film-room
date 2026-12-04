@@ -164,3 +164,37 @@ export function onlyInPlay(frames: readonly TrackingFrame[], inPlay: readonly (S
     return set ? { ...f, dets: f.dets.filter((d) => set.has(d.track_id)) } : f;
   });
 }
+
+/** How much of a track was in play: frames where the field was mapped, and of those, frames in play. */
+export interface TrackInPlay {
+  mapped: number;
+  inPlay: number;
+}
+
+/** Per track, from `inPlayByFrame`'s answer for each frame (null frames cannot be judged and are skipped). */
+export function trackInPlay(frames: readonly TrackingFrame[], inPlay: readonly (Set<number> | null)[]): Map<number, TrackInPlay> {
+  const out = new Map<number, TrackInPlay>();
+  for (const [k, frame] of frames.entries()) {
+    const set = inPlay[k];
+    if (!set) continue;
+    for (const det of frame.dets) {
+      const c = out.get(det.track_id) ?? { mapped: 0, inPlay: 0 };
+      c.mapped++;
+      if (set.has(det.track_id)) c.inPlay++;
+      out.set(det.track_id, c);
+    }
+  }
+  return out;
+}
+
+/** A track mapped on at least this many frames and in play on fewer than `OFF_FIELD_SHARE` of them... */
+export const OFF_FIELD_MIN_FRAMES = 15;
+/** ...is off the field (the bench, the sideline): "Name everyone here" leaves it out. */
+export const OFF_FIELD_SHARE = 0.2;
+
+/** Tracks judged off the field for naming. Tracks never mapped are not judged. */
+export function offFieldTracks(byTrack: ReadonlyMap<number, TrackInPlay>, share = OFF_FIELD_SHARE): Set<number> {
+  const out = new Set<number>();
+  for (const [id, c] of byTrack) if (c.mapped >= OFF_FIELD_MIN_FRAMES && c.inPlay < share * c.mapped) out.add(id);
+  return out;
+}

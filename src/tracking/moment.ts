@@ -40,6 +40,8 @@ export interface MomentInput {
   params: LinkParams;
   /** Tracks the coach passed over in this sitting. */
   skip?: ReadonlySet<number>;
+  /** Tracks off the field (the bench, the sideline; `offFieldTracks`): never in a set. */
+  offField?: ReadonlySet<number>;
   /** Only tracks starting in [from, to) (one point), when given. */
   from?: number;
   to?: number;
@@ -58,7 +60,7 @@ export interface MomentProposal {
 }
 
 export function proposeMoment(input: MomentInput): MomentProposal {
-  const { tracks, named, ourPlayers, skip = new Set(), from = -Infinity, to = Infinity } = input;
+  const { tracks, named, ourPlayers, skip = new Set(), offField = new Set(), from = -Infinity, to = Infinity } = input;
   // The other team is never offered: tracks marked or named as theirs, and ones the guess is very sure of.
   const theirs = new Set(input.opponentTracks);
   for (const l of named) if (!ourPlayers.has(l.playerId)) theirs.add(l.trackId);
@@ -70,6 +72,7 @@ export function proposeMoment(input: MomentInput): MomentProposal {
       !theirs.has(t.trackId) &&
       !labelled.has(t.trackId) &&
       !skip.has(t.trackId) &&
+      !offField.has(t.trackId) &&
       t.firstT >= from &&
       t.firstT < to &&
       (opponent.get(t.trackId) ?? 0) < VERY_LIKELY &&

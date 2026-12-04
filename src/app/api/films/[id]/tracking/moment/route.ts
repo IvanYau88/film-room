@@ -4,6 +4,7 @@ import { isOurs } from "@/lib/teams";
 import { getRepo } from "@/db";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
+import { loadOffField } from "@/tracking/field-load";
 import { NUMBER_LOG_ODDS, proposeMoment } from "@/tracking/moment";
 import { withJersey } from "@/tracking/numbers";
 import { requireCoach } from "@/tracking/server";
@@ -40,7 +41,9 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const skip = new Set(ids(new URL(req.url).searchParams.get("skip")));
   if (skip.size > MAX_SKIP || ![...skip].every(Number.isInteger)) throw new HttpError(400, "skip must be track ids");
-  const { run, tracks, labels, rejected, players, votes } = await load(id);
+  const { repo, run, tracks, labels, rejected, players, votes } = await load(id);
+  // People on the bench and the sideline are left out where the field is mapped.
+  const offField = await loadOffField(repo, run);
   const hidden = notToName(run);
   const named = visibleLabels(labels, hidden);
   const { ctx } = cachedLinks({
@@ -70,6 +73,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     rejected,
     params: ctx.params,
     skip,
+    offField,
     numbers: numbered.length
       ? {
           byPlayer: new Map(numbered.map((p) => [p.id, p.number!])),

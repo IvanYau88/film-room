@@ -62,12 +62,20 @@ export interface CheckOptions {
   roster?: ReadonlyArray<{ id: string; team?: string; number?: string }>;
   /** "Name everyone here" weighs roster numbers (`MomentNumbers`) at these log-odds; null leaves them out. */
   numberLogOdds?: number | null;
+  /** Tracks off the field from the field mapping (`offFieldTracks`): sets leave them out, as the app does. */
+  offField?: ReadonlySet<number>;
+  /** Tracks the coach marked as the other team (among `hidden`): the app's opponent guess learns from them. */
+  opponentTracks?: readonly number[];
+  /** Whether sets leave `offField` out (the app since it did); false still scores on the field only. */
+  setsSkipOffField?: boolean;
   /** What the coach tries first in a point: the suggestions (as the app lists them) or "Name everyone here". */
   order?: "suggest-first" | "set-first";
 }
 
 export interface CheckScore {
   points: number;
+  /** The same scores on the coach's names on the field only (tracks not in `offField`), when it is known. */
+  onField: { truthSec: number; rightSec: number; namedSec: number; wrongSec: number } | null;
   truthSec: number;
   rightSec: number;
   namedSec: number;
@@ -160,9 +168,12 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first" }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [] }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
+  // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
+  const theirs = new Set(opponentTracks);
+  const guessTracks = tracks.filter((t) => !hidden.has(t.trackId) || theirs.has(t.trackId));
   const numbered = roster.filter((p) => p.number);
   const ourPlayers = new Set(roster.map((p) => p.id));
   const momentNumbers: MomentNumbers | null =
@@ -194,6 +205,8 @@ export function simulateNaming(
   const given: TrackLabel[] = [];
   const named = new Set<number>();
   const rejected = new Map<string, Set<number>>();
+  // Tracks left for later or turned down in a set: the panel skips them for the rest of the sitting.
+  const later = new Set<number>();
   const reject = (playerId: string, trackId: number) => rejected.set(playerId, (rejected.get(playerId) ?? new Set()).add(trackId));
   const clicks = { suggest: 0, set: 0, hand: 0, find: 0 };
   const spentAll = () => clicks.suggest + clicks.set + clicks.hand + clicks.find;
@@ -242,14 +255,16 @@ export function simulateNaming(
       const ctx = linkContext(pool, given, cuts, aspect, learned.params, rejected);
       const { here, picks } = proposeMoment({
         tracks: pool,
-        allTracks: visible,
+        allTracks: guessTracks,
         named: given,
         ourPlayers,
-        opponentTracks: [],
+        opponentTracks,
         playerLooks: ctx.playerLooks,
         playerTeams: ctx.playerTeams,
         rejected,
         params: learned.params,
+        skip: later,
+        offField: setsSkipOffField ? offField : undefined,
         from: shot === 0 ? -Infinity : cuts[shot - 1]!,
         to: shot < cuts.length ? cuts[shot]! : Infinity,
         numbers: momentNumbers,
@@ -260,12 +275,19 @@ export function simulateNaming(
       const cost = picks.length - rightPicks.length + 1;
       if (rightPicks.length === 0 || cost > left()) return false;
       clicks.set += cost;
+      const picked = new Set(picks.map((p) => p.trackId));
       for (const p of picks) {
         if (truth.get(p.trackId) === p.playerId) {
           name(byId.get(p.trackId)!, p.playerId);
           todo.delete(p.trackId);
-        } else reject(p.playerId, p.trackId);
+        } else {
+          // Turned down: "Not them", and left unnamed for the rest of the sitting, as the panel does.
+          reject(p.playerId, p.trackId);
+          later.add(p.trackId);
+        }
       }
+      // Rows with no proposal stay "Leave for later" and cost nothing.
+      for (const t of here) if (!picked.has(t.trackId)) later.add(t.trackId);
       return true;
     };
     /** By hand: the coach's longest unnamed track in the point. */
@@ -349,8 +371,15 @@ export function runCheck(
   const truth = truthLabels.filter((l) => !hidden.has(l.trackId));
   const sim = simulateNaming(tracks, truth, sceneCuts, aspect, params, options);
   const clicks = sim.suggestClicks + sim.setClicks + sim.handClicks + sim.findClicks;
+  const off = options.offField;
   return {
     points: sim.points,
+    onField: off?.size
+      ? scoreTime(
+          truth.filter((l) => !off.has(l.trackId)),
+          sim.given.filter((g) => !off.has(g.trackId)),
+        )
+      : null,
     ...scoreTime(truth, sim.given),
     clicks,
     suggestClicks: sim.suggestClicks,
