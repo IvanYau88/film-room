@@ -4,13 +4,14 @@ import { useEffect, useId, useMemo, useState, type RefObject } from "react";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { fieldLines, type Vec2 } from "@/tracking/field";
+import { COLOUR_PARTS, DEFAULT_VIEW, nextRotation, PALETTE, parseViews, rotatePoint, viewSize, type ColourPart, type MapView, type PaletteName } from "./map-view";
 import { discOnMap, markPairs, openLanes, playersAt, type FieldMapWindow, type MapPlayer } from "@/tracking/field-map";
 import type { Team } from "@/tracking/field-metrics";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
 import type { PlayerHandle } from "./youtube-player";
 import { storedSetting, useStoredSetting } from "./stored-setting";
-import { btn } from "./ui";
+import { btn, field as fieldClass } from "./ui";
 
 /** Seconds of positions per request (the route allows 30). */
 const WINDOW_SEC = 20;
@@ -54,11 +55,12 @@ interface Props {
 
 type MapResponse = FieldMapWindow & { opponentsMarked: boolean; colors?: Partial<Record<Team, Rgb>> };
 
-/**
- * Films whose map is turned end for end, per browser: the coach lines the map up with the camera's side of
- * the field, which differs by venue, so it is remembered per film.
- */
-const flippedSetting = storedSetting<string[]>(
+/** Each film's map view (rotation and colours), per browser (`map-view.ts`). */
+const viewsSetting = storedSetting<Record<string, MapView>>("film-room:map-view", parseViews, (v) =>
+  Object.keys(v).length ? JSON.stringify(v) : null,
+);
+/** Films flipped end for end before rotation came in: they open turned 180 degrees. */
+const oldFlipped = storedSetting<string[]>(
   "film-room:map-flipped",
   (raw) => {
     try {
@@ -70,6 +72,8 @@ const flippedSetting = storedSetting<string[]>(
   },
   (ids) => (ids.length ? JSON.stringify(ids) : null),
 );
+
+const PART_LABELS: Record<ColourPart, string> = { A: "Team 1", B: "Team 2", disc: "Disc", space: "Open space" };
 
 /**
  * A bird's-eye diagram of the field beside the video: everyone in play as a dot in their team's colour, a
@@ -83,8 +87,10 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   const [failed, setFailed] = useState("");
   const [t, setT] = useState(0);
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
-  const [flippedFilms, setFlippedFilms] = useStoredSetting(flippedSetting, []);
-  const flipped = flippedFilms.includes(filmId);
+  const [views, setViews] = useStoredSetting(viewsSetting, {});
+  const [flippedBefore] = useStoredSetting(oldFlipped, []);
+  const mapView: MapView = views[filmId] ?? (flippedBefore.includes(filmId) ? { ...DEFAULT_VIEW, rotation: 180 } : DEFAULT_VIEW);
+  const setView = (v: MapView) => setViews({ ...views, [filmId]: v });
   const windows = useMemo(() => (loaded.key === key ? loaded.windows : new Map<number, MapResponse>()), [loaded, key]);
   const error = failed === key;
 
@@ -154,20 +160,35 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
     return <p className="text-sm text-soft">{error ? "Could not load the field map." : "Loading the field map…"}</p>;
   }
   const { field } = current;
-  // Turned end for end: each point to the opposite corner, so names stay upright.
-  const turn = ([x, y]: Vec2): Vec2 => (flipped ? [field.length - x, field.width - y] : [x, y]);
+  const { rotation } = mapView;
+  // Worked out on the field, then each point moved to where the turned drawing has it, so names stay upright.
+  const turn = (pt: Vec2): Vec2 => rotatePoint(pt, field.length, field.width, rotation);
+  // Open space: from the player holding the disc, the cones the other team leaves (`openLanes`).
+  const holder = found?.holder != null ? placed.find((p) => p.trackId === found.holder) : undefined;
+  const lanes =
+    found && holder?.team
+      ? openLanes(found.at, placed.filter((p) => p.team !== null && p.team !== holder.team).map((p) => p.at), field).map(turn)
+      : null;
   const players = placed.map((p) => ({ ...p, at: turn(p.at) }));
+  // Distances do not change with the turn, so the pairs come from the drawn points.
   const pairs = markPairs(players);
   const disc = found && { ...found, at: turn(found.at), trail: found.trail.map(turn) };
-  const colours = teamColours(current.colors);
-  // Open space: from the player holding the disc, the cones the other team leaves (`openLanes`).
-  const holder = disc?.holder != null ? players.find((p) => p.trackId === disc.holder) : undefined;
-  const lanes =
-    disc && holder?.team
-      ? openLanes(disc.at, players.filter((p) => p.team !== null && p.team !== holder.team).map((p) => p.at), field)
-      : null;
+  const shirts = teamColours(current.colors);
+  const picked = (part: ColourPart): string | null => {
+    const name = mapView.colours[part];
+    return name ? PALETTE[name].css : null;
+  };
+  const colours = { A: picked("A") ?? shirts.A, B: picked("B") ?? shirts.B };
+  const discColour = picked("disc") ?? COLOURS.disc;
+  const spaceColour = picked("space") ?? (holder?.team ? colours[holder.team] : "#ffffff");
+  const [w, h] = viewSize(field.length, field.width, rotation);
   const pad = 4;
-  const view = `${-pad} ${-pad} ${field.length + 2 * pad} ${field.width + 2 * pad}`;
+  const view = `${-pad} ${-pad} ${w + 2 * pad} ${h + 2 * pad}`;
+  /** An axis-aligned field rectangle where the turned drawing has it. */
+  const box = (x0: number, y0: number, x1: number, y1: number) => {
+    const [a, b] = [turn([x0, y0]), turn([x1, y1])];
+    return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(a[0] - b[0]), height: Math.abs(a[1] - b[1]) };
+  };
   const ours = current.opponentsMarked ? oursOf(players) : null;
   const teamLabel = (team: Team) => (ours ? (team === ours ? "Us" : "Them") : `Team ${team === "A" ? 1 : 2}`);
   const counts = { A: players.filter((p) => p.team === "A").length, B: players.filter((p) => p.team === "B").length };
@@ -176,7 +197,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
     <div className="space-y-2" data-field-map>
       <svg
         viewBox={view}
-        className="w-full rounded-lg"
+        className="mx-auto max-h-[70vh] w-full rounded-lg"
         role="img"
         aria-label={`Field map: ${players.length} players${disc ? ", the disc" : ""}${lanes ? ", open space" : ""}`}
       >
@@ -193,23 +214,23 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
             </feMerge>
           </filter>
         </defs>
-        <rect x={-pad} y={-pad} width={field.length + 2 * pad} height={field.width + 2 * pad} fill={COLOURS.grass} />
+        <rect x={-pad} y={-pad} width={w + 2 * pad} height={h + 2 * pad} fill={COLOURS.grass} />
         {field.endzone > 0 && (
           <>
-            <rect x={0} y={0} width={field.endzone} height={field.width} fill={COLOURS.endzone} />
-            <rect x={field.length - field.endzone} y={0} width={field.endzone} height={field.width} fill={COLOURS.endzone} />
+            <rect {...box(0, 0, field.endzone, field.width)} fill={COLOURS.endzone} />
+            <rect {...box(field.length - field.endzone, 0, field.length, field.width)} fill={COLOURS.endzone} />
           </>
         )}
         {fieldLines(field).map(([a, b]) => [turn(a), turn(b)] as const).map(([a, b], k) => (
           <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={COLOURS.chalk} strokeWidth={0.25} />
         ))}
-        {lanes && holder?.team && (
+        {lanes && (
           <polygon
             data-open-space
             points={lanes.map(([x, y]) => `${x},${y}`).join(" ")}
-            fill={colours[holder.team]}
+            fill={spaceColour}
             fillOpacity={0.22}
-            stroke={colours[holder.team]}
+            stroke={spaceColour}
             strokeOpacity={0.55}
             strokeWidth={0.2}
             strokeLinejoin="round"
@@ -237,7 +258,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
               <polyline
                 points={disc.trail.map(([x, y]) => `${x},${y}`).join(" ")}
                 fill="none"
-                stroke={COLOURS.disc}
+                stroke={discColour}
                 strokeOpacity={0.6}
                 strokeWidth={0.5}
                 strokeLinecap="round"
@@ -249,7 +270,8 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
               cx={disc.at[0] + (disc.holder !== null ? 1.2 : 0)}
               cy={disc.at[1] - (disc.holder !== null ? 1.2 : 0)}
               r={0.7}
-              fill={COLOURS.disc}
+              data-colour={discColour}
+              fill={discColour}
               stroke="#111827"
               strokeWidth={0.12}
               filter={`url(#${glow})`}
@@ -269,25 +291,53 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
           Marking (within 5 m)
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="inline-block size-1.5 rounded-full bg-white ring-1 ring-black/40" />
+          <span aria-hidden className="inline-block size-1.5 rounded-full ring-1 ring-black/40" style={{ background: discColour }} />
           Disc
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="inline-block size-2.5 rounded-sm bg-white/25 ring-1 ring-white/50" />
+          <span aria-hidden className="inline-block size-2.5 rounded-sm opacity-60 ring-1 ring-white/50" style={{ background: spaceColour }} />
           Open space from the disc
         </span>
         <button
           type="button"
-          aria-pressed={flipped}
-          onClick={() => setFlippedFilms(flipped ? flippedFilms.filter((id) => id !== filmId) : [...flippedFilms, filmId])}
+          onClick={() => setView({ ...mapView, rotation: nextRotation(rotation) })}
           className={`${btn} ml-auto px-2 py-0.5 text-xs`}
-          title="Turn the map end for end, to match the side the camera is on"
+          title="Turn the map a quarter turn clockwise, to match the camera"
         >
-          Flip ends
+          Rotate 90° <span className="text-soft">({rotation}°)</span>
         </button>
       </div>
+      <details className="text-xs">
+        <summary className="cursor-pointer text-soft">Colours</summary>
+        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
+          {COLOUR_PARTS.map((part) => (
+            <label key={part} className="flex items-center gap-2">
+              <span aria-hidden className="inline-block size-3 shrink-0 rounded-full ring-1 ring-white/70" style={{ background: part === "A" ? colours.A : part === "B" ? colours.B : part === "disc" ? discColour : spaceColour }} />
+              <span className="w-20 shrink-0">{part === "A" || part === "B" ? teamLabel(part) : PART_LABELS[part]}</span>
+              <select
+                className={`${fieldClass} min-w-0 flex-1 py-0.5 text-xs`}
+                aria-label={`${PART_LABELS[part]} colour`}
+                value={mapView.colours[part] ?? ""}
+                onChange={(e) => {
+                  const colours = { ...mapView.colours };
+                  if (e.target.value) colours[part] = e.target.value as PaletteName;
+                  else delete colours[part];
+                  setView({ ...mapView, colours });
+                }}
+              >
+                <option value="">{part === "A" || part === "B" ? "Shirt colour" : part === "disc" ? "White" : "Team with the disc"}</option>
+                {(Object.keys(PALETTE) as PaletteName[]).map((name) => (
+                  <option key={name} value={name}>
+                    {PALETTE[name].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+      </details>
       <p className="text-xs text-soft">
-        From the field mapping and shirt colours: an estimate. Mapped moments only. Between throws the disc is shown with
+        From the field mapping and shirt colours: an estimate. Rotation and colours are kept for this film in this browser. Mapped moments only. Between throws the disc is shown with
         the catcher or the next thrower, whoever is nearer in time. Open space is where a throw from the disc gets before
         a defender is in the way, shaded in the colour of the team with the disc.
       </p>
