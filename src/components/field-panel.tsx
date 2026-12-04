@@ -96,7 +96,8 @@ export function FieldPanel({
 
   const firstMark = (id: FieldId) => {
     const marks = info.fields.find((f) => f.id === id)?.landmarks ?? [];
-    return (marks[2] ?? marks[0])?.id ?? null;
+    // An anchor starts on the first landmark in the list; the coach can pick another before clicking.
+    return marks[0]?.id ?? null;
   };
 
   const start = () => {
