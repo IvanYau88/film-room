@@ -194,10 +194,10 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   const counts = { A: players.filter((p) => p.team === "A").length, B: players.filter((p) => p.team === "B").length };
 
   return (
-    <div className="space-y-2" data-field-map>
+    <div className="space-y-2 px-1" data-field-map>
       <svg
         viewBox={view}
-        className="mx-auto max-h-[70vh] w-full rounded-lg"
+        className="mx-auto max-h-[55vh] w-full rounded-lg"
         role="img"
         aria-label={`Field map: ${players.length} players${disc ? ", the disc" : ""}${lanes ? ", open space" : ""}`}
       >
@@ -309,13 +309,13 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
       </div>
       <details className="text-xs">
         <summary className="cursor-pointer text-soft">Colours</summary>
-        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
+        <div className="mt-2 space-y-2">
           {COLOUR_PARTS.map((part) => (
             <label key={part} className="flex items-center gap-2">
               <span aria-hidden className="inline-block size-3 shrink-0 rounded-full ring-1 ring-white/70" style={{ background: part === "A" ? colours.A : part === "B" ? colours.B : part === "disc" ? discColour : spaceColour }} />
-              <span className="w-20 shrink-0">{part === "A" || part === "B" ? teamLabel(part) : PART_LABELS[part]}</span>
+              <span className="w-24 shrink-0">{part === "A" || part === "B" ? teamLabel(part) : PART_LABELS[part]}</span>
               <select
-                className={`${fieldClass} min-w-0 flex-1 py-0.5 text-xs`}
+                className={`${fieldClass} min-w-0 flex-1 !py-1 !text-xs`}
                 aria-label={`${PART_LABELS[part]} colour`}
                 value={mapView.colours[part] ?? ""}
                 onChange={(e) => {
