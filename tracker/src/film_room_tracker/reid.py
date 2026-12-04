@@ -37,6 +37,12 @@ log = logging.getLogger(__name__)
 METHOD = "reid-cnn"
 VERSION = 1
 DIMS = 64
+#: The same looks from CLIP ViT-B/16 (OpenAI weights through open_clip, MIT) fine-tuned on the names, in place
+#: of the small network trained from nothing: on 10-21, held out of training, 90% of named tracks went to the
+#: right player first from earlier shots, against 84% (tracker README "Looks learned from names"). GPU only.
+CLIP_METHOD = "reid-clip"
+CLIP_VERSION = 1
+BACKBONES = ("small", "clip")
 CROP_H, CROP_W = 128, 64
 #: A box shorter than this (pixels) is too small to read.
 MIN_BOX_PX = 14.0
@@ -251,6 +257,63 @@ def _net(n_classes: int) -> Any:
     return Net()
 
 
+def _clip_net(n_classes: int, pretrained: bool = True) -> Any:
+    """CLIP ViT-B/16's image tower with the same 64-number neck and cosine head as `_net`.
+
+    Takes the crops as `_to_tensor` makes them (128 x 64, the small network's normalization), resizes them to
+    224 x 112 and normalizes them as CLIP expects; the position embedding is resized to that 14 x 7 grid.
+    """
+    import open_clip
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F  # noqa: N812
+
+    if pretrained:
+        model, _, _ = open_clip.create_model_and_transforms("ViT-B-16", pretrained="openai")
+    else:
+        model = open_clip.create_model("ViT-B-16")
+    trunk = model.visual
+    pe = trunk.positional_embedding.data
+    cls, grid = pe[:1], pe[1:]
+    if grid.shape[0] != 14 * 7:
+        g = int(grid.shape[0] ** 0.5)
+        grid = grid.reshape(1, g, g, -1).permute(0, 3, 1, 2)
+        grid = F.interpolate(grid, size=(14, 7), mode="bicubic", align_corners=False)
+        grid = grid.permute(0, 2, 3, 1).reshape(14 * 7, -1)
+        trunk.positional_embedding = nn.Parameter(torch.cat([cls, grid]))
+    trunk.grid_size = (14, 7)
+    if hasattr(trunk, "image_size"):
+        trunk.image_size = (224, 112)
+    mean = torch.tensor([0.4815, 0.4578, 0.4082]).view(1, 3, 1, 1)
+    std = torch.tensor([0.2686, 0.2613, 0.2758]).view(1, 3, 1, 1)
+
+    class ClipNet(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.trunk = trunk
+            self.emb = nn.Linear(trunk.output_dim, DIMS)
+            self.bn = nn.BatchNorm1d(DIMS)
+            self.cls = nn.Linear(DIMS, max(n_classes, 1), bias=False)
+            self.register_buffer("mean", mean, persistent=False)
+            self.register_buffer("std", std, persistent=False)
+
+        def embed(self, x: Any) -> Any:
+            x = x * 0.25 + 0.45  # back to 0..1 from `_to_tensor`
+            x = F.interpolate(x, size=(224, 112), mode="bilinear", align_corners=False)
+            return self.bn(self.emb(self.trunk((x - self.mean) / self.std).float()))
+
+        def forward(self, x: Any) -> Any:
+            return F.linear(F.normalize(self.embed(x)), F.normalize(self.cls.weight)) * 16
+
+    return ClipNet()
+
+
+def _device() -> Any:
+    import torch
+
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
 def _to_tensor(images: np.ndarray) -> Any:
     import torch
 
@@ -266,8 +329,12 @@ def train(
     seed: int = 0,
     confirmed_weight: float = CONFIRMED_WEIGHT,
     on_epoch: Callable[[int, float], None] = lambda e, loss: None,
+    backbone: str = "small",
 ) -> dict[str, Any]:
     """Train on the named players of `films` (result folder, video, naming export) and save the model.
+
+    `backbone` "small" is the small network trained from nothing (method reid-cnn, a CPU is enough); "clip"
+    fine-tunes CLIP ViT-B/16 (method reid-clip, needs a GPU and `scripts/cuda.sh setup-clip`).
 
     Each crop is a player to tell apart from every other (cross-entropy over the named players), so players
     on screen together are kept apart by construction. Names confirmed in Check names weigh
@@ -308,10 +375,26 @@ def train(
         for p in nots:
             if p in index:
                 not_mask[k, index[p]] = True
-    net = _net(len(classes))
+    if backbone not in BACKBONES:
+        raise ValueError(f"backbone {backbone!r}: use one of {', '.join(BACKBONES)}")
+    dev = _device()
     steps = max(1, epochs * (len(images) // batch))
-    opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=5e-4)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-3, total_steps=steps)
+    if backbone == "clip":
+        # Measured settings (scripts/reid-compare): the pretrained trunk moves little, the new neck fast.
+        net = _clip_net(len(classes)).to(dev)
+        head = [p for n, p in net.named_parameters() if n.startswith(("emb", "bn", "cls"))]
+        trunk = [p for n, p in net.named_parameters() if not n.startswith(("emb", "bn", "cls"))]
+        lrs = [1e-5, 1e-4]
+        opt = torch.optim.AdamW(
+            [{"params": trunk, "lr": lrs[0]}, {"params": head, "lr": lrs[1]}], weight_decay=5e-4
+        )
+        sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lrs, total_steps=steps, pct_start=0.1)
+    else:
+        net = _net(len(classes)).to(dev)
+        opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=5e-4)
+        sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-3, total_steps=steps)
+    labels, weights, not_mask = labels.to(dev), weights.to(dev), not_mask.to(dev)
+    amp = dev.type == "cuda" and backbone == "clip"
     net.train()
     for epoch in range(epochs):
         order = torch.randperm(len(images))
@@ -319,8 +402,11 @@ def train(
         for k in range(0, len(images) - batch + 1, batch):
             idx = order[k : k + batch]
             # Bytes made floats a batch at a time: a few films of crops as floats run to gigabytes.
-            x = _augment(_to_tensor(images[idx.numpy()]), rng)
-            loss = _loss(net(x), labels[idx], weights[idx], not_mask[idx])
+            x = _augment(_to_tensor(images[idx.numpy()]), rng).to(dev)
+            idx = idx.to(dev)
+            with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=amp):
+                logits = net(x)
+            loss = _loss(logits.float(), labels[idx], weights[idx], not_mask[idx])
             if not loss.requires_grad:
                 continue
             opt.zero_grad()
@@ -330,11 +416,15 @@ def train(
             total += float(loss.detach())
         on_epoch(epoch, total / max(1, len(images) // batch))
     state = {k: v.cpu() for k, v in net.state_dict().items() if not k.startswith("cls.")}
+    if backbone == "clip":
+        # Half precision on disk: 170 MB instead of 340; the looks it writes keep 2 decimals anyway.
+        state = {k: v.half() if v.is_floating_point() else v for k, v in state.items()}
     model_path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "method": METHOD,
-            "version": VERSION,
+            "method": CLIP_METHOD if backbone == "clip" else METHOD,
+            "version": CLIP_VERSION if backbone == "clip" else VERSION,
+            "backbone": backbone,
             "dims": DIMS,
             "state": state,
             "players": len(classes),
@@ -398,19 +488,29 @@ def load_embedder(model_path: Path) -> tuple[Embedder, str]:
     import torch.nn.functional as F  # noqa: N812
 
     doc = torch.load(model_path, map_location="cpu", weights_only=True)
-    if doc.get("method") != METHOD or doc.get("version") != VERSION:
-        raise ValueError(f"{model_path.name} is not a {METHOD} v{VERSION} model")
-    net = _net(1)
-    net.load_state_dict(doc["state"], strict=False)
-    net.eval()
+    kind = (doc.get("method"), doc.get("version"))
+    if kind == (METHOD, VERSION):
+        net = _net(1)
+    elif kind == (CLIP_METHOD, CLIP_VERSION):
+        net = _clip_net(1, pretrained=False)  # every weight comes from the model file
+    else:
+        raise ValueError(
+            f"{model_path.name} is not a {METHOD} v{VERSION} or {CLIP_METHOD} v{CLIP_VERSION} model"
+        )
+    net.load_state_dict({k: v.float() for k, v in doc["state"].items()}, strict=False)
+    dev = _device()
+    net.to(dev).eval()
 
     @torch.no_grad()
     def embed(images: np.ndarray) -> np.ndarray:
         out = []
         for k in range(0, len(images), 256):
-            x = _to_tensor(images[k : k + 256])
-            out.append(F.normalize(net.embed(x) + net.embed(x.flip(3))).numpy())
+            x = _to_tensor(images[k : k + 256]).to(dev)
+            out.append(F.normalize(net.embed(x) + net.embed(x.flip(3))).float().cpu().numpy())
         return np.concatenate(out) if out else np.zeros((0, DIMS), np.float32)
+
+    embed.method = kind[0]  # type: ignore[attr-defined]
+    embed.version = kind[1]  # type: ignore[attr-defined]
 
     digest = hashlib.sha256(model_path.read_bytes()).hexdigest()[:12]
     return embed, digest
@@ -553,8 +653,8 @@ def embed(
                 look[key] = _rounded(_unit(np.mean(pick, axis=0)))
         track["appearance"] = look
     params: dict[str, Any] = {
-        "method": METHOD,
-        "version": VERSION,
+        "method": getattr(embedder, "method", METHOD),
+        "version": getattr(embedder, "version", VERSION),
         "dims": DIMS,
         "min_box_h_px": MIN_BOX_PX,
         "sample_every_sec": SAMPLE_EVERY_SEC,
