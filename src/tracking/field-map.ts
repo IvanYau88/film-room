@@ -6,7 +6,7 @@
  * The server sends a window of mapped positions in field metres (`buildFieldMap`), the page draws them at
  * the playing time (`playersAt`, `markPairs`, `discOnMap`).
  */
-import { apply, feet, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
+import { apply, feet, type FieldSpec, type FrameMapping, type Mat3, type Vec2 } from "./field";
 import type { Team } from "./field-metrics";
 import { MATCHUP_MAX_M } from "./matchups";
 import type { TrackingFrame } from "./schema";
@@ -100,6 +100,32 @@ function nearestMapped(frames: readonly TrackingFrame[], mappings: readonly (Fra
   return best >= 0 && Math.abs(frames[best]!.t - t) <= 0.5 ? best : -1;
 }
 
+/**
+ * Whether a picture-to-field mapping turns the picture over: which sideline is "sideline 1" depends on how
+ * the anchor was clicked, so some mappings are mirror images of what the camera sees. Read from the sign of
+ * the mapping's local area change at the middle of the picture (picture and map both run x right, y down).
+ */
+export function mirrors(h: Mat3, at: Vec2 = [0.5, 0.6]): boolean {
+  const e = 0.01;
+  const o = apply(h, at);
+  const dx = apply(h, [at[0] + e, at[1]]);
+  const dy = apply(h, [at[0], at[1] + e]);
+  if (!o || !dx || !dy) return false;
+  const a = [dx[0] - o[0], dx[1] - o[1]];
+  const b = [dy[0] - o[0], dy[1] - o[1]];
+  return a[0]! * b[1]! - a[1]! * b[0]! < 0;
+}
+
+/**
+ * A picture point on the map: the field point, turned back over (across the field) when the mapping mirrors
+ * the picture, so the map always has the camera's left on the left.
+ */
+function onMapPoint(h: Mat3, xy: Vec2, field: FieldSpec, mirrored: boolean): Vec2 | null {
+  const at = apply(h, xy);
+  if (!at) return null;
+  return mirrored ? [at[0], field.width - at[1]] : at;
+}
+
 /** Positions in field metres of everyone in play, at most MAP_HZ a second, and the disc flights in the window. */
 export function buildFieldMap({ frames, mappings, field, teams, nameAt, inPlay, hidden, flights = [], picks = {}, offsetSec }: MapInput): FieldMapWindow {
   const out: MapFrame[] = [];
@@ -110,9 +136,10 @@ export function buildFieldMap({ frames, mappings, field, teams, nameAt, inPlay, 
     next = frame.t + 1 / MAP_HZ;
     const playing = inPlay?.[k] ?? null;
     const players: MapPlayer[] = [];
+    const mirrored = mirrors(m.homography);
     for (const det of frame.dets) {
       if (hidden?.has(det.track_id) || (playing && !playing.has(det.track_id))) continue;
-      const at = apply(m.homography, feet(det.box));
+      const at = onMapPoint(m.homography, feet(det.box), field, mirrored);
       if (!at || !onMap(field, at)) continue;
       players.push({ trackId: det.track_id, team: teams.get(det.track_id) ?? null, playerId: nameAt(det.track_id, frame.t), at: round(at) });
     }
@@ -127,7 +154,8 @@ export function buildFieldMap({ frames, mappings, field, teams, nameAt, inPlay, 
     for (const p of f.points) {
       const k = nearestMapped(frames, mappings, p.t);
       // The disc is in the air, so where it projects onto the ground is a little off; near enough to draw.
-      const at = k >= 0 ? apply(mappings[k]!.homography, [p.xy[0], p.xy[1]]) : null;
+      const h = k >= 0 ? mappings[k]!.homography : null;
+      const at = h ? onMapPoint(h, [p.xy[0], p.xy[1]], field, mirrors(h)) : null;
       if (at && onMap(field, at)) points.push({ t: round1(p.t + offsetSec), at: round(at) });
     }
     const pick = picks[String(f.flight_id)];
