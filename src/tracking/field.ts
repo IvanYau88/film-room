@@ -88,10 +88,8 @@ export const ULTIMATE_LANDMARK_IDS = [
   "B-back-1",
   "B-back-2",
   "B-brick",
-  // Not every field marks its middle; where it does (a painted midfield line, cones or a centre mark), they help.
-  "mid-1",
+  // Not every field marks its centre; where it does, it helps, being in the middle of the play.
   "mid-centre",
-  "mid-2",
 ] as const;
 
 export const SOCCER_LANDMARK_IDS = [
@@ -225,9 +223,7 @@ export function landmarks(field: FieldSpec): Landmark[] {
     { id: "A-goal-1", label: "End A goal line, sideline 1 cone", at: [E, 0] },
     { id: "A-goal-2", label: "End A goal line, sideline 2 cone", at: [E, W] },
     { id: "A-brick", label: "End A brick mark", at: [E + K, mid] },
-    { id: "mid-1", label: "Midfield line, sideline 1", at: [L / 2, 0] },
     { id: "mid-centre", label: "Centre of the field (midfield mark)", at: [L / 2, mid] },
-    { id: "mid-2", label: "Midfield line, sideline 2", at: [L / 2, W] },
     { id: "B-goal-1", label: "End B goal line, sideline 1 cone", at: [L - E, 0] },
     { id: "B-goal-2", label: "End B goal line, sideline 2 cone", at: [L - E, W] },
     { id: "B-back-1", label: "End B back line, sideline 1 corner", at: [L, 0] },

@@ -76,8 +76,8 @@ describe("checkAnchor", () => {
     expect(five.maxErrorM!).toBeLessThan(0.01);
   });
 
-  it("takes the midfield marks, where a field has them", () => {
-    const half = checkAnchor(field, click(["A-goal-1", "A-goal-2", "mid-1", "mid-2", "mid-centre"]));
+  it("takes the centre mark, where a field has one", () => {
+    const half = checkAnchor(field, click(["A-goal-1", "A-goal-2", "A-brick", "mid-centre"]));
     expect(half.problem).toBeNull();
     expect(half.maxErrorM!).toBeLessThan(0.01);
     // A mapping from one half of the field still places the far goal line.
