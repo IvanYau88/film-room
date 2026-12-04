@@ -15,7 +15,7 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
 
 - Checks: `npm run lint`, `npm run typecheck`, `npm test` (all must stay clean). Before committing, run the `verify` skill (`.claude/skills/verify`: the checks, `npm run e2e` on the real pages, a look at the screenshots) and the `REVIEW.md` items whose trigger matches the diff.
 - Local dev needs no database or keys: leave `DATABASE_URL` unset (embedded PGlite in `.data/`) and set `LLM_PROVIDER=mock`.
-- Schema lives in `src/db/schema.ts`; after changing it run `npm run db:generate` and commit the SQL in `drizzle/`.
+- Schema lives in `src/db/schema.ts`; after changing it run `npm run db:generate` and commit the SQL in `drizzle/`. Migrations run before the new code is live, so never drop or rename what the running code uses in the same deploy (README "Database changes", `src/db/migrations.test.ts`).
   Keep `.enableRLS()` on every table (Supabase exposes `public` through its Data API) and never use `.prepare()`: the transaction pooler forbids prepared statements. Connection options live in `poolConfigFor` (`src/db/connect.ts`).
 - Pure logic with colocated tests: `src/lib/` (clip ranges, roster matching, video clock, playback clock), `src/agent/` (graph, segmentation, commands), `src/summary/`, `src/voice/` (speech providers, Whisper chunking), `src/pen/` (stroke timing, freeze-frame replay, canvas drawing).
 - Speech providers implement `SpeechProvider` (`src/voice/provider.ts`) and hand the hook final words already on the video clock; the agent never sees provider details. Whisper runs in a Web Worker behind the `WhisperEngine` interface, which tests fake.

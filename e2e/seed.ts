@@ -62,6 +62,17 @@ try {
   await repo.setPlayerNumber(numbered.id, "7");
   await repo.setJerseyVotes(run.id, { "21": { "7": 4, "1": 1 } }, false);
   await repo.createClip(film.id, { startSec: 1, endSec: 6, tag: "positive", note: "Good cut", status: "accepted", playerIds: [named.id] });
+  // A voice draft with a name heard close to a roster name: offered, never applied ("near").
+  await repo.createClip(film.id, {
+    startSec: 20,
+    endSec: 26,
+    tag: "coaching",
+    note: "Late on the mark",
+    status: "pending",
+    source: "voice",
+    playerIds: [],
+    unresolved: [{ mention: `${named.name}y`, reason: "near", candidateIds: [named.id] }],
+  });
   await repo.addHelperKey("Laptop", "0".repeat(64));
   await repo.useHelperKey("0".repeat(64));
   writeFileSync(new URL(".seed.json", import.meta.url), JSON.stringify({ filmId: film.id, playerId: named.id, playerSlug: named.slug, twiceName: twice.name, numberedName: numbered.name }));

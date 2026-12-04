@@ -52,8 +52,9 @@ export interface Film {
 /** A name the agent heard but would not guess; the reviewer picks the player. */
 export interface UnresolvedMention {
   mention: string;
-  reason: "ambiguous" | "unknown";
-  /** Roster ids worth offering first (empty for unknown names). */
+  /** "near": not on the roster as said, but close to one name (heard "Bryan", roster has Ryan); never applied unasked. */
+  reason: "ambiguous" | "unknown" | "near";
+  /** Roster ids worth offering first (empty for unknown names; the close name for "near"). */
   candidateIds: string[];
 }
 

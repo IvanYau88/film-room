@@ -39,7 +39,11 @@ function UnresolvedPrompt({
   return (
     <div className="rounded-lg border border-coaching/40 bg-coaching-bg p-2.5 text-sm">
       <p className="font-medium">
-        {mention.reason === "ambiguous" ? `“${mention.mention}” could be more than one player.` : `“${mention.mention}” is not on the roster.`}{" "}
+        {mention.reason === "ambiguous"
+          ? `“${mention.mention}” could be more than one player.`
+          : mention.reason === "near"
+            ? `Heard “${mention.mention}”, which is close to ${candidates.map((p) => p.name).join(" or ")}.`
+            : `“${mention.mention}” is not on the roster.`}{" "}
         Who is it?
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">

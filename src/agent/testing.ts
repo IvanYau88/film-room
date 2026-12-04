@@ -31,6 +31,7 @@ export class MemoryClipStore implements AgentClipStore {
   private n = 0;
 
   seed(filmId: string, clip: Partial<AgentClip> & { voice?: boolean }): AgentClip {
+    // Drafts unless said otherwise, like the clips the agent makes.
     const stored = {
       id: clip.id ?? `c${++this.n}`,
       filmId,
@@ -39,6 +40,7 @@ export class MemoryClipStore implements AgentClipStore {
       playerIds: clip.playerIds ?? [],
       unresolved: clip.unresolved ?? [],
       voice: clip.voice ?? false,
+      pending: clip.pending ?? true,
     };
     this.clips.push(stored);
     return stored;

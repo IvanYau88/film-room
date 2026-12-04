@@ -145,6 +145,10 @@ How the app connects (`src/db/connect.ts`):
 Schema changes: edit `src/db/schema.ts`, run `npm run db:generate` and commit the new SQL in `drizzle/`.
 The next deploy applies it.
 
+### Database changes
+
+A deploy runs the migrations before Vercel builds the new code, and the old code keeps serving until the new build is live (or for good, if the build fails). So a migration must never take away something the running code uses: no dropped or renamed tables, columns or types, and no changed column types. Add the new thing, ship code that stops using the old one, then drop it in a later migration. `src/db/migrations.test.ts` fails on a migration that does, unless it carries `-- reviewed: destructive` with the reason.
+
 ## Deploy to Vercel
 
 The app deploys as a standard Next.js project.
@@ -245,7 +249,7 @@ Anyone signed in can change theirs by clicking their name in the header.
 There is no email reset: a coach presses **Reset password** next to the account and gets a new password to pass on in person.
 The account is signed out everywhere and can change the password once signed back in.
 
-**Throttling.** Wrong passwords are capped per username and per network, and so are wrong invite codes and account creation (`src/auth/rate-limit.ts`); the network limits leave room for a whole team signing up at one practice.
+**Throttling.** Wrong passwords are capped per username from one network (5 in 15 minutes), per username from everywhere (50) and per network (20), and so are wrong invite codes; account creation is capped too (`src/auth/rate-limit.ts`). The tight cap is per username and network, so someone guessing at the coach's username locks out only themselves; the network limits leave room for a whole team signing up at one practice.
 
 **Sessions.** A sign-in lasts 90 days on that browser, in a signed, HttpOnly cookie.
 "Sign out" in the header ends it.
@@ -285,8 +289,8 @@ It never turns on in production, where a missing `AUTH_SECRET` keeps everyone si
    | Node | What it does |
    | --- | --- |
    | `segment` | Splits the speech into voice commands and per-play thoughts. The LLM only picks word ranges, so times always come from the transcript. |
-   | `applyCommands` | Runs `undo`, `make that clip longer` and `mark that for <name>` against the most recent clip. |
-   | `resolveNames` | Matches spoken names to the roster, exact first, then a clearly closest near match. Ambiguous or unknown names are **not guessed**: they are attached to the clip and shown in the side list for you to pick. |
+   | `applyCommands` | Runs `undo`, `make that clip longer` and `mark that for <name>` against the most recent clip, only while it is still pending. |
+   | `resolveNames` | Matches spoken names to the roster exactly. Close, ambiguous or unknown names are **not guessed**: they are attached to the clip and shown in the side list for you to pick, a close one (heard "Suraya", roster has Sureyya) with that player offered as one click. |
    | `draftClips` | Start is backed up 6 seconds from where you began speaking, end is where you stopped, and the LLM chooses a tag and writes a one-line summary. |
    | `awaitReview` | Saves the drafts as `pending` clips and ends. Nothing counts until you accept it in the side list. |
 
@@ -294,7 +298,7 @@ The agent only hears you, not the video, and tags from what you say.
 It never describes what happened on the field beyond your words.
 
 Commands in the same burst of speech as a comment are applied before the comment is drafted.
-`undo` only removes clips the voice agent made, and a clip's "longer" adds 3 seconds on each side.
+`undo` only removes clips the voice agent made, and a clip's "longer" adds 3 seconds on each side. Commands never change or remove an accepted clip (it may be on a player's page): accepted clips are edited on their card.
 
 The default provider is OpenRouter, which uses the OpenAI-compatible chat completions API with structured JSON output.
 Free-tier models are rate limited and vary in how well they follow the output schema, so set `LLM_MODEL` to a stronger model if drafts or summaries come back malformed.

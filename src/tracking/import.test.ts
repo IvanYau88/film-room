@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
 import { steadyStart, trailingVelocity } from "./links";
-import { prepareRun, readChunk, TrackingImportError, uploadSource, type TrackingSource } from "./import";
+import { prepareRun, readChunk, MAX_CHUNK_UNPACKED_BYTES, TrackingImportError, uploadSource, type TrackingSource } from "./import";
 import { TrackingSchemaError } from "./schema";
 import { resolveThrows, throwDraft } from "./throws";
 
@@ -175,6 +175,12 @@ describe("uploadSource", () => {
     await expect(prepareRun(uploadSource(header(2), async () => realChunk()))).rejects.toThrow(
       "chunks/0001.json.gz holds chunk 0 instead",
     );
+  });
+
+  it("refuses a chunk that unpacks to far more than any real one", async () => {
+    // 80 MB of zeros packs to about 80 KB: small enough to upload, too big to unpack.
+    const bomb = gzipSync(Buffer.alloc(MAX_CHUNK_UNPACKED_BYTES + 16 * 1024 * 1024));
+    await expect(prepareRun(uploadSource(header(1), async () => bomb))).rejects.toThrow("chunks/0000.json.gz unpacks to more than 64 MB");
   });
 });
 
