@@ -217,3 +217,26 @@ def test_the_command_writes_the_result_and_the_report(tracked: tuple[Path, Path]
     report = json.loads((tmp_path / "out" / REPORT).read_text())
     assert report["propagator"] in (None, {"name": "color", "package": "film-room-tracker"})
     output.validate("header", json.loads((tmp_path / "out" / "header.json").read_text()))
+
+
+def test_a_break_at_a_scene_cut_opens_no_window() -> None:
+    from film_room_tracker.masks import _Det, _Frame
+
+    # Track 1 stands still until the cut at 2.0 s; track 2 starts on the same spot right after it (the next
+    # drone flight). On real film every track ends at a cut, so this happens to most players.
+    box = np.array([100.0, 100.0, 112.0, 130.0])
+    frames = [_Frame(i, i / 15, [_Det(1 if i < 30 else 2, box, False)]) for i in range(60)]
+    p = MaskParams()
+    assert find_events(frames, 640, 360, p, [2.0]) == []
+    assert [e.kind for e in find_events(frames, 640, 360, p, [])] == ["gap"]
+
+
+def test_a_window_that_would_reach_across_a_cut_is_left_alone() -> None:
+    from film_room_tracker.masks import Window, _Det, _Frame, plan_window
+
+    box1 = np.array([100.0, 100.0, 112.0, 130.0])
+    box2 = np.array([140.0, 100.0, 152.0, 130.0])
+    frames = [_Frame(i, i / 15, [_Det(1, box1, False), _Det(2, box2, False)]) for i in range(60)]
+    w = Window(1.0, 2.5, {1, 2}, {"near"})
+    plan_window(w, frames, 640, 360, [2.0], MaskParams(crop_min_player_px=1))
+    assert w.outcome == "spans-cut"

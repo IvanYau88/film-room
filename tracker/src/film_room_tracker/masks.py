@@ -169,7 +169,12 @@ class Window:
     switch_t: float | None = None
 
 
-def find_events(frames: list[_Frame], width: int, height: int, p: MaskParams) -> list[Event]:
+def find_events(
+    frames: list[_Frame], width: int, height: int, p: MaskParams, scene_cuts: list[float] | None = None
+) -> list[Event]:
+    """Near and gap events. A gap across a scene cut is no event: every track ends at a cut, and masks cannot
+    follow a player from one drone flight into the next."""
+    cuts = scene_cuts or []
     events: list[Event] = []
     if not p.gaps_only:
         open_: dict[tuple[int, int], list[float]] = {}
@@ -209,6 +214,7 @@ def find_events(frames: list[_Frame], width: int, height: int, p: MaskParams) ->
             for ts, other, obox in starts
             if other != tid
             and te - 0.2 < ts <= te + p.gap_sec
+            and not any(min(te, ts) < c <= max(te, ts) for c in cuts)
             and np.linalg.norm(_center(obox) - _center(box)) <= p.gap_heights * h
         ]
         if near:
@@ -302,7 +308,10 @@ def plan_window(
         w.outcome = "no-clear-seed"
         return
     _, seed_frame, seeds = best
-    cut_after = min((c for c in scene_cuts if c > w.end_t), default=float("inf"))
+    if any(seed_frame.t < c <= w.end_t for c in scene_cuts):
+        w.outcome = "spans-cut"
+        return
+    cut_after = min((c for c in scene_cuts if c > seed_frame.t), default=float("inf"))
     stop_t = min(w.end_t + p.post_sec, cut_after - 1e-6)
     span = frames[
         bisect.bisect_left(frames, seed_frame.t, key=lambda f: f.t) : bisect.bisect_right(
@@ -526,7 +535,7 @@ def run_masks(
     width, height = header["video"]["width"], header["video"]["height"]
     frames = _frames_of(raw_frames, width, height)
     cuts = _scene_cuts(header)
-    events = find_events(frames, width, height, p)
+    events = find_events(frames, width, height, p, cuts)
     windows = group_windows(events, cuts, p)
     if p.max_windows is not None:
         windows = windows[: p.max_windows]
@@ -580,8 +589,13 @@ def run_masks(
 
     # Apply swaps in time order; each must leave the frames consistent on its own.
     history: list[tuple[float, dict[int, int]]] = []
+    claimed: set[int] = set()  # tracks (as tracked) whose boxes a window already handed to another track
     for w in sorted((w for w in windows if w.outcome == "swap"), key=lambda w: w.switch_t or 0):
         assert w.switch_t is not None
+        moved = {a for a, b in w.claims.items() if a != b}
+        if moved & claimed:
+            w.outcome = "conflict"  # two windows each gave one track's boxes to a different player
+            continue
         # Ids may have moved at an earlier window; claims are on the current ids at switch time.
         claims = {_id_at(history, a, w.switch_t): _id_at(history, b, w.switch_t) for a, b in w.claims.items()}
         relabeled = _relabel(raw_frames, claims, w.switch_t)
@@ -590,6 +604,7 @@ def run_masks(
             continue
         raw_frames = relabeled
         history.append((w.switch_t, claims))
+        claimed |= moved
 
     new_header = _rebuild_header(header, raw_frames, history)
     known = {t["track_id"] for t in new_header["tracks"]}
