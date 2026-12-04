@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS, type FrameMapping } from "./field";
-import { buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, markPairs, mirrors, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
+import { buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, throwLengths, markPairs, mirrors, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
 import type { TrackingFrame } from "./schema";
 
 const field = FIELDS.wfdf;
@@ -162,5 +162,31 @@ describe("following a player", () => {
     const path = followPath(frames, { playerId: "ryan" }, 12.7, 1);
     expect(path).toHaveLength(1);
     expect(path[0]![0]![0]).toBe(20);
+  });
+});
+
+describe("throw lengths", () => {
+  const frames = [0, 1, 2, 3, 4].map((t) => frame(t, []));
+  const flight = (id: number, from: number, to: number, x0: number, x1: number) => ({
+    flight_id: id,
+    first_t: from,
+    last_t: to,
+    points: [
+      { t: from, xy: [x0, 0.2] as const },
+      { t: (from + to) / 2, xy: [(x0 + x1) / 2, 0.25] as const },
+      { t: to, xy: [x1, 0.2] as const },
+    ],
+    receiver_track_id: null,
+    thrower_track_id: null,
+  });
+
+  it("measures each flight on the field from its first point to its last", () => {
+    const out = throwLengths([flight(1, 1, 2, 0.1, 0.4)], frames, frames.map(() => mapping), field);
+    expect(out).toEqual([{ flightId: 1, m: 30 }]);
+  });
+
+  it("leaves out flights running past the frames, and moments with no mapping", () => {
+    expect(throwLengths([flight(1, 3, 6, 0.1, 0.4)], frames, frames.map(() => mapping), field)).toEqual([]);
+    expect(throwLengths([flight(1, 1, 2, 0.1, 0.4)], frames, frames.map(() => null), field)).toEqual([]);
   });
 });
