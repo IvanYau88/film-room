@@ -19,8 +19,10 @@ const BLEND_MAX_SEC = 1;
 const STALE_SEC = 0.6;
 /** Points of the disc's trail, seconds behind it. */
 export const TRAIL_SEC = 1;
-/** After a catch the disc is drawn on the receiver until the next throw, at most this long. */
-const HELD_MAX_SEC = 10;
+/** With no thrower or catcher known, a player this close to where the disc lies is taken to hold it. */
+const NEAR_HOLDER_M = 3;
+/** Between throws the disc is drawn with whoever holds it, guessed from the throws either side, this long at most. */
+const HELD_MAX_SEC = 30;
 
 export interface MapPlayer {
   trackId: number;
@@ -47,6 +49,8 @@ export interface MapFlight {
   points: MapDiscPoint[];
   /** The track nearest where the flight ended, the tracker's guess at the receiver. */
   receiverTrackId: number | null;
+  /** Who threw it: the coach's pick when it is a track, else the tracker's guess. */
+  throwerTrackId: number | null;
 }
 
 export interface FieldMapWindow {
@@ -71,7 +75,10 @@ export interface MapInput {
     last_t: number;
     points: readonly { t: number; xy: readonly [number, number] }[];
     receiver_track_id: number | null;
+    thrower_track_id: number | null;
   }[];
+  /** The coach's thrower picks by flight id (a track, or a roster player with no track). */
+  picks?: Readonly<Record<string, number | { playerId: string }>>;
   /** Seconds to add to file time for YouTube time. */
   offsetSec: number;
 }
@@ -94,7 +101,7 @@ function nearestMapped(frames: readonly TrackingFrame[], mappings: readonly (Fra
 }
 
 /** Positions in field metres of everyone in play, at most MAP_HZ a second, and the disc flights in the window. */
-export function buildFieldMap({ frames, mappings, field, teams, nameAt, inPlay, hidden, flights = [], offsetSec }: MapInput): FieldMapWindow {
+export function buildFieldMap({ frames, mappings, field, teams, nameAt, inPlay, hidden, flights = [], picks = {}, offsetSec }: MapInput): FieldMapWindow {
   const out: MapFrame[] = [];
   let next = -Infinity;
   for (const [k, frame] of frames.entries()) {
@@ -123,7 +130,9 @@ export function buildFieldMap({ frames, mappings, field, teams, nameAt, inPlay, 
       const at = k >= 0 ? apply(mappings[k]!.homography, [p.xy[0], p.xy[1]]) : null;
       if (at && onMap(field, at)) points.push({ t: round1(p.t + offsetSec), at: round(at) });
     }
-    if (points.length >= 2) mapFlights.push({ flightId: f.flight_id, points, receiverTrackId: f.receiver_track_id });
+    const pick = picks[String(f.flight_id)];
+    const throwerTrackId = typeof pick === "number" ? pick : typeof pick === "object" ? null : f.thrower_track_id;
+    if (points.length >= 2) mapFlights.push({ flightId: f.flight_id, points, receiverTrackId: f.receiver_track_id, throwerTrackId });
   }
   return { field, frames: out, flights: mapFlights };
 }
@@ -192,17 +201,28 @@ export function markPairs(players: readonly MapPlayer[], maxM = MATCHUP_MAX_M): 
   return pairs;
 }
 
+/** Where the disc is: in the air, or with the player holding it (`holder`), or where a flight ended or starts. */
+export interface MapDisc {
+  at: Vec2;
+  /** The last TRAIL_SEC of the flight, ending at `at`; empty when the disc is not flying. */
+  trail: Vec2[];
+  flying: boolean;
+  /** The track holding it, when it is with a player on the map. */
+  holder: number | null;
+}
+
 /**
- * The disc at YouTube time t: in the air, blended between its points with a trail of the last TRAIL_SEC;
- * after a catch, on the receiver until the next throw (at most HELD_MAX_SEC). Null when it is not known.
+ * The disc at YouTube time t. In the air: blended between its points with a trail of the last TRAIL_SEC.
+ * Between throws: with the catcher of the last throw or the thrower of the next, whichever is nearer in time
+ * (both within HELD_MAX_SEC), on them when they are on the map, else where that flight ended or starts (with
+ * the player standing there, if one is within NEAR_HOLDER_M).
+ * Null when no throw is near enough to tell.
  */
-export function discOnMap(
-  flights: readonly MapFlight[],
-  players: readonly MapPlayer[],
-  t: number,
-): { at: Vec2; trail: Vec2[]; flying: boolean } | null {
+export function discOnMap(flights: readonly MapFlight[], players: readonly MapPlayer[], t: number): MapDisc | null {
   const sorted = [...flights].sort((a, b) => a.points[0]!.t - b.points[0]!.t);
-  for (const [i, f] of sorted.entries()) {
+  let before: MapFlight | null = null;
+  let after: MapFlight | null = null;
+  for (const f of sorted) {
     const pts = f.points;
     const first = pts[0]!;
     const last = pts.at(-1)!;
@@ -214,13 +234,68 @@ export function discOnMap(
       const k = b.t === a.t ? 1 : Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t)));
       const at: Vec2 = [a.at[0] + (b.at[0] - a.at[0]) * k, a.at[1] + (b.at[1] - a.at[1]) * k];
       const trail = pts.filter((p) => p.t >= t - TRAIL_SEC && p.t < t).map((p) => p.at);
-      return { at, trail: [...trail, at], flying: true };
+      return { at, trail: [...trail, at], flying: true, holder: null };
     }
-    const nextStart = sorted[i + 1]?.points[0]!.t ?? Infinity;
-    if (t > last.t && t < nextStart && t - last.t <= HELD_MAX_SEC && f.receiverTrackId !== null) {
-      const holder = players.find((p) => p.trackId === f.receiverTrackId);
-      if (holder) return { at: holder.at, trail: [], flying: false };
-    }
+    if (last.t < t) before = f;
+    else if (!after && first.t > t) after = f;
   }
-  return null;
+  const sinceCatch = before ? t - before.points.at(-1)!.t : Infinity;
+  const untilThrow = after ? after.points[0]!.t - t : Infinity;
+  if (Math.min(sinceCatch, untilThrow) > HELD_MAX_SEC) return null;
+  const [trackId, spot] =
+    sinceCatch <= untilThrow ? [before!.receiverTrackId, before!.points.at(-1)!.at] : [after!.throwerTrackId, after!.points[0]!.at];
+  const holder =
+    (trackId === null ? undefined : players.find((p) => p.trackId === trackId)) ??
+    players
+      .map((p) => ({ p, d: Math.hypot(p.at[0] - spot[0], p.at[1] - spot[1]) }))
+      .filter((x) => x.d <= NEAR_HOLDER_M)
+      .sort((a, b) => a.d - b.d)[0]?.p;
+  return holder ? { at: holder.at, trail: [], flying: false, holder: holder.trackId } : { at: spot, trail: [], flying: false, holder: null };
+}
+
+/** Open lanes reach at most this far from the disc: a long huck. */
+export const LANE_RANGE_M = 45;
+/** A defender blocks a lane this far either side of where they stand (arms and a step). */
+const REACH_M = 1.5;
+/** And this much angle more either side, for the ground they make up while the disc flies. */
+const CLOSE_RAD = 0.05;
+/** Directions the fan is drawn in, all the way round. */
+const LANE_STEPS = 180;
+
+/**
+ * The open space around the disc: in each direction, how far a throw goes before a defender is in its way
+ * (their reach plus a little closing speed, so a near defender, the mark above all, cuts off a wide cone and a
+ * far one a narrow one), or the field ends, or LANE_RANGE_M. Returned as the outline of that fan, to draw as
+ * cones of open field the way the defence leaves them. A rough picture, not a throwing model.
+ */
+export function openLanes(from: Vec2, defenders: readonly Vec2[], field: Pick<FieldSpec, "length" | "width">): Vec2[] {
+  const blocks = defenders
+    .map(([x, y]) => {
+      const d = Math.hypot(x - from[0], y - from[1]);
+      return { d, angle: Math.atan2(y - from[1], x - from[0]), half: Math.atan2(REACH_M, d) + CLOSE_RAD };
+    })
+    .filter((b) => b.d > 0.01);
+  const out: Vec2[] = [];
+  for (let i = 0; i < LANE_STEPS; i++) {
+    const a = (2 * Math.PI * i) / LANE_STEPS - Math.PI;
+    let r = Math.min(LANE_RANGE_M, toEdge(from, a, field));
+    for (const b of blocks) {
+      let diff = Math.abs(a - b.angle);
+      if (diff > Math.PI) diff = 2 * Math.PI - diff;
+      if (diff < b.half) r = Math.min(r, Math.max(0, b.d - REACH_M));
+    }
+    out.push([from[0] + r * Math.cos(a), from[1] + r * Math.sin(a)]);
+  }
+  return out;
+}
+
+/** Distance from `from` in direction `a` to the edge of the field (0 when `from` is off it). */
+function toEdge(from: Vec2, a: number, { length, width }: Pick<FieldSpec, "length" | "width">): number {
+  const [x, y] = from;
+  if (x < 0 || x > length || y < 0 || y > width) return 0;
+  const dx = Math.cos(a);
+  const dy = Math.sin(a);
+  const tx = dx > 1e-9 ? (length - x) / dx : dx < -1e-9 ? -x / dx : Infinity;
+  const ty = dy > 1e-9 ? (width - y) / dy : dy < -1e-9 ? -y / dy : Infinity;
+  return Math.min(tx, ty);
 }

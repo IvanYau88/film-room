@@ -424,8 +424,22 @@ test("the map shows everyone on a diagram of the field, in their team's colours"
   const map = page.locator("[data-field-map]");
   await expect(map.getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
   expect(await map.locator("[data-player]").count()).toBeGreaterThan(0);
+  // The disc is shown between throws too (the first throw starts half a second in).
+  await expect(map.locator("[data-disc]")).toHaveCount(1);
   await expect(map).toContainText("Marking (within 5 m)");
   await checkPage(page, "field-map");
+  // Flip ends turns the map end for end, and the film remembers it.
+  const firstX = async () => Number(await map.locator("[data-player] circle").first().getAttribute("cx"));
+  const before = await firstX();
+  const flip = map.getByRole("button", { name: "Flip ends" });
+  await flip.click();
+  await expect(flip).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(firstX).not.toBe(before);
+  await page.reload();
+  await settle(page);
+  await page.getByRole("tab", { name: /^Map/ }).click();
+  await expect(map.getByRole("button", { name: "Flip ends" })).toHaveAttribute("aria-pressed", "true");
+  await checkPage(page, "field-map-flipped");
   expect(errors).toEqual([]);
 });
 

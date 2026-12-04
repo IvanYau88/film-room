@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS, type FrameMapping } from "./field";
-import { buildFieldMap, discOnMap, markPairs, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
+import { buildFieldMap, discOnMap, LANE_RANGE_M, markPairs, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
 import type { TrackingFrame } from "./schema";
 
 const field = FIELDS.wfdf;
@@ -47,12 +47,14 @@ describe("field map", () => {
       nameAt: () => null,
       offsetSec: 0,
       flights: [
-        { flight_id: 4, first_t: 0, last_t: 1, points: [{ t: 0, xy: [0.3, 0.2] }, { t: 1, xy: [0.4, 0.2] }], receiver_track_id: 1 },
-        { flight_id: 5, first_t: 50, last_t: 51, points: [{ t: 50, xy: [0.3, 0.2] }, { t: 51, xy: [0.4, 0.2] }], receiver_track_id: null },
+        { flight_id: 4, first_t: 0, last_t: 1, points: [{ t: 0, xy: [0.3, 0.2] }, { t: 1, xy: [0.4, 0.2] }], receiver_track_id: 1, thrower_track_id: 2 },
+        { flight_id: 5, first_t: 50, last_t: 51, points: [{ t: 50, xy: [0.3, 0.2] }, { t: 51, xy: [0.4, 0.2] }], receiver_track_id: null, thrower_track_id: null },
       ],
+      // The coach picked another thrower: a track wins over the tracker's guess.
+      picks: { "4": 3 },
     });
     expect(map.frames.map((f) => f.t)).toEqual([0, 1]);
-    expect(map.flights).toEqual([{ flightId: 4, receiverTrackId: 1, points: [{ t: 0, at: [30, 20] }, { t: 1, at: [40, 20] }] }]);
+    expect(map.flights).toEqual([{ flightId: 4, receiverTrackId: 1, throwerTrackId: 3, points: [{ t: 0, at: [30, 20] }, { t: 1, at: [40, 20] }] }]);
   });
 
   it("glides players between position frames and drops ones too old to draw", () => {
@@ -72,20 +74,50 @@ describe("field map", () => {
     expect(pairs.map(([a, b]) => [a.trackId, b.trackId])).toEqual([[1, 2]]);
   });
 
-  it("draws the disc in flight with a trail, then with the catcher until the next throw", () => {
+  it("shows the disc at all times: in flight with a trail, then with the catcher or the next thrower", () => {
     const flights: MapFlight[] = [
-      { flightId: 1, receiverTrackId: 7, points: [{ t: 10, at: [10, 10] }, { t: 10.5, at: [15, 10] }, { t: 11, at: [20, 10] }] },
-      { flightId: 2, receiverTrackId: null, points: [{ t: 14, at: [30, 10] }, { t: 15, at: [40, 10] }] },
+      { flightId: 1, receiverTrackId: 7, throwerTrackId: 6, points: [{ t: 10, at: [10, 10] }, { t: 10.5, at: [15, 10] }, { t: 11, at: [20, 10] }] },
+      { flightId: 2, receiverTrackId: null, throwerTrackId: 8, points: [{ t: 20, at: [30, 10] }, { t: 21, at: [40, 10] }] },
     ];
-    const players = [p(7, "A", 21, 11)];
+    const players = [p(6, "A", 9, 9), p(7, "A", 21, 11), p(8, "A", 29, 9)];
     const flying = discOnMap(flights, players, 10.75)!;
     expect(flying.flying).toBe(true);
     expect(flying.at).toEqual([17.5, 10]);
     expect(flying.trail).toEqual([[10, 10], [15, 10], [17.5, 10]]);
-    expect(discOnMap(flights, players, 12)).toEqual({ at: [21, 11], trail: [], flying: false });
-    expect(discOnMap(flights, [], 12)).toBeNull();
-    expect(discOnMap(flights, players, 9)).toBeNull();
-    // After the second flight nobody is known to have caught it.
-    expect(discOnMap(flights, players, 16)).toBeNull();
+    // Just after the catch: with the catcher. Nearer the next throw: with its thrower.
+    expect(discOnMap(flights, players, 12)).toEqual({ at: [21, 11], trail: [], flying: false, holder: 7 });
+    expect(discOnMap(flights, players, 18)).toEqual({ at: [29, 9], trail: [], flying: false, holder: 8 });
+    // Before the first throw, with its thrower; the holder off the map leaves it where the flight ends.
+    expect(discOnMap(flights, players, 5)!.holder).toBe(6);
+    expect(discOnMap(flights, [], 12)).toEqual({ at: [20, 10], trail: [], flying: false, holder: null });
+    // With no catcher known, whoever stands right where it came down has it.
+    const unknown = flights.map((f) => ({ ...f, receiverTrackId: null }));
+    expect(discOnMap(unknown, [p(9, "B", 21.5, 10)], 12)!.holder).toBe(9);
+    expect(discOnMap(unknown, [p(9, "B", 30, 10)], 12)!.holder).toBeNull();
+    // Long after the last throw nothing tells where it is.
+    expect(discOnMap(flights, players, 60)).toBeNull();
+  });
+
+  it("leaves open cones where no defender is in the way, a near mark cutting off the most", () => {
+    const field = { length: 100, width: 37 };
+    const from: [number, number] = [50, 18.5];
+    const reach = (outline: [number, number][], angle: number) => {
+      const k = Math.round(((angle + Math.PI) / (2 * Math.PI)) * outline.length) % outline.length;
+      const [x, y] = outline[k]!;
+      return Math.hypot(x - from[0], y - from[1]);
+    };
+    const open = openLanes(from, [], field);
+    expect(reach(open, 0)).toBeCloseTo(LANE_RANGE_M, 5);
+    // Across the field the sideline comes first.
+    expect(reach(open, Math.PI / 2)).toBeCloseTo(18.5, 5);
+    // A mark 2 m away upfield closes upfield and a wide cone around it, but not the dump behind.
+    const marked = openLanes(from, [[52, 18.5]], field);
+    expect(reach(marked, 0)).toBeLessThan(1);
+    expect(reach(marked, 0.5)).toBeLessThan(1);
+    expect(reach(marked, Math.PI)).toBeCloseTo(LANE_RANGE_M, 5);
+    // A deep defender only cuts a narrow lane, and only beyond where they stand.
+    const deep = openLanes(from, [[80, 18.5]], field);
+    expect(reach(deep, 0)).toBeCloseTo(28.5, 1);
+    expect(reach(deep, 0.3)).toBeCloseTo(LANE_RANGE_M, 5);
   });
 });
