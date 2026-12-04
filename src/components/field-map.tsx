@@ -3,12 +3,14 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
-import { fieldLines } from "@/tracking/field";
+import { fieldLines, type Vec2 } from "@/tracking/field";
 import { discOnMap, markPairs, playersAt, type FieldMapWindow, type MapPlayer } from "@/tracking/field-map";
 import type { Team } from "@/tracking/field-metrics";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
 import type { PlayerHandle } from "./youtube-player";
+import { storedSetting, useStoredSetting } from "./stored-setting";
+import { btn } from "./ui";
 
 /** Seconds of positions per request (the route allows 30). */
 const WINDOW_SEC = 20;
@@ -40,6 +42,23 @@ interface Props {
 type MapResponse = FieldMapWindow & { opponentsMarked: boolean };
 
 /**
+ * Films whose map is turned end for end, per browser: the coach lines the map up with the camera's side of
+ * the field, which differs by venue, so it is remembered per film.
+ */
+const flippedSetting = storedSetting<string[]>(
+  "film-room:map-flipped",
+  (raw) => {
+    try {
+      const v: unknown = JSON.parse(raw ?? "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  },
+  (ids) => (ids.length ? JSON.stringify(ids) : null),
+);
+
+/**
  * A bird's-eye diagram of the field beside the video: everyone in play as a dot in their team's colour, a
  * line from each player to the opponent marking them, and the disc with a short trail. Follows the video as
  * it plays, read every animation frame like the overlays.
@@ -51,6 +70,8 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   const [failed, setFailed] = useState("");
   const [t, setT] = useState(0);
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
+  const [flippedFilms, setFlippedFilms] = useStoredSetting(flippedSetting, []);
+  const flipped = flippedFilms.includes(filmId);
   const windows = useMemo(() => (loaded.key === key ? loaded.windows : new Map<number, MapResponse>()), [loaded, key]);
   const error = failed === key;
 
@@ -112,14 +133,18 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
     for (const w of windows.values()) for (const f of w.flights) if (!seen.has(f.flightId)) seen.set(f.flightId, f);
     return [...seen.values()];
   }, [windows]);
-  const players = playersAt(frames, t);
-  const pairs = markPairs(players);
-  const disc = discOnMap(flights, players, t);
+  const placed = playersAt(frames, t);
+  const found = discOnMap(flights, placed, t);
 
   if (!current) {
     return <p className="text-sm text-soft">{error ? "Could not load the field map." : "Loading the field map…"}</p>;
   }
   const { field } = current;
+  // Turned end for end: each point to the opposite corner, so names stay upright.
+  const turn = ([x, y]: Vec2): Vec2 => (flipped ? [field.length - x, field.width - y] : [x, y]);
+  const players = placed.map((p) => ({ ...p, at: turn(p.at) }));
+  const pairs = markPairs(players);
+  const disc = found && { ...found, at: turn(found.at), trail: found.trail.map(turn) };
   const pad = 4;
   const view = `${-pad} ${-pad} ${field.length + 2 * pad} ${field.width + 2 * pad}`;
   const ours = current.opponentsMarked ? oursOf(players) : null;
@@ -141,7 +166,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
             <rect x={field.length - field.endzone} y={0} width={field.endzone} height={field.width} fill={COLOURS.endzone} />
           </>
         )}
-        {fieldLines(field).map(([a, b], k) => (
+        {fieldLines(field).map(([a, b]) => [turn(a), turn(b)] as const).map(([a, b], k) => (
           <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={COLOURS.chalk} strokeWidth={0.25} />
         ))}
         {pairs.map(([a, b]) => (
@@ -192,6 +217,15 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
           <span aria-hidden className="inline-block size-2 rounded-full border border-current bg-white" />
           Disc
         </span>
+        <button
+          type="button"
+          aria-pressed={flipped}
+          onClick={() => setFlippedFilms(flipped ? flippedFilms.filter((id) => id !== filmId) : [...flippedFilms, filmId])}
+          className={`${btn} ml-auto px-2 py-0.5 text-xs`}
+          title="Turn the map end for end, to match the side the camera is on"
+        >
+          Flip ends
+        </button>
       </div>
       <p className="text-xs text-soft">
         From the field mapping and shirt colours: an estimate. Mapped moments only; the disc is shown in flight and with the
