@@ -87,11 +87,18 @@ describe("voice agent graph", () => {
     expect(clip.unresolved[0]!.candidateIds.sort()).toEqual(["josh", "joss"]);
   });
 
-  it("matches a clear misspelling but reports it as heard", () => {
+  it("offers a close name for the reviewer to confirm, never applies it", () => {
     const result = resolveMentions(["Suraya"], "Suraya got open", roster);
-    expect(result.playerIds).toEqual(["sureyya"]);
+    expect(result.playerIds).toEqual([]);
     expect(result.fuzzy).toEqual([{ heard: "Suraya", playerId: "sureyya" }]);
-    expect(result.unresolved).toEqual([]);
+    expect(result.unresolved).toEqual([{ mention: "Suraya", reason: "near", candidateIds: ["sureyya"] }]);
+  });
+
+  it("does not put a name that is not on the roster on the nearest player", () => {
+    // "Bryan" is one letter from Ryan, but may well be someone else.
+    const result = resolveMentions(["Bryan"], "Bryan cut deep", roster);
+    expect(result.playerIds).toEqual([]);
+    expect(result.unresolved).toEqual([{ mention: "Bryan", reason: "near", candidateIds: ["ryan"] }]);
   });
 
   describe("voice commands", () => {
@@ -112,6 +119,22 @@ describe("voice agent graph", () => {
       const events = await runAgentTurn({ llm: llmFor(), clips: store }, input("undo"));
       expect(events).toEqual([{ type: "notice", message: "Nothing to undo." }]);
       expect(store.clips).toHaveLength(1);
+    });
+
+    it("undo never deletes an accepted clip", async () => {
+      const store = new MemoryClipStore();
+      store.seed("film1", { id: "voice1", voice: true, pending: false });
+      const events = await runAgentTurn({ llm: llmFor(), clips: store }, input("Undo that."));
+      expect(events).toEqual([{ type: "notice", message: expect.stringContaining("already accepted") }]);
+      expect(store.clips.map((c) => c.id)).toEqual(["voice1"]);
+    });
+
+    it("longer and mark leave an accepted clip alone", async () => {
+      const store = new MemoryClipStore();
+      store.seed("film1", { id: "c", startSec: 20, endSec: 30, playerIds: ["josh"], pending: false });
+      await runAgentTurn({ llm: llmFor(), clips: store }, input("Make that clip longer."));
+      await runAgentTurn({ llm: llmFor(), clips: store }, input("Mark that for Ryan."));
+      expect(store.clips[0]).toMatchObject({ startSec: 20, endSec: 30, playerIds: ["josh"] });
     });
 
     it("make that clip longer extends the latest clip within the film", async () => {

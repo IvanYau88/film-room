@@ -47,9 +47,12 @@ export function resolveMentions(
 
   for (const mention of mentions) {
     const match = matchName(mention, roster);
-    if (match.status === "resolved") {
+    if (match.status === "resolved" && match.kind === "exact") {
       playerIds.add(match.player.id);
-      if (match.kind === "fuzzy") fuzzy.push({ heard: mention, playerId: match.player.id });
+    } else if (match.status === "resolved") {
+      // A close name is a guess ("Bryan" when only Ryan is on the roster): offered to the reviewer, never applied.
+      fuzzy.push({ heard: mention, playerId: match.player.id });
+      unresolved.push({ mention, reason: "near", candidateIds: [match.player.id] });
     } else if (match.status === "ambiguous") {
       unresolved.push({ mention, reason: "ambiguous", candidateIds: match.candidates.map((c) => c.id) });
     } else {
@@ -61,6 +64,12 @@ export function resolveMentions(
 
   return { playerIds: [...playerIds], unresolved, fuzzy };
 }
+
+/**
+ * Voice commands act on the latest clip only while it is a draft. An accepted clip may already be on a player's
+ * page, and a stray "undo that" in commentary, or a command spoken days later, must not delete or change it.
+ */
+const ALREADY_ACCEPTED = "The last clip is already accepted, so voice commands leave it alone. Change it on its card.";
 
 export function buildAgentGraph({ llm, clips }: AgentDeps) {
   /** 1. Split the speech into voice commands and per-play thoughts. */
@@ -96,6 +105,10 @@ export function buildAgentGraph({ llm, clips }: AgentDeps) {
           events.push({ type: "notice", message: "Nothing to undo." });
           continue;
         }
+        if (!target.pending) {
+          events.push({ type: "notice", message: ALREADY_ACCEPTED });
+          continue;
+        }
         await clips.deleteClip(target.id);
         events.push({ type: "undone", clipId: target.id });
         continue;
@@ -104,6 +117,10 @@ export function buildAgentGraph({ llm, clips }: AgentDeps) {
       const target = await clips.latestClip(filmId);
       if (!target) {
         events.push({ type: "notice", message: "There is no clip yet for that command." });
+        continue;
+      }
+      if (!target.pending) {
+        events.push({ type: "notice", message: ALREADY_ACCEPTED });
         continue;
       }
 

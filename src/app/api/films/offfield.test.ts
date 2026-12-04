@@ -198,6 +198,7 @@ describe("the same tracking delivered again", () => {
     await repo.setTrackHidden(runId, 21, false); // restored a suggestion
     await repo.setReceiverPick(runId, 1, josh);
     await repo.setTracksOpponent(runId, [5], true);
+    await repo.setJerseyVotes(runId, { "1": { "12": 4 } }, true);
 
     const run = await deliver(
       retagged({ 15: { reason: "ground" }, 21: { reason: "stray" }, 22: { reason: "crowd" }, 7: { reason: "crowd" } }),
@@ -211,6 +212,7 @@ describe("the same tracking delivered again", () => {
     expect((await repo.listTrackRejections(run.id)).get(josh)).toEqual(new Set([4]));
     expect(await repo.listTrackLabels(runId)).toEqual([]);
     expect((await repo.getDiscFlights(run.id)).receiverPicks).toEqual({ "1": josh });
+    expect(await repo.getJerseyVotes(run.id)).toEqual({ "1": { "12": 4 } });
     runId = run.id;
   });
 
@@ -220,6 +222,7 @@ describe("the same tracking delivered again", () => {
     await repo.applyFindAll(runId, josh, [], [4]);
     await repo.setTrackHidden(runId, 3, true);
     await repo.setTracksOpponent(runId, [2], true);
+    await repo.setJerseyVotes(runId, { "1": { "7": 3 } }, true);
     // A new job of the same film: every track numbered differently, the boxes where they were.
     const chunk = JSON.parse(gunzipSync(readFileSync(new URL("0000.json.gz", DIR))).toString("utf8"));
     for (const f of chunk.frames) for (const d of f.dets) d.track_id += 100;
@@ -234,6 +237,7 @@ describe("the same tracking delivered again", () => {
     expect((await repo.listTrackRejections(run.id)).get(josh)).toEqual(new Set([104]));
     expect(run.hiddenTracks).toContain(103);
     expect(run.opponentTracks).toEqual([102]);
+    expect(await repo.getJerseyVotes(run.id)).toEqual({ "101": { "7": 3 } });
     runId = run.id;
   });
 });

@@ -46,6 +46,8 @@ export interface AgentClip {
   endSec: number;
   playerIds: string[];
   unresolved: UnresolvedMention[];
+  /** Still a draft. Voice commands only ever change or remove drafts: an accepted clip may be on a player's page. */
+  pending: boolean;
 }
 
 export interface AgentClipStore {

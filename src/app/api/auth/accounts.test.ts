@@ -142,17 +142,19 @@ describe("signing in", () => {
     expect(cookieAccount()).toBeNull();
   });
 
-  it("stops checking passwords after 5 wrong ones for a username, even all at once", async () => {
+  it("stops checking a network's passwords after 5 wrong ones for a username, even all at once, and still lets the owner in", async () => {
     await signUpAs("target");
     browser();
+    const guesser = state.ip;
     const guesses = Array.from({ length: 12 }, (_, i) => `wrong password ${i}`);
     const statuses = await Promise.all(guesses.map((guess) => status(signIn(post({ username: "target", password: guess })))));
     expect(statuses.filter((s) => s === 400)).toHaveLength(5);
     expect(statuses.filter((s) => s === 429)).toHaveLength(7);
-    state.ip = "203.0.113.250";
     expect(await status(signIn(post({ username: "target", password: "a good password" })))).toBe(429);
-    await repo.rateLimitReset("wrong-password:username:target");
+    // The owner, on another network, is not locked out by the stranger's guesses.
+    state.ip = "203.0.113.250";
     expect(await status(signIn(post({ username: "target", password: "a good password" })))).toBe(200);
+    state.ip = guesser;
   });
 
   it("joins the team when signing in through an invite link", async () => {
@@ -185,7 +187,7 @@ describe("joining from the waiting page", () => {
     await signUpAs("typist");
     for (let i = 0; i < 5; i++) expect(await status(join(post({ code: "WRONGWRONGWR" })))).toBe(400);
     expect(await status(join(post({ code })))).toBe(429);
-    await repo.rateLimitReset("wrong-code:username:typist");
+    await repo.rateLimitReset(`wrong-code:username-ip:typist:${state.ip}`);
     expect(await join(post({ code })).then((r) => r.json())).toEqual({ role: "player" });
   });
 

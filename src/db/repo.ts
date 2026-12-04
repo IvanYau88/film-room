@@ -235,6 +235,8 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
         hiddenTracks: carriedHidden(carry.hiddenTracks, carry.tracks, run.hiddenTracks),
         opponentTracks: carry.opponentTracks,
         nameChecks: carry.nameChecks,
+        // Number reads the coach added after import: the same tracking has the same track ids.
+        jerseyVotes: carry.jerseyVotes,
       }
     : {};
   const hidden = moved
@@ -242,6 +244,7 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
         hiddenTracks: [...new Set([...run.hiddenTracks, ...moved.hidden])].sort((a, b) => a - b),
         opponentTracks: [...new Set(moved.opponents)].sort((a, b) => a - b),
         nameChecks: moved.nameChecks,
+        jerseyVotes: moved.jerseyVotes,
       }
     : {};
   const summary = runSummary(fields.tracks, fields.header);
@@ -315,7 +318,9 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
   ]);
   const wasTagged = new Set(old.tracks.filter((t) => t.offField).map((t) => t.trackId));
   const coachHidden = old.hiddenTracks.filter((id) => !wasTagged.has(id));
-  if (!labels.length && !rejections.length && !coachHidden.length && !old.opponentTracks.length && !old.nameChecks.length) return null;
+  const votes = Object.entries(old.jerseyVotes ?? {});
+  if (!labels.length && !rejections.length && !coachHidden.length && !old.opponentTracks.length && !old.nameChecks.length && !votes.length)
+    return null;
   const chunks = await tx
     .select({ data: trackingChunks.data })
     .from(trackingChunks)
@@ -344,7 +349,15 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
     const to = out.trackMap.get(c.trackId);
     return to === undefined ? [] : [{ trackId: to, playerId: c.playerId }];
   });
-  return { labels: out.labels, rejections: moved, hidden, opponents, nameChecks, unmatched: out.unmatched.length };
+  // Number reads added after import follow the boxes too; old tracks that became one new track add up.
+  const jerseyVotes: Record<string, Record<string, number>> = {};
+  for (const [id, reads] of votes) {
+    const to = out.trackMap.get(Number(id));
+    if (to === undefined) continue;
+    const into = (jerseyVotes[String(to)] ??= {});
+    for (const [number, n] of Object.entries(reads)) into[number] = (into[number] ?? 0) + n;
+  }
+  return { labels: out.labels, rejections: moved, hidden, opponents, nameChecks, jerseyVotes, unmatched: out.unmatched.length };
 }
 
 /** Name (or clear) one track over a file-time range, inside the caller's transaction; overlapped labels give way. */
