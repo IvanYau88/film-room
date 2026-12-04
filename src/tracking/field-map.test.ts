@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS, type FrameMapping } from "./field";
-import { buildFieldMap, discOnMap, LANE_RANGE_M, markPairs, mirrors, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
+import { buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, markPairs, mirrors, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
 import type { TrackingFrame } from "./schema";
 
 const field = FIELDS.wfdf;
@@ -133,5 +133,34 @@ describe("field map", () => {
     const deep = openLanes(from, [[80, 18.5]], field);
     expect(reach(deep, 0)).toBeCloseTo(28.5, 1);
     expect(reach(deep, 0.3)).toBeCloseTo(LANE_RANGE_M, 5);
+  });
+});
+
+describe("following a player", () => {
+  const named = (trackId: number, playerId: string | null, x: number): MapPlayer => ({ trackId, team: "A", playerId, at: [x, 10] });
+  // Ryan runs +x at 1 m a frame on track 4, then (after a 2 s gap) is on track 9.
+  const frames: MapFrame[] = [
+    ...[0, 1, 2, 3].map((k) => ({ t: 10 + k / 10, players: [named(4, "ryan", k), named(5, null, 50)] })),
+    ...[0, 1, 2].map((k) => ({ t: 12.5 + k / 10, players: [named(9, "ryan", 20 + k), named(5, null, 50)] })),
+  ];
+
+  it("matches a named player across tracks, and an unnamed one by track", () => {
+    expect(isFollowed(named(9, "ryan", 0), { playerId: "ryan" })).toBe(true);
+    expect(isFollowed(named(5, null, 0), { trackId: 5 })).toBe(true);
+    expect(isFollowed(named(5, "josh", 0), { trackId: 5 })).toBe(false);
+    expect(isFollowed(named(5, null, 0), null)).toBe(false);
+  });
+
+  it("draws their recent path, broken where they were off the map", () => {
+    const path = followPath(frames, { playerId: "ryan" }, 12.7);
+    expect(path).toHaveLength(2);
+    expect(path[0]!.map((p) => p[0])).toEqual([0, 1, 2, 3]);
+    expect(path[1]!.at(-1)![0]).toBeCloseTo(22);
+  });
+
+  it("keeps only the last few seconds", () => {
+    const path = followPath(frames, { playerId: "ryan" }, 12.7, 1);
+    expect(path).toHaveLength(1);
+    expect(path[0]![0]![0]).toBe(20);
   });
 });

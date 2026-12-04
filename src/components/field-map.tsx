@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { fieldLines, type Vec2 } from "@/tracking/field";
 import { COLOUR_PARTS, DEFAULT_VIEW, nextRotation, PALETTE, parseViews, rotatePoint, viewSize, type ColourPart, type MapView, type PaletteName } from "./map-view";
-import { discOnMap, markPairs, openLanes, playersAt, type FieldMapWindow, type MapPlayer } from "@/tracking/field-map";
+import { discOnMap, FOLLOW_TRAIL_SEC, followPath, isFollowed, markPairs, openLanes, playersAt, type FieldMapWindow, type Followed, type MapPlayer } from "@/tracking/field-map";
 import type { Team } from "@/tracking/field-metrics";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
@@ -31,6 +31,43 @@ const COLOURS = {
   unknown: "#9aa4b5",
   disc: "#ffffff",
 };
+/** The step buttons, seconds back and forward. */
+const STEPS = [-5, -1, 1, 5];
+
+/**
+ * Save the drawing as a PNG, at `scale` times its size on screen: the SVG drawn onto a canvas, so the file
+ * looks like the map does now (rotation, colours, the followed player's path).
+ */
+export async function saveMapImage(svg: SVGSVGElement, fileName: string, scale = 3): Promise<void> {
+  const box = svg.getBoundingClientRect();
+  const copy = svg.cloneNode(true) as SVGSVGElement;
+  copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  copy.setAttribute("width", String(Math.round(box.width * scale)));
+  copy.setAttribute("height", String(Math.round(box.height * scale)));
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml" }));
+  try {
+    const img = new Image();
+    await new Promise<void>((done, fail) => {
+      img.onload = () => done();
+      img.onerror = () => fail(new Error("Could not draw the map"));
+      img.src = url;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    canvas.getContext("2d")?.drawImage(img, 0, 0);
+    const png = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+    if (!png) throw new Error("Could not save the map");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(png);
+    a.download = fileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /** Two shirt colours closer than this (RGB distance) are drawn in the fixed colours instead. */
 const MIN_COLOUR_GAP = 60;
 
@@ -86,6 +123,9 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   const [loaded, setLoaded] = useState<{ key: string; windows: Map<number, MapResponse> }>({ key: "", windows: new Map() });
   const [failed, setFailed] = useState("");
   const [t, setT] = useState(0);
+  const [follow, setFollow] = useState<Followed | null>(null);
+  const [saving, setSaving] = useState(false);
+  const svgRef = useRef<SVGSVGElement>(null);
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
   const [views, setViews] = useStoredSetting(viewsSetting, {});
   const [flippedBefore] = useStoredSetting(oldFlipped, []);
@@ -170,6 +210,30 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
       ? openLanes(found.at, placed.filter((p) => p.team !== null && p.team !== holder.team).map((p) => p.at), field).map(turn)
       : null;
   const players = placed.map((p) => ({ ...p, at: turn(p.at) }));
+  const followed = follow ? placed.find((p) => isFollowed(p, follow)) : undefined;
+  const trail = follow ? followPath(frames, follow, t).map((piece) => piece.map(turn)) : [];
+  // Named players on the loaded stretch of map, for the follow list.
+  const followable = [...new Set(frames.flatMap((f) => f.players.map((p) => p.playerId)).filter((id): id is string => id !== null))]
+    .map((id) => ({ id, name: names.get(id) ?? "Unknown" }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const step = (sec: number) => {
+    const p = player.current;
+    if (!p) return;
+    const to = Math.max(0, p.getTime() + sec);
+    if (p.isPlaying()) p.seekTo(to);
+    else p.pauseAt(to);
+  };
+  const save = async () => {
+    if (!svgRef.current) return;
+    setSaving(true);
+    try {
+      await saveMapImage(svgRef.current, `field-map-${Math.floor(t / 60)}m${String(Math.floor(t % 60)).padStart(2, "0")}s.png`);
+    } catch {
+      // Nothing saved; the button is there to try again.
+    } finally {
+      setSaving(false);
+    }
+  };
   // Distances do not change with the turn, so the pairs come from the drawn points.
   const pairs = markPairs(players);
   const disc = found && { ...found, at: turn(found.at), trail: found.trail.map(turn) };
@@ -196,6 +260,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   return (
     <div className="space-y-2 px-1" data-field-map>
       <svg
+        ref={svgRef}
         viewBox={view}
         className="mx-auto max-h-[55vh] w-full rounded-lg"
         role="img"
@@ -249,8 +314,29 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
             strokeDasharray="0.8 0.5"
           />
         ))}
+        {trail.map((piece, k) => (
+          <polyline
+            key={k}
+            data-follow-trail
+            points={piece.map(([x, y]) => `${x},${y}`).join(" ")}
+            fill="none"
+            stroke={followed?.team ? colours[followed.team] : "#ffffff"}
+            strokeOpacity={0.9}
+            strokeWidth={0.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ))}
         {players.map((p) => (
-          <Dot key={p.trackId} p={p} colour={p.team ? colours[p.team] : COLOURS.unknown} glow={glow} name={p.playerId ? names.get(p.playerId) ?? null : null} />
+          <Dot
+            key={p.trackId}
+            p={p}
+            colour={p.team ? colours[p.team] : COLOURS.unknown}
+            glow={glow}
+            name={p.playerId ? names.get(p.playerId) ?? null : null}
+            followed={isFollowed(p, follow)}
+            onPick={() => setFollow(isFollowed(p, follow) ? null : p.playerId ? { playerId: p.playerId } : { trackId: p.trackId })}
+          />
         ))}
         {disc && (
           <g data-disc>
@@ -307,6 +393,36 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
           Rotate 90° <span className="text-soft">({rotation}°)</span>
         </button>
       </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Map controls">
+        {STEPS.map((sec) => (
+          <button key={sec} type="button" className={`${btn} px-2 py-0.5 text-xs`} onClick={() => step(sec)} title={`${sec < 0 ? "Back" : "Forward"} ${Math.abs(sec)} s`}>
+            {sec < 0 ? `−${-sec} s` : `+${sec} s`}
+          </button>
+        ))}
+        <button type="button" className={`${btn} px-2 py-0.5 text-xs`} onClick={() => player.current?.toggle()}>
+          Play / pause
+        </button>
+        <select
+          className={`${fieldClass} min-w-0 flex-1 !py-1 !text-xs`}
+          aria-label="Follow a player on the map"
+          value={follow ? ("playerId" in follow ? follow.playerId : `track:${follow.trackId}`) : ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            setFollow(!v ? null : v.startsWith("track:") ? { trackId: Number(v.slice(6)) } : { playerId: v });
+          }}
+        >
+          <option value="">Follow a player…</option>
+          {follow && "trackId" in follow && <option value={`track:${follow.trackId}`}>Track {follow.trackId}</option>}
+          {followable.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <button type="button" className={`${btn} px-2 py-0.5 text-xs`} disabled={saving} onClick={() => void save()} title="Download the map as it is now, as a picture">
+          {saving ? "Saving…" : "Save image"}
+        </button>
+      </div>
       <details className="text-xs">
         <summary className="cursor-pointer text-soft">Colours</summary>
         <div className="mt-2 space-y-2">
@@ -337,7 +453,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
         </div>
       </details>
       <p className="text-xs text-soft">
-        From the field mapping and shirt colours: an estimate. Rotation and colours are kept for this film in this browser. Mapped moments only. Between throws the disc is shown with
+        From the field mapping and shirt colours: an estimate. Rotation and colours are kept for this film in this browser. Click a dot (or pick a name) to draw where that player ran over the last {FOLLOW_TRAIL_SEC} s. Mapped moments only. Between throws the disc is shown with
         the catcher or the next thrower, whoever is nearer in time. Open space is where a throw from the disc gets before
         a defender is in the way, shaded in the colour of the team with the disc.
       </p>
@@ -357,10 +473,26 @@ function oursOf(players: readonly MapPlayer[]): Team | null {
   return a === b ? null : a > b ? "A" : "B";
 }
 
-function Dot({ p, colour, glow, name }: { p: MapPlayer; colour: string; glow: string; name: string | null }) {
+function Dot({
+  p,
+  colour,
+  glow,
+  name,
+  followed,
+  onPick,
+}: {
+  p: MapPlayer;
+  colour: string;
+  glow: string;
+  name: string | null;
+  followed: boolean;
+  onPick: () => void;
+}) {
   const first = name?.split(" ")[0] ?? null;
   return (
-    <g data-player={p.team ?? "unknown"}>
+    <g data-player={p.team ?? "unknown"} data-followed={followed || undefined} className="cursor-pointer" onClick={onPick}>
+      <title>{`${name ?? `Track ${p.trackId}`}: click to ${followed ? "stop following" : "follow"}`}</title>
+      {followed && <circle cx={p.at[0]} cy={p.at[1]} r={2.4} fill="none" stroke="#ffffff" strokeWidth={0.35} />}
       <circle cx={p.at[0]} cy={p.at[1]} r={1.4} fill={colour} stroke="#ffffff" strokeWidth={0.3} filter={`url(#${glow})`} />
       {first && (
         <text
