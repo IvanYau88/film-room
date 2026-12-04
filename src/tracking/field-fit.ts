@@ -52,7 +52,7 @@ export const SOCCER_FEATURE_IDS = [
   "S-B-arc",
 ] as const;
 
-export const ULTIMATE_FEATURE_IDS = ["U-sideline-1", "U-sideline-2", "U-A-back", "U-A-goal", "U-B-goal", "U-B-back"] as const;
+export const ULTIMATE_FEATURE_IDS = ["U-sideline-1", "U-sideline-2", "U-A-back", "U-A-goal", "U-mid", "U-B-goal", "U-B-back"] as const;
 
 export const FEATURE_IDS = [...SOCCER_FEATURE_IDS, ...ULTIMATE_FEATURE_IDS] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
@@ -87,6 +87,7 @@ export function features(field: FieldSpec): Feature[] {
       line("U-sideline-2", "Sideline 2", [0, W], [L, W]),
       line("U-A-back", "End A back line", [0, 0], [0, W]),
       line("U-A-goal", "End A goal line", [E, 0], [E, W]),
+      line("U-mid", "Midfield line (where the field has one)", [L / 2, 0], [L / 2, W]),
       line("U-B-goal", "End B goal line", [L - E, 0], [L - E, W]),
       line("U-B-back", "End B back line", [L, 0], [L, W]),
     ];
