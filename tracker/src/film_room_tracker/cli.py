@@ -8,6 +8,7 @@ Local tools that need no server:
     tracker cut SRC -o DEST --start S --duration D    tracker render RESULT --video SRC -o out.mp4
     tracker quality RESULT
     tracker looks RESULT --video SRC    tracker retag RESULT [-o DIR]     (fix a finished result; CPU only)
+    tracker masks RESULT --video SRC -o DIR   (SAM 2 re-checks crossings and breaks; GPU)
     tracker throws RESULT --video SRC [--set disc.KEY=VALUE]           (find throws again; CPU only)
 The tracking helper, which works the site's "Track this film" requests (outbound only, GPU only):
     tracker agent --site URL      (TRACKER_HELPER_TOKEN)
@@ -630,6 +631,37 @@ def cmd_looks(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_masks(args: argparse.Namespace) -> int:
+    from dataclasses import replace
+
+    from film_room_tracker import masks
+
+    params = replace(masks.MaskParams(), gaps_only=args.gaps_only, max_windows=args.max_windows)
+    if args.model == "color":
+        make: Any = masks.ColorPropagator
+    else:
+        try:
+            import sam2  # noqa: F401
+            import torch  # noqa: F401
+        except ImportError:
+            print(
+                "masks needs PyTorch and SAM 2: set up with scripts/cuda.sh (or windows.sh), then "
+                "`uv pip install sam2`; or pass --model color for a dry run",
+                file=sys.stderr,
+            )
+            return 2
+        models_dir = Settings.from_env().models_dir
+
+        def make() -> masks.Propagator:
+            return masks.Sam2Propagator(args.model, models_dir, args.device, bf16=not args.fp32)
+
+    report = masks.run_masks(
+        Path(args.result), Path(args.video), Path(args.output), make, params, relook=not args.no_looks
+    )
+    print(json.dumps({"output": str(args.output), **{k: v for k, v in report.items() if k != "detail"}}))
+    return 0
+
+
 def cmd_reid_train(args: argparse.Namespace) -> int:
     from film_room_tracker import reid
 
@@ -942,6 +974,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video", required=True, help="the video file the result was tracked from")
     p.add_argument("-o", "--output", help="write here instead of over the result directory")
     p.set_defaults(func=cmd_looks)
+
+    p = sub.add_parser(
+        "masks",
+        help="re-check crossings and breaks with SAM 2 masks and rename tails where it is sure (GPU)",
+    )
+    p.add_argument("result", help="result directory (header.json and chunks/)")
+    p.add_argument("--video", required=True, help="the video file the result was tracked from")
+    p.add_argument("-o", "--output", required=True, help="write the changed result and masks.json here")
+    p.add_argument(
+        "--model",
+        default="small",
+        choices=["tiny", "small", "base_plus", "large", "color"],
+        help="SAM 2.1 size (default small); color: a shirt-colour stand-in, for dry runs",
+    )
+    p.add_argument("--device", default="cuda", help="PyTorch device (default cuda; ROCm also calls it cuda)")
+    p.add_argument("--fp32", action="store_true", help="no bf16 autocast")
+    p.add_argument("--gaps-only", action="store_true", help="only where a track ended and another began")
+    p.add_argument("--max-windows", type=int, help="the first N windows only, for a quick look")
+    p.add_argument("--no-looks", action="store_true", help="do not read appearance again after renaming")
+    p.set_defaults(func=cmd_masks)
 
     p = sub.add_parser(
         "reid-train",
