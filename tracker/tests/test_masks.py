@@ -33,7 +33,9 @@ CROSSING = [
     Player(150, 150, 0, 0, 12, 30, (200, 60, 60)),
 ]
 # Near enough to count the passing as a hard moment.
-PARAMS = MaskParams(near_heights=1.5, pre_sec=0.6, post_sec=0.5, crop_player_px=30, crop_min_player_px=10)
+PARAMS = MaskParams(
+    gaps_only=False, near_heights=1.5, pre_sec=0.6, post_sec=0.5, crop_player_px=30, crop_min_player_px=10
+)
 
 
 @pytest.fixture

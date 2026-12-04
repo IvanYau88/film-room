@@ -59,8 +59,8 @@ REPORT = "masks.json"
 class MaskParams:
     near_heights: float = 0.5  # box centres closer than this many player heights: a near event
     apart_sec: float = 0.5  # near frames of one pair closer than this are one event
-    gap_sec: float = 1.5  # a track starting this long after another ended nearby: a gap event
-    gap_heights: float = 3.0  # how near (player heights) the new track's first box is to the old one's last
+    gap_sec: float = 3.0  # a track starting this long after another ended nearby: a gap event
+    gap_heights: float = 5.0  # how near (player heights) the new track's first box is to the old one's last
     edge_frac: float = 0.02  # a track ending this close to the frame edge left it: no gap event
     join_sec: float = 1.0  # events sharing a track and this close in time are one window
     pre_sec: float = 2.0  # how far before a window to look for a clear frame to seed from
@@ -77,7 +77,9 @@ class MaskParams:
     min_mask_ratio: float = 0.1  # mask area over seed box area, at least
     max_mask_ratio: float = 3.0
     max_windows: int | None = None  # the first this many windows only (a quick look)
-    gaps_only: bool = False  # only gap windows: where names break, at a fraction of the cost
+    # Only gap windows. On 10-21 the coach's names show no swap inside a track and 17 breaks within a shot;
+    # near windows cost three times the film in model frames and cover none of the breaks the gaps miss.
+    gaps_only: bool = True
 
 
 class Propagator(Protocol):

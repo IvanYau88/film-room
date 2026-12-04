@@ -636,7 +636,7 @@ def cmd_masks(args: argparse.Namespace) -> int:
 
     from film_room_tracker import masks
 
-    params = replace(masks.MaskParams(), gaps_only=args.gaps_only, max_windows=args.max_windows)
+    params = replace(masks.MaskParams(), gaps_only=not args.near, max_windows=args.max_windows)
     if args.model == "color":
         make: Any = masks.ColorPropagator
     else:
@@ -990,7 +990,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--device", default="cuda", help="PyTorch device (default cuda; ROCm also calls it cuda)")
     p.add_argument("--fp32", action="store_true", help="no bf16 autocast")
-    p.add_argument("--gaps-only", action="store_true", help="only where a track ended and another began")
+    p.add_argument(
+        "--near", action="store_true", help="also where two boxes come close (about 3x the model time)"
+    )
     p.add_argument("--max-windows", type=int, help="the first N windows only, for a quick look")
     p.add_argument("--no-looks", action="store_true", help="do not read appearance again after renaming")
     p.set_defaults(func=cmd_masks)
