@@ -34,7 +34,13 @@ CROSSING = [
 ]
 # Near enough to count the passing as a hard moment.
 PARAMS = MaskParams(
-    gaps_only=False, near_heights=1.5, pre_sec=0.6, post_sec=0.5, crop_player_px=30, crop_min_player_px=10
+    gaps_only=False,
+    max_look_dist=None,
+    near_heights=1.5,
+    pre_sec=0.6,
+    post_sec=0.5,
+    crop_player_px=30,
+    crop_min_player_px=10,
 )
 
 
@@ -240,3 +246,22 @@ def test_a_window_that_would_reach_across_a_cut_is_left_alone() -> None:
     w = Window(1.0, 2.5, {1, 2}, {"near"})
     plan_window(w, frames, 640, 360, [2.0], MaskParams(crop_min_player_px=1))
     assert w.outcome == "spans-cut"
+
+
+def test_a_join_needs_looks_that_agree(tracked: tuple[Path, Path], tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    result, video = tracked
+    top, bottom = _lane_ids(result)
+    _corrupt(result, tmp_path / "swapped", 1.6, {top: bottom, bottom: top})
+    header = json.loads((tmp_path / "swapped" / "header.json").read_text())
+    if header["pipeline"].get("appearance") is not None:
+        for t in header["tracks"]:
+            t.pop("appearance", None)
+        header["pipeline"].pop("appearance")
+        (tmp_path / "swapped" / "header.json").write_text(json.dumps(header))
+    # Without looks to agree, the masks alone do not rename anything.
+    gated = replace(PARAMS, max_look_dist=4.0)
+    report = run_masks(tmp_path / "swapped", video, tmp_path / "out", ColorPropagator, gated, relook=False)
+    assert report["applied"] == 0 and report["outcomes"] == {"looks-differ": 1}
+    assert _read(tmp_path / "out")[1] == _read(tmp_path / "swapped")[1]

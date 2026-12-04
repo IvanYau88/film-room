@@ -76,6 +76,11 @@ class MaskParams:
     max_other: float = 0.2  # share of the mask inside any other box
     min_mask_ratio: float = 0.1  # mask area over seed box area, at least
     max_mask_ratio: float = 3.0
+    # A join is applied only when the two tracks' appearance vectors (`appearance.py`, region-lab-lda) are at
+    # most this far apart: tracker README "Appearance" has the same player at 1.5 to 4 and different people at
+    # 4 to 11. None turns the check off. Tracks without a vector, or a result with another look method, are
+    # never joined while it is on.
+    max_look_dist: float | None = 4.0
     max_windows: int | None = None  # the first this many windows only (a quick look)
     # Only gap windows. On 10-21 the coach's names show no swap inside a track and 17 breaks within a shot;
     # near windows cost three times the film in model frames and cover none of the breaks the gaps miss.
@@ -160,6 +165,7 @@ class Window:
     kinds: set[str]
     # Filled in when it is run:
     seed_i: int | None = None
+    seed_t: float | None = None
     end_i: int | None = None
     crop: tuple[int, int, int, int] | None = None  # x1, y1, x2, y2 in source pixels
     scale: float = 1.0
@@ -334,6 +340,7 @@ def plan_window(
         w.outcome = "too-wide"
         return
     w.seed_i, w.end_i = seed_frame.i, span[-1].i
+    w.seed_t = seed_frame.t
     w.crop = (round(x1), round(y1), round(x2), round(y2))
     w.scale = scale
     w.seeds = {d.track_id: {"box": [round(float(v), 1) for v in d.box]} for d in seeds}
@@ -421,17 +428,27 @@ def read_masks(w: Window, span: list[_Frame], masks: list[dict[int, np.ndarray]]
 # Applying claims
 
 
+History = list[tuple[dict[int, float], dict[int, int]]]  # per applied window: since when, and to whom
+
+
 def _relabel(
-    frames: list[dict[str, Any]], claims: dict[int, int], switch_t: float
+    frames: list[dict[str, Any]], claims: dict[int, int], since: dict[int, float]
 ) -> list[dict[str, Any]] | None:
-    """Frames with the claimed tracks' boxes from switch_t on under their claimers' ids, or None when that
-    would put one id on two boxes in a frame (or leave an unclaimed seed tail clashing with its new owner)."""
+    """Frames with each claimed track's boxes from its `since` time on under its claimer's id, or None when
+    that would put one id on two boxes in a frame (or leave an unclaimed seed tail clashing with its new
+    owner)."""
     out = []
     for f in frames:
-        if f["t"] < switch_t:
+        moved = [d for d in f["dets"] if d["track_id"] in claims and f["t"] >= since[d["track_id"]]]
+        if not moved:
             out.append(f)
             continue
-        dets = [{**d, "track_id": claims.get(d["track_id"], d["track_id"])} for d in f["dets"]]
+        dets = [
+            {**d, "track_id": claims[d["track_id"]]}
+            if d["track_id"] in claims and f["t"] >= since[d["track_id"]]
+            else d
+            for d in f["dets"]
+        ]
         ids = [d["track_id"] for d in dets]
         if len(ids) != len(set(ids)):
             return None
@@ -440,17 +457,38 @@ def _relabel(
     return out
 
 
-def _id_at(history: list[tuple[float, dict[int, int]]], track_id: int, t: float) -> int:
+def _id_at(history: History, track_id: int, t: float) -> int:
     """The id a box of `track_id` at time t ends up with after every applied window."""
-    for switch_t, claims in history:
-        if t >= switch_t:
-            track_id = claims.get(track_id, track_id)
+    for since, claims in history:
+        if track_id in claims and t >= since[track_id]:
+            track_id = claims[track_id]
     return track_id
 
 
-def _rebuild_header(
-    header: dict[str, Any], frames: list[dict[str, Any]], history: list[tuple[float, dict[int, int]]]
-) -> dict[str, Any]:
+def _first_t(frames: list[dict[str, Any]]) -> dict[int, float]:
+    first: dict[int, float] = {}
+    for f in frames:
+        for d in f["dets"]:
+            first.setdefault(d["track_id"], f["t"])
+    return first
+
+
+def _look_vectors(header: dict[str, Any]) -> dict[int, np.ndarray] | None:
+    """Each track's appearance vector, when the result has the colour-and-height looks the gate is set for."""
+    from film_room_tracker import appearance
+
+    meta = header["pipeline"].get("appearance") or {}
+    if meta.get("method") != appearance.METHOD:
+        return None
+    out = {}
+    for t in header["tracks"]:
+        vec = (t.get("appearance") or {}).get("vector")
+        if vec is not None:
+            out[t["track_id"]] = np.asarray(vec, dtype=np.float64)
+    return out
+
+
+def _rebuild_header(header: dict[str, Any], frames: list[dict[str, Any]], history: History) -> dict[str, Any]:
     """Track summaries counted again from the frames; a fully claimed track goes; disc flight ids follow."""
     stats: dict[int, list[Any]] = {}
     for f in frames:
@@ -588,22 +626,40 @@ def run_masks(
             runnable[k].outcome = "frames-missing"
 
     # Apply swaps in time order; each must leave the frames consistent on its own.
-    history: list[tuple[float, dict[int, int]]] = []
+    looks = _look_vectors(header) if p.max_look_dist is not None else None
+    if p.max_look_dist is not None and looks is None:
+        log.warning("masks: the result has no colour-and-height looks, so no join passes the looks check")
+    history: History = []
     claimed: set[int] = set()  # tracks (as tracked) whose boxes a window already handed to another track
     for w in sorted((w for w in windows if w.outcome == "swap"), key=lambda w: w.switch_t or 0):
         assert w.switch_t is not None
+        if p.max_look_dist is not None:
+            for a, b in list(w.claims.items()):
+                va, vb = (looks or {}).get(a), (looks or {}).get(b)
+                dist = None if va is None or vb is None else float(np.linalg.norm(va - vb))
+                if a != b and (dist is None or dist > p.max_look_dist):
+                    del w.claims[a]
+                    w.seeds[b]["looks_differ"] = None if dist is None else round(dist, 2)
+            if all(a == b for a, b in w.claims.items()):
+                w.outcome = "looks-differ"
+                continue
         moved = {a for a, b in w.claims.items() if a != b}
         if moved & claimed:
             w.outcome = "conflict"  # two windows each gave one track's boxes to a different player
             continue
         # Ids may have moved at an earlier window; claims are on the current ids at switch time.
         claims = {_id_at(history, a, w.switch_t): _id_at(history, b, w.switch_t) for a, b in w.claims.items()}
-        relabeled = _relabel(raw_frames, claims, w.switch_t)
+        # A claimed track that began inside the window is the claimer's from its first box: switching it at
+        # the settle time would leave its first frames on its own id, a flicker between two tracks.
+        first = _first_t(raw_frames)
+        seed_t = w.seed_t if w.seed_t is not None else w.start_t
+        since = {a: (first[a] if first.get(a, -1.0) > seed_t else w.switch_t) for a in claims}
+        relabeled = _relabel(raw_frames, claims, since)
         if relabeled is None:
             w.outcome = "conflict"
             continue
         raw_frames = relabeled
-        history.append((w.switch_t, claims))
+        history.append((since, claims))
         claimed |= moved
 
     new_header = _rebuild_header(header, raw_frames, history)
