@@ -281,6 +281,132 @@ def write_split(
     return {"frames": len(frames), "tiles": len(imgs), "boxes": len(anns)}
 
 
+# -- images from outside datasets ----------------------------------------------------------------------
+
+#: Class names in an outside dataset that are people. The sideline crowd counts too: the detector finds people
+#: and the tracker decides who is on the field, as with the coach's own labels.
+EXTRA_PERSON_CLASSES = frozenset(
+    {
+        "person",
+        "people",
+        "player",
+        "players",
+        "observer",
+        "observers",
+        "viewer",
+        "viewers",
+        "spectator",
+        "spectators",
+    }
+)
+#: A typical person's width for their height; boxes far off it mean the export stretched its images.
+TYPICAL_ASPECT = (0.2, 0.8)
+
+
+@dataclass(frozen=True)
+class ExtraImage:
+    path: Path
+    boxes: np.ndarray  # (N, 4) xyxy in the image's own pixels
+
+
+def load_coco_export(folder: Path, classes: frozenset[str] = EXTRA_PERSON_CLASSES) -> list[ExtraImage]:
+    """Images with people boxed, from a COCO export (Roboflow's "COCO" download: train, valid and test
+    folders, each with `_annotations.coco.json`). Every split is used for training: the coach's own nights
+    do the choosing and the scoring. Images with nobody boxed are left out: an outside set may not have
+    boxed everyone, and a picture of grass teaches little."""
+    files = sorted(folder.rglob("_annotations.coco.json"))
+    if not files:
+        raise FinetuneError(f"{folder} has no _annotations.coco.json: download the dataset in COCO format")
+    out: list[ExtraImage] = []
+    names: set[str] = set()
+    for ann_file in files:
+        doc = json.loads(ann_file.read_text(encoding="utf-8"))
+        cats = doc.get("categories") or []
+        names |= {str(c.get("name", "")) for c in cats}
+        people = {c["id"] for c in cats if str(c.get("name", "")).strip().lower() in classes}
+        boxes: dict[int, list[list[float]]] = {}
+        for a in doc.get("annotations") or []:
+            if a.get("category_id") in people:
+                x, y, w, h = (float(v) for v in a["bbox"])
+                if w > 0 and h > 0:
+                    boxes.setdefault(a["image_id"], []).append([x, y, x + w, y + h])
+        for img in doc.get("images") or []:
+            path = ann_file.parent / img["file_name"]
+            if img["id"] in boxes and path.is_file():
+                out.append(ExtraImage(path, np.array(boxes[img["id"]], dtype=np.float32)))
+    if not out:
+        raise FinetuneError(
+            f"{folder} has no images with people boxed; its classes are {', '.join(sorted(names)) or 'none'}"
+        )
+    return out
+
+
+def write_extra(
+    folder: Path,
+    extras: Sequence[ExtraImage],
+    tile_px: int,
+    profile: FootageProfile,
+    keep_empty_every: int = EMPTY_TILE_EVERY,
+) -> dict[str, Any]:
+    """Add outside images to a split's COCO folder, each resized so its typical person is drawn at the size
+    the tracker draws players on its tiles, then cut into the same tiles."""
+    ann_file = folder / "_annotations.coco.json"
+    doc = json.loads(ann_file.read_text())
+    imgs, anns = doc["images"], doc["annotations"]
+    before = (len(imgs), len(anns))
+    t = profile.tiling
+    aspects: list[float] = []
+    empty = 0
+    for n, ex in enumerate(extras):
+        rgb = cv2.imread(str(ex.path))
+        if rgb is None:
+            continue
+        rgb = cv2.cvtColor(rgb, cv2.COLOR_BGR2RGB)
+        heights = ex.boxes[:, 3] - ex.boxes[:, 1]
+        aspects.extend(((ex.boxes[:, 2] - ex.boxes[:, 0]) / heights).tolist())
+        scale = round(min(t.max_scale, max(t.min_scale, t.target_player_px / float(np.median(heights)))), 4)
+        grid = tiling.make_grid(rgb.shape[1], rgb.shape[0], scale, tile_px, t.overlap)
+        tiles = tiling.cut_tiles(tiling.resize_frame(rgb, grid), grid)
+        for k, (tile, pixels) in enumerate(zip(grid.tiles, tiles, strict=True)):
+            boxes = tile_boxes(ex.boxes, grid, tile)
+            if not len(boxes):
+                empty += 1
+                if (empty - 1) % keep_empty_every:
+                    continue
+            file = f"x{n:05d}-{k:02d}.jpg"
+            cv2.imwrite(
+                str(folder / file), cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95]
+            )
+            image_id = len(imgs)
+            imgs.append({"id": image_id, "file_name": file, "width": tile_px, "height": tile_px})
+            for x0, y0, x1, y1 in boxes:
+                w, h = float(x1 - x0), float(y1 - y0)
+                anns.append(
+                    {
+                        "id": len(anns),
+                        "image_id": image_id,
+                        "category_id": 1,
+                        "bbox": [float(x0), float(y0), w, h],
+                        "area": w * h,
+                        "iscrowd": 0,
+                    }
+                )
+    ann_file.write_text(json.dumps(doc))
+    aspect = float(np.median(aspects)) if aspects else None
+    if aspect is not None and not TYPICAL_ASPECT[0] <= aspect <= TYPICAL_ASPECT[1]:
+        log.warning(
+            "the outside people are %.2f as wide as tall (typical 0.2-0.8): the export may have stretched "
+            "its images, which would teach the detector misshapen people",
+            aspect,
+        )
+    return {
+        "images": len(extras),
+        "tiles": len(imgs) - before[0],
+        "boxes": len(anns) - before[1],
+        "median_aspect": None if aspect is None else round(aspect, 3),
+    }
+
+
 # -- scoring ---------------------------------------------------------------------------------------------
 
 
@@ -550,10 +676,15 @@ def finetune(
     base_models_dir: Path,
     *,
     train_options: dict[str, Any] | None = None,
+    extra: Sequence[Path] = (),
 ) -> dict[str, Any]:
-    """Build the splits, train, score both detectors, and write the new weights with their threshold."""
+    """Build the splits, train, score both detectors, and write the new weights with their threshold.
+
+    `extra` are outside COCO datasets (`--extra`): their people are added to training only, never to the
+    shots that pick the checkpoint or to the test, so the score is still on the coach's own footage."""
     if not films:
         raise FinetuneError("give at least one --film VIDEO LABELS")
+    extras = {folder: load_coco_export(folder) for folder in extra}
     loaded = [load_film(v, lab, k) for k, (v, lab) in enumerate(films)]
     test_film = load_film(test[0], test[1], len(loaded)) if test else None
     plan = plan_splits(loaded, test_film)
@@ -583,6 +714,11 @@ def finetune(
         "train": write_split(dataset / "train", plan.train, images, grids),
         "valid": write_split(dataset / "valid", plan.valid, images, grids),
     }
+    if extras:
+        stats["extra"] = {
+            folder.name: write_extra(dataset / "train", found, tile_px, profile)
+            for folder, found in extras.items()
+        }
     shutil.copytree(dataset / "valid", dataset / "test", dirs_exist_ok=True)
     log.info("dataset: %s", stats)
     options = {**DEFAULT_TRAIN_OPTIONS, **(train_options or {})}
@@ -624,6 +760,7 @@ def finetune(
         "test_shots": len({s.shot for s in old_test}),
         "people": sum(len(s.truth) for s in old_test),
         "too_small_to_score": sum(len(f.boxes) for f in plan.test) - sum(len(s.truth) for s in old_test),
+        "extra": stats.get("extra", {}),
         **compare(old_valid, new_valid, old_test, new_test, profile),
     }
     meta["suggested_conf_threshold"] = report["finetuned_at_same_false_boxes"]["threshold"]
@@ -644,6 +781,11 @@ def format_report(report: dict[str, Any]) -> str:
     lines = [
         f"scored on {report['test_frames']} frames from {report['test_shots']} shots of {where}, "
         f"{report['people']} people (not scored: {report.get('too_small_to_score', 0)} too short to track)",
+        *(
+            f"  trained with {x['images']} outside images from {name} "
+            f"({x['tiles']} tiles, {x['boxes']} people)"
+            for name, x in report.get("extra", {}).items()
+        ),
         f"  pretrained  found {old['recall']:.1%} of people, {old['false_per_frame']} false per frame",
         f"  fine-tuned  found {same['recall']:.1%} of people, {same['false_per_frame']} false per frame",
         f"  fine-tuned at the same false boxes: {matched['recall']:.1%} "

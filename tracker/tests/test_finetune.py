@@ -21,6 +21,7 @@ from film_room_tracker.finetune import (
     finetune,
     format_report,
     hold_out_shots,
+    load_coco_export,
     load_labels,
     read_frames,
     score,
@@ -170,6 +171,89 @@ def test_finetune_tests_on_a_night_it_never_trained_on(
     assert report["test_kind"] == "night" and report["test_frames"] == 6 and report["test_shots"] == 3
     assert report["pretrained"]["recall"] == 1.0 and report["finetuned_at_same_false_boxes"]["recall"] == 1.0
     assert "keep the pretrained detector" in format_report(report)
+
+
+def coco_export(folder: Path, aspect: float = 0.4) -> Path:
+    """A Roboflow-style COCO download: a train folder with two pictures, players, a disc and a cone."""
+    import cv2
+
+    split = folder / "train"
+    split.mkdir(parents=True)
+    images, anns = [], []
+    for k in range(2):
+        cv2.imwrite(str(split / f"img{k}.jpg"), np.full((200, 300, 3), 60 + 40 * k, dtype=np.uint8))
+        images.append({"id": k, "file_name": f"img{k}.jpg", "width": 300, "height": 200})
+        for cat, (x, y) in ((1, (20, 30)), (1, (150, 90)), (2, (100, 100)), (3, (250, 150))):
+            anns.append({"id": len(anns), "image_id": k, "category_id": cat, "bbox": [x, y, 40 * aspect, 40]})
+    images.append({"id": 9, "file_name": "nobody.jpg", "width": 300, "height": 200})
+    cats = [{"id": 1, "name": "Players"}, {"id": 2, "name": "frisbee"}, {"id": 3, "name": "Field Marker"}]
+    (split / "_annotations.coco.json").write_text(
+        json.dumps({"images": images, "annotations": anns, "categories": cats})
+    )
+    return folder
+
+
+def test_outside_people_come_from_a_coco_export(tmp_path: Path) -> None:
+    found = load_coco_export(coco_export(tmp_path / "rf"))
+    # Only people: the disc and the cone are not, and a picture with nobody boxed is left out.
+    assert [len(x.boxes) for x in found] == [2, 2]
+    assert found[0].boxes[0].tolist() == [20, 30, 36, 70]
+    with pytest.raises(FinetuneError, match="frisbee"):
+        load_coco_export(tmp_path / "rf", classes=frozenset({"referee"}))
+    with pytest.raises(FinetuneError, match="COCO format"):
+        (tmp_path / "empty").mkdir()
+        load_coco_export(tmp_path / "empty")
+
+
+def test_outside_people_are_trained_on_but_never_scored(
+    tmp_path: Path, synthetic_video: Path, fake_profile: FootageProfile, caplog: pytest.LogCaptureFixture
+) -> None:
+    info = video.probe(synthetic_video)
+    times = [0.3 + 0.2 * k for k in range(12)]
+    images = read_frames(synthetic_video, times)
+    grid = tiling.make_grid(
+        info.width, info.height, fake_profile.tile_scale(info.height), 64, fake_profile.tiling.overlap
+    )
+    min_h, max_h = fake_profile.box_height_range(info.height)
+    box_filter = BoxFilter(
+        min_h, max_h, fake_profile.filters.min_aspect, fake_profile.filters.max_aspect, None
+    )
+    truth = [(t, detect_frame(FakeDetector(), images[t], grid, fake_profile, box_filter)[0]) for t in times]
+    shots = [k // 2 for k in range(12)]
+    night1 = labels_for(tmp_path / "night1.json", truth, (info.width, info.height), shots)
+    night2 = labels_for(tmp_path / "night2.json", truth[:6], (info.width, info.height), shots[:6])
+    seen: dict[str, Any] = {}
+
+    def fake_trainer(dataset: Path, output: Path, options: dict[str, Any]) -> Path:
+        for split in ("train", "valid"):
+            seen[split] = json.loads((dataset / split / "_annotations.coco.json").read_text())
+        output.mkdir(parents=True)
+        (output / "checkpoint_best_total.pth").write_bytes(b"weights")
+        return output / "checkpoint_best_total.pth"
+
+    report = finetune(
+        [(synthetic_video, night1)],
+        (synthetic_video, night2),
+        tmp_path / "out",
+        fake_profile,
+        "medium",
+        64,
+        fake_trainer,
+        lambda models_dir: FakeDetector(),
+        tmp_path / "models",
+        extra=[coco_export(tmp_path / "rf", aspect=1.5)],
+    )
+    outside = [i for i in seen["train"]["images"] if i["file_name"].startswith("x")]
+    assert outside and all(i["width"] == 64 for i in outside)
+    ids = {i["id"] for i in outside}
+    boxes = [a["bbox"] for a in seen["train"]["annotations"] if a["image_id"] in ids]
+    # Drawn at the profile's player size on the tiles, whatever size the export had them.
+    target = fake_profile.tiling.target_player_px
+    assert boxes and abs(max(h for *_, h in boxes) - target) < 1.5
+    assert not any(i["file_name"].startswith("x") for i in seen["valid"]["images"])
+    assert report["extra"]["rf"]["images"] == 2 and report["test_frames"] == 6
+    assert "outside images from rf" in format_report(report)
+    assert "stretched" in caplog.text
 
 
 def test_one_night_tests_on_held_out_shots_and_says_so(tmp_path: Path) -> None:

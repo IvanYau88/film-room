@@ -383,6 +383,7 @@ def cmd_finetune(args: argparse.Namespace) -> int:
             opened,
             base,
             train_options=options,
+            extra=[Path(x) for x in args.extra],
         )
     except FinetuneError as e:
         raise CliError(str(e)) from e
@@ -903,6 +904,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="a night to score on and never train on (default: the last --film when there are two or more)",
     )
     p.add_argument("-o", "--output", required=True, help="folder for the new weights (TRACKER_DETECTOR_DIR)")
+    p.add_argument(
+        "--extra",
+        action="append",
+        default=[],
+        metavar="COCO_DIR",
+        help="an outside dataset in COCO format (e.g. a Roboflow download) whose people are added to "
+        "training only (repeat for more)",
+    )
     p.add_argument("--epochs", type=int, help="most epochs (default 80, with early stopping)")
     p.add_argument("--lr", type=float, help="learning rate for the head and the encoder (default 5e-5)")
     p.add_argument("--train-device", default="cuda", help="where to train (default cuda)")
