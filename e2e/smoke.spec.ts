@@ -440,6 +440,7 @@ test("the map shows everyone on a diagram of the field, in their team's colours"
   await map.getByText("Colours", { exact: true }).click();
   await map.getByLabel("Disc colour").selectOption("yellow");
   await expect(map.locator("[data-disc] circle")).toHaveAttribute("data-colour", "#facc15");
+  await checkPage(page, "field-map-colours");
   await page.reload();
   await settle(page);
   await page.getByRole("tab", { name: /^Map/ }).click();
