@@ -416,6 +416,19 @@ test("a slip of Not a player is undone in one click, or turned into the other te
   expect(errors).toEqual([]);
 });
 
+test("the map shows everyone on a diagram of the field, in their team's colours", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Map/ }).click();
+  const map = page.locator("[data-field-map]");
+  await expect(map.getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
+  expect(await map.locator("[data-player]").count()).toBeGreaterThan(0);
+  await expect(map).toContainText("Marking (within 5 m)");
+  await checkPage(page, "field-map");
+  expect(errors).toEqual([]);
+});
+
 test("distances and speeds are in US units, and the top bar switches them to metric", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

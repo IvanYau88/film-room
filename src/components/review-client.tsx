@@ -27,6 +27,7 @@ import { ThrowsPanel } from "./throws-panel";
 import { TrackingPanel, type TrackingState } from "./tracking-panel";
 import { useClipStrokes } from "./use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
+import { FieldMap } from "./field-map";
 import { NamingProgressPanel } from "./naming-progress";
 import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
@@ -946,7 +947,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               : undefined,
             badgeTitle: "Throws you have checked, of the ones the tracker found",
           }] : []),
-    ...(tracking?.run && field ? [{ key: "stats" as const, label: "Stats" }, { key: "field" as const, label: "Field" }] : []),
+    ...(tracking?.run && field ? [{ key: "map" as const, label: "Map" }, { key: "stats" as const, label: "Stats" }, { key: "field" as const, label: "Field" }] : []),
     { key: "practice" as const, label: "Practice" },
     ];
   // The tab the coach chose, while it is offered; else Clips beside a theater-sized video, else naming.
@@ -1264,6 +1265,18 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             names={names}
             onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
             onDraft={draftCut}
+          />
+        )}
+      </div>
+      <div hidden={tab !== "map"} data-tab="map" role="tabpanel" className="space-y-4">
+        {/* Mounted only while open: it reads the player every animation frame. */}
+        {tracking?.run && field && tab === "map" && (
+          <FieldMap
+            filmId={film.id}
+            run={tracking.run}
+            roster={roster}
+            player={playerRef}
+            version={`${labelVersion}:${fieldVersion}`}
           />
         )}
       </div>

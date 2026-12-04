@@ -1,6 +1,6 @@
 "use client";
 
-export type ReviewTab = "clips" | "name" | "throws" | "stats" | "field" | "practice";
+export type ReviewTab = "clips" | "name" | "throws" | "map" | "stats" | "field" | "practice";
 
 export interface TabInfo {
   key: ReviewTab;
