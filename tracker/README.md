@@ -509,7 +509,7 @@ On Windows with the AMD GPU, set `FILM_ROOM_TRACKER_TRAIN=1` so `tracker.ps1` ad
 
 ```powershell
 $env:FILM_ROOM_TRACKER_TRAIN = '1'
-powershell -ExecutionPolicy Bypass -File tracker\scripts	racker.ps1 finetune --film 11-11.webm labels-11-11.json --test 11-25.webm labels-11-25.json -o C:ilm-room-detector
+powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 finetune --film 11-11.webm labels-11-11.json --test 11-25.webm labels-11-25.json -o C:\film-room-detector
 ```
 
 What it does (`finetune.py`):
