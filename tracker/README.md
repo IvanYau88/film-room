@@ -422,6 +422,25 @@ What the training reads from the export besides the names: names confirmed in Ch
 npx tsx scripts/score-looks.ts NAMES.json   # right first, top three, mean rank, by look alone (leave one shot out)
 ```
 
+**Pretrained backbones (2026-12-04).** `scripts/reid-compare/` fine-tunes three networks on the same named crops (11-9 and 11-11 only, 40,112 crops, 21 players) and scores them on 10-21, which no model trained on: ranking players by look for a track in a later shot, against the players' looks from earlier shots (on a rented RTX 4090, about 12 minutes for all three).
+
+| Look | Trained on | First track of a player in a shot, right first (62) | Every named track, right first (97) | Right on the surest 75% / 90% |
+| --- | --- | --- | --- | --- |
+| Colour (`region-lab-lda`) | nothing | 79% | 74% | 89% / 78% |
+| `reid-cnn` in use (small network) | 7 films | 90% | 84% | 96% / 91% |
+| Small network | 2 films | 89% | 81% | 92% / 87% |
+| ResNet-50 (ImageNet) | 2 films | 90% | 85% | 96% / 89% |
+| CLIP ViT-B/16 (OpenAI) | 2 films | 94% | 91% | 99% / 93% |
+
+CLIP fine-tuned on two films beats the model in use trained on seven. One held-out film and 97 tracks (one track is about 1 point), so the next step is to train it on every named film but 10-21 and score again before it replaces `reid-cnn`. CLIP's weights are MIT-licensed (open_clip). Rerun:
+
+```bash
+# on the GPU box, in one folder: the crops from earlier runs (crops-1109j.npz, crops-1111j.npz), 1021.webm, run1021/, names-1021.json
+tracker/.venv/bin/python scripts/reid-compare/dump_crops.py run1021 1021.webm names-1021.json crops-1021.npz
+python gpu_train2.py --train crops-1111j.npz crops-1109j.npz --test crops-1021.npz names-1021.json --color run1021/header.json --models small resnet50 clip
+python eval_all.py small resnet50 clip
+```
+
 ## Devices and speed
 
 Measured with `tracker bench` on the 45 s test clip (1080p, 28 tiles per frame), RF-DETR medium, on the RX 7800 XT under Windows:
