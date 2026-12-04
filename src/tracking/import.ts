@@ -6,6 +6,8 @@ import type { Box, TrackEnds } from "./labels";
 import { trailingVelocity } from "./links";
 import {
   APPEARANCE_METHOD,
+  REID_CLIP_METHOD,
+  REID_CLIP_VERSION,
   REID_METHOD,
   REID_VERSION,
   APPEARANCE_VERSION,
@@ -67,7 +69,8 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   const method = header.pipeline.appearance;
   const known =
     (method?.method === APPEARANCE_METHOD && method.version === APPEARANCE_VERSION) ||
-    (method?.method === REID_METHOD && method.version === REID_VERSION);
+    (method?.method === REID_METHOD && method.version === REID_VERSION) ||
+    (method?.method === REID_CLIP_METHOD && method.version === REID_CLIP_VERSION);
   const looks = new Map(known ? header.tracks.map((t) => [t.track_id, t.appearance ?? null]) : []);
   const offField = new Map(header.tracks.flatMap((t) => (t.off_field ? [[t.track_id, t.off_field.reason] as const] : [])));
   const jersey = new Map(header.tracks.flatMap((t) => (t.jersey ? [[t.track_id, t.jersey.votes] as const] : [])));

@@ -193,9 +193,23 @@ export const REID_LOOKS: Pick<LinkParams, "lookSame" | "lookDiff" | "endLookMaxD
   endLookMaxDistance: 1,
 };
 
+/**
+ * The same for looks from CLIP fine-tuned on the names (`reid-clip`, `tracker reid-train --backbone clip`), fitted
+ * the same way on the 10-21 practice, which the model never trained on (tracker/scripts/reid-compare/fit_looks.py):
+ * 115 track halves and 625 co-visible pairs, model a6cae25cee43 trained on the other seven named films. Same and
+ * different players lie further apart than with a reid-cnn model on the same film (2.7 pooled sds against 2.3).
+ */
+export const REID_CLIP_LOOKS: Pick<LinkParams, "lookSame" | "lookDiff" | "endLookMaxDistance"> = {
+  lookSame: { mean: -0.72, sd: 0.47 },
+  lookDiff: { mean: 0.27, sd: 0.2 },
+  endLookMaxDistance: 0.9,
+};
+
 /** The link numbers for a run, by the appearance method its tracks were read with (`pipeline.appearance`). */
 export function linkParamsFor(appearanceMethod: string | null | undefined): LinkParams {
-  return appearanceMethod === "reid-cnn" ? { ...DEFAULT_LINKS, ...REID_LOOKS } : DEFAULT_LINKS;
+  if (appearanceMethod === "reid-cnn") return { ...DEFAULT_LINKS, ...REID_LOOKS };
+  if (appearanceMethod === "reid-clip") return { ...DEFAULT_LINKS, ...REID_CLIP_LOOKS };
+  return DEFAULT_LINKS;
 }
 
 /** Frame edges a box can touch. */
