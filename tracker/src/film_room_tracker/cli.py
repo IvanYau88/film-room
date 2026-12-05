@@ -1047,9 +1047,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--recipe",
         choices=["v1", "v2"],
-        default="v2",
-        help="v2: crops of two people left out, a class per player per night, teammates pushed apart, "
-        "balanced batches, occlusion (default); v1: the first models' recipe, to compare",
+        default="v1",
+        help="v1: the recipe of the models in use (default); v2: crops of two people left out, a class per "
+        "player per night, teammates pushed apart, balanced batches, occlusion (not better on 10-21 yet)",
     )
     p.add_argument(
         "--holdout",

@@ -50,7 +50,7 @@ MIN_BOX_PX = 14.0
 SAMPLE_EVERY_SEC = 0.5
 MIN_SAMPLES = 3
 #: A crop whose box is covered this much (share of its area) by another person's box shows two people: left
-#: out of training, and out of a track's look when it has enough clean crops. On 10-21, 11-11 and 11-02,
+#: out of training by recipe v2. On 10-21, 11-11 and 11-02,
 #: 35 to 45% of named crops overlapped someone by more than 10%, and 14 to 21% by more than 30%.
 MAX_OVERLAP = 0.25
 #: Two crops of one track this alike (mean absolute difference of a 16 x 8 grey thumbnail, 0 to 255) are the
@@ -396,11 +396,13 @@ def _to_tensor(images: np.ndarray) -> Any:
     return (x - 0.45) / 0.25
 
 
-#: Training recipes. "v2" (the default): crops showing two people and repeats left out, a class per player per
-#: night (looks are only ever compared within one film, where clothes stay the same), batches of a few players
-#: of one night with several crops each (players named a lot no longer dominate) and a term pushing apart the
-#: closest teammates of that night, plus occlusion and box-jitter augmentation. "v1": the first models'
-#: recipe, kept to compare against.
+#: Training recipes. "v1" (the default) is the recipe the models in use were trained with. "v2": crops
+#: showing two people and repeats left out, a class per player per night (looks are only ever compared within
+#: one film, where clothes stay the same), batches of a few players of one night with several crops each
+#: (players named a lot no longer dominate) and a term pushing apart the closest teammates of that night,
+#: plus occlusion and box-jitter augmentation. On the small network, trained
+#: on 11-11 and scored on 10-21, neither it nor any part of it beat v1 beyond the noise between seeds
+#: (tracker README "Retraining"); kept to try again with CLIP and more named nights.
 RECIPES = ("v1", "v2")
 #: The training parts each recipe uses (see `fit`); crop selection (MAX_OVERLAP, DUPLICATE_DIFF) is v2's too.
 RECIPE_PARTS: dict[str, frozenset[str]] = {
@@ -436,7 +438,7 @@ def train(
     confirmed_weight: float = CONFIRMED_WEIGHT,
     on_epoch: Callable[[int, float], None] = lambda e, loss: None,
     backbone: str = "small",
-    recipe: str = "v2",
+    recipe: str = "v1",
     holdout: tuple[Path, Path, Path] | None = None,
     baseline: Path | None = None,
 ) -> dict[str, Any]:
@@ -528,7 +530,7 @@ def fit(
     seed: int = 0,
     on_epoch: Callable[[int, float], None] = lambda e, loss: None,
     backbone: str = "small",
-    recipe: str = "v2",
+    recipe: str = "v1",
     use: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Train on crops already gathered (`named_crops` per film, in the order of `shas`) and save the model.
@@ -802,10 +804,9 @@ EVAL_MIN_SAMPLES = 3
 
 
 def _clean_mean(got: list[tuple[float, np.ndarray, float]]) -> np.ndarray:
-    """The unit mean of a track's looks, from crops showing only them when there are enough of those."""
-    clean = [v for _, v, o in got if o <= MAX_OVERLAP]
-    use = clean if len(clean) >= MIN_SAMPLES else [v for _, v, _ in got]
-    return _unit(np.mean(use, axis=0))
+    """The unit mean of a track's looks, as `embed` writes it (all its crops: leaving out the ones showing two
+    people did not help on 10-21, see tracker README "Retraining")."""
+    return _unit(np.mean([v for _, v, _ in got], axis=0))
 
 
 def _log_distance(a: np.ndarray, b: np.ndarray) -> float:
@@ -1040,8 +1041,6 @@ def embed(
     frames, thumbs = output.read_chunks(result_dir, header)
     started = time.monotonic()
     samples: dict[int, list[tuple[float, np.ndarray]]] = defaultdict(list)
-    # Crops showing two people (MAX_OVERLAP) are left out of a look when enough others are left.
-    crowded: dict[int, list[bool]] = defaultdict(list)
     pending: list[Sample] = []
 
     def flush() -> None:
@@ -1050,7 +1049,6 @@ def embed(
         vectors = embedder(np.stack([s.image for s in pending]))
         for s, v in zip(pending, vectors, strict=True):
             samples[s.track_id].append((s.t, np.asarray(v, dtype=np.float64)))
-            crowded[s.track_id].append(s.overlap > MAX_OVERLAP)
         pending.clear()
 
     for s in iter_samples(result_dir, header, video_path, lambda tid, t: True, frames):
@@ -1064,27 +1062,18 @@ def embed(
         if len(got) < MIN_SAMPLES:
             track["appearance"] = None
             continue
-        alone = crowded[track["track_id"]]
-
-        def clean(rows: list[tuple[float, np.ndarray, bool]], least: int) -> list[np.ndarray]:
-            mine = [v for _, v, c in rows if not c]
-            return mine if len(mine) >= least else [v for _, v, _ in rows]
-
-        rows = [(t, v, c) for (t, v), c in zip(got, alone, strict=True)]
-        look: dict[str, Any] = {
-            "vector": _rounded(_unit(np.mean(clean(rows, MIN_SAMPLES), axis=0))),
-            "samples": len(got),
-        }
+        vectors = np.stack([v for _, v in got])
+        look: dict[str, Any] = {"vector": _rounded(_unit(vectors.mean(0))), "samples": len(got)}
         t0, t1 = got[0][0], got[-1][0]
         if t1 - t0 <= 2 * EDGE_SEC + 1:
             track["appearance"] = look  # short: its start and end look like the whole of it
             continue
         for key, pick in (
-            ("first", [r for r in rows if r[0] <= t0 + EDGE_SEC]),
-            ("last", [r for r in rows if r[0] >= t1 - EDGE_SEC]),
+            ("first", [v for t, v in got if t <= t0 + EDGE_SEC]),
+            ("last", [v for t, v in got if t >= t1 - EDGE_SEC]),
         ):
             if len(pick) >= EDGE_MIN_SAMPLES:
-                look[key] = _rounded(_unit(np.mean(clean(pick, EDGE_MIN_SAMPLES), axis=0)))
+                look[key] = _rounded(_unit(np.mean(pick, axis=0)))
         track["appearance"] = look
     params: dict[str, Any] = {
         "method": getattr(embedder, "method", METHOD),

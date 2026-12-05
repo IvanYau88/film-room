@@ -315,7 +315,9 @@ def test_retrain_saves_link_numbers_and_sets_aside_a_worse_model(
     baseline = tmp_path / "current.pt"
     reid.train([(train_run, synthetic_video, names)], baseline, epochs=1, batch=8, recipe="v1")
     model = tmp_path / "new.pt"
-    report = reid.train([(train_run, synthetic_video, names)], model, epochs=1, batch=8, holdout=held)
+    report = reid.train(
+        [(train_run, synthetic_video, names)], model, epochs=1, batch=8, recipe="v2", holdout=held
+    )
     assert report["recipe"] == "v2" and "holdout" in report
     embedder, _ = reid.load_embedder(model)
     assert embedder.links["same_pairs"] > 0  # type: ignore[attr-defined]
