@@ -405,7 +405,7 @@ def _to_tensor(images: np.ndarray) -> Any:
 #: (tracker README "Retraining"); kept to try again with CLIP and more named nights. "v3": v2 with a centroid
 #: term in place of the triplet one, after Sports Re-ID (arXiv 2206.02373): on SoccerNet, batches from one
 #: game plus a centroid loss gained 10 points of mAP on ViT-B/16 (CLIP's size) but lost on CNNs, and the
-#: triplet term added nothing; untested here yet.
+#: triplet term added nothing. Here, on CLIP, it cost 9 points on 10-21 (tracker README "Retraining").
 RECIPES = ("v1", "v2", "v3")
 #: The training parts each recipe uses (see `fit`). v2 and v3 also leave out crops of two people and repeats
 #: (MAX_OVERLAP, DUPLICATE_DIFF).

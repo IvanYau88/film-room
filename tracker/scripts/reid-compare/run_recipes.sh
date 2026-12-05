@@ -70,7 +70,7 @@ for r in recipes:
     won = sum(1 for t in v if v[t] > base.get(t, 0))
     lost = sum(1 for t in v if v[t] < base.get(t, 0))
     n = won + lost
-    p = sum(math.comb(n, k) for k in range(won, n + 1)) / 2**n if n else 1.0
-    print(f"SUMMARY {r}: right first {100 * mean:.1f}% over {len(seeds)} seeds; against {recipes[0]}: better on {won} tracks, worse on {lost} (one-sided p {p:.3f})")
+    tail = lambda k: sum(math.comb(n, j) for j in range(k, n + 1)) / 2**n if n else 1.0  # noqa: E731
+    print(f"SUMMARY {r}: right first {100 * mean:.1f}% over {len(seeds)} seeds; against {recipes[0]}: better on {won} tracks, worse on {lost} (one-sided p better {tail(won):.3f}, worse {tail(lost):.3f})")
 PY
 log DONE

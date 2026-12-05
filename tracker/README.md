@@ -422,6 +422,15 @@ The training recipe (`--recipe`, default `v1`, the one the models in use were tr
 
 Leaving two-person crops out of a track's look moved the same models by -4 to +3 points, so `tracker reid` still averages all of a track's crops. The per-night classes need two or more training nights to mean anything (the 11-9 video on hand is not the file that was tracked). Worth trying again with CLIP and several named nights, scored with `--holdout` and the sign-test gate: `scripts/reid-compare/run_recipes.sh` trains each recipe with several seeds on a rented GPU, fetching everything from Google Drive links, and compares them track by track. `v3` is `v2` with a centroid term (each crop pulled to the mean of its player's other crops in the batch) in place of the teammate term, after [Sports Re-ID](https://arxiv.org/abs/2206.02373): on SoccerNet, one-game batches plus a centroid loss gained about 10 points of mAP on ViT-B/16 and lost on CNNs, and the triplet term added nothing.
 
+On CLIP (RTX 4090, 2026-12-05, `run_recipes.sh`, trained on the 7 other named films, scored on 10-21's 97 tracks), `v3` did clearly worse than `v1`:
+
+| CLIP, train 7 films, score 10-21 | Right first | Surest 90% |
+|---|---|---|
+| v1 seed 0 / seed 1 | 87.6% / 90.7% | 96.6% / 95.4% |
+| v3 seed 0 / seed 1 | 79.4% / 80.4% | 87.4% / 87.4% |
+
+Track by track (a track counted right when most seeds got it), `v3` lost 12 that `v1` got right and won 1 back. The one-game batches and the centroid term that gained on SoccerNet cost 9 points here; `v1` stays the default. Seeds moved CLIP by 3 points, against 7 on the small network.
+
 Re-ranking the looks (k-reciprocal, Zhong et al. 2017, as in [CLIP-ReIdent](https://arxiv.org/abs/2303.11855)) or query expansion changed one track of 97 on 10-21 with the CLIP looks in use (87.6% to 88.7%), and nothing on the films the model trained on, so the app does not re-rank.
 
 **CLIP backbone (`reid-clip`, better, GPU).** `tracker reid-train --backbone clip` fine-tunes CLIP ViT-B/16 (OpenAI weights through open_clip, MIT) on the same crops instead of training the small network from nothing; `tracker reid` then writes looks with method `reid-clip`, which the app reads with its own link numbers (`REID_CLIP_LOOKS` in `src/tracking/links.ts`). It needs a GPU and open_clip: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-clip`. On a rented RTX 4090, training on seven films (108,348 crops) took 17 minutes and writing looks into a film one to four. The model file is 170 MB.
