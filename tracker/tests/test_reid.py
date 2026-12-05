@@ -321,14 +321,26 @@ def test_retrain_saves_link_numbers_and_sets_aside_a_worse_model(
     assert report["recipe"] == "v2" and "holdout" in report
     v3 = reid.train([(train_run, synthetic_video, names)], tmp_path / "v3.pt", epochs=1, batch=8, recipe="v3")
     assert v3["recipe"] == "v3"
+    cache = tmp_path / "cache"
+    pairs = reid.train(
+        [(train_run, synthetic_video, names)],
+        tmp_path / "pairs.pt",
+        epochs=1,
+        batch=8,
+        recipe="pairs",
+        cache=cache,
+        pseudo=baseline,
+        holdout=held,
+    )
+    assert "pseudo_tracks" in pairs and len(list(cache.glob("*.npz"))) == 2
     embedder, _ = reid.load_embedder(model)
     assert embedder.links["same_pairs"] > 0  # type: ignore[attr-defined]
 
     # Clearly worse than the model in use, track by track on the held-out film (scored first, then the
     # baseline): set aside. 12 tracks the baseline had right and the new one wrong, none the other way.
-    real = reid.evaluate
+    real = reid.score_samples
     per = iter([{t: False for t in range(12)}, {t: True for t in range(12)}])
-    monkeypatch.setattr(reid, "evaluate", lambda e, *film: real(e, *film) | {"per_track": next(per)})
+    monkeypatch.setattr(reid, "score_samples", lambda *a, **k: real(*a, **k) | {"per_track": next(per)})
     worse = tmp_path / "worse.pt"
     report = reid.train(
         [(train_run, synthetic_video, names)], worse, epochs=1, batch=8, holdout=held, baseline=baseline
@@ -352,3 +364,61 @@ def test_centroid_term_is_zero_when_each_player_sits_on_one_point() -> None:
     assert float(reid._centroid(tight, labels)) == pytest.approx(0.0, abs=1e-6)
     spread = torch.tensor([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0], [5.0, 5.0]])
     assert float(reid._centroid(spread, labels)) > 1.0
+
+
+def test_recipes_are_a_base_and_parts() -> None:
+    assert reid.recipe_parts("v1") == frozenset()
+    assert reid.recipe_parts("v1+night+pk") == {"night", "pk"}
+    assert "supcon" in reid.recipe_parts("pairs")
+    with pytest.raises(ValueError, match="need"):
+        reid.recipe_parts("v1+centroid")
+    with pytest.raises(ValueError, match="use one of"):
+        reid.recipe_parts("v9")
+
+
+def test_film_crops_are_cut_once_and_reused(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    out = tmp_path / "run"
+    header = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), out).header
+    names = _names_for(header, tmp_path / "names.json")
+    cache = tmp_path / "cache"
+    _, _, first = reid.film_samples(out, synthetic_video, names, cache)
+    assert first and len(list(cache.glob("*.npz"))) == 1
+    gone = tmp_path / "gone.mp4"  # the video is not read again
+    _, _, again = reid.film_samples(out, gone, names, cache)
+    assert [(x.track_id, x.t) for x in again] == [(x.track_id, x.t) for x in first]
+    assert np.array_equal(again[0].image, first[0].image)
+
+
+def test_pseudo_labels_take_only_sure_unnamed_tracks() -> None:
+    def sample(tid: int, colour: int) -> list[reid.Sample]:
+        img = np.full((reid.CROP_H, reid.CROP_W, 3), colour, np.uint8)
+        return [reid.Sample(tid, 0.5 * k + tid * 10, img) for k in range(4)]
+
+    def look(images: np.ndarray) -> np.ndarray:
+        out = np.zeros((len(images), reid.DIMS), np.float32)
+        v = images[:, 0, 0, 0].astype(np.float32) / 255
+        out[:, 0], out[:, 1] = v, 1 - v
+        return out
+
+    header = {"tracks": [{"track_id": t, "first_t": t * 10.0, "last_t": t * 10.0 + 2} for t in range(1, 6)]}
+    names = reid.Names(
+        {1: [(10.0, 12.0, "a")], 2: [(20.0, 22.0, "b")]},
+        rejected={5: frozenset({"a"})},
+    )
+    # 3 looks just like a, 4 is halfway (unsure), 5 looks like a but the coach said it is not a.
+    samples = sample(1, 255) + sample(2, 0) + sample(3, 250) + sample(4, 128) + sample(5, 255)
+    crops, n = reid.pseudo_crops(look, header, names, samples, margin=0.4)
+    assert n == 1 and set(crops.players) == {"a"} and len(crops) == 4
+    assert all(w == reid.PSEUDO_WEIGHT for w in crops.weights)
+
+
+@pytest.mark.ml
+@needs_torch
+def test_supcon_is_low_when_players_sit_apart() -> None:
+    torch = pytest.importorskip("torch")
+    labels = torch.tensor([0, 0, 1, 1])
+    apart = torch.tensor([[1.0, 0.0], [0.99, 0.01], [0.0, 1.0], [0.01, 0.99]])
+    mixed = torch.tensor([[1.0, 0.0], [0.0, 1.0], [0.99, 0.01], [0.01, 0.99]])
+    assert float(reid._supcon(apart, labels, 0.07)) < float(reid._supcon(mixed, labels, 0.07))

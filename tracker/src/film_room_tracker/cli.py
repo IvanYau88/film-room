@@ -651,7 +651,7 @@ def cmd_reid_train(args: argparse.Namespace) -> int:
     report = reid.train(
         films,
         Path(args.output),
-        epochs=args.epochs or (12 if args.backbone == "clip" else 10),
+        epochs=args.epochs or (10 if args.backbone == "small" else 12),
         confirmed_weight=args.confirmed_weight,
         on_epoch=lambda e, loss: log.info("epoch %d: loss %.3f", e + 1, loss),
         backbone=args.backbone,
@@ -659,6 +659,9 @@ def cmd_reid_train(args: argparse.Namespace) -> int:
         seed=args.seed,
         holdout=holdout,
         baseline=Path(args.baseline) if args.baseline else None,
+        cache=Path(args.cache) if args.cache else None,
+        pseudo=Path(args.pseudo) if args.pseudo else None,
+        pseudo_margin=args.pseudo_margin,
     )
     print(json.dumps(report))
     if "rejected" in report:
@@ -1033,7 +1036,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", required=True, help="model file to write, e.g. reid.pt")
     p.add_argument(
         "--backbone",
-        choices=["small", "clip"],
+        choices=["small", "clip", "clip-l"],
         default="small",
         help="small: trained from nothing, CPU (reid-cnn); clip: CLIP ViT-B/16 fine-tuned, GPU and "
         "scripts/cuda.sh setup-clip (reid-clip, better on a held-out film)",
@@ -1047,14 +1050,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--recipe",
-        choices=["v1", "v2", "v3"],
         default="v1",
         help="v1: the recipe of the models in use (default); v2: crops of two people left out, a class per "
         "player per night, teammates pushed apart, balanced batches, occlusion (not better on 10-21 yet); "
-        "v3: v2 with a centroid term in place of pushing teammates apart",
+        "v3: v2 with a centroid term in place of pushing teammates apart (9 points worse on CLIP); pairs: "
+        "contrastive, no classifier; or a base plus parts, e.g. v1+night+pk (reid.PARTS)",
     )
     p.add_argument(
         "--seed", type=int, default=0, help="random seed: compare recipes over several (default 0)"
+    )
+    p.add_argument("--cache", help="folder to keep each film's crops in, so later trainings skip the videos")
+    p.add_argument("--pseudo", help="teacher model: unnamed tracks it is sure of are added as weak names")
+    p.add_argument(
+        "--pseudo-margin",
+        type=float,
+        default=0.4,
+        help="how much nearer the teacher's look must be to one player than the next (default 0.4)",
     )
     p.add_argument(
         "--holdout",

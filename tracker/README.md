@@ -431,6 +431,8 @@ On CLIP (RTX 4090, 2026-12-05, `run_recipes.sh`, trained on the 7 other named fi
 
 Track by track (a track counted right when most seeds got it), `v3` lost 12 that `v1` got right and won 1 back. The one-game batches and the centroid term that gained on SoccerNet cost 9 points here; `v1` stays the default. Seeds moved CLIP by 3 points, against 7 on the small network.
 
+More training methods, `scripts/reid-compare/run_experiments.sh` (one rental, every film's crops cut once with `--cache`): the v3 parts one at a time on CLIP (`--recipe v1+night`, `v1+pk`, `v1+pk+centroid`, `v1+filter+occlude`); `--recipe pairs`, contrastive with no classifier, after CLIP-ReIdent; `--backbone clip-l`, CLIP ViT-L/14; and `--pseudo TEACHER.pt`, the training films' unnamed tracks a teacher model is sure of (`--pseudo-margin`) added as weak names.
+
 Re-ranking the looks (k-reciprocal, Zhong et al. 2017, as in [CLIP-ReIdent](https://arxiv.org/abs/2303.11855)) or query expansion changed one track of 97 on 10-21 with the CLIP looks in use (87.6% to 88.7%), and nothing on the films the model trained on, so the app does not re-rank.
 
 **CLIP backbone (`reid-clip`, better, GPU).** `tracker reid-train --backbone clip` fine-tunes CLIP ViT-B/16 (OpenAI weights through open_clip, MIT) on the same crops instead of training the small network from nothing; `tracker reid` then writes looks with method `reid-clip`, which the app reads with its own link numbers (`REID_CLIP_LOOKS` in `src/tracking/links.ts`). It needs a GPU and open_clip: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-clip`. On a rented RTX 4090, training on seven films (108,348 crops) took 17 minutes and writing looks into a film one to four. The model file is 170 MB.
