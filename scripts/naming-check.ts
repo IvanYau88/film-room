@@ -1,3 +1,4 @@
+import type { AppearanceLinks } from "../src/tracking/schema";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -64,6 +65,7 @@ const naming = read<{
   height: number;
   sceneCuts: number[];
   appearanceMethod?: string | null;
+  appearanceLinks?: AppearanceLinks | null;
   hidden: number[];
   tracks: TrackEnds[];
   labels: TrackLabel[];
@@ -118,7 +120,7 @@ const checkThrows: CheckThrow[] = throws.map((t) => ({
 
 const opponentTracks = naming.opponentTracks ?? (values.opponents === "shirt" ? opponentsByShirt() : []);
 const offField = naming.offField ? new Set(naming.offField) : values.field ? offFieldFromFiles(values.field) : new Set<number>();
-const params = { ...linkParamsFor(naming.appearanceMethod), ...(values.links ? (JSON.parse(values.links) as Partial<LinkParams>) : {}) };
+const params = { ...linkParamsFor(naming.appearanceMethod, naming.appearanceLinks), ...(values.links ? (JSON.parse(values.links) as Partial<LinkParams>) : {}) };
 const aspect = naming.width / naming.height;
 const hidden = new Set(naming.hidden);
 const sets = values.sets === "off" ? null : Number(values.sets);

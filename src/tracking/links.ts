@@ -27,6 +27,7 @@
  * were fitted on unbroken tracks of the 45 s drone test clip, the look defaults on the 10-26 practice;
  * `LinkParams` holds every number.
  */
+import type { AppearanceLinks } from "./schema";
 import { apply, invert, mul, type Mat3 } from "./field";
 import { labelAt, type Box, type Suggestion, type SuggestionOption, type TrackEnds, type TrackLabel } from "./labels";
 
@@ -205,11 +206,28 @@ export const REID_CLIP_LOOKS: Pick<LinkParams, "lookSame" | "lookDiff" | "endLoo
   endLookMaxDistance: 0.9,
 };
 
-/** The link numbers for a run, by the appearance method its tracks were read with (`pipeline.appearance`). */
-export function linkParamsFor(appearanceMethod: string | null | undefined): LinkParams {
-  if (appearanceMethod === "reid-cnn") return { ...DEFAULT_LINKS, ...REID_LOOKS };
-  if (appearanceMethod === "reid-clip") return { ...DEFAULT_LINKS, ...REID_CLIP_LOOKS };
-  return DEFAULT_LINKS;
+/** Fewest pairs of each kind for a model's own link numbers to be trusted over the method's defaults. */
+export const MIN_LINK_PAIRS = 30;
+
+/**
+ * The link numbers for a run, by the appearance method its tracks were read with (`pipeline.appearance`). A
+ * trained model that carries its own numbers (`pipeline.appearance.links`, fitted on a film it never trained on)
+ * uses them: a retrain spreads distances differently, and the defaults below were fitted on one model.
+ */
+export function linkParamsFor(appearanceMethod: string | null | undefined, links?: AppearanceLinks | null): LinkParams {
+  const base =
+    appearanceMethod === "reid-cnn"
+      ? { ...DEFAULT_LINKS, ...REID_LOOKS }
+      : appearanceMethod === "reid-clip"
+        ? { ...DEFAULT_LINKS, ...REID_CLIP_LOOKS }
+        : DEFAULT_LINKS;
+  if (base === DEFAULT_LINKS || !links || links.same_pairs < MIN_LINK_PAIRS || links.diff_pairs < MIN_LINK_PAIRS) return base;
+  return {
+    ...base,
+    lookSame: { mean: links.look_same.mean, sd: links.look_same.sd },
+    lookDiff: { mean: links.look_diff.mean, sd: links.look_diff.sd },
+    endLookMaxDistance: links.end_look_max_distance,
+  };
 }
 
 /** Frame edges a box can touch. */

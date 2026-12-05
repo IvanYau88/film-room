@@ -20,9 +20,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,13 @@ CROP_H, CROP_W = 128, 64
 MIN_BOX_PX = 14.0
 SAMPLE_EVERY_SEC = 0.5
 MIN_SAMPLES = 3
+#: A crop whose box is covered this much (share of its area) by another person's box shows two people: left
+#: out of training by recipe v2. On 10-21, 11-11 and 11-02,
+#: 35 to 45% of named crops overlapped someone by more than 10%, and 14 to 21% by more than 30%.
+MAX_OVERLAP = 0.25
+#: Two crops of one track this alike (mean absolute difference of a 16 x 8 grey thumbnail, 0 to 255) are the
+#: same picture of someone standing still: only the first is kept for training.
+DUPLICATE_DIFF = 3.0
 #: A track's first and last looks: its samples over its first and last few seconds.
 EDGE_SEC = 3.0
 EDGE_MIN_SAMPLES = 2
@@ -88,6 +96,23 @@ class Sample:
     track_id: int
     t: float
     image: np.ndarray
+    #: The largest share of this box another person's box covers in the same frame (0 when alone).
+    overlap: float = 0.0
+
+
+def overlap_share(box: list[float], others: list[list[float]]) -> float:
+    """The largest share of `box` ([x, y, w, h]) that any of `others` covers."""
+    x, y, w, h = box
+    area = w * h
+    if area <= 0:
+        return 0.0
+    best = 0.0
+    for ox, oy, ow, oh in others:
+        iw = min(x + w, ox + ow) - max(x, ox)
+        ih = min(y + h, oy + oh) - max(y, oy)
+        if iw > 0 and ih > 0:
+            best = max(best, iw * ih / area)
+    return best
 
 
 def iter_samples(
@@ -124,7 +149,8 @@ def iter_samples(
             if image is None:
                 continue
             last[tid] = frame.t
-            yield Sample(tid, frame.t, image)
+            others = [d["box"] for d in entry["dets"] if d is not det]
+            yield Sample(tid, frame.t, image, overlap_share(det["box"], others))
 
 
 def _check_video(header: dict[str, Any], video_path: Path) -> None:
@@ -162,12 +188,17 @@ class Names:
 @dataclass
 class Crops:
     """Training crops of one or more films: each crop's player ("" when only "Not them" answers are known),
-    its weight, and the players it is known not to be."""
+    its weight, and the players it is known not to be; `films` says which film each came from."""
 
     images: np.ndarray
     players: list[str]
     weights: list[float]
     not_players: list[frozenset[str]]
+    films: list[int] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.films:
+            self.films = [0] * len(self.players)
 
     def __len__(self) -> int:
         return len(self.players)
@@ -197,23 +228,61 @@ def load_names(path: Path, header: dict[str, Any]) -> Names:
     return Names(dict(labels), confirmed, {t: frozenset(p) for t, p in rejected.items()})
 
 
+def _thumb(image: np.ndarray) -> np.ndarray:
+    return cv2.resize(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), (8, 16), interpolation=cv2.INTER_AREA).astype(
+        np.float32
+    )
+
+
 def named_crops(
-    result_dir: Path, video_path: Path, names_path: Path, confirmed_weight: float = CONFIRMED_WEIGHT
+    result_dir: Path,
+    video_path: Path,
+    names_path: Path,
+    confirmed_weight: float = CONFIRMED_WEIGHT,
+    max_overlap: float | None = MAX_OVERLAP,
+    duplicate_diff: float | None = DUPLICATE_DIFF,
 ) -> Crops:
-    """Crops of the named players of one film, and of tracks the coach answered "Not them" for."""
+    """Crops of the named players of one film, and of tracks the coach answered "Not them" for.
+
+    Crops showing two people (`max_overlap`) and repeats of a still player (`duplicate_diff`) are left out;
+    None keeps them (as the first models were trained).
+    """
     header = json.loads((result_dir / "header.json").read_text(encoding="utf-8"))
     _check_video(header, video_path)
     names = load_names(names_path, header)
-    images: list[np.ndarray] = []
-    players: list[str] = []
-    weights: list[float] = []
-    not_players: list[frozenset[str]] = []
 
     def wanted(tid: int, t: float) -> bool:
         return names.player_at(tid, t) is not None or tid in names.rejected
 
-    for s in iter_samples(result_dir, header, video_path, wanted):
+    samples = iter_samples(result_dir, header, video_path, wanted)
+    return crops_from_samples(names, samples, confirmed_weight, max_overlap, duplicate_diff)
+
+
+def crops_from_samples(
+    names: Names,
+    samples: Iterable[Sample],
+    confirmed_weight: float = CONFIRMED_WEIGHT,
+    max_overlap: float | None = MAX_OVERLAP,
+    duplicate_diff: float | None = DUPLICATE_DIFF,
+) -> Crops:
+    """`named_crops` on crops already cut from the film (`iter_samples`)."""
+    images: list[np.ndarray] = []
+    players: list[str] = []
+    weights: list[float] = []
+    not_players: list[frozenset[str]] = []
+    kept: dict[int, np.ndarray] = {}
+    for s in samples:
         player = names.player_at(s.track_id, s.t) or ""
+        if not player and s.track_id not in names.rejected:
+            continue
+        if max_overlap is not None and s.overlap > max_overlap:
+            continue
+        if duplicate_diff is not None:
+            thumb = _thumb(s.image)
+            prev = kept.get(s.track_id)
+            if prev is not None and float(np.abs(thumb - prev).mean()) < duplicate_diff:
+                continue
+            kept[s.track_id] = thumb
         images.append(s.image)
         players.append(player)
         weight = 0.0 if not player else confirmed_weight if (s.track_id, player) in names.confirmed else 1.0
@@ -251,8 +320,11 @@ def _net(n_classes: int) -> Any:
         def embed(self, x: Any) -> Any:
             return self.bn(self.emb(self.f(x).mean((2, 3))))
 
+        def head(self, e: Any) -> Any:
+            return self.cls(F.normalize(e)) * 16
+
         def forward(self, x: Any) -> Any:
-            return self.cls(F.normalize(self.embed(x))) * 16
+            return self.head(self.embed(x))
 
     return Net()
 
@@ -302,8 +374,11 @@ def _clip_net(n_classes: int, pretrained: bool = True) -> Any:
             x = F.interpolate(x, size=(224, 112), mode="bilinear", align_corners=False)
             return self.bn(self.emb(self.trunk((x - self.mean) / self.std).float()))
 
+        def head(self, e: Any) -> Any:
+            return F.linear(F.normalize(e), F.normalize(self.cls.weight)) * 16
+
         def forward(self, x: Any) -> Any:
-            return F.linear(F.normalize(self.embed(x)), F.normalize(self.cls.weight)) * 16
+            return self.head(self.embed(x))
 
     return ClipNet()
 
@@ -321,6 +396,39 @@ def _to_tensor(images: np.ndarray) -> Any:
     return (x - 0.45) / 0.25
 
 
+#: Training recipes. "v1" (the default) is the recipe the models in use were trained with. "v2": crops
+#: showing two people and repeats left out, a class per player per night (looks are only ever compared within
+#: one film, where clothes stay the same), batches of a few players of one night with several crops each
+#: (players named a lot no longer dominate) and a term pushing apart the closest teammates of that night,
+#: plus occlusion and box-jitter augmentation. On the small network, trained
+#: on 11-11 and scored on 10-21, neither it nor any part of it beat v1 beyond the noise between seeds
+#: (tracker README "Retraining"); kept to try again with CLIP and more named nights.
+RECIPES = ("v1", "v2")
+#: The training parts each recipe uses (see `fit`); crop selection (MAX_OVERLAP, DUPLICATE_DIFF) is v2's too.
+RECIPE_PARTS: dict[str, frozenset[str]] = {
+    "v1": frozenset(),
+    "v2": frozenset({"night", "pk", "triplet", "occlude"}),
+}
+#: Crops of each player in a v2 batch.
+PER_PLAYER = 4
+#: Margin and weight of the term keeping teammates of one night apart (batch-hard triplet on unit looks).
+TRIPLET_MARGIN = 0.3
+TRIPLET_WEIGHT = 1.0
+#: A retrained model is set aside when, track by track on the held-out film, it gets clearly more wrong that
+#: the current one got right than the other way round: a one-sided sign test at this level. Comparing the two
+#: shares instead does not work: the same recipe trained with another seed moved the share right first on
+#: 10-21 by 7 points (76% and 84% of 97 tracks, small network, 2026-12-04).
+GATE_P = 0.05
+
+
+def sign_test(lost: int, won: int) -> float:
+    """One-sided p of losing at least `lost` of the `lost + won` tracks that changed, if neither is better."""
+    n = lost + won
+    if n == 0:
+        return 1.0
+    return sum(math.comb(n, k) for k in range(lost, n + 1)) / 2**n
+
+
 def train(
     films: list[tuple[Path, Path, Path]],
     model_path: Path,
@@ -330,26 +438,35 @@ def train(
     confirmed_weight: float = CONFIRMED_WEIGHT,
     on_epoch: Callable[[int, float], None] = lambda e, loss: None,
     backbone: str = "small",
+    recipe: str = "v1",
+    holdout: tuple[Path, Path, Path] | None = None,
+    baseline: Path | None = None,
 ) -> dict[str, Any]:
     """Train on the named players of `films` (result folder, video, naming export) and save the model.
 
     `backbone` "small" is the small network trained from nothing (method reid-cnn, a CPU is enough); "clip"
-    fine-tunes CLIP ViT-B/16 (method reid-clip, needs a GPU and `scripts/cuda.sh setup-clip`).
+    fine-tunes CLIP ViT-B/16 (method reid-clip, needs a GPU and `scripts/cuda.sh setup-clip`). `recipe`: see
+    RECIPES.
 
-    Each crop is a player to tell apart from every other (cross-entropy over the named players), so players
-    on screen together are kept apart by construction. Names confirmed in Check names weigh
-    `confirmed_weight`; "Not them" answers push the crop away from that player (an unlikelihood term),
-    including on tracks with no name. The model records which videos it learned from, so a film held out for
-    testing can be checked (`trained_on`).
+    With `holdout` (a named film left out of training) the model is scored on it (`evaluate`) and its link
+    numbers are fitted there and saved with it, so the app weighs its looks by its own distances
+    (`pipeline.appearance.links`). With `baseline` (the model in use) too, a model that does worse on the
+    held-out film is not saved as `model_path` but beside it as `<name>.rejected.pt`, and the report says so.
     """
-    import torch
-
-    torch.manual_seed(seed)
-    rng = np.random.default_rng(seed)
+    if recipe not in RECIPES:
+        raise ValueError(f"recipe {recipe!r}: use one of {', '.join(RECIPES)}")
+    v2 = recipe == "v2"
     parts: list[Crops] = []
     shas: list[str] = []
     for result_dir, video_path, names_path in films:
-        crops = named_crops(result_dir, video_path, names_path, confirmed_weight)
+        crops = named_crops(
+            result_dir,
+            video_path,
+            names_path,
+            confirmed_weight,
+            max_overlap=MAX_OVERLAP if v2 else None,
+            duplicate_diff=DUPLICATE_DIFF if v2 else None,
+        )
         named = [p for p in crops.players if p]
         log.info(
             "%s: %d crops of %d players, %d confirmed, %d with Not them",
@@ -361,24 +478,101 @@ def train(
         )
         parts.append(crops)
         shas.append(json.loads((result_dir / "header.json").read_text(encoding="utf-8"))["video"]["sha256"])
+    if holdout is not None:
+        held = json.loads((holdout[0] / "header.json").read_text(encoding="utf-8"))["video"]["sha256"]
+        if held in shas:
+            raise ValueError("the held-out film is also a training film: leave it out of --film")
+    report = fit(parts, shas, model_path, epochs, batch, seed, on_epoch, backbone, recipe)
+    if holdout is None:
+        return report
+    return report | gate(model_path, holdout, baseline)
+
+
+def gate(model_path: Path, holdout: tuple[Path, Path, Path], baseline: Path | None) -> dict[str, Any]:
+    """Score `model_path` on the held-out film, save its link numbers in it, and set it aside when it does
+    worse than `baseline` there."""
+    import torch
+
+    embedder, _ = load_embedder(model_path)
+    scored = evaluate(embedder, *holdout)
+    doc = torch.load(model_path, map_location="cpu", weights_only=True)
+    doc["links"] = scored["links"]
+    doc["holdout"] = {k: v for k, v in scored.items() if k not in ("links", "per_track")}
+    torch.save(doc, model_path)
+    out: dict[str, Any] = {"holdout": scored}
+    if baseline is None:
+        return out
+    base_embedder, _ = load_embedder(baseline)
+    base = evaluate(base_embedder, *holdout)
+    out["baseline"] = base
+    lost = sum(1 for t, ok in base["per_track"].items() if ok and not scored["per_track"].get(t, False))
+    won = sum(1 for t, ok in scored["per_track"].items() if ok and not base["per_track"].get(t, False))
+    out["changed"] = {"lost": lost, "won": won, "p": round(sign_test(lost, won), 4)}
+    if lost > won and sign_test(lost, won) < GATE_P:
+        rejected = model_path.with_name(model_path.stem + ".rejected.pt")
+        model_path.replace(rejected)
+        out["rejected"] = str(rejected)
+        log.warning(
+            "the new model put the right player first for %.1f%% of held-out tracks against %.1f%%: kept %s",
+            100 * scored["right_first"],
+            100 * base["right_first"],
+            baseline.name,
+        )
+    return out
+
+
+def fit(
+    parts: list[Crops],
+    shas: list[str],
+    model_path: Path,
+    epochs: int = 10,
+    batch: int = 64,
+    seed: int = 0,
+    on_epoch: Callable[[int, float], None] = lambda e, loss: None,
+    backbone: str = "small",
+    recipe: str = "v1",
+    use: frozenset[str] | None = None,
+) -> dict[str, Any]:
+    """Train on crops already gathered (`named_crops` per film, in the order of `shas`) and save the model.
+
+    `use` picks parts of the training recipe by name, for measuring them one at a time: "night" (a class per
+    player per night), "pk" (one-night batches of a few players), "triplet" (teammates pushed apart; needs
+    "pk") and "occlude" (box jitter and blanked patches). By default, all of them for v2 and none for v1.
+    """
+    import torch
+
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    if use is None:
+        use = RECIPE_PARTS[recipe]
+    for k, c in enumerate(parts):
+        c.films = [k] * len(c)
     empty = np.zeros((0, CROP_H, CROP_W, 3), np.uint8)
     images = np.concatenate([c.images for c in parts]) if parts else empty
+    film_of = np.array([f for c in parts for f in c.films], dtype=np.int64)
     owners = [p for c in parts for p in c.players]
-    classes = sorted(set(owners) - {""})
-    if len(classes) < 2 or sum(1 for p in owners if p) < batch:
+    # v2: a class per player per night; v1: per player across nights.
+    keys = [
+        (f"{f}:{p}" if "night" in use else p) if p else ""
+        for f, p in zip(film_of.tolist(), owners, strict=True)
+    ]
+    classes = sorted(set(keys) - {""})
+    if len({p for p in owners if p}) < 2 or sum(1 for p in owners if p) < batch:
         raise ValueError("too few named players to learn from: name at least two players over a few minutes")
     index = {p: k for k, p in enumerate(classes)}
-    labels = torch.tensor([index.get(p, -1) for p in owners])
+    labels = torch.tensor([index.get(p, -1) for p in keys])
     weights = torch.tensor([w for c in parts for w in c.weights], dtype=torch.float32)
     not_mask = torch.zeros(len(owners), len(classes), dtype=torch.bool)
     for k, nots in enumerate(n for c in parts for n in c.not_players):
         for p in nots:
-            if p in index:
-                not_mask[k, index[p]] = True
+            key = f"{film_of[k]}:{p}" if "night" in use else p
+            if key in index:
+                not_mask[k, index[key]] = True
     if backbone not in BACKBONES:
         raise ValueError(f"backbone {backbone!r}: use one of {', '.join(BACKBONES)}")
     dev = _device()
-    steps = max(1, epochs * (len(images) // batch))
+    n_batches = max(1, len(images) // batch)
+    steps = max(1, epochs * n_batches)
     if backbone == "clip":
         # Measured settings (scripts/reid-compare): the pretrained trunk moves little, the new neck fast.
         net = _clip_net(len(classes)).to(dev)
@@ -393,20 +587,31 @@ def train(
         net = _net(len(classes)).to(dev)
         opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=5e-4)
         sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-3, total_steps=steps)
+    batches = (
+        _pk_batches(labels.numpy(), film_of, not_mask.any(1).numpy(), batch, rng) if "pk" in use else None
+    )
     labels, weights, not_mask = labels.to(dev), weights.to(dev), not_mask.to(dev)
     amp = dev.type == "cuda" and backbone == "clip"
     net.train()
     for epoch in range(epochs):
         order = torch.randperm(len(images))
+        plan = (
+            [batches() for _ in range(n_batches)]
+            if batches is not None
+            else [order[k : k + batch].numpy() for k in range(0, len(images) - batch + 1, batch)]
+        )
         total = 0.0
-        for k in range(0, len(images) - batch + 1, batch):
-            idx = order[k : k + batch]
+        for chosen in plan:
+            idx = torch.from_numpy(np.asarray(chosen, dtype=np.int64))
             # Bytes made floats a batch at a time: a few films of crops as floats run to gigabytes.
-            x = _augment(_to_tensor(images[idx.numpy()]), rng).to(dev)
+            x = _augment(_to_tensor(images[idx.numpy()]), rng, occlude="occlude" in use).to(dev)
             idx = idx.to(dev)
             with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=amp):
-                logits = net(x)
+                emb = net.embed(x)
+                logits = net.head(emb)
             loss = _loss(logits.float(), labels[idx], weights[idx], not_mask[idx])
+            if "triplet" in use:
+                loss = loss + TRIPLET_WEIGHT * _batch_hard(emb.float(), labels[idx], TRIPLET_MARGIN)
             if not loss.requires_grad:
                 continue
             opt.zero_grad()
@@ -414,7 +619,7 @@ def train(
             opt.step()
             sched.step()
             total += float(loss.detach())
-        on_epoch(epoch, total / max(1, len(images) // batch))
+        on_epoch(epoch, total / max(1, len(plan)))
     state = {k: v.cpu() for k, v in net.state_dict().items() if not k.startswith("cls.")}
     if backbone == "clip":
         # Half precision on disk: 170 MB instead of 340; the looks it writes keep 2 decimals anyway.
@@ -425,9 +630,11 @@ def train(
             "method": CLIP_METHOD if backbone == "clip" else METHOD,
             "version": CLIP_VERSION if backbone == "clip" else VERSION,
             "backbone": backbone,
+            "recipe": recipe,
+            "parts": sorted(use),
             "dims": DIMS,
             "state": state,
-            "players": len(classes),
+            "players": len({p for p in owners if p}),
             "trained_on": shas,
         },
         model_path,
@@ -436,9 +643,63 @@ def train(
         "crops": int((labels >= 0).sum()),
         "not_them_crops": int(not_mask.any(1).sum()),
         "confirmed_crops": int((weights > 1).sum()),
-        "players": len(classes),
+        "players": len({p for p in owners if p}),
+        "classes": len(classes),
+        "recipe": recipe,
         "model": str(model_path),
     }
+
+
+def _pk_batches(
+    labels: np.ndarray, films: np.ndarray, answered: np.ndarray, batch: int, rng: np.random.Generator
+) -> Callable[[], np.ndarray]:
+    """A maker of v2 batches: one night, a few of its players with PER_PLAYER crops each, and a few of its
+    crops known only by "Not them" answers. Each night is picked as often as its share of named crops."""
+    by_film: dict[int, dict[int, np.ndarray]] = {}
+    for f in np.unique(films):
+        here = (films == f) & (labels >= 0)
+        by_film[int(f)] = {int(c): np.flatnonzero(here & (labels == c)) for c in np.unique(labels[here])}
+    nots = {int(f): np.flatnonzero((films == f) & answered & (labels < 0)) for f in np.unique(films)}
+    order = sorted(by_film)
+    share = np.array([sum(len(v) for v in by_film[f].values()) for f in order], dtype=np.float64)
+    share /= share.sum()
+    players_per = max(2, batch // PER_PLAYER)
+
+    def make() -> np.ndarray:
+        f = order[int(rng.choice(len(order), p=share))]
+        players = list(by_film[f])
+        chosen = rng.choice(players, size=min(players_per, len(players)), replace=False)
+        idx = [
+            rng.choice(by_film[f][int(c)], size=PER_PLAYER, replace=len(by_film[f][int(c)]) < PER_PLAYER)
+            for c in chosen
+        ]
+        extra = nots[f]
+        if len(extra):
+            idx.append(rng.choice(extra, size=min(len(extra), max(1, batch // 8)), replace=False))
+        return np.concatenate(idx)
+
+    return make
+
+
+def _batch_hard(emb: Any, labels: Any, margin: float) -> Any:
+    """For each named crop, its furthest same-player crop against its closest other player in the batch."""
+    import torch
+    import torch.nn.functional as F  # noqa: N812
+
+    named = labels >= 0
+    if int(named.sum()) < 2:
+        return emb.new_zeros(())
+    e = F.normalize(emb[named], dim=1)
+    y = labels[named]
+    d = torch.cdist(e, e)
+    same = y[:, None] == y[None, :]
+    eye = torch.eye(len(y), dtype=torch.bool, device=e.device)
+    pos = (d * (same & ~eye)).max(1).values
+    neg = d.masked_fill(same, float("inf")).min(1).values
+    ok = (same & ~eye).any(1) & torch.isfinite(neg)
+    if not bool(ok.any()):
+        return emb.new_zeros(())
+    return F.relu(pos[ok] - neg[ok] + margin).mean()
 
 
 def _loss(logits: Any, labels: Any, weights: Any, not_mask: Any) -> Any:
@@ -466,8 +727,10 @@ def trained_on(model_path: Path) -> list[str]:
     return list(torch.load(model_path, map_location="cpu", weights_only=True).get("trained_on", []))
 
 
-def _augment(x: Any, rng: np.random.Generator) -> Any:
-    """Mirror, light and contrast, and sometimes the blur of a farther player."""
+def _augment(x: Any, rng: np.random.Generator, occlude: bool = False) -> Any:
+    """Mirror, light and contrast, and sometimes the blur of a farther player. With `occlude` (recipe v2)
+    also the tracker's jittery boxes (a crop shifted and scaled a little) and a player partly hidden (a patch
+    blanked out), as in crossings."""
     import torch
     import torch.nn.functional as F  # noqa: N812
 
@@ -479,6 +742,21 @@ def _augment(x: Any, rng: np.random.Generator) -> Any:
         s = float(rng.uniform(0.35, 0.8))
         small = F.interpolate(x, scale_factor=s, mode="bilinear", align_corners=False)
         x = F.interpolate(small, size=(CROP_H, CROP_W), mode="bilinear", align_corners=False)
+    if occlude:
+        scale = torch.empty(n).uniform_(0.9, 1.1)
+        theta = torch.zeros(n, 2, 3)
+        theta[:, 0, 0] = scale
+        theta[:, 1, 1] = scale
+        theta[:, :, 2] = torch.empty(n, 2).uniform_(-0.08, 0.08)
+        grid = F.affine_grid(theta, list(x.shape), align_corners=False)
+        x = F.grid_sample(x, grid, mode="bilinear", padding_mode="border", align_corners=False)
+        for k in np.flatnonzero(rng.random(n) < 0.5):
+            area = rng.uniform(0.05, 0.25) * CROP_H * CROP_W
+            aspect = rng.uniform(0.5, 2.0)
+            h = min(CROP_H, max(4, round((area * aspect) ** 0.5)))
+            w = min(CROP_W, max(4, round((area / aspect) ** 0.5)))
+            top, left = int(rng.integers(0, CROP_H - h + 1)), int(rng.integers(0, CROP_W - w + 1))
+            x[k, :, top : top + h, left : left + w] = float(rng.normal(0, 1))
     return x
 
 
@@ -511,9 +789,154 @@ def load_embedder(model_path: Path) -> tuple[Embedder, str]:
 
     embed.method = kind[0]  # type: ignore[attr-defined]
     embed.version = kind[1]  # type: ignore[attr-defined]
+    # Its own link numbers, fitted on a held-out film when it was trained (`gate`), or None.
+    embed.links = doc.get("links")  # type: ignore[attr-defined]
 
     digest = hashlib.sha256(model_path.read_bytes()).hexdigest()[:12]
     return embed, digest
+
+
+# ---- scoring a model on a film it never trained on ----
+
+
+#: Fewest crops for a named track's look in `evaluate`, and for each half of it in the same-player pairs.
+EVAL_MIN_SAMPLES = 3
+
+
+def _clean_mean(got: list[tuple[float, np.ndarray, float]]) -> np.ndarray:
+    """The unit mean of a track's looks, as `embed` writes it (all its crops: leaving out the ones showing two
+    people did not help on 10-21, see tracker README "Retraining")."""
+    return _unit(np.mean([v for _, v, _ in got], axis=0))
+
+
+def _log_distance(a: np.ndarray, b: np.ndarray) -> float:
+    return math.log(max(float(np.linalg.norm(a - b)), 1e-3))
+
+
+def fit_links(same: list[float], diff: list[float]) -> dict[str, Any]:
+    """Normals over log distance for the same player and for two players on screen together, and where
+    they cross (`end_look_max_distance`), as `pipeline.appearance.links` and the app's `lookSame` and
+    `lookDiff` read them."""
+    ms, ss = float(np.mean(same)), max(float(np.std(same)), 0.05)
+    md, sd = float(np.mean(diff)), max(float(np.std(diff)), 0.05)
+
+    def logpdf(x: float, m: float, s: float) -> float:
+        return -math.log(s) - (x - m) ** 2 / (2 * s * s)
+
+    cross = next((float(x) for x in np.linspace(ms, md, 2001) if logpdf(x, md, sd) >= logpdf(x, ms, ss)), md)
+    return {
+        "look_same": {"mean": round(ms, 3), "sd": round(ss, 3)},
+        "look_diff": {"mean": round(md, 3), "sd": round(sd, 3)},
+        "end_look_max_distance": round(math.exp(cross), 3),
+        "same_pairs": len(same),
+        "diff_pairs": len(diff),
+    }
+
+
+def evaluate(embedder: Embedder, result_dir: Path, video_path: Path, names_path: Path) -> dict[str, Any]:
+    """How well `embedder` names the named tracks of one film, as the app uses looks, and its link numbers.
+
+    Each named track from the second shot on is matched to the players named in earlier shots (the mean look
+    of each one's tracks there), leaving out players busy on another track at the same time: `right_first` is
+    the share whose nearest player is the right one, `right_at` the same over the surest 50, 75 and 90% (by
+    the margin to the runner-up). The link numbers (`fit_links`) come from a track's first half against its
+    second (same player) and named tracks on screen together (different players).
+    """
+    header = json.loads((result_dir / "header.json").read_text(encoding="utf-8"))
+    _check_video(header, video_path)
+    names = load_names(names_path, header)
+    who = _single_names(names)
+    samples = iter_samples(result_dir, header, video_path, lambda tid, t: tid in who)
+    return score_samples(embedder, header, names, samples, name=result_dir.name)
+
+
+def _single_names(names: Names) -> dict[int, str]:
+    """Tracks named as one player all along."""
+    who: dict[int, str] = {}
+    for tid, labs in names.labels.items():
+        players = {p for *_, p in labs}
+        if len(players) == 1:
+            who[tid] = players.pop()
+    return who
+
+
+def score_samples(
+    embedder: Embedder, header: dict[str, Any], names: Names, samples: Iterable[Sample], name: str = ""
+) -> dict[str, Any]:
+    """`evaluate` on crops already cut from the film (`iter_samples`)."""
+    who = _single_names(names)
+    got: dict[int, list[tuple[float, np.ndarray, float]]] = defaultdict(list)
+    pending: list[Sample] = []
+
+    def flush() -> None:
+        if pending:
+            for s, v in zip(pending, embedder(np.stack([s.image for s in pending])), strict=True):
+                got[s.track_id].append((s.t, np.asarray(v, dtype=np.float64), s.overlap))
+            pending.clear()
+
+    for s in samples:
+        if s.track_id not in who:
+            continue
+        pending.append(s)
+        if len(pending) >= 256:
+            flush()
+    flush()
+
+    span = {t["track_id"]: (t["first_t"], t["last_t"]) for t in header["tracks"]}
+    cuts = sorted(header.get("scene_cuts") or [])
+    shot = {tid: sum(1 for c in cuts if c <= span[tid][0]) for tid in got}
+    look = {tid: _clean_mean(g) for tid, g in got.items() if len(g) >= EVAL_MIN_SAMPLES}
+
+    same: list[float] = []
+    for g in got.values():
+        if len(g) >= 2 * EVAL_MIN_SAMPLES:
+            half = len(g) // 2
+            same.append(_log_distance(_clean_mean(g[:half]), _clean_mean(g[half:])))
+    diff: list[float] = []
+    ids = sorted(look)
+    for i, a in enumerate(ids):
+        for b in ids[i + 1 :]:
+            if who[a] != who[b] and span[a][0] <= span[b][1] and span[b][0] <= span[a][1]:
+                diff.append(_log_distance(look[a], look[b]))
+
+    rows: list[tuple[bool, float]] = []
+    per_track: dict[int, bool] = {}
+    for q in ids:
+        if shot[q] < 1:
+            continue
+        gallery: dict[str, list[np.ndarray]] = defaultdict(list)
+        for t in ids:
+            if shot[t] < shot[q]:
+                gallery[who[t]].append(look[t])
+        if who[q] not in gallery:
+            continue
+        busy = {
+            who[t]
+            for t in ids
+            if t != q and shot[t] == shot[q] and span[t][0] <= span[q][1] and span[q][0] <= span[t][1]
+        }
+        candidates = [p for p in gallery if p == who[q] or p not in busy]
+        d = {p: float(np.linalg.norm(look[q] - _unit(np.mean(gallery[p], axis=0)))) for p in candidates}
+        ranked = sorted(candidates, key=d.__getitem__)
+        margin = d[ranked[1]] - d[ranked[0]] if len(ranked) > 1 else 9.0
+        rows.append((ranked[0] == who[q], margin))
+        per_track[q] = ranked[0] == who[q]
+    rows.sort(key=lambda r: -r[1])
+
+    def right(share: float) -> float:
+        top = rows[: max(1, round(share * len(rows)))]
+        return round(sum(r for r, _ in top) / len(top), 4) if top else 0.0
+
+    if len(same) < 2 or len(diff) < 2:
+        raise ValueError(f"{name}: too few named tracks to score a model on; name more of it")
+    return {
+        "film": header["video"].get("source_name") or name,
+        "tracks": len(rows),
+        "right_first": right(1.0),
+        "per_track": per_track,
+        "right_at": {"50": right(0.5), "75": right(0.75), "90": right(0.9)},
+        "links": fit_links(same, diff),
+    }
 
 
 # ---- crossings: did the tracker swap two players? ----
@@ -663,6 +1086,9 @@ def embed(
     }
     if model_id:
         params["model"] = model_id
+    links = getattr(embedder, "links", None)
+    if links:
+        params["links"] = links
     header["pipeline"]["appearance"] = params
     spans = {t["track_id"]: (t["first_t"], t["last_t"]) for t in header["tracks"]}
     header["swap_checks"] = swap_checks(frames, samples, spans)

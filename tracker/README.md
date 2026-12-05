@@ -408,6 +408,20 @@ tracker reid RESULT_DIR --video VIDEO --model reid.pt                           
 
 Then upload the result again: it is the same tracking, so the coach's names stay as they are.
 
+**Retraining** (`tracker reid-train --holdout`, `--baseline`). Keep one named film out of training and pass it as `--holdout RESULT VIDEO NAMES`: the new model is scored there (`reid.evaluate`: each named track from the second shot on matched to the players named in earlier shots, right player first) and its own link numbers are fitted there and saved in the model file. `tracker reid` writes them into the result (`pipeline.appearance.links`), and the app uses them in place of `REID_LOOKS`/`REID_CLIP_LOOKS` (`linkParamsFor`): every retrain spreads distances differently, so numbers fitted on an earlier model would make its suggestions over- or under-sure. With `--baseline CURRENT.pt` too, the two are compared track by track on the held-out film: a model that gets clearly more tracks wrong that the current one got right than the other way round (one-sided sign test, p < 0.05, `GATE_P`) is not written to `-o` but beside it as `<name>.rejected.pt`, and the command exits 1. Comparing the two shares right first does not work: the same recipe trained with another seed moved it by 7 points on 10-21's 97 tracks. `tracker reid-eval --model M --result R --video V --names N` scores any model on a named film. Without `--holdout` the model carries no link numbers and the app falls back to the method's.
+
+The training recipe (`--recipe`, default `v1`, the one the models in use were trained with). `v2` leaves out crops a second person's box covers by more than a quarter (`MAX_OVERLAP`; 35 to 45% of named crops on 10-21, 11-11 and 11-02 overlapped someone by more than 10%) and repeats of a player standing still; learns a class per player per night, since looks are only ever compared within one film where clothes stay the same; draws each batch from one night, a few players with four crops each, so players named a lot do not dominate; adds a term pushing apart the closest teammates of that night; and trains on shifted, rescaled and partly blanked crops. Measured on the small network on a CPU, trained on 11-11 and scored on 10-21 (97 tracks, 2026-12-04), none of it beat `v1` beyond the noise between seeds:
+
+| Small network, train 11-11, score 10-21 | Right first |
+|---|---|
+| v1, seed 0 / seed 1 | 76% / 84% |
+| v2 (all of it) | 73% |
+| only the crop filtering | 79% |
+| only the augmentation | 76% |
+| only the one-night batches and teammate term | 78% |
+
+Leaving two-person crops out of a track's look moved the same models by -4 to +3 points, so `tracker reid` still averages all of a track's crops. The per-night classes need two or more training nights to mean anything (the 11-9 video on hand is not the file that was tracked). Worth trying again with CLIP and several named nights, scored with `--holdout` and the sign-test gate.
+
 **CLIP backbone (`reid-clip`, better, GPU).** `tracker reid-train --backbone clip` fine-tunes CLIP ViT-B/16 (OpenAI weights through open_clip, MIT) on the same crops instead of training the small network from nothing; `tracker reid` then writes looks with method `reid-clip`, which the app reads with its own link numbers (`REID_CLIP_LOOKS` in `src/tracking/links.ts`). It needs a GPU and open_clip: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-clip`. On a rented RTX 4090, training on seven films (108,348 crops) took 17 minutes and writing looks into a film one to four. The model file is 170 MB.
 
 Trained on the seven named films but 10-21 and scored on 10-21 (`scripts/reid-compare/run_clip.sh`, 2026-12-04, model a6cae25cee43): 88% of named tracks in later shots on the right player first, against 84% for the reid-cnn looks in use; 97% right on the 90% it is surest of, against 91%. The link numbers were fitted on 10-21 too (`scripts/reid-compare/fit_looks.py`), so a naming check on 10-21 now flatters them a little. The app picks the link numbers for `reid-cnn` (`REID_LOOKS` in `src/tracking/links.ts`).

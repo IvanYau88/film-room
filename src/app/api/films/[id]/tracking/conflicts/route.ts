@@ -15,7 +15,7 @@ async function load(id: string) {
   const [tracks, labels] = await Promise.all([repo.getTrackEnds(run.id), repo.listTrackLabels(run.id)]);
   const hidden = new Set(notToName(run));
   const byId = new Map(tracks.map((t) => [t.trackId, t]));
-  const params = linkParamsFor(run.appearanceMethod);
+  const params = linkParamsFor(run.appearanceMethod, run.appearanceLinks);
   const conflicts = nameConflicts(labels, hidden).map((c) => ({ ...c, fix: proposeFix(c, byId, labels, hidden, params) }));
   return { repo, run, labels, conflicts, byId };
 }

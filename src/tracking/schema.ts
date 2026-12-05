@@ -82,6 +82,19 @@ export const MAX_THUMB_BASE64 = 65_536;
 
 const appearanceVector = z.array(z.number()).min(1).max(MAX_APPEARANCE_DIMS);
 
+/** A normal over log Euclidean distance between two unit looks. */
+const logDistanceNormal = z.object({ mean: z.number().min(-10).max(10), sd: z.number().positive().max(10) });
+
+/** How far apart looks of the same player and of two players on screen together lie, for one trained model. */
+export const appearanceLinksSchema = z.object({
+  look_same: logDistanceNormal.describe("A named track's first half against its second half"),
+  look_diff: logDistanceNormal.describe("Two named tracks of different players on screen together"),
+  end_look_max_distance: z.number().positive().max(100).describe("Where the two normals cross: a track end looking further than this from the track is someone else"),
+  same_pairs: positiveInt,
+  diff_pairs: positiveInt,
+});
+export type AppearanceLinks = z.infer<typeof appearanceLinksSchema>;
+
 export const trackAppearanceSchema = z.object({
   vector: appearanceVector.describe("How the player looks, as pipeline.appearance describes"),
   samples: positiveInt.describe("Boxes the vector was read from"),
@@ -280,6 +293,11 @@ export const pipelineSchema = z.object({
         .max(64)
         .optional()
         .describe(`"${REID_METHOD}" or "${REID_CLIP_METHOD}": a short id of the trained model file`),
+      links: appearanceLinksSchema
+        .optional()
+        .describe(
+          "The model's own link numbers, fitted on a film it never trained on (`tracker reid-train --holdout`): used in place of the method's defaults, since every retrain spreads distances differently",
+        ),
     })
     .optional()
     .describe(

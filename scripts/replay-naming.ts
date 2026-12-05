@@ -24,7 +24,7 @@ try {
   if (!run) throw new Error(`Film ${values.film} has no tracking`);
   const [labels, tracks] = await Promise.all([repo.listTrackLabels(run.id), repo.getTrackEnds(run.id)]);
   const hidden = new Set(run.hiddenTracks);
-  const base = linkParamsFor(run.appearanceMethod);
+  const base = linkParamsFor(run.appearanceMethod, run.appearanceLinks);
   const variants: [string, LinkParams][] = [["current", base]];
   for (const v of values.variant ?? []) variants.push([v, { ...base, ...(JSON.parse(v) as Partial<LinkParams>) }]);
   console.log("variant                         named  accepted  2nd  by hand  wrong  clicks  clicks/track");

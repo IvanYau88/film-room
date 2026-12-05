@@ -40,7 +40,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     rejected,
     sceneCuts: run.sceneCuts,
     aspect: run.width / run.height,
-    params: linkParamsFor(run.appearanceMethod),
+    params: linkParamsFor(run.appearanceMethod, run.appearanceLinks),
   });
   const players = (trackId: number) => {
     const track = ctx.byId.get(trackId);
