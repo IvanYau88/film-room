@@ -656,6 +656,7 @@ def cmd_reid_train(args: argparse.Namespace) -> int:
         on_epoch=lambda e, loss: log.info("epoch %d: loss %.3f", e + 1, loss),
         backbone=args.backbone,
         recipe=args.recipe,
+        seed=args.seed,
         holdout=holdout,
         baseline=Path(args.baseline) if args.baseline else None,
     )
@@ -1046,10 +1047,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--recipe",
-        choices=["v1", "v2"],
+        choices=["v1", "v2", "v3"],
         default="v1",
         help="v1: the recipe of the models in use (default); v2: crops of two people left out, a class per "
-        "player per night, teammates pushed apart, balanced batches, occlusion (not better on 10-21 yet)",
+        "player per night, teammates pushed apart, balanced batches, occlusion (not better on 10-21 yet); "
+        "v3: v2 with a centroid term in place of pushing teammates apart",
+    )
+    p.add_argument(
+        "--seed", type=int, default=0, help="random seed: compare recipes over several (default 0)"
     )
     p.add_argument(
         "--holdout",

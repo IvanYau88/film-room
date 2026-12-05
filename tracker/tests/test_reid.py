@@ -319,6 +319,8 @@ def test_retrain_saves_link_numbers_and_sets_aside_a_worse_model(
         [(train_run, synthetic_video, names)], model, epochs=1, batch=8, recipe="v2", holdout=held
     )
     assert report["recipe"] == "v2" and "holdout" in report
+    v3 = reid.train([(train_run, synthetic_video, names)], tmp_path / "v3.pt", epochs=1, batch=8, recipe="v3")
+    assert v3["recipe"] == "v3"
     embedder, _ = reid.load_embedder(model)
     assert embedder.links["same_pairs"] > 0  # type: ignore[attr-defined]
 
@@ -339,3 +341,14 @@ def test_the_gate_only_rejects_a_clear_loss() -> None:
     assert reid.sign_test(5, 3) > 0.3  # a few tracks either way: noise
     assert reid.sign_test(12, 0) < 0.001
     assert reid.sign_test(3, 12) > 0.9
+
+
+@pytest.mark.ml
+@needs_torch
+def test_centroid_term_is_zero_when_each_player_sits_on_one_point() -> None:
+    torch = pytest.importorskip("torch")
+    labels = torch.tensor([0, 0, 1, 1, -1])
+    tight = torch.tensor([[1.0, 0.0], [2.0, 0.0], [0.0, 1.0], [0.0, 3.0], [5.0, 5.0]])
+    assert float(reid._centroid(tight, labels)) == pytest.approx(0.0, abs=1e-6)
+    spread = torch.tensor([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0], [5.0, 5.0]])
+    assert float(reid._centroid(spread, labels)) > 1.0

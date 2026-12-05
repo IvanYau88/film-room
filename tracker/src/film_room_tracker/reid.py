@@ -402,13 +402,20 @@ def _to_tensor(images: np.ndarray) -> Any:
 #: (players named a lot no longer dominate) and a term pushing apart the closest teammates of that night,
 #: plus occlusion and box-jitter augmentation. On the small network, trained
 #: on 11-11 and scored on 10-21, neither it nor any part of it beat v1 beyond the noise between seeds
-#: (tracker README "Retraining"); kept to try again with CLIP and more named nights.
-RECIPES = ("v1", "v2")
-#: The training parts each recipe uses (see `fit`); crop selection (MAX_OVERLAP, DUPLICATE_DIFF) is v2's too.
+#: (tracker README "Retraining"); kept to try again with CLIP and more named nights. "v3": v2 with a centroid
+#: term in place of the triplet one, after Sports Re-ID (arXiv 2206.02373): on SoccerNet, batches from one
+#: game plus a centroid loss gained 10 points of mAP on ViT-B/16 (CLIP's size) but lost on CNNs, and the
+#: triplet term added nothing; untested here yet.
+RECIPES = ("v1", "v2", "v3")
+#: The training parts each recipe uses (see `fit`). v2 and v3 also leave out crops of two people and repeats
+#: (MAX_OVERLAP, DUPLICATE_DIFF).
 RECIPE_PARTS: dict[str, frozenset[str]] = {
     "v1": frozenset(),
     "v2": frozenset({"night", "pk", "triplet", "occlude"}),
+    "v3": frozenset({"night", "pk", "centroid", "occlude"}),
 }
+#: Weight of the centroid term (each crop's distance to the mean of its player's other crops in the batch).
+CENTROID_WEIGHT = 1.0
 #: Crops of each player in a v2 batch.
 PER_PLAYER = 4
 #: Margin and weight of the term keeping teammates of one night apart (batch-hard triplet on unit looks).
@@ -455,7 +462,7 @@ def train(
     """
     if recipe not in RECIPES:
         raise ValueError(f"recipe {recipe!r}: use one of {', '.join(RECIPES)}")
-    v2 = recipe == "v2"
+    v2 = recipe != "v1"
     parts: list[Crops] = []
     shas: list[str] = []
     for result_dir, video_path, names_path in films:
@@ -612,6 +619,8 @@ def fit(
             loss = _loss(logits.float(), labels[idx], weights[idx], not_mask[idx])
             if "triplet" in use:
                 loss = loss + TRIPLET_WEIGHT * _batch_hard(emb.float(), labels[idx], TRIPLET_MARGIN)
+            if "centroid" in use:
+                loss = loss + CENTROID_WEIGHT * _centroid(emb.float(), labels[idx])
             if not loss.requires_grad:
                 continue
             opt.zero_grad()
@@ -679,6 +688,27 @@ def _pk_batches(
         return np.concatenate(idx)
 
     return make
+
+
+def _centroid(emb: Any, labels: Any) -> Any:
+    """Each named crop's Euclidean distance (unit looks) to the mean of its player's other crops in the batch:
+    the app matches a track to a player's mean look, so training pulls crops toward that mean."""
+    import torch
+    import torch.nn.functional as F  # noqa: N812
+
+    named = labels >= 0
+    e = F.normalize(emb[named], dim=1)
+    y = labels[named]
+    if len(y) < 2:
+        return emb.new_zeros(())
+    same = (y[:, None] == y[None, :]).float()
+    same.fill_diagonal_(0)
+    count = same.sum(1)
+    ok = count > 0
+    if not bool(ok.any()):
+        return emb.new_zeros(())
+    centre = F.normalize((same @ e)[ok] / count[ok, None], dim=1)
+    return torch.linalg.vector_norm(e[ok] - centre, dim=1).mean()
 
 
 def _batch_hard(emb: Any, labels: Any, margin: float) -> Any:
