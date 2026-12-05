@@ -402,14 +402,29 @@ def _to_tensor(images: np.ndarray) -> Any:
 #: closest teammates of that night, plus occlusion and box-jitter augmentation. "v1": the first models'
 #: recipe, kept to compare against.
 RECIPES = ("v1", "v2")
+#: The training parts each recipe uses (see `fit`); crop selection (MAX_OVERLAP, DUPLICATE_DIFF) is v2's too.
+RECIPE_PARTS: dict[str, frozenset[str]] = {
+    "v1": frozenset(),
+    "v2": frozenset({"night", "pk", "triplet", "occlude"}),
+}
 #: Crops of each player in a v2 batch.
 PER_PLAYER = 4
 #: Margin and weight of the term keeping teammates of one night apart (batch-hard triplet on unit looks).
 TRIPLET_MARGIN = 0.3
 TRIPLET_WEIGHT = 1.0
-#: A retrained model replaces the current one only if it puts the right player first for at least this share
-#: of the held-out film's tracks as the current one did, less this much (one track in a few hundred).
-GATE_TOLERANCE = 0.005
+#: A retrained model is set aside when, track by track on the held-out film, it gets clearly more wrong that
+#: the current one got right than the other way round: a one-sided sign test at this level. Comparing the two
+#: shares instead does not work: the same recipe trained with another seed moved the share right first on
+#: 10-21 by 7 points (76% and 84% of 97 tracks, small network, 2026-12-04).
+GATE_P = 0.05
+
+
+def sign_test(lost: int, won: int) -> float:
+    """One-sided p of losing at least `lost` of the `lost + won` tracks that changed, if neither is better."""
+    n = lost + won
+    if n == 0:
+        return 1.0
+    return sum(math.comb(n, k) for k in range(lost, n + 1)) / 2**n
 
 
 def train(
@@ -480,7 +495,7 @@ def gate(model_path: Path, holdout: tuple[Path, Path, Path], baseline: Path | No
     scored = evaluate(embedder, *holdout)
     doc = torch.load(model_path, map_location="cpu", weights_only=True)
     doc["links"] = scored["links"]
-    doc["holdout"] = {k: v for k, v in scored.items() if k != "links"}
+    doc["holdout"] = {k: v for k, v in scored.items() if k not in ("links", "per_track")}
     torch.save(doc, model_path)
     out: dict[str, Any] = {"holdout": scored}
     if baseline is None:
@@ -488,7 +503,10 @@ def gate(model_path: Path, holdout: tuple[Path, Path, Path], baseline: Path | No
     base_embedder, _ = load_embedder(baseline)
     base = evaluate(base_embedder, *holdout)
     out["baseline"] = base
-    if scored["right_first"] < base["right_first"] - GATE_TOLERANCE:
+    lost = sum(1 for t, ok in base["per_track"].items() if ok and not scored["per_track"].get(t, False))
+    won = sum(1 for t, ok in scored["per_track"].items() if ok and not base["per_track"].get(t, False))
+    out["changed"] = {"lost": lost, "won": won, "p": round(sign_test(lost, won), 4)}
+    if lost > won and sign_test(lost, won) < GATE_P:
         rejected = model_path.with_name(model_path.stem + ".rejected.pt")
         model_path.replace(rejected)
         out["rejected"] = str(rejected)
@@ -511,13 +529,20 @@ def fit(
     on_epoch: Callable[[int, float], None] = lambda e, loss: None,
     backbone: str = "small",
     recipe: str = "v2",
+    use: frozenset[str] | None = None,
 ) -> dict[str, Any]:
-    """Train on crops already gathered (`named_crops` per film, in the order of `shas`) and save the model."""
+    """Train on crops already gathered (`named_crops` per film, in the order of `shas`) and save the model.
+
+    `use` picks parts of the training recipe by name, for measuring them one at a time: "night" (a class per
+    player per night), "pk" (one-night batches of a few players), "triplet" (teammates pushed apart; needs
+    "pk") and "occlude" (box jitter and blanked patches). By default, all of them for v2 and none for v1.
+    """
     import torch
 
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    v2 = recipe == "v2"
+    if use is None:
+        use = RECIPE_PARTS[recipe]
     for k, c in enumerate(parts):
         c.films = [k] * len(c)
     empty = np.zeros((0, CROP_H, CROP_W, 3), np.uint8)
@@ -525,7 +550,10 @@ def fit(
     film_of = np.array([f for c in parts for f in c.films], dtype=np.int64)
     owners = [p for c in parts for p in c.players]
     # v2: a class per player per night; v1: per player across nights.
-    keys = [(f"{f}:{p}" if v2 else p) if p else "" for f, p in zip(film_of.tolist(), owners, strict=True)]
+    keys = [
+        (f"{f}:{p}" if "night" in use else p) if p else ""
+        for f, p in zip(film_of.tolist(), owners, strict=True)
+    ]
     classes = sorted(set(keys) - {""})
     if len({p for p in owners if p}) < 2 or sum(1 for p in owners if p) < batch:
         raise ValueError("too few named players to learn from: name at least two players over a few minutes")
@@ -535,7 +563,7 @@ def fit(
     not_mask = torch.zeros(len(owners), len(classes), dtype=torch.bool)
     for k, nots in enumerate(n for c in parts for n in c.not_players):
         for p in nots:
-            key = f"{film_of[k]}:{p}" if v2 else p
+            key = f"{film_of[k]}:{p}" if "night" in use else p
             if key in index:
                 not_mask[k, index[key]] = True
     if backbone not in BACKBONES:
@@ -557,7 +585,9 @@ def fit(
         net = _net(len(classes)).to(dev)
         opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=5e-4)
         sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-3, total_steps=steps)
-    batches = _pk_batches(labels.numpy(), film_of, not_mask.any(1).numpy(), batch, rng) if v2 else None
+    batches = (
+        _pk_batches(labels.numpy(), film_of, not_mask.any(1).numpy(), batch, rng) if "pk" in use else None
+    )
     labels, weights, not_mask = labels.to(dev), weights.to(dev), not_mask.to(dev)
     amp = dev.type == "cuda" and backbone == "clip"
     net.train()
@@ -572,13 +602,13 @@ def fit(
         for chosen in plan:
             idx = torch.from_numpy(np.asarray(chosen, dtype=np.int64))
             # Bytes made floats a batch at a time: a few films of crops as floats run to gigabytes.
-            x = _augment(_to_tensor(images[idx.numpy()]), rng, occlude=v2).to(dev)
+            x = _augment(_to_tensor(images[idx.numpy()]), rng, occlude="occlude" in use).to(dev)
             idx = idx.to(dev)
             with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=amp):
                 emb = net.embed(x)
                 logits = net.head(emb)
             loss = _loss(logits.float(), labels[idx], weights[idx], not_mask[idx])
-            if v2:
+            if "triplet" in use:
                 loss = loss + TRIPLET_WEIGHT * _batch_hard(emb.float(), labels[idx], TRIPLET_MARGIN)
             if not loss.requires_grad:
                 continue
@@ -599,6 +629,7 @@ def fit(
             "version": CLIP_VERSION if backbone == "clip" else VERSION,
             "backbone": backbone,
             "recipe": recipe,
+            "parts": sorted(use),
             "dims": DIMS,
             "state": state,
             "players": len({p for p in owners if p}),
@@ -868,6 +899,7 @@ def score_samples(
                 diff.append(_log_distance(look[a], look[b]))
 
     rows: list[tuple[bool, float]] = []
+    per_track: dict[int, bool] = {}
     for q in ids:
         if shot[q] < 1:
             continue
@@ -887,6 +919,7 @@ def score_samples(
         ranked = sorted(candidates, key=d.__getitem__)
         margin = d[ranked[1]] - d[ranked[0]] if len(ranked) > 1 else 9.0
         rows.append((ranked[0] == who[q], margin))
+        per_track[q] = ranked[0] == who[q]
     rows.sort(key=lambda r: -r[1])
 
     def right(share: float) -> float:
@@ -899,6 +932,7 @@ def score_samples(
         "film": header["video"].get("source_name") or name,
         "tracks": len(rows),
         "right_first": right(1.0),
+        "per_track": per_track,
         "right_at": {"50": right(0.5), "75": right(0.75), "90": right(0.9)},
         "links": fit_links(same, diff),
     }

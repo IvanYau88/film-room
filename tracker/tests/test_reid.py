@@ -320,12 +320,20 @@ def test_retrain_saves_link_numbers_and_sets_aside_a_worse_model(
     embedder, _ = reid.load_embedder(model)
     assert embedder.links["same_pairs"] > 0  # type: ignore[attr-defined]
 
-    # Worse than the model in use on the held-out film (scored first, then the baseline): set aside.
+    # Clearly worse than the model in use, track by track on the held-out film (scored first, then the
+    # baseline): set aside. 12 tracks the baseline had right and the new one wrong, none the other way.
     real = reid.evaluate
-    scores = iter([0.5, 0.9])
-    monkeypatch.setattr(reid, "evaluate", lambda e, *film: real(e, *film) | {"right_first": next(scores)})
+    per = iter([{t: False for t in range(12)}, {t: True for t in range(12)}])
+    monkeypatch.setattr(reid, "evaluate", lambda e, *film: real(e, *film) | {"per_track": next(per)})
     worse = tmp_path / "worse.pt"
     report = reid.train(
         [(train_run, synthetic_video, names)], worse, epochs=1, batch=8, holdout=held, baseline=baseline
     )
     assert "rejected" in report and not worse.exists() and (tmp_path / "worse.rejected.pt").exists()
+
+
+def test_the_gate_only_rejects_a_clear_loss() -> None:
+    assert reid.sign_test(0, 0) == 1.0
+    assert reid.sign_test(5, 3) > 0.3  # a few tracks either way: noise
+    assert reid.sign_test(12, 0) < 0.001
+    assert reid.sign_test(3, 12) > 0.9
