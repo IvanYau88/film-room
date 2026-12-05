@@ -2,9 +2,10 @@
 # Compare training recipes for reid-clip (`tracker reid-train --recipe`): each recipe trained with each seed on
 # every named film but 10-21, scored on 10-21 (`--holdout`), then compared track by track (sign test).
 # Needs nothing uploaded by hand: inputs.txt lists Google Drive file ids (anyone with the link) as
-#   tracker <id>          a tar.gz of the tracker folder
-#   run <film> <id>       run<film>-reid.zip (the tracker's result for that film)
-#   names <film> <id>     names-<film>.json (the app's naming export)
+#   tracker <id>              a tar.gz of the tracker folder
+#   run <film> <id>           run<film>-reid.zip (the tracker's result for that film), or in pieces as
+#   part <film> <nn> <id>     its nn-th piece (`split -b 7000000 -d -a 2`; Drive's connector takes ~7 MB a file)
+#   names <film> <id>         names-<film>.json (the app's naming export)
 # and the films' videos come from the ids below. Prints one RESULT line per run and a SUMMARY at the end.
 #   RECIPES="v1 v3" SEEDS="0 1" bash run_recipes.sh inputs.txt
 set -uo pipefail
@@ -19,13 +20,19 @@ declare -A VIDEO=([1021]=1pUF5xDSwSye7BIZ2vMyk_sIirQmsoKSg [1026]=1KmT31CvujYTbD
   [1109]=1MqrLBEEwMwLfwYUuTRZ6yb_fDpghqC-7 [1111]=1k83aG96KIE1jPqdCcpRoZKhINKJnKAHQ [1114]=1zu0wBudtAUMy3Xpr9CTL427Q2CooB_Xl)
 mkdir -p videos runs models results
 FILMS=()
-while read -r kind a b; do
+mkdir -p pieces
+while read -r kind a b c; do
   case $kind in
     tracker) [[ -d tracker ]] || { get "$a" tracker.tar.gz && tar -xzf tracker.tar.gz; } ;;
-    run) FILMS+=("$a"); [[ -d runs/run$a-reid ]] || { get "$b" "run$a-reid.zip" && python3 -m zipfile -e "run$a-reid.zip" runs/; } ;;
+    run) FILMS+=("$a"); [[ -s run$a-reid.zip ]] || get "$b" "run$a-reid.zip" ;;
+    part) [[ " ${FILMS[*]} " == *" $a "* ]] || FILMS+=("$a"); [[ -s pieces/run$a-reid.zip.part$b ]] || get "$c" "pieces/run$a-reid.zip.part$b" ;;
     names) [[ -s names-$a.json ]] || get "$b" "names-$a.json" ;;
   esac
 done < "$INPUTS"
+for f in "${FILMS[@]}"; do
+  [[ -s run$f-reid.zip ]] || cat pieces/run$f-reid.zip.part* > "run$f-reid.zip"
+  [[ -d runs/run$f-reid ]] || python3 -m zipfile -e "run$f-reid.zip" runs/ || { log "$f: run$f-reid.zip is not a whole zip"; exit 1; }
+done
 T=tracker/scripts/cuda.sh
 log setup
 bash $T setup >/dev/null && bash $T setup-clip >/dev/null || exit 1
