@@ -14,8 +14,12 @@ import { SummaryPanel } from "./summary-panel";
 import { useClipStrokes } from "./use-clip-strokes";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 import { btn } from "./ui";
+import { useStoredSetting } from "./stored-setting";
+import { addWatched, watchedClips } from "./watched-clips";
 
 const NO_STROKES: Stroke[] = [];
+/** The server's stand-in for the watched list, told apart by identity from an empty stored one. */
+const NOT_READ: string[] = [];
 
 interface Props {
   player: Player;
@@ -41,6 +45,11 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   const [following, setFollowing] = useState<{ clip: ClipWithFilm; path: PathPoint[]; pass: number } | null>(null);
   // "Play all": the clips in page order, played one after another; null when playing one clip at a time.
   const [queueAt, setQueueAt] = useState<number | null>(null);
+  // Clips played in this browser; NOT_READ on the server and during hydration, so nothing is marked new there.
+  const [watched, setWatched] = useStoredSetting(watchedClips, NOT_READ);
+  const seen = useMemo(() => (watched === NOT_READ ? null : new Set(watched)), [watched]);
+  const markWatched = useCallback((id: string) => setWatched(addWatched(watchedClips.get(), id)), [setWatched]);
+  const newCount = seen ? clips.filter((c) => !seen.has(c.id)).length : 0;
   // Which kind of clip the list shows (and Play all plays); null for all of them.
   const [only, setOnly] = useState<ClipTag | null>(null);
   const counts = useMemo(() => {
@@ -66,6 +75,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   const play = useCallback(
     (clip: ClipWithFilm, inQueue = false) => {
       if (!inQueue) setQueueAt(null);
+      markWatched(clip.id);
       setActiveId(clip.id);
       setNowPlaying(clip);
       setPass((n) => n + 1);
@@ -77,7 +87,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
       });
       document.getElementById(`clip-${clip.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     },
-    [loadStrokes],
+    [loadStrokes, markWatched],
   );
 
   // "Follow me": the embed zoomed in on the player, once the drawings and their own boxes are in.
@@ -147,6 +157,11 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
             ))}
           </div>
         )}
+        {newCount > 0 && (
+          <p className="text-sm text-soft" data-new-count>
+            {newCount} new {newCount === 1 ? "clip" : "clips"} you have not played on this device yet.
+          </p>
+        )}
         {groups.map(({ film, clips: filmClips }) => (
           <section key={film.id} aria-label={film.title}>
             <h2 className="mb-2 text-base font-semibold leading-snug">
@@ -163,6 +178,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
                     onPlay={() => play(clip)}
                     onFollow={followClipIds.includes(clip.id) ? () => void follow(clip) : undefined}
                     followLabel="Follow me"
+                    isNew={seen !== null && !seen.has(clip.id)}
                   />
                 </div>
               ))}

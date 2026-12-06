@@ -215,6 +215,9 @@ test("team page", async ({ page }) => {
 test("player page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/players/${seed.playerSlug}`);
+  // Nothing played in this browser yet: both clips are new.
+  await expect(page.locator("[data-new]")).toHaveCount(2);
+  await expect(page.locator("[data-new-count]")).toHaveText(/^2 new clips/);
   await checkPage(page, "player");
   // Play all goes through the clips in page order; Next moves on, Stop ends the run.
   await page.getByRole("button", { name: "Play all (2)" }).click();
@@ -222,6 +225,8 @@ test("player page", async ({ page }) => {
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(page.getByText(/^Clip 2 of 2: /)).toBeVisible();
   await expect(page.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+  // Both have been played now, and stay so after a reload.
+  await expect(page.locator("[data-new]")).toHaveCount(0);
   await checkPage(page, "player-play-all");
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("button", { name: "Play all (2)" })).toBeVisible();
@@ -233,6 +238,9 @@ test("player page", async ({ page }) => {
   await checkPage(page, "player-filter");
   await kinds.getByRole("button", { name: /^All/ }).click();
   await expect(page.getByText("Good cut")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Good cut")).toBeVisible();
+  await expect(page.locator("[data-new]")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
