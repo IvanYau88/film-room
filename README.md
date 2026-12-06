@@ -7,7 +7,7 @@ Paste a YouTube link, talk through the plays while you watch, and every player g
 - **Voice tagging.** Your microphone is transcribed while you review, by default by Whisper running inside your browser (free, no account or key), or optionally by Deepgram. A small LangGraph agent turns what you say into draft clips that you confirm in the side list.
 - **Hotkeys.** `S` marks a start, `E` marks the end and opens a new clip, so everything works without voice.
 - **Pen and highlighter.** Draw over the video on a clip, on a paused frame or while it plays; the drawing replays in time with the clip, for the coach and on the player's page.
-- **Team catalog.** Pick a name, see that player's clips grouped by film, and click one to play it in place. **Play all** plays every clip on the page back to back, with Previous, Next and Stop.
+- **Team catalog.** Pick a name, see that player's clips grouped by film, and click one to play it in place. **Play all** plays every clip on the page back to back, with Previous, Next and Stop. Buttons above the list show only one kind (Positive, Negative, Coaching point), with how many of each; Play all then plays just those.
 - **Player summary.** "Summarize" reads all of a player's clips and writes strengths, recurring issues and coaching points. Each point links to the clips it came from.
 - **Team login.** Players make an account with a username and password and join through the coach's invite link; no email is ever sent. A player sees only their own page. The coach sees and edits everything, and can add coach notes that players never see.
 

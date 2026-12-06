@@ -225,6 +225,14 @@ test("player page", async ({ page }) => {
   await checkPage(page, "player-play-all");
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("button", { name: "Play all (2)" })).toBeVisible();
+  // The kind filter: coaching points only, then back to all.
+  const kinds = page.getByRole("group", { name: "Show clips" });
+  await kinds.getByRole("button", { name: /^Coaching point/ }).click();
+  await expect(page.getByText("Face the thrower")).toBeVisible();
+  await expect(page.getByText("Good cut")).toHaveCount(0);
+  await checkPage(page, "player-filter");
+  await kinds.getByRole("button", { name: /^All/ }).click();
+  await expect(page.getByText("Good cut")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
