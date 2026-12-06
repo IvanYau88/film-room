@@ -45,8 +45,14 @@ CLIP_METHOD = "reid-clip"
 CLIP_VERSION = 1
 #: "clip-l": the same with CLIP ViT-L/14 (3 times slower; the best model in CLIP-ReIdent, arXiv
 #: 2303.11855). Its looks are method reid-clip too: each model carries its own link numbers.
-BACKBONES = ("small", "clip", "clip-l")
+#: "siglip" (SigLIP ViT-B/16, Google, Apache-2.0) and "dinov2" (DINOv2 ViT-B/14, Meta, Apache-2.0), through
+#: timm: other pretrained image towers fine-tuned the same way, also method reid-clip. Used as they come (no
+#: fine-tuning) on the BBQ film, SigLIP2 looks did worse than the colour looks (IMPOSSIBLE.md, 2026-12-03).
+BACKBONES = ("small", "clip", "clip-l", "siglip", "dinov2")
 CLIP_ARCH = {"clip": "ViT-B-16", "clip-l": "ViT-L-14"}
+TIMM_ARCH = {"siglip": "vit_base_patch16_siglip_224.webli", "dinov2": "vit_base_patch14_dinov2.lvd142m"}
+#: Backbones with a pretrained image tower: fine-tuned slowly, saved in half precision, method reid-clip.
+PRETRAINED = (*CLIP_ARCH, *TIMM_ARCH)
 CROP_H, CROP_W = 128, 64
 #: A box shorter than this (pixels) is too small to read.
 MIN_BOX_PX = 14.0
@@ -443,6 +449,53 @@ def _net(n_classes: int) -> Any:
     return Net()
 
 
+def _pretrained_net(n_classes: int, backbone: str, pretrained: bool = True) -> Any:
+    """The network for a backbone in `PRETRAINED`; `pretrained=False` builds it to load a model file into."""
+    if backbone in TIMM_ARCH:
+        return _timm_net(n_classes, TIMM_ARCH[backbone], pretrained)
+    return _clip_net(n_classes, pretrained, CLIP_ARCH[backbone])
+
+
+def _timm_net(n_classes: int, name: str, pretrained: bool = True) -> Any:
+    """A timm image tower (`name`) built for 224 x 112 crops, with the neck and head of `_clip_net`.
+
+    timm resizes the position embedding to that grid when it loads the weights, and the model's own
+    normalization comes from its pretrained config.
+    """
+    import timm
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F  # noqa: N812
+
+    trunk = timm.create_model(name, pretrained=pretrained, num_classes=0, img_size=(224, 112))
+    cfg = trunk.pretrained_cfg
+    mean = torch.tensor(cfg.get("mean", (0.5, 0.5, 0.5))).view(1, 3, 1, 1)
+    std = torch.tensor(cfg.get("std", (0.5, 0.5, 0.5))).view(1, 3, 1, 1)
+
+    class TimmNet(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.trunk = trunk
+            self.emb = nn.Linear(trunk.num_features, DIMS)
+            self.bn = nn.BatchNorm1d(DIMS)
+            self.cls = nn.Linear(DIMS, max(n_classes, 1), bias=False)
+            self.register_buffer("mean", mean, persistent=False)
+            self.register_buffer("std", std, persistent=False)
+
+        def embed(self, x: Any) -> Any:
+            x = x * 0.25 + 0.45  # back to 0..1 from `_to_tensor`
+            x = F.interpolate(x, size=(224, 112), mode="bilinear", align_corners=False)
+            return self.bn(self.emb(self.trunk((x - self.mean) / self.std).float()))
+
+        def head(self, e: Any) -> Any:
+            return F.linear(F.normalize(e), F.normalize(self.cls.weight)) * 16
+
+        def forward(self, x: Any) -> Any:
+            return self.head(self.embed(x))
+
+    return TimmNet()
+
+
 def _clip_net(n_classes: int, pretrained: bool = True, arch: str = "ViT-B-16") -> Any:
     """CLIP's image tower (ViT-B/16, or `arch`) with the same 64-number neck and cosine head as `_net`.
 
@@ -535,7 +588,7 @@ RECIPE_PARTS: dict[str, frozenset[str]] = {
     "v3": frozenset({"filter", "night", "pk", "centroid", "occlude"}),
     "pairs": frozenset({"pk", "supcon", "noce"}),
 }
-PARTS = frozenset({"filter", "night", "pk", "triplet", "centroid", "occlude", "supcon", "noce"})
+PARTS = frozenset({"filter", "night", "pk", "triplet", "centroid", "occlude", "supcon", "noce", "attn"})
 #: Temperature of the supervised contrastive loss ("supcon").
 SUPCON_TEMPERATURE = 0.07
 
@@ -610,6 +663,8 @@ def train(
     filtered = "filter" in recipe_parts(recipe)
     parts: list[Crops] = []
     shas: list[str] = []
+    attn = "attn" in recipe_parts(recipe)
+    sets: list[tuple[str, np.ndarray, np.ndarray]] = []
     teacher = load_embedder(pseudo)[0] if pseudo is not None else None
     pseudo_tracks = 0
     for result_dir, video_path, names_path in films:
@@ -646,12 +701,16 @@ def train(
             )
         parts.append(crops)
         shas.append(header["video"]["sha256"])
+        if attn:
+            sets.extend(pool_sets(names, samples))
         del samples
     if holdout is not None:
         held = json.loads((holdout[0] / "header.json").read_text(encoding="utf-8"))["video"]["sha256"]
         if held in shas:
             raise ValueError("the held-out film is also a training film: leave it out of --film")
     report = fit(parts, shas, model_path, epochs, batch, seed, on_epoch, backbone, recipe)
+    if attn:
+        report |= fit_pool(model_path, sets, seed)
     if teacher is not None:
         report["pseudo_tracks"] = pseudo_tracks
     if holdout is None:
@@ -678,6 +737,13 @@ def gate(
     doc["holdout"] = {k: v for k, v in scored.items() if k not in ("links", "per_track")}
     torch.save(doc, model_path)
     out: dict[str, Any] = {"holdout": scored}
+    if getattr(embedder, "pool", None):
+        # The same network with the plain mean: what the learned pooling adds, track by track.
+        mean = score_samples(embedder, header, names, samples, name=holdout[0].name, use_pool=False)
+        out["holdout_mean"] = mean
+        lost = sum(1 for t, ok in mean["per_track"].items() if ok and not scored["per_track"].get(t, False))
+        won = sum(1 for t, ok in scored["per_track"].items() if ok and not mean["per_track"].get(t, False))
+        out["pool_changed"] = {"lost": lost, "won": won}
     if baseline is None:
         return out
     base_embedder, _ = load_embedder(baseline)
@@ -751,9 +817,9 @@ def fit(
     dev = _device()
     n_batches = max(1, len(images) // batch)
     steps = max(1, epochs * n_batches)
-    if backbone in CLIP_ARCH:
+    if backbone in PRETRAINED:
         # Measured settings (scripts/reid-compare): the pretrained trunk moves little, the new neck fast.
-        net = _clip_net(len(classes), arch=CLIP_ARCH[backbone]).to(dev)
+        net = _pretrained_net(len(classes), backbone).to(dev)
         head = [p for n, p in net.named_parameters() if n.startswith(("emb", "bn", "cls"))]
         trunk = [p for n, p in net.named_parameters() if not n.startswith(("emb", "bn", "cls"))]
         lrs = [1e-5, 1e-4]
@@ -769,7 +835,7 @@ def fit(
         _pk_batches(labels.numpy(), film_of, not_mask.any(1).numpy(), batch, rng) if "pk" in use else None
     )
     labels, weights, not_mask = labels.to(dev), weights.to(dev), not_mask.to(dev)
-    amp = dev.type == "cuda" and backbone in CLIP_ARCH
+    amp = dev.type == "cuda" and backbone in PRETRAINED
     net.train()
     for epoch in range(epochs):
         order = torch.randperm(len(images))
@@ -807,14 +873,14 @@ def fit(
             total += float(loss.detach())
         on_epoch(epoch, total / max(1, len(plan)))
     state = {k: v.cpu() for k, v in net.state_dict().items() if not k.startswith("cls.")}
-    if backbone in CLIP_ARCH:
+    if backbone in PRETRAINED:
         # Half precision on disk: 170 MB instead of 340; the looks it writes keep 2 decimals anyway.
         state = {k: v.half() if v.is_floating_point() else v for k, v in state.items()}
     model_path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "method": CLIP_METHOD if backbone in CLIP_ARCH else METHOD,
-            "version": CLIP_VERSION if backbone in CLIP_ARCH else VERSION,
+            "method": CLIP_METHOD if backbone in PRETRAINED else METHOD,
+            "version": CLIP_VERSION if backbone in PRETRAINED else VERSION,
             "backbone": backbone,
             "recipe": recipe,
             "parts": sorted(use),
@@ -1001,7 +1067,8 @@ def load_embedder(model_path: Path) -> tuple[Embedder, str]:
         net = _net(1)
     elif kind == (CLIP_METHOD, CLIP_VERSION):
         # Every weight comes from the model file; models from before clip-l carry no backbone: ViT-B/16.
-        net = _clip_net(1, pretrained=False, arch=CLIP_ARCH.get(doc.get("backbone", "clip"), "ViT-B-16"))
+        backbone = doc.get("backbone", "clip")
+        net = _pretrained_net(1, backbone if backbone in PRETRAINED else "clip", pretrained=False)
     else:
         raise ValueError(
             f"{model_path.name} is not a {METHOD} v{VERSION} or {CLIP_METHOD} v{CLIP_VERSION} model"
@@ -1022,6 +1089,8 @@ def load_embedder(model_path: Path) -> tuple[Embedder, str]:
     embed.version = kind[1]  # type: ignore[attr-defined]
     # Its own link numbers, fitted on a held-out film when it was trained (`gate`), or None.
     embed.links = doc.get("links")  # type: ignore[attr-defined]
+    # How it weighs a track's crops into its look (`fit_pool`), or None for the plain mean.
+    embed.pool = doc.get("pool")  # type: ignore[attr-defined]
 
     digest = hashlib.sha256(model_path.read_bytes()).hexdigest()[:12]
     return embed, digest
@@ -1034,10 +1103,96 @@ def load_embedder(model_path: Path) -> tuple[Embedder, str]:
 EVAL_MIN_SAMPLES = 3
 
 
-def _clean_mean(got: list[tuple[float, np.ndarray, float]]) -> np.ndarray:
-    """The unit mean of a track's looks, as `embed` writes it (all its crops: leaving out the ones showing two
-    people did not help on 10-21, see tracker README "Retraining")."""
-    return _unit(np.mean([v for _, v, _ in got], axis=0))
+def _clean_mean(got: list[tuple[float, np.ndarray, float]], pool: dict[str, Any] | None = None) -> np.ndarray:
+    """The unit look of a track from its crops' looks, as `embed` writes it: their mean (all its crops:
+    leaving out the ones showing two people did not help on 10-21, see tracker README "Retraining"), or
+    weighed by the model's learned `pool`."""
+    return pooled(np.stack([v for _, v, _ in got]), np.array([o for *_, o in got]), pool)
+
+
+def pooled(vectors: np.ndarray, overlaps: np.ndarray, pool: dict[str, Any] | None) -> np.ndarray:
+    """A track's crops' looks (rows) made one unit look: the plain mean, or with a model's learned `pool`
+    (recipe part "attn", `fit_pool`) each crop weighed by softmax(w . look + c * overlap) over the track."""
+    if not pool:
+        return _unit(vectors.mean(0))
+    score = vectors @ np.asarray(pool["w"], dtype=np.float64) + float(pool["overlap"]) * overlaps
+    a = np.exp(score - score.max())
+    return _unit((a / a.sum()) @ vectors)
+
+
+#: Crops per track (evenly spaced) the pooling is learned from, and the steps it is learned in.
+POOL_CROPS = 16
+POOL_STEPS = 300
+
+
+def pool_sets(names: Names, samples: Iterable[Sample]) -> list[tuple[str, np.ndarray, np.ndarray]]:
+    """The tracks of one film named as one player all along, with up to POOL_CROPS of their crops and how much
+    each is covered by another box: what `fit_pool` learns from."""
+    who = _single_names(names)
+    by: dict[int, list[Sample]] = defaultdict(list)
+    for s in samples:
+        if s.track_id in who:
+            by[s.track_id].append(s)
+    out = []
+    for tid, got in by.items():
+        if len(got) < EVAL_MIN_SAMPLES:
+            continue
+        pick = [got[i] for i in np.linspace(0, len(got) - 1, min(POOL_CROPS, len(got))).round().astype(int)]
+        out.append(
+            (who[tid], np.stack([x.image for x in pick]), np.array([x.overlap for x in pick], np.float32))
+        )
+    return out
+
+
+def fit_pool(
+    model_path: Path, sets: list[tuple[str, np.ndarray, np.ndarray]], seed: int = 0
+) -> dict[str, Any]:
+    """Learn how to weigh a track's crops into its look (attention pooling) on the training films' named
+    tracks, with the trained network frozen, and save it in the model (`pool`). It starts from the plain mean
+    (all weights 0) and learns to put each track nearer its own player than the others (cosine classifier
+    over the players, as the network's own head)."""
+    import torch
+    import torch.nn.functional as F  # noqa: N812
+
+    embedder, _ = load_embedder(model_path)
+    players = sorted({p for p, _, _ in sets})
+    if len(players) < 2:
+        raise ValueError("attn: needs named tracks of two or more players")
+    index = {p: i for i, p in enumerate(players)}
+    n = max(len(im) for _, im, _ in sets)
+    looks = np.zeros((len(sets), n, DIMS), np.float32)
+    cover = np.zeros((len(sets), n), np.float32)
+    mask = np.zeros((len(sets), n), bool)
+    for k, (_, images, overlaps) in enumerate(sets):
+        looks[k, : len(images)] = embedder(images)
+        cover[k, : len(images)] = overlaps
+        mask[k, : len(images)] = True
+    torch.manual_seed(seed)
+    e, o, m = torch.from_numpy(looks), torch.from_numpy(cover), torch.from_numpy(mask)
+    y = torch.tensor([index[p] for p, _, _ in sets])
+    w = torch.zeros(DIMS, requires_grad=True)
+    c = torch.zeros(1, requires_grad=True)
+    proto = torch.nn.Parameter(
+        F.normalize(torch.stack([e[y == i][m[y == i]].mean(0) for i in range(len(players))]))
+    )
+    opt = torch.optim.Adam([{"params": [w, c], "lr": 0.05}, {"params": [proto], "lr": 0.01}])
+
+    def loss_now() -> Any:
+        score = (e @ w + c * o).masked_fill(~m, -1e9)
+        track = F.normalize((score.softmax(1).unsqueeze(2) * e).sum(1))
+        return F.cross_entropy(16 * track @ F.normalize(proto).T, y) + 1e-3 * (w @ w)
+
+    first = float(loss_now())
+    for _ in range(POOL_STEPS):
+        opt.zero_grad()
+        loss = loss_now()
+        loss.backward()
+        opt.step()
+    pool = {"w": [round(float(v), 5) for v in w.detach()], "overlap": round(float(c.detach()), 5)}
+    doc = torch.load(model_path, map_location="cpu", weights_only=True)
+    doc["pool"] = pool
+    torch.save(doc, model_path)
+    return {"pool_tracks": len(sets), "pool_loss": [round(first, 4), round(float(loss_now()), 4)]}
 
 
 def _log_distance(a: np.ndarray, b: np.ndarray) -> float:
@@ -1092,9 +1247,16 @@ def _single_names(names: Names) -> dict[int, str]:
 
 
 def score_samples(
-    embedder: Embedder, header: dict[str, Any], names: Names, samples: Iterable[Sample], name: str = ""
+    embedder: Embedder,
+    header: dict[str, Any],
+    names: Names,
+    samples: Iterable[Sample],
+    name: str = "",
+    use_pool: bool = True,
 ) -> dict[str, Any]:
-    """`evaluate` on crops already cut from the film (`iter_samples`)."""
+    """`evaluate` on crops already cut from the film (`iter_samples`); `use_pool` False scores the plain mean
+    of each track's crops even when the model learned a pooling."""
+    pool = getattr(embedder, "pool", None) if use_pool else None
     who = _single_names(names)
     got: dict[int, list[tuple[float, np.ndarray, float]]] = defaultdict(list)
     pending: list[Sample] = []
@@ -1116,13 +1278,13 @@ def score_samples(
     span = {t["track_id"]: (t["first_t"], t["last_t"]) for t in header["tracks"]}
     cuts = sorted(header.get("scene_cuts") or [])
     shot = {tid: sum(1 for c in cuts if c <= span[tid][0]) for tid in got}
-    look = {tid: _clean_mean(g) for tid, g in got.items() if len(g) >= EVAL_MIN_SAMPLES}
+    look = {tid: _clean_mean(g, pool) for tid, g in got.items() if len(g) >= EVAL_MIN_SAMPLES}
 
     same: list[float] = []
     for g in got.values():
         if len(g) >= 2 * EVAL_MIN_SAMPLES:
             half = len(g) // 2
-            same.append(_log_distance(_clean_mean(g[:half]), _clean_mean(g[half:])))
+            same.append(_log_distance(_clean_mean(g[:half], pool), _clean_mean(g[half:], pool)))
     diff: list[float] = []
     ids = sorted(look)
     for i, a in enumerate(ids):
@@ -1272,6 +1434,8 @@ def embed(
     frames, thumbs = output.read_chunks(result_dir, header)
     started = time.monotonic()
     samples: dict[int, list[tuple[float, np.ndarray]]] = defaultdict(list)
+    covered: dict[int, list[float]] = defaultdict(list)
+    pool = getattr(embedder, "pool", None)
     pending: list[Sample] = []
 
     def flush() -> None:
@@ -1280,6 +1444,7 @@ def embed(
         vectors = embedder(np.stack([s.image for s in pending]))
         for s, v in zip(pending, vectors, strict=True):
             samples[s.track_id].append((s.t, np.asarray(v, dtype=np.float64)))
+            covered[s.track_id].append(s.overlap)
         pending.clear()
 
     for s in iter_samples(result_dir, header, video_path, lambda tid, t: True, frames):
@@ -1294,17 +1459,16 @@ def embed(
             track["appearance"] = None
             continue
         vectors = np.stack([v for _, v in got])
-        look: dict[str, Any] = {"vector": _rounded(_unit(vectors.mean(0))), "samples": len(got)}
+        overlaps = np.array(covered[track["track_id"]])
+        look: dict[str, Any] = {"vector": _rounded(pooled(vectors, overlaps, pool)), "samples": len(got)}
         t0, t1 = got[0][0], got[-1][0]
         if t1 - t0 <= 2 * EDGE_SEC + 1:
             track["appearance"] = look  # short: its start and end look like the whole of it
             continue
-        for key, pick in (
-            ("first", [v for t, v in got if t <= t0 + EDGE_SEC]),
-            ("last", [v for t, v in got if t >= t1 - EDGE_SEC]),
-        ):
-            if len(pick) >= EDGE_MIN_SAMPLES:
-                look[key] = _rounded(_unit(np.mean(pick, axis=0)))
+        times = np.array([t for t, _ in got])
+        for key, pick in (("first", times <= t0 + EDGE_SEC), ("last", times >= t1 - EDGE_SEC)):
+            if int(pick.sum()) >= EDGE_MIN_SAMPLES:
+                look[key] = _rounded(pooled(vectors[pick], overlaps[pick], pool))
         track["appearance"] = look
     params: dict[str, Any] = {
         "method": getattr(embedder, "method", METHOD),

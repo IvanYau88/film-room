@@ -333,6 +333,17 @@ def test_retrain_saves_link_numbers_and_sets_aside_a_worse_model(
         holdout=held,
     )
     assert "pseudo_tracks" in pairs and len(list(cache.glob("*.npz"))) == 2
+    attn = reid.train(
+        [(train_run, synthetic_video, names)],
+        tmp_path / "attn.pt",
+        epochs=1,
+        batch=8,
+        recipe="v1+attn",
+        cache=cache,
+        holdout=held,
+    )
+    # Scored with the learned pooling and, on the same network, with the plain mean.
+    assert attn["pool_tracks"] > 0 and "holdout_mean" in attn and "pool_changed" in attn
     embedder, _ = reid.load_embedder(model)
     assert embedder.links["same_pairs"] > 0  # type: ignore[attr-defined]
 
@@ -422,3 +433,67 @@ def test_supcon_is_low_when_players_sit_apart() -> None:
     apart = torch.tensor([[1.0, 0.0], [0.99, 0.01], [0.0, 1.0], [0.01, 0.99]])
     mixed = torch.tensor([[1.0, 0.0], [0.0, 1.0], [0.99, 0.01], [0.01, 0.99]])
     assert float(reid._supcon(apart, labels, 0.07)) < float(reid._supcon(mixed, labels, 0.07))
+
+
+@pytest.mark.ml
+@needs_torch
+@pytest.mark.parametrize("backbone", ["siglip", "dinov2"])
+def test_timm_backbones_embed_crops_and_load_back_from_a_model_file(backbone: str, tmp_path: Path) -> None:
+    """Built without downloading weights: 64-number looks come out, and a saved model loads as reid-clip."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("timm")
+    net = reid._pretrained_net(3, backbone, pretrained=False).eval()
+    images = np.random.default_rng(0).integers(0, 255, (2, reid.CROP_H, reid.CROP_W, 3), dtype=np.uint8)
+    with torch.no_grad():
+        emb = net.embed(reid._to_tensor(images))
+    assert tuple(emb.shape) == (2, reid.DIMS)
+    state = {
+        k: v.half() if v.is_floating_point() else v
+        for k, v in net.state_dict().items()
+        if not k.startswith("cls.")
+    }
+    path = tmp_path / "m.pt"
+    doc = {"method": reid.CLIP_METHOD, "version": reid.CLIP_VERSION, "backbone": backbone, "dims": reid.DIMS}
+    torch.save({**doc, "state": state}, path)
+    embedder, _ = reid.load_embedder(path)
+    looks = embedder(images)
+    assert looks.shape == (2, reid.DIMS)
+    assert np.allclose(np.linalg.norm(looks, axis=1), 1, atol=1e-3)
+
+
+def test_pooled_is_the_mean_without_a_pool_and_weighs_crops_with_one() -> None:
+    v = np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0]])
+    o = np.array([0.0, 0.0, 0.9])
+    assert np.allclose(reid.pooled(v, o, None), reid._unit(v.mean(0)))
+    # Covered crops weigh less with a negative overlap weight: the first crop counts for more.
+    assert reid.pooled(v, o, {"w": [0.0, 0.0], "overlap": -5.0})[0] > reid.pooled(v, o, None)[0]
+    # A strong weight on the first direction picks the first crop.
+    assert np.allclose(reid.pooled(v, o, {"w": [50.0, 0.0], "overlap": 0.0}), [1.0, 0.0], atol=1e-6)
+
+
+@pytest.mark.ml
+@needs_torch
+def test_fit_pool_learns_to_skip_crops_that_show_someone_else(tmp_path: Path) -> None:
+    """Tracks of two players whose crops are partly someone else, marked by a high overlap: the learned
+    pooling weighs those crops down, and the model file carries it."""
+    torch = pytest.importorskip("torch")
+    net = reid._net(2)
+    path = tmp_path / "m.pt"
+    state = {k: v for k, v in net.state_dict().items() if not k.startswith("cls.")}
+    torch.save({"method": reid.METHOD, "version": reid.VERSION, "dims": reid.DIMS, "state": state}, path)
+    rng = np.random.default_rng(0)
+    red = np.zeros((reid.CROP_H, reid.CROP_W, 3), np.uint8)
+    red[..., 0] = 220
+    blue = np.zeros_like(red)
+    blue[..., 2] = 220
+    sets = []
+    for k in range(40):
+        own, other = (red, blue) if k % 2 == 0 else (blue, red)
+        images = np.stack([own] * 5 + [other] * 3) + rng.integers(0, 20, (8, *red.shape), dtype=np.uint8)
+        overlaps = np.array([0.0] * 5 + [0.8] * 3, np.float32)
+        sets.append(("ann" if k % 2 == 0 else "bo", images, overlaps))
+    report = reid.fit_pool(path, sets)
+    assert report["pool_tracks"] == 40
+    assert report["pool_loss"][1] < report["pool_loss"][0]
+    embedder, _ = reid.load_embedder(path)
+    assert embedder.pool is not None and embedder.pool["overlap"] < 0

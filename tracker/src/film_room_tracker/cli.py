@@ -1036,10 +1036,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", required=True, help="model file to write, e.g. reid.pt")
     p.add_argument(
         "--backbone",
-        choices=["small", "clip", "clip-l"],
+        choices=["small", "clip", "clip-l", "siglip", "dinov2"],
         default="small",
         help="small: trained from nothing, CPU (reid-cnn); clip: CLIP ViT-B/16 fine-tuned, GPU and "
-        "scripts/cuda.sh setup-clip (reid-clip, better on a held-out film)",
+        "scripts/cuda.sh setup-clip (reid-clip, better on a held-out film); clip-l: CLIP ViT-L/14; "
+        "siglip, dinov2: SigLIP ViT-B/16 or DINOv2 ViT-B/14 through timm, fine-tuned the same way",
     )
     p.add_argument("--epochs", type=int, help="default 10 (small) or 12 (clip)")
     p.add_argument(

@@ -3,7 +3,8 @@
 # run_recipes.sh for inputs.txt), every film's crops are cut once into cache/, then each experiment in
 # experiments.txt is trained on every named film but 10-21 and scored on 10-21 (`--holdout`). One line each:
 #   <name> <backbone> <recipe> <seed> [<teacher experiment name>]
-# e.g. "base clip v1 0", "pseudo clip v1 0 base" (pseudo-labels from the model the "base" line trained).
+# e.g. "base clip v1 0", "pseudo clip v1 0 base" (pseudo-labels from the model the "base" line trained),
+# "siglip siglip v1 0", "attn clip v1+attn 0" (also scored with the plain mean on the same network).
 # Prints a RESULT line per experiment and a SUMMARY comparing each with the first, track by track.
 #   bash run_experiments.sh inputs.txt experiments.txt
 set -uo pipefail
@@ -53,7 +54,7 @@ while read -r name backbone recipe seed teacher; do
     --holdout "$D/runs/run1021-reid" "$D/videos/1021.webm" "$D/names-1021.json" \
     -o "$D/models/$name.pt" > "results/$name.json" || { log "$name failed"; continue; }
   names+=("$name")
-  python3 -c "import json;r=json.load(open('results/$name.json'));h=r['holdout'];print('RESULT $name', h['tracks'], 'tracks, right first', h['right_first'], 'surest 90%:', h['right_at']['90'], 'pseudo tracks:', r.get('pseudo_tracks', '-'))"
+  python3 -c "import json;r=json.load(open('results/$name.json'));h=r['holdout'];print('RESULT $name', h['tracks'], 'tracks, right first', h['right_first'], 'surest 90%:', h['right_at']['90'], 'pseudo tracks:', r.get('pseudo_tracks', '-'), *(('plain mean:', r['holdout_mean']['right_first'], 'pooling better/worse on', r['pool_changed']['won'], r['pool_changed']['lost']) if 'holdout_mean' in r else ()))"
 done < "$EXPERIMENTS"
 python3 - "${names[@]}" <<'PY'
 import json, math, sys
