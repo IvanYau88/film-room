@@ -13,6 +13,7 @@ import { StrokeLayer } from "./stroke-layer";
 import { SummaryPanel } from "./summary-panel";
 import { useClipStrokes } from "./use-clip-strokes";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
+import { btn } from "./ui";
 
 const NO_STROKES: Stroke[] = [];
 
@@ -38,6 +39,8 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   const playSeq = useRef(0);
   // The clip being watched zoomed in on the player (their own boxes, fetched when asked for), if any.
   const [following, setFollowing] = useState<{ clip: ClipWithFilm; path: PathPoint[]; pass: number } | null>(null);
+  // "Play all": the clips in page order, played one after another; null when playing one clip at a time.
+  const [queueAt, setQueueAt] = useState<number | null>(null);
 
   const groups = useMemo(() => {
     const map = new Map<string, { film: ClipWithFilm["film"]; clips: ClipWithFilm[] }>();
@@ -48,10 +51,13 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     }
     return [...map.values()];
   }, [clips]);
+  // Page order: film by film, as the list shows them.
+  const ordered = useMemo(() => groups.flatMap((g) => g.clips), [groups]);
 
   // A clip plays once its drawings are in (or after a short wait), so a drawing on its first frame still pauses there.
   const play = useCallback(
-    (clip: ClipWithFilm) => {
+    (clip: ClipWithFilm, inQueue = false) => {
+      if (!inQueue) setQueueAt(null);
       setActiveId(clip.id);
       setNowPlaying(clip);
       setPass((n) => n + 1);
@@ -72,6 +78,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
       setActiveId(clip.id);
       setNowPlaying(clip);
       setError(null);
+      setQueueAt(null);
       ++playSeq.current;
       if (playerRef.current?.isPlaying()) playerRef.current.toggle();
       const seq = playSeq.current;
@@ -84,6 +91,20 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     },
     [loadStrokes],
   );
+
+  const playAt = (k: number) => {
+    const clip = ordered[k];
+    if (!clip) {
+      setQueueAt(null);
+      return;
+    }
+    setQueueAt(k);
+    play(clip, true);
+  };
+  // In "Play all", the end of one clip starts the next; the last one ends the run.
+  const clipEnded = () => {
+    if (queueAt !== null) playAt(queueAt + 1);
+  };
 
   const first = clips[0];
   if (!first) {
@@ -137,16 +158,44 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
         )}
         {/* Kept mounted while following, so going back to a normal clip does not rebuild the embed. */}
         <div className={following ? "hidden" : undefined}>
-          <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId}>
+          <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId} onClipEnd={clipEnded}>
             {/* The coach's drawings on the clip, replayed in time with it; read-only here. */}
             <StrokeLayer player={playerRef} strokes={(nowPlaying && strokes.get(nowPlaying.id)) || NO_STROKES} pass={pass} />
           </YouTubePlayer>
         </div>
         <p className="mt-2 text-sm text-soft" aria-live="polite">
           {nowPlaying
-            ? `${nowPlaying.film.title} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`
+            ? `${queueAt !== null ? `Clip ${queueAt + 1} of ${ordered.length}: ` : ""}${nowPlaying.film.title} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`
             : "Tap a clip to play it here."}
         </p>
+        {ordered.length > 1 && !following && (
+          <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Play all">
+            {queueAt === null ? (
+              <button type="button" className={btn} onClick={() => playAt(0)}>
+                Play all ({ordered.length})
+              </button>
+            ) : (
+              <>
+                <button type="button" className={btn} disabled={queueAt === 0} onClick={() => playAt(queueAt - 1)}>
+                  Previous
+                </button>
+                <button type="button" className={btn} disabled={queueAt >= ordered.length - 1} onClick={() => playAt(queueAt + 1)}>
+                  Next
+                </button>
+                <button
+                  type="button"
+                  className={btn}
+                  onClick={() => {
+                    setQueueAt(null);
+                    if (playerRef.current?.isPlaying()) playerRef.current.toggle();
+                  }}
+                >
+                  Stop
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {error && (
           <p role="alert" className="mt-1 text-sm text-negative">
             {error}
