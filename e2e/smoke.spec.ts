@@ -216,6 +216,15 @@ test("player page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/players/${seed.playerSlug}`);
   await checkPage(page, "player");
+  // Play all goes through the clips in page order; Next moves on, Stop ends the run.
+  await page.getByRole("button", { name: "Play all (2)" }).click();
+  await expect(page.getByText(/^Clip 1 of 2: /)).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText(/^Clip 2 of 2: /)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+  await checkPage(page, "player-play-all");
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("button", { name: "Play all (2)" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
