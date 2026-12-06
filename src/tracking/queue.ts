@@ -7,6 +7,7 @@
  */
 import type { Suggestion, TrackEnds, TrackLabel } from "./labels";
 import type { OddName } from "./odd-names";
+import { BROUGHT_WEIGHT } from "./gain";
 import { LIKELY, VERY_LIKELY } from "./opponent-guess";
 
 /** Tracks shorter than this are not worth a click: the queue would be mostly flicker. */
@@ -40,10 +41,13 @@ export interface NamingQueue {
   likelyOpponents: { trackIds: number[]; seconds: number };
 }
 
-/** How much naming a track is worth: its unnamed seconds, half as much again with a single confident guess. */
-function worth(unnamedSec: number, s: Suggestion | null): number {
+/**
+ * How much naming a track is worth: its unnamed seconds, half as much again with a single confident guess,
+ * plus what its name would bring to other tracks (`gain.ts`) where that was weighed.
+ */
+function worth(unnamedSec: number, s: Suggestion | null, brought = 0): number {
   const guess = s && !s.alternative ? s.confidence : 0;
-  return unnamedSec * (1 + 0.5 * guess);
+  return unnamedSec * (1 + 0.5 * guess) + BROUGHT_WEIGHT * brought;
 }
 
 export function namingQueue({
@@ -55,6 +59,7 @@ export function namingQueue({
   after,
   skip = new Set(),
   opponentScore = new Map(),
+  brought = new Map(),
 }: {
   tracks: readonly TrackEnds[];
   labels: readonly TrackLabel[];
@@ -68,6 +73,8 @@ export function namingQueue({
   skip?: ReadonlySet<number>;
   /** How likely each unnamed track is the other team (`opponentScores`). */
   opponentScore?: ReadonlyMap<number, number>;
+  /** Seconds of other tracks a track's name would bring (`namingGains`), for the tracks it was weighed for. */
+  brought?: ReadonlyMap<number, number>;
 }): NamingQueue {
   // Only tracks with no name at all: what is left of a partly named track is usually the far side of a swap,
   // better answered by "Check names" or the swaps list than named whole.
@@ -107,7 +114,7 @@ export function namingQueue({
     (a, b) =>
       Number(b.follows) - Number(a.follows) ||
       Number(a.likelyOpponent ?? false) - Number(b.likelyOpponent ?? false) ||
-      (a.follows && b.follows ? a.startT - b.startT : worth(b.unnamedSec, b.suggestion) - worth(a.unnamedSec, a.suggestion)),
+      (a.follows && b.follows ? a.startT - b.startT : worth(b.unnamedSec, b.suggestion, brought.get(b.trackId)) - worth(a.unnamedSec, a.suggestion, brought.get(a.trackId))),
   );
   const checks: QueueItem[] = odd
     .filter((o) => !skip.has(o.trackId))

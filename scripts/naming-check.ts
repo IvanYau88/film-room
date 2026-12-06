@@ -53,6 +53,8 @@ const { values } = parseArgs({
     "sets-off-field": { type: "string", default: "on" },
     // Link settings over the run's own (`LinkParams`), as JSON: to try a look model before the app has it.
     links: { type: "string" },
+    // Which track the coach names by hand: "longest" in the point, or "gain" (the most film its name brings).
+    hand: { type: "string", default: "longest" },
   },
 });
 if (!values.dir) {
@@ -139,6 +141,7 @@ const run = (budget: number) =>
     offField,
     setsSkipOffField: values["sets-off-field"] !== "off",
     opponentTracks,
+    handPick: values.hand === "gain" ? "gain" : "longest",
   });
 
 const started = Date.now();
@@ -178,6 +181,7 @@ const board = (b: CheckScore, f: CheckScore): Board => ({
     votes: hasVotes ? "yes" : "no",
     setNumbers: values["set-numbers"],
     order: values.order,
+    hand: values.hand,
     offField: offField.size,
     setsOffField: values["sets-off-field"],
     opponents: naming.opponentTracks ? `export ${opponentTracks.length}` : `${values.opponents} ${opponentTracks.length}`,

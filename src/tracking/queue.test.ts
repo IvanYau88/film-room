@@ -32,6 +32,14 @@ describe("namingQueue", () => {
     expect(q.remainingSec).toBe(12 + 10 + 8 + 4);
   });
 
+  it("adds what a track's name would bring to other tracks, where it was weighed", () => {
+    // 4 is worth 16.9 (12 s with a sure guess). 2 (10 s) bringing 20 s is worth 16, still behind; bringing 40 s,
+    // 22, ahead.
+    const base = { tracks, labels, notToName: new Set([6]), suggestions: new Map([[4, guess("bo", 9)]]) };
+    expect(namingQueue({ ...base, brought: new Map([[2, 20]]) }).items.map((i) => i.trackId)).toEqual([4, 2, 7, 3]);
+    expect(namingQueue({ ...base, brought: new Map([[2, 40]]) }).items.map((i) => i.trackId)).toEqual([2, 4, 7, 3]);
+  });
+
   it("puts the continuation of the track just named first, then checks, and leaves out skipped tracks", () => {
     const odd: OddName = { trackId: 1, playerId: "ann", likePlayerId: "cy", ratio: 2, startT: 0, endT: 20, fromTrackStart: true, toTrackEnd: true };
     const q = namingQueue({
