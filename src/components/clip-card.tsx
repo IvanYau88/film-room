@@ -22,6 +22,8 @@ interface Props {
   onFollow?: (clip: Clip) => void;
   /** The follow button's label: "Follow player" for the coach, "Follow me" on a player's own page. */
   followLabel?: string;
+  /** Not played yet in this browser (player pages): marked "New". */
+  isNew?: boolean;
 }
 
 function UnresolvedPrompt({
@@ -73,7 +75,7 @@ function UnresolvedPrompt({
   );
 }
 
-export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onFollow, followLabel = "Follow player" }: Props) {
+export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onFollow, followLabel = "Follow player", isNew }: Props) {
   const [editing, setEditing] = useState(false);
   const pending = clip.status === "pending";
   const names = clip.playerIds.map((id) => roster.find((p) => p.id === id)?.name).filter(Boolean) as string[];
@@ -113,6 +115,11 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           {formatRange({ start: clip.startSec, end: clip.endSec })}
         </button>
         <TagBadge tag={clip.tag} />
+        {isNew && (
+          <span data-new className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-accent-ink">
+            New
+          </span>
+        )}
         {pending && <span className="text-xs font-medium text-soft">{clip.source === "voice" ? "Drafted from your voice" : clip.source === "tracking" ? "Drafted from a tracked throw" : "Needs review"}</span>}
       </div>
 
