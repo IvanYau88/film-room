@@ -208,7 +208,20 @@ test("team page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/players");
   await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
+  // Each card: clips, the latest film with one, and the mix of kinds (one positive, one coaching point).
+  const cards = page.getByRole("listitem");
+  const clipped = cards.filter({ hasText: "2 clips" });
+  await expect(clipped).toContainText("last Nov 9");
+  await expect(clipped.locator("[data-clip-mix]")).toHaveAttribute("aria-label", "1 positive, 0 negative, 1 coaching point");
   await checkPage(page, "team");
+  // Most clips puts them first; longest without puts them last, and the choice survives a reload.
+  const order = page.getByRole("group", { name: "Order players by" });
+  await order.getByRole("button", { name: "Most clips" }).click();
+  await expect(cards.first()).toContainText("2 clips");
+  await order.getByRole("button", { name: "Longest without" }).click();
+  await expect(cards.first()).toContainText("0 clips");
+  await page.reload();
+  await expect(order.getByRole("button", { name: "Longest without" })).toHaveAttribute("aria-pressed", "true");
   expect(errors).toEqual([]);
 });
 

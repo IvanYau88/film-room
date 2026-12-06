@@ -3,6 +3,7 @@ import Link from "next/link";
 import { coachPage } from "@/auth/server";
 import { HelperKeys } from "@/components/helper-keys";
 import { TeamAccess } from "@/components/team-access";
+import { TeamGrid } from "@/components/team-grid";
 import { getRepo } from "@/db";
 import { isOurs } from "@/lib/teams";
 import { trackingConfig } from "@/tracking/server";
@@ -15,9 +16,9 @@ export default async function PlayersPage() {
   const repo = await getRepo();
   const tracking = trackingConfig();
   const helperOn = tracking.enabled && Boolean(tracking.helperToken);
-  const [allPlayers, counts, invite, accounts, helperKeys] = await Promise.all([
+  const [allPlayers, mix, invite, accounts, helperKeys] = await Promise.all([
     repo.listPlayers(),
-    repo.acceptedClipCounts(),
+    repo.acceptedClipMix(),
     repo.getInviteCode(),
     repo.listTeamAccounts(),
     helperOn ? repo.listHelperKeys() : Promise.resolve([]),
@@ -36,24 +37,7 @@ export default async function PlayersPage() {
           Edit roster
         </Link>
       </div>
-      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-        {players.map((p) => {
-          const n = counts[p.id] ?? 0;
-          return (
-            <li key={p.id}>
-              <Link
-                href={`/players/${p.slug}`}
-                className="flex min-h-16 flex-col justify-center glass glass-hover rounded-xl px-3.5 py-2.5"
-              >
-                <span className="text-lg font-semibold tracking-tight">{p.name}</span>
-                <span className={`text-sm ${n ? "text-soft" : "text-soft/70"}`}>
-                  {n} {n === 1 ? "clip" : "clips"}
-                </span>
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+      <TeamGrid players={players.map(({ id, name, slug }) => ({ id, name, slug }))} mix={mix} />
       <TeamAccess invite={invite} accounts={accounts} roster={players.map(({ id, name }) => ({ id, name }))} selfId={coach.accountId} />
       {helperOn && <HelperKeys initial={helperKeys} />}
     </div>

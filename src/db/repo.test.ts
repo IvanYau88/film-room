@@ -168,6 +168,8 @@ describe("clips and per-player pages", () => {
 
     const counts = await repo.acceptedClipCounts();
     expect(counts[josh.id]).toBe(3);
+    // Pending clips do not count; the latest film is the newer one.
+    expect((await repo.acceptedClipMix())[josh.id]).toEqual({ total: 3, positive: 1, negative: 1, coaching: 1, lastFilmedOn: "2026-09-01" });
   });
 
   it("accepting a pending clip makes it appear; updating players replaces them", async () => {
