@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { filmName } from "@/lib/film-title";
+import { field } from "./ui";
 
 export interface FilmCard {
   id: string;
@@ -11,6 +12,28 @@ export interface FilmCard {
   youtubeId: string;
   filmedOn: string;
   clipCount: number;
+  /** Drafts (pending clips) waiting for the coach to accept or delete. */
+  pendingCount: number;
+}
+
+/** Show the search box from this many films. */
+export const SEARCH_FROM = 6;
+
+/** Whether a film matches what the coach typed: every word in its title or its shown date ("nov 9", "monday"). */
+export function filmMatches(f: { title: string; name: { playedOn: string } }, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const day = new Date(`${f.name.playedOn}T12:00:00Z`);
+  const text = [
+    f.title,
+    f.name.playedOn,
+    day.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }),
+    day.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }),
+  ]
+    .join(" ")
+    .toLowerCase()
+    .replace(/,/g, "");
+  return words.every((w) => text.includes(w));
 }
 
 type Sort = "date" | "named";
@@ -23,6 +46,8 @@ const SORT_KEY = "film-room:film-sort";
 export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boolean }) {
   const [sort, setSort] = useState<Sort>("date");
   const [named, setNamed] = useState<Record<string, number | null>>({});
+  const [query, setQuery] = useState("");
+  const toReview = films.reduce((sum, f) => sum + (f.pendingCount > 0 ? 1 : 0), 0);
 
   // The saved choice is read after the first render, which the server made with the default.
   useEffect(() => {
@@ -61,9 +86,10 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
 
   const dated = useMemo(() => films.map((f) => ({ ...f, name: filmName(f.title, f.filmedOn) })), [films]);
   const shown = useMemo(() => {
-    if (sort === "date") return [...dated].sort((a, b) => b.name.playedOn.localeCompare(a.name.playedOn));
-    return [...dated].sort((a, b) => (named[b.id] ?? -1) - (named[a.id] ?? -1));
-  }, [dated, named, sort]);
+    const found = dated.filter((f) => filmMatches(f, query));
+    if (sort === "date") return found.sort((a, b) => b.name.playedOn.localeCompare(a.name.playedOn));
+    return found.sort((a, b) => (named[b.id] ?? -1) - (named[a.id] ?? -1));
+  }, [dated, named, sort, query]);
 
   const toggle = (s: Sort, label: string) => (
     <button
@@ -91,6 +117,26 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
           </div>
         )}
       </div>
+      {(toReview > 0 || films.length >= SEARCH_FROM) && (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          {films.length >= SEARCH_FROM && (
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search films by title or date"
+              aria-label="Search films"
+              className={`${field} min-w-0 flex-1`}
+            />
+          )}
+          {toReview > 0 && (
+            <p className="text-sm text-coaching" data-to-review>
+              {toReview} {toReview === 1 ? "film has" : "films have"} drafts to review
+            </p>
+          )}
+        </div>
+      )}
+      {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-soft">No films match “{query}”.</p>}
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {shown.map((f) => {
           const share = named[f.id];
@@ -114,6 +160,11 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
                     {" · "}
                     {f.clipCount} {f.clipCount === 1 ? "clip" : "clips"}
                   </p>
+                  {f.pendingCount > 0 && (
+                    <p className="mt-0.5 text-xs font-medium text-coaching" data-pending>
+                      {f.pendingCount} {f.pendingCount === 1 ? "draft" : "drafts"} to review
+                    </p>
+                  )}
                   {tracking && (
                     <div className="mt-2 flex items-center gap-2 text-xs text-soft" title="Share of tracked player time with a confirmed name">
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">

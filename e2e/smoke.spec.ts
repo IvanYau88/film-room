@@ -54,6 +54,9 @@ test("film list", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Films" })).toBeVisible();
   // The title "11 9 practice" reads as a practice on Nov 9, not the day it was added.
   await expect(page.getByRole("link", { name: /Practice/ })).toContainText("9");
+  // The voice draft is still waiting: the card and the line above the list say so.
+  await expect(page.locator("[data-pending]")).toHaveText("1 draft to review");
+  await expect(page.locator("[data-to-review]")).toHaveText("1 film has drafts to review");
   await checkPage(page, "films");
   expect(errors).toEqual([]);
 });

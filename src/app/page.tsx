@@ -25,7 +25,7 @@ export default async function Home() {
           </>
         ) : (
           <FilmList
-            films={films.map(({ id, title, youtubeId, filmedOn, clipCount }) => ({ id, title, youtubeId, filmedOn, clipCount }))}
+            films={films.map(({ id, title, youtubeId, filmedOn, clipCount, pendingCount }) => ({ id, title, youtubeId, filmedOn, clipCount, pendingCount }))}
             tracking={trackingConfig().enabled}
           />
         )}
