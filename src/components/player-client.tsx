@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { filmName } from "@/lib/film-title";
 import { api } from "@/lib/api";
 import { formatRange } from "@/lib/clip-range";
-import type { ClipWithFilm, Player, PlayerSummary } from "@/lib/types";
+import { CLIP_TAGS, TAG_LABELS, type ClipTag, type ClipWithFilm, type Player, type PlayerSummary } from "@/lib/types";
 import type { Stroke } from "@/pen/strokes";
 import type { PathPoint } from "@/tracking/follow";
 import { ClipCard } from "./clip-card";
@@ -41,16 +41,24 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   const [following, setFollowing] = useState<{ clip: ClipWithFilm; path: PathPoint[]; pass: number } | null>(null);
   // "Play all": the clips in page order, played one after another; null when playing one clip at a time.
   const [queueAt, setQueueAt] = useState<number | null>(null);
+  // Which kind of clip the list shows (and Play all plays); null for all of them.
+  const [only, setOnly] = useState<ClipTag | null>(null);
+  const counts = useMemo(() => {
+    const c = new Map<ClipTag, number>();
+    for (const clip of clips) c.set(clip.tag, (c.get(clip.tag) ?? 0) + 1);
+    return c;
+  }, [clips]);
+  const shown = useMemo(() => (only ? clips.filter((c) => c.tag === only) : clips), [clips, only]);
 
   const groups = useMemo(() => {
     const map = new Map<string, { film: ClipWithFilm["film"]; clips: ClipWithFilm[] }>();
-    for (const clip of clips) {
+    for (const clip of shown) {
       const group = map.get(clip.film.id) ?? { film: clip.film, clips: [] };
       group.clips.push(clip);
       map.set(clip.film.id, group);
     }
     return [...map.values()];
-  }, [clips]);
+  }, [shown]);
   // Page order: film by film, as the list shows them.
   const ordered = useMemo(() => groups.flatMap((g) => g.clips), [groups]);
 
@@ -121,6 +129,24 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:items-start">
       <div className="min-w-0 space-y-4 lg:order-1">
         {(coach || summary) && <SummaryPanel player={player} clips={clips} initial={summary} canWrite={coach} onCite={play} />}
+        {counts.size > 1 && (
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line p-0.5 text-sm sm:w-fit" role="group" aria-label="Show clips">
+            {([null, ...CLIP_TAGS.filter((t) => counts.has(t))] as (ClipTag | null)[]).map((tag) => (
+              <button
+                key={tag ?? "all"}
+                type="button"
+                aria-pressed={only === tag}
+                onClick={() => {
+                  setOnly(tag);
+                  setQueueAt(null);
+                }}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${only === tag ? "bg-accent text-accent-ink" : "text-soft hover:text-ink"}`}
+              >
+                {tag ? TAG_LABELS[tag] : "All"} <span className="tabular-nums opacity-80">{tag ? counts.get(tag) : clips.length}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {groups.map(({ film, clips: filmClips }) => (
           <section key={film.id} aria-label={film.title}>
             <h2 className="mb-2 text-base font-semibold leading-snug">
