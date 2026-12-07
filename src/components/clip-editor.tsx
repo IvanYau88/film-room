@@ -66,6 +66,19 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
                 onChange={(e) => set(e.target.value)}
                 aria-invalid={parseTime(value) === null}
               />
+              {/* Nudge by a second without retyping; nothing below 0:00. */}
+              {([-1, 1] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={`${btn} px-2 tabular-nums`}
+                  aria-label={`${label} 1 second ${d < 0 ? "earlier" : "later"}`}
+                  disabled={parseTime(value) === null}
+                  onClick={() => set(formatTime(Math.max(0, (parseTime(value) ?? 0) + d)))}
+                >
+                  {d < 0 ? "−1" : "+1"}
+                </button>
+              ))}
               {getTime && (
                 <button type="button" className={`${btn} px-2.5`} title={`Use current video time for ${label.toLowerCase()}`} onClick={() => set(formatTime(getTime()))}>
                   Now
