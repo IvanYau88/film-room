@@ -261,6 +261,23 @@ test("player page", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a copied clip link opens the player page on that clip", async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`/players/${seed.playerSlug}`);
+  const card = page.locator("[id^=clip-]", { hasText: "Face the thrower" });
+  await card.getByRole("button", { name: "Copy link" }).click();
+  await expect(card.getByRole("button", { name: "Link copied" })).toBeVisible();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  const id = (await card.getAttribute("id"))!.slice("clip-".length);
+  expect(link).toBe(`${new URL(page.url()).origin}/players/${seed.playerSlug}?clip=${id}`);
+  await page.goto(link);
+  await expect(page.getByText("Tap a clip to play it here.")).toHaveCount(0);
+  await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  await checkPage(page, "player-clip-link");
+  expect(errors).toEqual([]);
+});
+
 test("theme switch survives a reload", async ({ page }) => {
   await page.goto("/players");
   await settle(page);
