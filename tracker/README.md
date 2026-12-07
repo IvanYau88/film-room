@@ -420,7 +420,38 @@ The training recipe (`--recipe`, default `v1`, the one the models in use were tr
 | only the augmentation | 76% |
 | only the one-night batches and teammate term | 78% |
 
-Leaving two-person crops out of a track's look moved the same models by -4 to +3 points, so `tracker reid` still averages all of a track's crops. The per-night classes need two or more training nights to mean anything (the 11-9 video on hand is not the file that was tracked). Worth trying again with CLIP and several named nights, scored with `--holdout` and the sign-test gate.
+Leaving two-person crops out of a track's look moved the same models by -4 to +3 points, so `tracker reid` still averages all of a track's crops. The per-night classes need two or more training nights to mean anything (the 11-9 video on hand is not the file that was tracked). Worth trying again with CLIP and several named nights, scored with `--holdout` and the sign-test gate: `scripts/reid-compare/run_recipes.sh` trains each recipe with several seeds on a rented GPU, fetching everything from Google Drive links, and compares them track by track. `v3` is `v2` with a centroid term (each crop pulled to the mean of its player's other crops in the batch) in place of the teammate term, after [Sports Re-ID](https://arxiv.org/abs/2206.02373): on SoccerNet, one-game batches plus a centroid loss gained about 10 points of mAP on ViT-B/16 and lost on CNNs, and the triplet term added nothing.
+
+On CLIP (RTX 4090, 2026-12-05, `run_recipes.sh`, trained on the 7 other named films, scored on 10-21's 97 tracks), `v3` did clearly worse than `v1`:
+
+| CLIP, train 7 films, score 10-21 | Right first | Surest 90% |
+|---|---|---|
+| v1 seed 0 / seed 1 | 87.6% / 90.7% | 96.6% / 95.4% |
+| v3 seed 0 / seed 1 | 79.4% / 80.4% | 87.4% / 87.4% |
+
+Track by track (a track counted right when most seeds got it), `v3` lost 12 that `v1` got right and won 1 back. The one-game batches and the centroid term that gained on SoccerNet cost 9 points here; `v1` stays the default. Seeds moved CLIP by 3 points, against 7 on the small network.
+
+More training methods, `scripts/reid-compare/run_experiments.sh` (one rental, every film's crops cut once with `--cache`): the v3 parts one at a time on CLIP (`--recipe v1+night`, `v1+pk`, `v1+pk+centroid`, `v1+filter+occlude`); `--recipe pairs`, contrastive with no classifier, after CLIP-ReIdent; `--backbone clip-l`, CLIP ViT-L/14; and `--pseudo TEACHER.pt`, the training films' unnamed tracks a teacher model is sure of (`--pseudo-margin`) added as weak names. Also `--backbone siglip` (SigLIP ViT-B/16) and `--backbone dinov2` (DINOv2 ViT-B/14), other pretrained image towers through timm fine-tuned the same way (looks of method reid-clip; used as they come, SigLIP2 looks lost on the BBQ film, IMPOSSIBLE.md); and recipe part `attn` (`--recipe v1+attn`): after training, how to weigh a track's crops into its look is learned on the training films' named tracks (a weight from each crop's own look and how much another box covers it, starting from the plain mean; `fit_pool`), kept in the model (`pool`) and used by `tracker reid` and scoring; the held-out film is then scored both ways on the same network (`holdout_mean`, `pool_changed`).
+
+Measured (RTX 4090, 2026-12-07, `run_experiments.sh`, one seed each, trained on the 7 other named films, scored on 10-21's 97 tracks; each compared with `base` track by track, one-sided sign test):
+
+| Experiment | Right first | Surest 90% | Better / worse than base | p (better / worse) |
+|---|---|---|---|---|
+| base: CLIP, `v1` | 89.7% | 94.3% | – | – |
+| attn: `v1+attn` | 89.7% | 95.4% | 1 / 1 | 0.75 / 0.75 |
+| siglip: SigLIP, `v1` | 82.5% | 87.4% | 0 / 7 | 1.00 / 0.008 |
+| dinov2: DINOv2, `v1` | 90.7% | 92.0% | 2 / 1 | 0.50 / 0.88 |
+| night: `v1+night` | 84.5% | 89.7% | 1 / 6 | 0.99 / 0.062 |
+| pk: `v1+pk` | 91.8% | 95.4% | 2 / 0 | 0.25 / 1.00 |
+| centroid: `v1+pk+centroid` | 81.4% | 88.5% | 0 / 8 | 1.00 / 0.004 |
+| filteroccl: `v1+filter+occlude` | 87.6% | 92.0% | 0 / 2 | 1.00 / 0.25 |
+| pairs: `pairs` | 84.5% | 88.5% | 1 / 6 | 0.99 / 0.062 |
+| pseudo: `v1`, teacher base (2,174 pseudo tracks) | 88.7% | 95.4% | 1 / 2 | 0.88 / 0.50 |
+| large: CLIP ViT-L/14, `v1` | 88.7% | 93.1% | 0 / 1 | 1.00 / 0.50 |
+
+Nothing beat `v1` on CLIP beyond seed noise (about 3 points): `pk` came closest (2 tracks better, none worse, p 0.25), and `dinov2` about matched base. SigLIP and the centroid term were clearly worse (p < 0.01), the per-night classes and `pairs` likely so (p 0.06): the centroid term accounts for most of what `v3` lost. The learned pooling (`attn`) changed 2 tracks against the plain mean on the same network, one each way, so it buys nothing here. ViT-L took 5.5 minutes an epoch against about 1.5 for ViT-B and did no better. Cutting every film's crops took about 15 minutes once, each ViT-B experiment 15 to 25 minutes; all 11 cost $2.01 on a $0.39/h rental. The planned BBQ test of `base` and `pk` (looks written into the BBQ result, then the naming check) was not run: the rental was stopped before it, so neither has a naming-check number yet.
+
+Re-ranking the looks (k-reciprocal, Zhong et al. 2017, as in [CLIP-ReIdent](https://arxiv.org/abs/2303.11855)) or query expansion changed one track of 97 on 10-21 with the CLIP looks in use (87.6% to 88.7%), and nothing on the films the model trained on, so the app does not re-rank.
 
 **CLIP backbone (`reid-clip`, better, GPU).** `tracker reid-train --backbone clip` fine-tunes CLIP ViT-B/16 (OpenAI weights through open_clip, MIT) on the same crops instead of training the small network from nothing; `tracker reid` then writes looks with method `reid-clip`, which the app reads with its own link numbers (`REID_CLIP_LOOKS` in `src/tracking/links.ts`). It needs a GPU and open_clip: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-clip`. On a rented RTX 4090, training on seven films (108,348 crops) took 17 minutes and writing looks into a film one to four. The model file is 170 MB.
 
