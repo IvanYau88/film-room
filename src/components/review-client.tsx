@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
 import { readyDrafts } from "@/lib/ready-drafts";
+import { filterClips, NO_FILTER, type ClipFilter } from "@/lib/clip-filter";
+import { SavedClipFilter } from "./saved-clip-filter";
 import { clipsCsv, csvFileName } from "@/lib/clips-csv";
 import { filmName } from "@/lib/film-title";
 import { isOurs, ourTeamOnly } from "@/lib/teams";
@@ -210,6 +212,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const pending = useMemo(() => clips.filter((c) => c.status === "pending").sort(byStart), [clips]);
   const ready = useMemo(() => readyDrafts(pending), [pending]);
   const accepted = useMemo(() => clips.filter((c) => c.status === "accepted").sort(byStart), [clips]);
+  // The saved list narrowed to one kind and/or player (the CSV still has every clip).
+  const [savedFilter, setSavedFilter] = useState<ClipFilter>(NO_FILTER);
+  const shownSaved = useMemo(() => filterClips(accepted, savedFilter), [accepted, savedFilter]);
 
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
     setBusy(true);
@@ -1043,7 +1048,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         <section aria-label="Saved clips">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-base font-semibold">
-              Clips <span className="font-normal text-soft">({accepted.length})</span>
+              Clips{" "}
+              <span className="font-normal text-soft">
+                ({shownSaved.length === accepted.length ? accepted.length : `${shownSaved.length} of ${accepted.length}`})
+              </span>
             </h2>
             {accepted.length > 0 && (
               <button
@@ -1060,24 +1068,28 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               No clips yet. Press S at the start of a play and E at the end, or turn on voice tagging and talk about what you see.
             </p>
           ) : (
-            <ul className="space-y-2">
-              {accepted.map((c) => (
-                <ClipCard
-                  key={c.id}
-                  clip={c}
-                  roster={roster}
-                  active={c.id === activeId}
-                  busy={busy}
-                  getTime={getTime}
-                  onPlay={playClip}
-                  onSave={saveClip}
-                  onDelete={deleteClip}
-                  onDuplicate={duplicateClip}
-                  editOnMount={c.id === copiedId}
-                  onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
-                />
-              ))}
-            </ul>
+            <>
+              {accepted.length >= 2 && <SavedClipFilter clips={accepted} roster={roster} value={savedFilter} onChange={setSavedFilter} />}
+              {shownSaved.length === 0 && <p className="empty rounded-xl p-4 text-sm text-soft">No saved clips match. Clear the filter to see them all.</p>}
+              <ul className="space-y-2">
+                {shownSaved.map((c) => (
+                  <ClipCard
+                    key={c.id}
+                    clip={c}
+                    roster={roster}
+                    active={c.id === activeId}
+                    busy={busy}
+                    getTime={getTime}
+                    onPlay={playClip}
+                    onSave={saveClip}
+                    onDelete={deleteClip}
+                    onDuplicate={duplicateClip}
+                    editOnMount={c.id === copiedId}
+                    onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
+                  />
+                ))}
+              </ul>
+            </>
           )}
         </section>
     </>

@@ -214,6 +214,23 @@ test("download a film's clips as a spreadsheet", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("narrow the saved clips to one kind or player", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const saved = page.getByRole("region", { name: "Saved clips" });
+  await saved.getByRole("group", { name: "Show saved clips" }).getByRole("button", { name: "Coaching point" }).click();
+  await expect(saved.getByRole("heading", { name: "Clips (1 of 2)" })).toBeVisible();
+  await expect(saved.getByText("Face the thrower")).toBeVisible();
+  await expect(saved.getByText("Good cut")).toHaveCount(0);
+  await checkPage(page, "review-saved-filter");
+  await saved.getByRole("button", { name: "Clear" }).click();
+  await expect(saved.getByText("Good cut")).toBeVisible();
+  await saved.getByRole("combobox", { name: "Saved clips with player" }).selectOption({ index: 1 });
+  await expect(saved.getByRole("heading", { name: "Clips (2)" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("mark end is the highlighted step only after a start is marked", async ({ page }) => {
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
