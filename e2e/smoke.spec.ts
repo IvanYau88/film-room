@@ -309,6 +309,19 @@ test("a copied clip link opens the player page on that clip", async ({ page, con
   expect(errors).toEqual([]);
 });
 
+test("slow motion: the speed is remembered for the review screen too", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  const speed = page.getByRole("group", { name: "Speed" });
+  await expect(speed.getByRole("button", { name: "1×" })).toHaveAttribute("aria-pressed", "true");
+  await speed.getByRole("button", { name: "0.5×" }).click();
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await expect(page.getByRole("group", { name: "Speed" }).getByRole("button", { name: "0.5×" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("group", { name: "Speed" }).getByRole("button", { name: "1×" }).click();
+  expect(errors).toEqual([]);
+});
+
 test("player page keys: N and P move through the clips", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/players/${seed.playerSlug}`);

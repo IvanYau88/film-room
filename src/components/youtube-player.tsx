@@ -46,6 +46,8 @@ interface Props {
   stageRef?: Ref<HTMLDivElement>;
   /** Drawn over the video but outside the stage, so a zoom does not scale it (the follow label). */
   front?: ReactNode;
+  /** Playback speed (slow motion), applied whenever the video starts playing. */
+  rate?: number;
 }
 
 let apiPromise: Promise<void> | undefined;
@@ -76,7 +78,7 @@ function endHold(hold: { current: Hold | null }) {
 /** Beyond this many seconds past a clip's end the viewer has seeked on purpose; stop enforcing the stop. */
 const SEEK_AWAY_SECONDS = 1.5;
 
-export function YouTubePlayer({ videoId, ref, onReady, onTick, onClipEnd, controls = true, muted = false, children, stageRef, front }: Props) {
+export function YouTubePlayer({ videoId, ref, onReady, onTick, onClipEnd, controls = true, muted = false, children, stageRef, front, rate = 1 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YT.Player | null>(null);
   const readyRef = useRef(false);
@@ -91,6 +93,12 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, onClipEnd, contro
   useEffect(() => {
     callbacks.current = { onReady, onTick, onClipEnd };
   });
+  // Re-applied on every play: loading another video can put YouTube back to normal speed.
+  const rateRef = useRef(rate);
+  useEffect(() => {
+    rateRef.current = rate;
+    if (readyRef.current) playerRef.current?.setPlaybackRate?.(rate);
+  }, [rate]);
 
   const apply = (id: string, range?: { start: number; end: number }) => {
     endHold(holdRef);
@@ -183,12 +191,16 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, onClipEnd, contro
           onReady: () => {
             readyRef.current = true;
             if (muted) playerRef.current?.mute();
+            playerRef.current?.setPlaybackRate?.(rateRef.current);
             callbacks.current.onReady?.(playerRef.current?.getDuration() ?? 0);
             const pending = pendingRef.current;
             pendingRef.current = null;
             if (pending) apply(pending.videoId, pending.range);
           },
           onStateChange: (e) => {
+            if (e.data === YT.PlayerState.PLAYING && playerRef.current?.getPlaybackRate?.() !== rateRef.current) {
+              playerRef.current?.setPlaybackRate?.(rateRef.current);
+            }
             if (e.data === YT.PlayerState.CUED || e.data === YT.PlayerState.PLAYING) {
               const duration = playerRef.current?.getDuration() ?? 0;
               if (duration > 0) callbacks.current.onReady?.(duration);

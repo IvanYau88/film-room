@@ -14,6 +14,7 @@ import { SummaryPanel } from "./summary-panel";
 import { useClipStrokes } from "./use-clip-strokes";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 import { btn, field } from "./ui";
+import { SpeedControl, useSpeed } from "./speed-control";
 import { CLIP_SEARCH_FROM, clipMatches } from "@/lib/clip-search";
 import { useStoredSetting } from "./stored-setting";
 import { addWatched, watchedClips } from "./watched-clips";
@@ -46,6 +47,7 @@ export function clipLink(origin: string, path: string, clipId: string): string {
 
 export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [], openClipId = null }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
+  const speed = useSpeed();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [nowPlaying, setNowPlaying] = useState<ClipWithFilm | null>(null);
   // Bumped on every play, so the clip's paused-frame drawings pause playback again.
@@ -318,7 +320,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
         )}
         {/* Kept mounted while following, so going back to a normal clip does not rebuild the embed. */}
         <div className={following ? "hidden" : undefined}>
-          <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId} onClipEnd={clipEnded}>
+          <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId} onClipEnd={clipEnded} rate={speed}>
             {/* The coach's drawings on the clip, replayed in time with it; read-only here. */}
             <StrokeLayer player={playerRef} strokes={(nowPlaying && strokes.get(nowPlaying.id)) || NO_STROKES} pass={pass} />
           </YouTubePlayer>
@@ -356,6 +358,9 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
             )}
           </div>
         )}
+        <div className="mt-2 flex">
+          <SpeedControl />
+        </div>
         <p className="mt-2 hidden text-xs text-soft sm:block" data-keys>
           Keys: <Kbd>Space</Kbd> play or pause, <Kbd>N</Kbd> next clip, <Kbd>P</Kbd> previous, <Kbd>R</Kbd> play again
         </p>
