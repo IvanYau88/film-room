@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { orderTeam } from "./team-order";
+import { nameMatches, orderTeam } from "./team-order";
 import type { ClipMix } from "./types";
 
 const mix = (total: number, lastFilmedOn: string | null): ClipMix => ({ total, positive: total, negative: 0, coaching: 0, lastFilmedOn });
@@ -22,5 +22,14 @@ describe("orderTeam", () => {
 
   it("puts players with no clips, then the longest since a clip, first", () => {
     expect(orderTeam(players, counts, "oldest").map((p) => p.name)).toEqual(["Bo", "Amy", "Zed", "Kai"]);
+  });
+});
+
+describe("nameMatches", () => {
+  it("finds every word, ignoring case and accents", () => {
+    expect(nameMatches("Zoë Adusei", "")).toBe(true);
+    expect(nameMatches("Zoë Adusei", "zoe")).toBe(true);
+    expect(nameMatches("Zoë Adusei", "adu ZO")).toBe(true);
+    expect(nameMatches("Zoë Adusei", "sam")).toBe(false);
   });
 });

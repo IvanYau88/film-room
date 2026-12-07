@@ -19,3 +19,15 @@ export function orderTeam<P extends { id: string; name: string }>(players: reado
   else sorted.sort(byName);
   return sorted;
 }
+
+/** The Team page shows the search box from this many players. */
+export const TEAM_SEARCH_FROM = 8;
+
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Whether a player's name has every typed word in it, ignoring case and accents ("zoe" finds "Zoë"). */
+export function nameMatches(name: string, query: string): boolean {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const text = fold(name);
+  return words.every((w) => text.includes(w));
+}

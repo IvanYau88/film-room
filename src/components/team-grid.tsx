@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { orderTeam, TEAM_ORDERS, type TeamOrder } from "@/lib/team-order";
+import { useState } from "react";
+import { nameMatches, orderTeam, TEAM_ORDERS, TEAM_SEARCH_FROM, type TeamOrder } from "@/lib/team-order";
 import { CLIP_TAGS, TAG_LABELS, type ClipMix } from "@/lib/types";
 import { storedSetting, useStoredSetting } from "./stored-setting";
-import { TAG_STYLES } from "./ui";
+import { field, TAG_STYLES } from "./ui";
 
 const ORDER_LABELS: Record<TeamOrder, string> = { name: "Name", most: "Most clips", oldest: "Longest without" };
 
@@ -25,10 +26,21 @@ function shortDate(day: string): string {
  */
 export function TeamGrid({ players, mix }: { players: { id: string; name: string; slug: string }[]; mix: Record<string, ClipMix> }) {
   const [order, setOrder] = useStoredSetting(teamOrder, "name");
-  const shown = orderTeam(players, mix, order);
+  const [query, setQuery] = useState("");
+  const shown = orderTeam(players, mix, order).filter((p) => nameMatches(p.name, query));
   return (
     <>
-      <div className="mb-2 flex justify-end">
+      <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
+        {players.length >= TEAM_SEARCH_FROM && (
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Find a player"
+            aria-label="Find a player"
+            className={`${field} min-w-0 flex-1`}
+          />
+        )}
         <div className="flex items-center gap-1 rounded-lg border border-line p-0.5" role="group" aria-label="Order players by">
           {TEAM_ORDERS.map((o) => (
             <button
@@ -43,6 +55,7 @@ export function TeamGrid({ players, mix }: { players: { id: string; name: string
           ))}
         </div>
       </div>
+      {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-soft">No players match “{query}”.</p>}
       <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
         {shown.map((p) => {
           const m = mix[p.id];
