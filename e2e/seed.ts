@@ -77,7 +77,7 @@ try {
   });
   await repo.addHelperKey("Laptop", "0".repeat(64));
   await repo.useHelperKey("0".repeat(64));
-  writeFileSync(new URL(".seed.json", import.meta.url), JSON.stringify({ filmId: film.id, playerId: named.id, playerSlug: named.slug, twiceName: twice.name, numberedName: numbered.name }));
+  writeFileSync(new URL(".seed.json", import.meta.url), JSON.stringify({ filmId: film.id, playerId: named.id, playerSlug: named.slug, twiceName: twice.name, numberedName: numbered.name, numberedId: numbered.id }));
   console.log(`e2e seed: film ${film.id}, ${run.trackCount} tracks`);
 } finally {
   await handle.close();
