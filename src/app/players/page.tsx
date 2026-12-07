@@ -33,9 +33,15 @@ export default async function PlayersPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Team</h1>
           <p className="mt-1 text-soft">Every player&rsquo;s clips. A signed-in player sees only their own page.</p>
         </div>
-        <Link href="/roster" className="rounded-lg px-3 py-2 text-sm font-medium text-soft underline underline-offset-2 hover:text-ink">
-          Edit roster
-        </Link>
+        <div className="flex flex-wrap justify-end gap-1">
+          {/* A file download, not a page: a plain link (with `download`) rather than next/link. */}
+          <a href="/api/clips/export" download className="rounded-lg px-3 py-2 text-sm font-medium text-soft underline underline-offset-2 hover:text-ink">
+            Download all clips (CSV)
+          </a>
+          <Link href="/roster" className="rounded-lg px-3 py-2 text-sm font-medium text-soft underline underline-offset-2 hover:text-ink">
+            Edit roster
+          </Link>
+        </div>
       </div>
       <TeamGrid players={players.map(({ id, name, slug }) => ({ id, name, slug }))} mix={mix} />
       <TeamAccess invite={invite} accounts={accounts} roster={players.map(({ id, name }) => ({ id, name }))} selfId={coach.accountId} />
