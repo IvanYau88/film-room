@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
 import type { Account, AccountRole } from "@/auth/viewer";
 import type { Section } from "@/lib/sections";
+import { filmName } from "@/lib/film-title";
 import { uniqueSlug } from "@/lib/slug";
 import type {
   HelperKeyInfo,
   Clip,
   ClipSource,
   ClipStatus,
+  ClipMix,
   ClipTag,
   ClipWithFilm,
   Film,
@@ -509,6 +511,29 @@ export function createRepo(db: Db) {
         .where(eq(clips.status, "accepted"))
         .groupBy(clipPlayers.playerId);
       return Object.fromEntries(rows.map((r) => [r.playerId, r.n]));
+    },
+
+    /**
+     * Per player, their accepted clips by kind and the day of the latest film they have one in: the day the film
+     * shows (`filmName`), which a dated title like "11 9 practice" sets rather than the day it was added.
+     */
+    async acceptedClipMix(): Promise<Record<string, ClipMix>> {
+      const rows = await db
+        .select({ playerId: clipPlayers.playerId, tag: clips.tag, title: films.title, filmedOn: films.filmedOn, n: count() })
+        .from(clipPlayers)
+        .innerJoin(clips, eq(clips.id, clipPlayers.clipId))
+        .innerJoin(films, eq(films.id, clips.filmId))
+        .where(eq(clips.status, "accepted"))
+        .groupBy(clipPlayers.playerId, clips.tag, films.id, films.title, films.filmedOn);
+      const out: Record<string, ClipMix> = {};
+      for (const r of rows) {
+        const m = (out[r.playerId] ??= { total: 0, positive: 0, negative: 0, coaching: 0, lastFilmedOn: null });
+        m.total += r.n;
+        if (r.tag === "positive" || r.tag === "negative" || r.tag === "coaching") m[r.tag] += r.n;
+        const day = filmName(r.title, r.filmedOn).playedOn;
+        if (!m.lastFilmedOn || day > m.lastFilmedOn) m.lastFilmedOn = day;
+      }
+      return out;
     },
 
     /** Add a player to our team, or to another team by name (an opponent the coach names on film). */

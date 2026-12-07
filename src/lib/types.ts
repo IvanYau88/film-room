@@ -8,6 +8,15 @@ export const TAG_LABELS: Record<ClipTag, string> = {
 };
 
 export type ClipStatus = "pending" | "accepted";
+
+/** A player's accepted clips by kind, and the date of the latest film they have one in (Team page). */
+export interface ClipMix {
+  total: number;
+  positive: number;
+  negative: number;
+  coaching: number;
+  lastFilmedOn: string | null;
+}
 export type ClipSource = "manual" | "voice" | "tracking";
 
 export interface Player {
