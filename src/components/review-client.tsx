@@ -59,6 +59,7 @@ import type { QueueItem } from "@/tracking/queue";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
+import { SpeedControl, useSpeed } from "./speed-control";
 import { MicButton, VoicePanel } from "./voice-panel";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 
@@ -106,6 +107,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   // Theater off (the default): video and clips on the left, the other panels in a column on the right that the
   // coach can widen. Theater on: the video spans the window and everything is below it. Remembered per browser.
   const [theater] = useStoredSetting(theaterSetting, false);
+  const speed = useSpeed();
   const toggleTheater = useCallback(() => theaterSetting.set(!theaterSetting.get()), []);
   const [tabChoice, setTab] = useStoredSetting(tabSetting, null);
   const [storedSideWidth, setSideWidth] = useStoredSetting(sideWidthSetting, SIDE_DEFAULT);
@@ -1433,6 +1435,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               ref={playerRef}
               videoId={film.youtubeId}
               stageRef={stageRef}
+              rate={speed}
               front={
                 // Placing a field anchor: zoom in on the marks (`AnchorZoom`); it takes over from following.
                 anchorDraft ? (
@@ -1575,6 +1578,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               Theater
               <kbd className="hidden rounded border border-line px-1 font-mono text-xs sm:inline">T</kbd>
             </button>
+            <SpeedControl />
             {tracking?.run && (
               // Follow a player on the main video; in a game, only our team is offered.
               <span className="flex items-center gap-1">
