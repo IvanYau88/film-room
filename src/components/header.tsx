@@ -24,11 +24,12 @@ export async function Header() {
     // Sticks on desktop only: on phones the video is what sticks to the top (review and player pages).
     <header className="glass-float z-30 lg:sticky lg:top-0">
       <div className="flex h-14 w-full items-center justify-between gap-2 px-4 sm:px-6">
-        <Link href="/" className="flex shrink-0 items-center gap-2 text-lg font-semibold tracking-tight">
+        <Link href="/" aria-label="Film Room" className="flex shrink-0 items-center gap-2 text-lg font-semibold tracking-tight">
           <span aria-hidden className="grid size-6 place-items-center rounded-full bg-accent text-accent-ink shadow-(--accent-glow)">
             <span className="size-2 rounded-full border-2 border-accent-ink" />
           </span>
-          Film Room
+          {/* The mark alone on the narrowest phones, so the nav and toggles fit beside it. */}
+          <span className="hidden min-[420px]:inline">Film Room</span>
         </Link>
         <div className="flex min-w-0 items-center gap-1 sm:gap-2">
           {signedIn && (
@@ -56,7 +57,10 @@ export async function Header() {
               </form>
             </nav>
           )}
-          <UnitsToggle />
+          {/* Distances and speeds are on the review screen's panels, a desktop screen; on phones the bar has no room. */}
+          <div className="hidden sm:block">
+            <UnitsToggle />
+          </div>
           <ThemeToggle />
         </div>
       </div>

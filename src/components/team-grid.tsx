@@ -29,6 +29,17 @@ export function TeamGrid({ players, mix }: { players: { id: string; name: string
   const [order, setOrder] = useStoredSetting(teamOrder, "name");
   const [query, setQuery] = useState("");
   const shown = orderTeam(players, mix, order).filter((p) => nameMatches(p.name, query));
+  if (players.length === 0) {
+    return (
+      <p className="empty mb-6 rounded-xl p-5 text-soft">
+        No players yet.{" "}
+        <Link href="/roster" className="underline underline-offset-2 hover:text-ink">
+          Add your roster
+        </Link>{" "}
+        to tag clips by name and give each player their own page.
+      </p>
+    );
+  }
   return (
     <>
       <div className="mb-2 flex flex-wrap items-center justify-end gap-2">

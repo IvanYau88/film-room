@@ -835,3 +835,23 @@ test("films nobody has reviewed yet are marked and can go first", async ({ page 
   await checkPage(page, "films-unreviewed");
   expect(errors).toEqual([]);
 });
+
+test("on a phone the top bar fits: nothing overlaps", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/");
+  const boxes = await Promise.all(
+    [page.getByRole("link", { name: "Film Room" }), page.getByRole("link", { name: "Films" }), page.getByRole("link", { name: "Team" }), page.getByRole("button", { name: "Sign out" }), page.getByRole("button", { name: /theme/i })].map(
+      async (l) => (await l.first().boundingBox())!,
+    ),
+  );
+  for (let a = 0; a < boxes.length; a++) {
+    expect(boxes[a]!.x + boxes[a]!.width).toBeLessThanOrEqual(360);
+    for (let b = a + 1; b < boxes.length; b++) {
+      const [p, q] = [boxes[a]!, boxes[b]!];
+      const overlap = p.x < q.x + q.width - 1 && q.x < p.x + p.width - 1 && p.y < q.y + q.height - 1 && q.y < p.y + p.height - 1;
+      expect(overlap, `items ${a} and ${b} overlap`).toBe(false);
+    }
+  }
+  await expect(page.getByRole("group", { name: "Units" })).toBeHidden();
+  await checkPage(page, "header-phone");
+});
