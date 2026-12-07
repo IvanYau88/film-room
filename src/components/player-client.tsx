@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { filmName } from "@/lib/film-title";
 import { api } from "@/lib/api";
 import { formatRange } from "@/lib/clip-range";
@@ -30,9 +30,16 @@ interface Props {
   coach: boolean;
   /** Clips that offer "Follow me" (tracking is on and has the player named in them). */
   followClipIds?: string[];
+  /** A shared link's clip (`?clip=<id>`): played as the page opens, if it is one of this player's. */
+  openClipId?: string | null;
 }
 
-export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [] }: Props) {
+/** The link that opens a player's page on one clip. */
+export function clipLink(origin: string, path: string, clipId: string): string {
+  return `${origin}${path}?clip=${encodeURIComponent(clipId)}`;
+}
+
+export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [], openClipId = null }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [nowPlaying, setNowPlaying] = useState<ClipWithFilm | null>(null);
@@ -124,6 +131,29 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     if (queueAt !== null) playAt(queueAt + 1);
   };
 
+  // A shared link opens on its clip, once.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || !openClipId) return;
+    const clip = clips.find((c) => c.id === openClipId);
+    if (!clip) return;
+    // After the first render, so the player and the list are on the page to load into and scroll to.
+    const t = setTimeout(() => {
+      opened.current = true;
+      play(clip);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [openClipId, clips, play]);
+
+  const copyLink = async (clip: { id: string }) => {
+    try {
+      await navigator.clipboard.writeText(clipLink(window.location.origin, window.location.pathname, clip.id));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const first = clips[0];
   if (!first) {
     return (
@@ -178,6 +208,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
                     onPlay={() => play(clip)}
                     onFollow={followClipIds.includes(clip.id) ? () => void follow(clip) : undefined}
                     followLabel="Follow me"
+                    onCopyLink={copyLink}
                     isNew={seen !== null && !seen.has(clip.id)}
                   />
                 </div>

@@ -11,6 +11,7 @@ import { trackingConfig } from "@/tracking/server";
 export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ slug: string }> };
+type Props = Params & { searchParams: Promise<{ clip?: string | string[] }> };
 
 /** Loaded once per request, shared by the title and the page. */
 const playerPage = cache(async (slug: string) => {
@@ -24,9 +25,12 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 }
 
 /** The coach sees any player's page, with coach notes; a player sees only their own, without them. */
-export default async function PlayerPage({ params }: Params) {
+export default async function PlayerPage({ params, searchParams }: Props) {
   const { slug } = await params;
-  await pageViewer(`/players/${slug}`);
+  // A shared clip link (?clip=<id>) opens on that clip, also after signing in.
+  const raw = (await searchParams).clip;
+  const clipId = (Array.isArray(raw) ? raw[0] : raw) ?? null;
+  await pageViewer(`/players/${slug}${clipId ? `?clip=${encodeURIComponent(clipId)}` : ""}`);
   const page = await playerPage(slug);
   if (!page) notFound();
 
@@ -38,7 +42,7 @@ export default async function PlayerPage({ params }: Params) {
         </Link>
       )}
       <h1 className="mb-4 mt-1 text-3xl font-semibold tracking-tight">{page.player.name}</h1>
-      <PlayerClient player={page.player} clips={page.clips} roster={page.roster} summary={page.summary} coach={page.coach} followClipIds={page.followClipIds} />
+      <PlayerClient player={page.player} clips={page.clips} roster={page.roster} summary={page.summary} coach={page.coach} followClipIds={page.followClipIds} openClipId={clipId} />
     </div>
   );
 }
