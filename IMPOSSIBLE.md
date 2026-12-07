@@ -1,7 +1,9 @@
 # Approaches that failed
 
 Every approach tried toward the naming goal that did not improve the naming check (`npm run naming:check`, README "Scoring the tracking"), with the setup and the check's numbers, so it can be rerun when a new model or tracker comes out.
-Goal: on the BBQ vs Dreadnought film, (a) at least 90% of the BBQ players' named player-seconds named right at (b) 5 or fewer clicks a point, with (c) 2% or fewer wrong.
+Goal: for the main team, (a) at least 90% of their named player-seconds named right at (b) 5 or fewer clicks a point, with (c) 2% or fewer wrong. Measured on the 10-21 practice (`naming-1021`, the film no re-id model trains on; baseline `scripts/naming-check.baseline-1021.json`), and on the 8 named practices for a wider read. The team's games will be drone film too, where numbers are too small to read, so looks carry the naming. The rows below up to 2026-12-06 were measured on the BBQ vs Dreadnought game film (another team, numbers readable), the yardstick until then; its baseline stays in `scripts/naming-check.baseline.json` for other teams' game film.
+
+Main team baseline (2026-12-07, main f4810f5, 10-21 export of 2026-12-04 with reid-cnn looks): (a) 28.3%, (b) 20.6, (c) 0.00%.
 
 Baseline (2026-12-03, main 8f3c079), first version of the check: (a) 32.0%, (b) 25.0 clicks a point to name everything, (c) 0.00%, (d) 48.0% throw ends right.
 Second version (the check runs the app's own "Name everyone here", `proposeMoment`, and the coach starts each point with it), same main: (a) 24.5%, (b) 26.5, (c) 0.56%, (d) 25.5%.
