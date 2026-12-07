@@ -76,6 +76,8 @@ export interface CheckOptions {
    * most film through the link model (`gain.ts`), as the queue offers it.
    */
   handPick?: "longest" | "gain";
+  /** Most picks one "Name everyone here" set offers (`MomentInput.maxPicks`): the app's when not given, null for all. */
+  setMaxPicks?: number | null;
 }
 
 export interface CheckScore {
@@ -174,7 +176,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest" }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -275,6 +277,7 @@ export function simulateNaming(
         to: shot < cuts.length ? cuts[shot]! : Infinity,
         numbers: momentNumbers,
         minLogOdds: setMinLogOdds,
+        maxPicks: setMaxPicks,
       });
       if (here.length < 2) return false;
       const rightPicks = picks.filter((p) => truth.get(p.trackId) === p.playerId);
