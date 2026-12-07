@@ -9,6 +9,7 @@ import { SavedClipFilter } from "./saved-clip-filter";
 import { withPlayer } from "@/lib/bulk-players";
 import { BulkPlayersBar } from "./bulk-players";
 import { useCountedTitle } from "./use-counted-title";
+import { FilmPlayersSummary } from "./film-players";
 import { clipsCsv, csvFileName } from "@/lib/clips-csv";
 import { filmName } from "@/lib/film-title";
 import { isOurs, ourTeamOnly } from "@/lib/teams";
@@ -1127,6 +1128,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               </ul>
             </>
           )}
+          <FilmPlayersSummary clips={clips} roster={roster} />
         </section>
     </>
   );
