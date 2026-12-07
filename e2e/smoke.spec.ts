@@ -241,6 +241,15 @@ test("team page", async ({ page }) => {
   await expect(cards.first()).toContainText("0 clips");
   await page.reload();
   await expect(order.getByRole("button", { name: "Longest without" })).toHaveAttribute("aria-pressed", "true");
+  // Find a player: part of the name, any case, leaves only them.
+  const name = (await clipped.locator("span").first().textContent())!;
+  const find = page.getByRole("searchbox", { name: "Find a player" });
+  await find.fill(name.slice(0, 4).toLowerCase());
+  await expect(cards.filter({ hasText: name })).toHaveCount(1);
+  await expect(page.locator("a[href^='/players/']")).toHaveCount(1);
+  await checkPage(page, "team-search");
+  await find.fill("zzz");
+  await expect(page.getByText("No players match “zzz”.")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
