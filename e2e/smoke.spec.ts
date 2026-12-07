@@ -681,6 +681,50 @@ test("the map shows everyone on a diagram of the field, in their team's colours"
   expect(errors).toEqual([]);
 });
 
+test("following a player on the map fades everyone else, and the map's parts switch on and off", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Map/ }).click();
+  const map = page.locator("[data-field-map]");
+  const dots = map.locator("[data-player]");
+  await expect(dots.first()).toBeVisible();
+  const total = await dots.count();
+  expect(total).toBeGreaterThan(1);
+  await expect(map.locator("[data-faded]")).toHaveCount(0);
+  await dots.first().click();
+  await expect(map.locator("[data-followed]")).toHaveCount(1);
+  await expect(map.locator("[data-faded]")).toHaveCount(total - 1);
+  await checkPage(page, "field-map-focus");
+  // Everyone else can be hidden instead, and the choice is kept.
+  await map.getByText("Show on the map", { exact: true }).click();
+  await map.getByLabel("Others while following").selectOption("hide");
+  await expect(dots).toHaveCount(1);
+  await map.locator("[data-followed]").click();
+  await expect(dots).toHaveCount(total);
+  // Switching parts off.
+  await map.getByRole("checkbox", { name: "Disc", exact: true }).uncheck();
+  await expect(map.locator("[data-disc]")).toHaveCount(0);
+  await map.getByRole("checkbox", { name: "Marking lines" }).uncheck();
+  await expect(map.locator("[data-mark-pair]")).toHaveCount(0);
+  await expect(map).not.toContainText("Marking (within 5 m)");
+  await map.getByRole("checkbox", { name: "Names" }).uncheck();
+  await expect(map.locator("[data-player] text")).toHaveCount(0);
+  await map.getByLabel("Dot size").selectOption("large");
+  await checkPage(page, "field-map-layers");
+  await page.reload();
+  await settle(page);
+  await page.getByRole("tab", { name: /^Map/ }).click();
+  await expect(dots.first()).toBeVisible();
+  await expect(map.locator("[data-disc]")).toHaveCount(0);
+  await map.getByText("Show on the map", { exact: true }).click();
+  await expect(map.getByLabel("Others while following")).toHaveValue("hide");
+  await map.getByRole("button", { name: "Show everything" }).click();
+  await expect(map.locator("[data-disc]")).toHaveCount(1);
+  await expect(map.getByLabel("Others while following")).toHaveValue("fade");
+  expect(errors).toEqual([]);
+});
+
 test("distances and speeds are in US units, and the top bar switches them to metric", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
