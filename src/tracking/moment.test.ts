@@ -44,7 +44,7 @@ describe("proposeMoment", () => {
     // Ana looks like track 2 and nobody else does (looks as `lookDistance` reads them).
     const looks = new Map([["ana", [0, 0]], ["bo", [10, 10]], ["cy", [-10, 10]]]);
     const looked = tracks.map((t) => ({ ...t, look: t.trackId === 2 ? [0, 0] : t.trackId === 1 ? [10, 10] : [-10, 10] }));
-    const players = { ...input, tracks: looked, allTracks: looked, ourPlayers: new Set(["ana", "bo", "cy"]), playerLooks: looks, minLogOdds: -Infinity };
+    const players = { ...input, tracks: looked, allTracks: looked, ourPlayers: new Set(["ana", "bo", "cy"]), playerLooks: looks, minLogOdds: -50 };
     const all = proposeMoment({ ...players, maxPicks: null });
     expect(all.picks.length).toBe(3);
     const one = proposeMoment({ ...players, maxPicks: 1 });
