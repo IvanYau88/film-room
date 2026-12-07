@@ -704,3 +704,21 @@ test("search a player's clips by note", async ({ page }) => {
   await expect(page.getByText("Good cut")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("duplicate a clip and tag the copy differently", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const saved = page.getByRole("region", { name: "Saved clips" });
+  const before = await saved.getByRole("listitem").count();
+  await saved.getByRole("listitem").filter({ hasText: "Good cut" }).getByRole("button", { name: "Duplicate" }).click();
+  await expect(saved.getByRole("listitem")).toHaveCount(before + 1);
+  // The copy opens in its editor.
+  const note = saved.getByRole("textbox", { name: "Note", exact: true });
+  await expect(note).toHaveValue("Good cut");
+  await note.fill("Good cut, then clear out");
+  await saved.getByRole("button", { name: "Save" }).click();
+  await expect(saved.getByText("Good cut, then clear out")).toBeVisible();
+  await expect(saved.getByText("Good cut", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
