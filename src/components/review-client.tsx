@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
 import { readyDrafts } from "@/lib/ready-drafts";
+import { clipsCsv, csvFileName } from "@/lib/clips-csv";
+import { filmName } from "@/lib/film-title";
 import { isOurs, ourTeamOnly } from "@/lib/teams";
 import { clampSideWidth, minSideWidth, parseSideWidth, SIDE_DEFAULT, sideWidthFor } from "@/lib/side-width";
 import { loadOverlayFrames } from "./overlay-frames";
@@ -1026,9 +1028,20 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         )}
 
         <section aria-label="Saved clips">
-          <h2 className="mb-2 text-base font-semibold">
-            Clips <span className="font-normal text-soft">({accepted.length})</span>
-          </h2>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">
+              Clips <span className="font-normal text-soft">({accepted.length})</span>
+            </h2>
+            {accepted.length > 0 && (
+              <button
+                type="button"
+                className="min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
+                onClick={() => downloadText(clipsCsv(accepted, roster, film.youtubeId), csvFileName(filmName(film.title, film.filmedOn).display), "text/csv")}
+              >
+                Download CSV
+              </button>
+            )}
+          </div>
           {accepted.length === 0 ? (
             <p className="empty rounded-xl p-4 text-sm text-soft">
               No clips yet. Press S at the start of a play and E at the end, or turn on voice tagging and talk about what you see.
@@ -1673,4 +1686,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       )}
     </div>
   );
+}
+
+/** Saves text as a file through a temporary link. */
+function downloadText(text: string, fileName: string, type: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

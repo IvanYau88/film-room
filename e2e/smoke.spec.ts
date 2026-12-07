@@ -199,6 +199,21 @@ test("review layout fills a wide window, with the video no taller than the windo
   expect(errors).toEqual([]);
 });
 
+test("download a film's clips as a spreadsheet", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const download = page.waitForEvent("download");
+  await page.getByRole("region", { name: "Saved clips" }).getByRole("button", { name: "Download CSV" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/ clips\.csv$/);
+  const csv = readFileSync(await file.path(), "utf8");
+  expect(csv).toContain("Start,End,Seconds,Kind,Players,Note,Coach note,Link");
+  expect(csv).toContain("Good cut");
+  expect(csv).toContain("Face the thrower");
+  expect(errors).toEqual([]);
+});
+
 test("mark end is the highlighted step only after a start is marked", async ({ page }) => {
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
