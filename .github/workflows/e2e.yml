@@ -1,0 +1,71 @@
+# End-to-end smoke run (playwright.config.ts, README "End-to-end check"): the real pages in Chromium against
+# `next dev` on a seeded embedded database. About 7 minutes of runner time, the most expensive check, so it runs
+# on pull requests that change what the browser shows, not on every one. Everything else (lib, tracking, agent,
+# db, auth, tracker) is covered by the unit tests in the `check` job of deploy.yml. A merge to main is code that
+# already passed, so it does not run here. To run it on any pull request, use Run workflow on that branch.
+name: End-to-end
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "src/app/**"
+      - "src/components/**"
+      - "src/pen/**"
+      - "src/voice/**"
+      - "e2e/**"
+      - "public/**"
+      - "playwright.config.ts"
+      - "next.config.ts"
+      - "postcss.config.mjs"
+      - "tsconfig.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    # A draft pull request is not checked until it is marked ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Cache node_modules
+        id: modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
+      # Playwright's Chromium download is cached per lockfile. The system libraries it needs are not part of
+      # the browser folder, so they are installed either way.
+      - name: Cache Chromium
+        id: chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install Chromium
+        if: steps.chromium.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+      - name: Install Chromium system libraries
+        if: steps.chromium.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+      - name: Smoke run
+        run: npm run e2e
+      - name: Screenshots and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e
+          path: test-results/
+          retention-days: 14
