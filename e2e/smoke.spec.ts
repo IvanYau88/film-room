@@ -756,3 +756,26 @@ test("nudge a clip's start and end a second at a time", async ({ page }) => {
   await expect(card.getByRole("button", { name: /^Play clip 0:29 - 0:36/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("add a player to several clips at once, and take them off again", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const saved = page.getByRole("region", { name: "Saved clips" });
+  await saved.getByRole("button", { name: "Select", exact: true }).click();
+  // .first(): the duplicate test above leaves a copy of the 0:01 clip.
+  await saved.getByRole("checkbox", { name: /^Select clip 0:01/ }).first().check();
+  // By its note: the nudge test above moves this clip's start from 0:30 to 0:29.
+  await saved.getByRole("listitem").filter({ hasText: "Face the thrower" }).getByRole("checkbox", { name: /^Select clip/ }).check();
+  const bar = saved.getByRole("group", { name: "Selected clips" });
+  await expect(bar).toContainText("2 clips selected");
+  await bar.getByRole("combobox", { name: "Player for selected clips" }).selectOption({ label: seed.numberedName });
+  await bar.getByRole("button", { name: "Add to selected" }).click();
+  await expect(saved.getByRole("listitem").filter({ hasText: seed.numberedName })).toHaveCount(2);
+  await checkPage(page, "review-bulk-players");
+  await bar.getByRole("button", { name: "Remove from selected" }).click();
+  await expect(saved.getByRole("listitem").filter({ hasText: seed.numberedName })).toHaveCount(0);
+  await bar.getByRole("button", { name: "Done" }).click();
+  await expect(saved.getByRole("checkbox")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

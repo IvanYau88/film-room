@@ -6,6 +6,8 @@ import { api } from "@/lib/api";
 import { readyDrafts } from "@/lib/ready-drafts";
 import { filterClips, NO_FILTER, type ClipFilter } from "@/lib/clip-filter";
 import { SavedClipFilter } from "./saved-clip-filter";
+import { withPlayer } from "@/lib/bulk-players";
+import { BulkPlayersBar } from "./bulk-players";
 import { clipsCsv, csvFileName } from "@/lib/clips-csv";
 import { filmName } from "@/lib/film-title";
 import { isOurs, ourTeamOnly } from "@/lib/teams";
@@ -299,6 +301,25 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     run(async () => {
       for (const clip of ready) {
         const { clip: updated } = await api<{ clip: Clip }>(`/api/clips/${clip.id}`, { method: "PATCH", body: { status: "accepted", unresolved: [] } });
+        replace(updated);
+      }
+    });
+
+  // Selecting saved clips to add or remove a player on all of them at once.
+  const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
+  const toggleSelected = (clip: Clip) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(clip.id)) next.delete(clip.id);
+      else next.add(clip.id);
+      return next;
+    });
+  const bulkPlayer = (playerId: string, add: boolean) =>
+    run(async () => {
+      for (const clip of clips.filter((c) => selected?.has(c.id))) {
+        const playerIds = withPlayer(clip.playerIds, playerId, add);
+        if (!playerIds) continue;
+        const { clip: updated } = await api<{ clip: Clip }>(`/api/clips/${clip.id}`, { method: "PATCH", body: { playerIds } });
         replace(updated);
       }
     });
@@ -1053,6 +1074,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 ({shownSaved.length === accepted.length ? accepted.length : `${shownSaved.length} of ${accepted.length}`})
               </span>
             </h2>
+            {accepted.length > 1 && !selected && (
+              <button
+                type="button"
+                className="ml-auto min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
+                onClick={() => setSelected(new Set())}
+              >
+                Select
+              </button>
+            )}
             {accepted.length > 0 && (
               <button
                 type="button"
@@ -1063,6 +1093,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               </button>
             )}
           </div>
+          {selected && <BulkPlayersBar count={selected.size} roster={roster} busy={busy} onApply={bulkPlayer} onDone={() => setSelected(null)} />}
           {accepted.length === 0 ? (
             <p className="empty rounded-xl p-4 text-sm text-soft">
               No clips yet. Press S at the start of a play and E at the end, or turn on voice tagging and talk about what you see.
@@ -1085,6 +1116,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                     onDelete={deleteClip}
                     onDuplicate={duplicateClip}
                     editOnMount={c.id === copiedId}
+                    selected={selected?.has(c.id)}
+                    onToggleSelect={selected ? toggleSelected : undefined}
                     onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
                   />
                 ))}
