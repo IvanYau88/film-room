@@ -891,3 +891,26 @@ test("on a phone the top bar fits: nothing overlaps", async ({ page }) => {
   await expect(page.getByRole("group", { name: "Units" })).toBeHidden();
   await checkPage(page, "header-phone");
 });
+
+test("a film added with tracking ticked is queued for the helper right away", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/");
+  await settle(page);
+  const auto = page.getByRole("checkbox", { name: "Track players as soon as a film is added" });
+  await auto.check();
+  await page.getByLabel("Paste a YouTube link to review a film").fill("https://www.youtube.com/watch?v=aqz-KE-bpKQ");
+  await page.getByText("Title and date (optional)").click();
+  await page.getByLabel("Film title").fill("Auto tracked scrimmage");
+  await page.getByRole("button", { name: "Start review" }).click();
+  await page.waitForURL(/\/films\/[0-9a-f-]{36}$/);
+  const filmId = page.url().split("/").pop()!;
+  const state = await (await page.request.get(`/api/films/${filmId}/tracking/request`)).json();
+  expect(state.request).not.toBeNull();
+  expect(state.request.includeThrows).toBe(false);
+  // The choice is remembered for the next film.
+  await page.goto("/");
+  await settle(page);
+  await expect(auto).toBeChecked();
+  await auto.uncheck();
+  expect(errors).toEqual([]);
+});

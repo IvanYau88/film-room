@@ -23,10 +23,11 @@ export default async function Home() {
           teamAccounts: (await repo.listTeamAccounts()).length,
         })
       : null;
+  const tracking = trackingConfig();
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
-      <AddFilmForm />
+      <AddFilmForm canTrack={tracking.enabled && Boolean(tracking.helperToken)} />
       <section aria-labelledby="films-heading">
         {films.length === 0 ? (
           <>
@@ -38,7 +39,7 @@ export default async function Home() {
         ) : (
           <FilmList
             films={films.map(({ id, title, youtubeId, filmedOn, clipCount, pendingCount }) => ({ id, title, youtubeId, filmedOn, clipCount, pendingCount }))}
-            tracking={trackingConfig().enabled}
+            tracking={tracking.enabled}
           />
         )}
       </section>
