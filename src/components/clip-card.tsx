@@ -22,6 +22,10 @@ interface Props {
   onFollow?: (clip: Clip) => void;
   /** The follow button's label: "Follow player" for the coach, "Follow me" on a player's own page. */
   followLabel?: string;
+  /** Not played yet in this browser (player pages): marked "New". */
+  isNew?: boolean;
+  /** Copy a link that opens this clip (player pages); resolves to whether it worked. */
+  onCopyLink?: (clip: Clip) => Promise<boolean>;
 }
 
 function UnresolvedPrompt({
@@ -73,8 +77,9 @@ function UnresolvedPrompt({
   );
 }
 
-export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onFollow, followLabel = "Follow player" }: Props) {
+export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onFollow, followLabel = "Follow player", isNew, onCopyLink }: Props) {
   const [editing, setEditing] = useState(false);
+  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const pending = clip.status === "pending";
   const names = clip.playerIds.map((id) => roster.find((p) => p.id === id)?.name).filter(Boolean) as string[];
 
@@ -113,6 +118,26 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           {formatRange({ start: clip.startSec, end: clip.endSec })}
         </button>
         <TagBadge tag={clip.tag} />
+        {isNew && (
+          <span data-new className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-accent-ink">
+            New
+          </span>
+        )}
+        {onCopyLink && (
+          <button
+            type="button"
+            className="ml-auto min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
+            onClick={() =>
+              void onCopyLink(clip).then((ok) => {
+                setCopied(ok ? "yes" : "no");
+                setTimeout(() => setCopied(null), 2000);
+              })
+            }
+            aria-live="polite"
+          >
+            {copied === "yes" ? "Link copied" : copied === "no" ? "Could not copy" : "Copy link"}
+          </button>
+        )}
         {pending && <span className="text-xs font-medium text-soft">{clip.source === "voice" ? "Drafted from your voice" : clip.source === "tracking" ? "Drafted from a tracked throw" : "Needs review"}</span>}
       </div>
 

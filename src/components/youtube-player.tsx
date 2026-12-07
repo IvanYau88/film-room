@@ -31,6 +31,8 @@ interface Props {
    * on a frame by `pauseAt`): before that the embed shows YouTube's poster image, which nothing should be drawn on.
    */
   onTick?: (timeSec: number, playing: boolean, started: boolean) => void;
+  /** A clip started by `playClip` or `load` played to its end (not when the viewer seeked away from it). */
+  onClipEnd?: () => void;
   /** YouTube's own controls and keyboard shortcuts. Off in a follow view, which has its own play and pause. */
   controls?: boolean;
   /** No sound ever (a second embed showing a paused frame, like the magnifier). */
@@ -74,7 +76,7 @@ function endHold(hold: { current: Hold | null }) {
 /** Beyond this many seconds past a clip's end the viewer has seeked on purpose; stop enforcing the stop. */
 const SEEK_AWAY_SECONDS = 1.5;
 
-export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, muted = false, children, stageRef, front }: Props) {
+export function YouTubePlayer({ videoId, ref, onReady, onTick, onClipEnd, controls = true, muted = false, children, stageRef, front }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YT.Player | null>(null);
   const readyRef = useRef(false);
@@ -85,9 +87,9 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
   // Set by `pauseAt` on a video neither playing nor paused: a seek on a video never started plays it (and shows no
   // frame until it does), so once it plays, pause and go back to this time.
   const pauseOnStartRef = useRef<number | null>(null);
-  const callbacks = useRef({ onReady, onTick });
+  const callbacks = useRef({ onReady, onTick, onClipEnd });
   useEffect(() => {
-    callbacks.current = { onReady, onTick };
+    callbacks.current = { onReady, onTick, onClipEnd };
   });
 
   const apply = (id: string, range?: { start: number; end: number }) => {
@@ -221,6 +223,7 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
             player.pauseVideo();
             player.seekTo(clip.end, true);
             clipRef.current = null;
+            callbacks.current.onClipEnd?.();
           } else if (t > clip.end + SEEK_AWAY_SECONDS || t < clip.start - SEEK_AWAY_SECONDS) {
             clipRef.current = null;
           }

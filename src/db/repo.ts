@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
 import type { Account, AccountRole } from "@/auth/viewer";
 import type { Section } from "@/lib/sections";
+import { filmName } from "@/lib/film-title";
 import { uniqueSlug } from "@/lib/slug";
 import type {
   HelperKeyInfo,
   Clip,
   ClipSource,
   ClipStatus,
+  ClipMix,
   ClipTag,
   ClipWithFilm,
   Film,
@@ -511,6 +513,29 @@ export function createRepo(db: Db) {
       return Object.fromEntries(rows.map((r) => [r.playerId, r.n]));
     },
 
+    /**
+     * Per player, their accepted clips by kind and the day of the latest film they have one in: the day the film
+     * shows (`filmName`), which a dated title like "11 9 practice" sets rather than the day it was added.
+     */
+    async acceptedClipMix(): Promise<Record<string, ClipMix>> {
+      const rows = await db
+        .select({ playerId: clipPlayers.playerId, tag: clips.tag, title: films.title, filmedOn: films.filmedOn, n: count() })
+        .from(clipPlayers)
+        .innerJoin(clips, eq(clips.id, clipPlayers.clipId))
+        .innerJoin(films, eq(films.id, clips.filmId))
+        .where(eq(clips.status, "accepted"))
+        .groupBy(clipPlayers.playerId, clips.tag, films.id, films.title, films.filmedOn);
+      const out: Record<string, ClipMix> = {};
+      for (const r of rows) {
+        const m = (out[r.playerId] ??= { total: 0, positive: 0, negative: 0, coaching: 0, lastFilmedOn: null });
+        m.total += r.n;
+        if (r.tag === "positive" || r.tag === "negative" || r.tag === "coaching") m[r.tag] += r.n;
+        const day = filmName(r.title, r.filmedOn).playedOn;
+        if (!m.lastFilmedOn || day > m.lastFilmedOn) m.lastFilmedOn = day;
+      }
+      return out;
+    },
+
     /** Add a player to our team, or to another team by name (an opponent the coach names on film). */
     async createPlayer(name: string, team = ""): Promise<Player> {
       const taken = new Set((await db.select({ slug: players.slug }).from(players)).map((r) => r.slug));
@@ -528,15 +553,15 @@ export function createRepo(db: Db) {
     },
 
     // ---- films ----
-    async listFilms(): Promise<Array<Film & { clipCount: number; createdAt: string }>> {
+    /** Every film, with its accepted clips and the drafts (pending clips) still waiting for the coach. */
+    async listFilms(): Promise<Array<Film & { clipCount: number; pendingCount: number; createdAt: string }>> {
       const counts = await db
-        .select({ filmId: clips.filmId, n: count() })
+        .select({ filmId: clips.filmId, status: clips.status, n: count() })
         .from(clips)
-        .where(eq(clips.status, "accepted"))
-        .groupBy(clips.filmId);
-      const byFilm = new Map(counts.map((c) => [c.filmId, c.n]));
+        .groupBy(clips.filmId, clips.status);
+      const n = (filmId: string, status: ClipStatus) => counts.find((c) => c.filmId === filmId && c.status === status)?.n ?? 0;
       const rows = await db.select().from(films).orderBy(desc(films.filmedOn), desc(films.createdAt));
-      return rows.map((r) => ({ ...toFilm(r), clipCount: byFilm.get(r.id) ?? 0, createdAt: r.createdAt.toISOString() }));
+      return rows.map((r) => ({ ...toFilm(r), clipCount: n(r.id, "accepted"), pendingCount: n(r.id, "pending"), createdAt: r.createdAt.toISOString() }));
     },
 
     async getFilm(id: string): Promise<Film | null> {

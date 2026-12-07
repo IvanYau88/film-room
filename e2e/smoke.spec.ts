@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const seed = JSON.parse(readFileSync(new URL(".seed.json", import.meta.url), "utf8")) as {
   filmId: string;
+  playerId: string;
   playerSlug: string;
   twiceName: string;
   numberedName: string;
@@ -54,6 +55,9 @@ test("film list", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Films" })).toBeVisible();
   // The title "11 9 practice" reads as a practice on Nov 9, not the day it was added.
   await expect(page.getByRole("link", { name: /Practice/ })).toContainText("9");
+  // The voice draft is still waiting: the card and the line above the list say so.
+  await expect(page.locator("[data-pending]")).toHaveText("1 draft to review");
+  await expect(page.locator("[data-to-review]")).toHaveText("1 film has drafts to review");
   await checkPage(page, "films");
   expect(errors).toEqual([]);
 });
@@ -208,14 +212,69 @@ test("team page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/players");
   await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
+  // Each card: clips, the latest film with one, and the mix of kinds (one positive, one coaching point).
+  const cards = page.getByRole("listitem");
+  const clipped = cards.filter({ hasText: "2 clips" });
+  await expect(clipped).toContainText("last Nov 9");
+  await expect(clipped.locator("[data-clip-mix]")).toHaveAttribute("aria-label", "1 positive, 0 negative, 1 coaching point");
   await checkPage(page, "team");
+  // Most clips puts them first; longest without puts them last, and the choice survives a reload.
+  const order = page.getByRole("group", { name: "Order players by" });
+  await order.getByRole("button", { name: "Most clips" }).click();
+  await expect(cards.first()).toContainText("2 clips");
+  await order.getByRole("button", { name: "Longest without" }).click();
+  await expect(cards.first()).toContainText("0 clips");
+  await page.reload();
+  await expect(order.getByRole("button", { name: "Longest without" })).toHaveAttribute("aria-pressed", "true");
   expect(errors).toEqual([]);
 });
 
 test("player page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/players/${seed.playerSlug}`);
+  // Nothing played in this browser yet: both clips are new.
+  await expect(page.locator("[data-new]")).toHaveCount(2);
+  await expect(page.locator("[data-new-count]")).toHaveText(/^2 new clips/);
   await checkPage(page, "player");
+  // Play all goes through the clips in page order; Next moves on, Stop ends the run.
+  await page.getByRole("button", { name: "Play all (2)" }).click();
+  await expect(page.getByText(/^Clip 1 of 2: /)).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText(/^Clip 2 of 2: /)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+  // Both have been played now, and stay so after a reload.
+  await expect(page.locator("[data-new]")).toHaveCount(0);
+  await checkPage(page, "player-play-all");
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("button", { name: "Play all (2)" })).toBeVisible();
+  // The kind filter: coaching points only, then back to all.
+  const kinds = page.getByRole("group", { name: "Show clips" });
+  await kinds.getByRole("button", { name: /^Coaching point/ }).click();
+  await expect(page.getByText("Face the thrower")).toBeVisible();
+  await expect(page.getByText("Good cut")).toHaveCount(0);
+  await checkPage(page, "player-filter");
+  await kinds.getByRole("button", { name: /^All/ }).click();
+  await expect(page.getByText("Good cut")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Good cut")).toBeVisible();
+  await expect(page.locator("[data-new]")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a copied clip link opens the player page on that clip", async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`/players/${seed.playerSlug}`);
+  const card = page.locator("[id^=clip-]", { hasText: "Face the thrower" });
+  await card.getByRole("button", { name: "Copy link" }).click();
+  await expect(card.getByRole("button", { name: "Link copied" })).toBeVisible();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  const id = (await card.getAttribute("id"))!.slice("clip-".length);
+  expect(link).toBe(`${new URL(page.url()).origin}/players/${seed.playerSlug}?clip=${id}`);
+  await page.goto(link);
+  await expect(page.getByText("Tap a clip to play it here.")).toHaveCount(0);
+  await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  await checkPage(page, "player-clip-link");
   expect(errors).toEqual([]);
 });
 
@@ -511,3 +570,27 @@ test("zoom in on the video while placing a field anchor, and back out", async ({
   expect(errors).toEqual([]);
 });
 
+
+// Last, since it adds clips to the film: two drafts with every name settled are accepted in one click, and the
+// voice draft with a name to check stays.
+test("accept every ready draft at once", async ({ page }) => {
+  const errors = watchErrors(page);
+  for (const [startSec, note] of [[40, "Nice huck"], [50, "Good mark"]] as const) {
+    const res = await page.request.post(`/api/films/${seed.filmId}/clips`, {
+      data: { startSec, endSec: startSec + 5, tag: "positive", note, status: "pending", playerIds: [seed.playerId] },
+    });
+    expect(res.ok()).toBe(true);
+  }
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const drafts = page.getByRole("region", { name: "Drafts to review" });
+  await expect(drafts.getByText("Nice huck")).toBeVisible();
+  await checkPage(page, "review-accept-ready");
+  await drafts.getByRole("button", { name: "Accept 2 ready" }).click();
+  const saved = page.getByRole("region", { name: "Saved clips" });
+  await expect(saved.getByText("Nice huck")).toBeVisible();
+  await expect(saved.getByText("Good mark")).toBeVisible();
+  await expect(drafts.getByText("Late on the mark")).toBeVisible();
+  await expect(drafts.getByRole("button", { name: /^Accept \d/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

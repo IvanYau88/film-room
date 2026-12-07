@@ -16,23 +16,27 @@ import type { TrackingFrame } from "../src/tracking/schema";
 // live site as the coach: naming-<film>.json (GET /api/films/<id>/tracking/naming-export), throws-<film>.json
 // (GET .../tracking/throws) and players-<film>.json (GET /api/players), plus optionally the tracker's result
 // folder (header.json, for the tracker's receiver where the coach picked another).
-//   npx tsx scripts/naming-check.ts --dir "<Film Room>/bbq" --film bbq --team "Texas BBQ" [--budget 5]
-//     [--votes VOTES.json] [--order set-first|suggest-first] [--sets N|off] [--set-numbers N|off]
-//     [--find SEED,ROUNDS|off] [--baseline scripts/naming-check.baseline.json] [--save --label TEXT]
+//   npx tsx scripts/naming-check.ts --dir "<Film Room>/naming-1021"            (the main team, 10-21 practice)
+//   npx tsx scripts/naming-check.ts --dir "<Film Room>/bbq" --film bbq --team "Texas BBQ"   (other teams' game film)
+//     [--budget 5] [--votes VOTES.json] [--order set-first|suggest-first] [--sets N|off] [--set-numbers N|off]
+//     [--find SEED,ROUNDS|off] [--hand gain|longest] [--baseline FILE] [--save --label TEXT]
 // Defaults are the app as it is: its set threshold and number weight, the export's number reads.
 // Prints the four numbers; with a baseline, the change from it, and exits 1 when the wrong-name rate rose.
 const { values } = parseArgs({
   options: {
     dir: { type: "string" },
-    film: { type: "string", default: "bbq" },
-    team: { type: "string", default: "Texas BBQ" },
+    // The main team's held-out practice by default (no re-id model trains on 10-21); "" is the main team,
+    // whose players carry no team in players-<film>.json.
+    film: { type: "string", default: "1021" },
+    team: { type: "string", default: "" },
     budget: { type: "string", default: "5" },
     // "Name everyone here" threshold (log-odds); "off" leaves sets out. Default: the app's.
     sets: { type: "string", default: String(MOMENT_MIN_LOG_ODDS) },
     // "Find all" after a first pass: "SEED,ROUNDS" (clicks a point first, then rounds of Find all); "off" for none.
     find: { type: "string", default: "off" },
     header: { type: "string" },
-    baseline: { type: "string", default: "scripts/naming-check.baseline.json" },
+    // Default: scripts/naming-check.baseline-<film>.json (the BBQ film's is scripts/naming-check.baseline.json).
+    baseline: { type: "string" },
     save: { type: "boolean", default: false },
     label: { type: "string", default: "" },
     // Jersey number reads per track, {trackId: {number: reads}}, as PUT .../tracking/numbers takes them, in
@@ -48,13 +52,19 @@ const { values } = parseArgs({
     result: { type: "string" },
     // Older exports lump the other team in with hidden tracks: "shirt" takes the hidden tracks in the shirt group
     // the team's named tracks are not in as the other team's marks.
-    opponents: { type: "string", default: "shirt" },
+    // Default: "shirt" for another team's game film (--team set), "off" for the main team's practice, where
+    // both shirt colours are the team and the app marks nobody as the other team.
+    opponents: { type: "string" },
     // Whether "Name everyone here" leaves the off-field tracks out ("off": as the app did before).
     "sets-off-field": { type: "string", default: "on" },
     // Link settings over the run's own (`LinkParams`), as JSON: to try a look model before the app has it.
     links: { type: "string" },
+    // Which track the coach names by hand: "gain" (the most film its name brings, as the queue orders them) or
+    // "longest" in the point (the app before #162).
+    hand: { type: "string", default: "gain" },
   },
 });
+const baselinePath = values.baseline ?? (values.film === "bbq" ? "scripts/naming-check.baseline.json" : `scripts/naming-check.baseline-${values.film}.json`);
 if (!values.dir) {
   console.error('usage: npx tsx scripts/naming-check.ts --dir FOLDER [--film bbq] [--team "Texas BBQ"] [--budget 5] [--save]');
   process.exit(1);
@@ -118,7 +128,8 @@ const checkThrows: CheckThrow[] = throws.map((t) => ({
   receiverPicked: t.receiverPicked,
 }));
 
-const opponentTracks = naming.opponentTracks ?? (values.opponents === "shirt" ? opponentsByShirt() : []);
+const opponentsRule = values.opponents ?? (values.team ? "shirt" : "off");
+const opponentTracks = naming.opponentTracks ?? (opponentsRule === "shirt" ? opponentsByShirt() : []);
 const offField = naming.offField ? new Set(naming.offField) : values.field ? offFieldFromFiles(values.field) : new Set<number>();
 const params = { ...linkParamsFor(naming.appearanceMethod, naming.appearanceLinks), ...(values.links ? (JSON.parse(values.links) as Partial<LinkParams>) : {}) };
 const aspect = naming.width / naming.height;
@@ -139,6 +150,7 @@ const run = (budget: number) =>
     offField,
     setsSkipOffField: values["sets-off-field"] !== "off",
     opponentTracks,
+    handPick: values.hand === "gain" ? "gain" : "longest",
   });
 
 const started = Date.now();
@@ -178,9 +190,10 @@ const board = (b: CheckScore, f: CheckScore): Board => ({
     votes: hasVotes ? "yes" : "no",
     setNumbers: values["set-numbers"],
     order: values.order,
+    hand: values.hand,
     offField: offField.size,
     setsOffField: values["sets-off-field"],
-    opponents: naming.opponentTracks ? `export ${opponentTracks.length}` : `${values.opponents} ${opponentTracks.length}`,
+    opponents: naming.opponentTracks ? `export ${opponentTracks.length}` : `${opponentsRule} ${opponentTracks.length}`,
     fullClicks: f.clicks,
     fullWrongPct: Number(pct(f.wrongSec, f.namedSec).toFixed(2)),
     thrower: `${b.throws.thrower.right}/${b.throws.thrower.of}`,
@@ -198,8 +211,8 @@ const row = (name: string, b: Board) =>
 console.log(`naming check: ${values.film}, team ${values.team}, ${values.budget} clicks a point (${((Date.now() - started) / 1000).toFixed(0)} s)`);
 console.log(`${"".padEnd(10)} ${"(a) named".padStart(9)} ${"(b) clk/pt".padStart(9)} ${"(c) wrong".padStart(9)} ${"(d) throws".padStart(9)}`);
 let base: Board | null = null;
-if (existsSync(values.baseline)) {
-  base = (JSON.parse(readFileSync(values.baseline, "utf8")) as { board: Board }).board;
+if (existsSync(baselinePath)) {
+  base = (JSON.parse(readFileSync(baselinePath, "utf8")) as { board: Board }).board;
   console.log(row("baseline", base));
 }
 console.log(row("now", now));
@@ -208,10 +221,10 @@ console.log("goal: (a) >= 90% at <= 5 clicks a point, (c) <= 2%");
 
 if (values.save) {
   writeFileSync(
-    values.baseline,
+    baselinePath,
     JSON.stringify({ film: values.film, team: values.team, label: values.label, date: new Date().toISOString().slice(0, 10), board: now }, null, 2) + "\n",
   );
-  console.log(`saved ${values.baseline}`);
+  console.log(`saved ${baselinePath}`);
 } else if (base && now.wrong > base.wrong + 0.005) {
   console.error(`wrong names rose: ${base.wrong.toFixed(2)}% -> ${now.wrong.toFixed(2)}%. This change does not ship.`);
   process.exit(1);

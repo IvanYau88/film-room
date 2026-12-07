@@ -28,6 +28,7 @@ import { DEFAULT_FIND, findPlayer } from "./find";
 import { learnLooks } from "./look-metric";
 import { findNumbers } from "./numbers";
 import { proposeMoment } from "./moment";
+import { namingGains } from "./gain";
 import type { MomentNumbers, SolverParams } from "./solver";
 
 /** One throw: the tracker's tracks at both ends and the coach's players there. */
@@ -70,6 +71,11 @@ export interface CheckOptions {
   setsSkipOffField?: boolean;
   /** What the coach tries first in a point: the suggestions (as the app lists them) or "Name everyone here". */
   order?: "suggest-first" | "set-first";
+  /**
+   * Which track the coach names by hand: the longest left in the point, or the one whose name would bring the
+   * most film through the link model (`gain.ts`), as the queue offers it.
+   */
+  handPick?: "longest" | "gain";
 }
 
 export interface CheckScore {
@@ -168,7 +174,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [] }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest" }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -290,10 +296,14 @@ export function simulateNaming(
       for (const t of here) if (!picked.has(t.trackId)) later.add(t.trackId);
       return true;
     };
-    /** By hand: the coach's longest unnamed track in the point. */
+    /** By hand: the coach's longest unnamed track in the point, or the one worth the most (`handPick`). */
     const hand = () => {
       if (left() < HAND_CLICKS) return false;
-      const t = [...todo].map((id) => byId.get(id)!).reduce((x, y) => (y.lastT - y.firstT > x.lastT - x.firstT ? y : x));
+      const open = [...todo].map((id) => byId.get(id)!);
+      const t =
+        handPick === "gain"
+          ? byId.get(namingGains(open, { pool, labels: given, sceneCuts: cuts, aspect, params: learned.params, rejected })[0]!.trackId)!
+          : open.reduce((x, y) => (y.lastT - y.firstT > x.lastT - x.firstT ? y : x));
       clicks.hand += HAND_CLICKS;
       name(t, truth.get(t.trackId)!);
       todo.delete(t.trackId);

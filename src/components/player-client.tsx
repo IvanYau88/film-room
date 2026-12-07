@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { filmName } from "@/lib/film-title";
 import { api } from "@/lib/api";
 import { formatRange } from "@/lib/clip-range";
-import type { ClipWithFilm, Player, PlayerSummary } from "@/lib/types";
+import { CLIP_TAGS, TAG_LABELS, type ClipTag, type ClipWithFilm, type Player, type PlayerSummary } from "@/lib/types";
 import type { Stroke } from "@/pen/strokes";
 import type { PathPoint } from "@/tracking/follow";
 import { ClipCard } from "./clip-card";
@@ -13,8 +13,13 @@ import { StrokeLayer } from "./stroke-layer";
 import { SummaryPanel } from "./summary-panel";
 import { useClipStrokes } from "./use-clip-strokes";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
+import { btn } from "./ui";
+import { useStoredSetting } from "./stored-setting";
+import { addWatched, watchedClips } from "./watched-clips";
 
 const NO_STROKES: Stroke[] = [];
+/** The server's stand-in for the watched list, told apart by identity from an empty stored one. */
+const NOT_READ: string[] = [];
 
 interface Props {
   player: Player;
@@ -25,9 +30,16 @@ interface Props {
   coach: boolean;
   /** Clips that offer "Follow me" (tracking is on and has the player named in them). */
   followClipIds?: string[];
+  /** A shared link's clip (`?clip=<id>`): played as the page opens, if it is one of this player's. */
+  openClipId?: string | null;
 }
 
-export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [] }: Props) {
+/** The link that opens a player's page on one clip. */
+export function clipLink(origin: string, path: string, clipId: string): string {
+  return `${origin}${path}?clip=${encodeURIComponent(clipId)}`;
+}
+
+export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [], openClipId = null }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [nowPlaying, setNowPlaying] = useState<ClipWithFilm | null>(null);
@@ -38,20 +50,39 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   const playSeq = useRef(0);
   // The clip being watched zoomed in on the player (their own boxes, fetched when asked for), if any.
   const [following, setFollowing] = useState<{ clip: ClipWithFilm; path: PathPoint[]; pass: number } | null>(null);
+  // "Play all": the clips in page order, played one after another; null when playing one clip at a time.
+  const [queueAt, setQueueAt] = useState<number | null>(null);
+  // Clips played in this browser; NOT_READ on the server and during hydration, so nothing is marked new there.
+  const [watched, setWatched] = useStoredSetting(watchedClips, NOT_READ);
+  const seen = useMemo(() => (watched === NOT_READ ? null : new Set(watched)), [watched]);
+  const markWatched = useCallback((id: string) => setWatched(addWatched(watchedClips.get(), id)), [setWatched]);
+  const newCount = seen ? clips.filter((c) => !seen.has(c.id)).length : 0;
+  // Which kind of clip the list shows (and Play all plays); null for all of them.
+  const [only, setOnly] = useState<ClipTag | null>(null);
+  const counts = useMemo(() => {
+    const c = new Map<ClipTag, number>();
+    for (const clip of clips) c.set(clip.tag, (c.get(clip.tag) ?? 0) + 1);
+    return c;
+  }, [clips]);
+  const shown = useMemo(() => (only ? clips.filter((c) => c.tag === only) : clips), [clips, only]);
 
   const groups = useMemo(() => {
     const map = new Map<string, { film: ClipWithFilm["film"]; clips: ClipWithFilm[] }>();
-    for (const clip of clips) {
+    for (const clip of shown) {
       const group = map.get(clip.film.id) ?? { film: clip.film, clips: [] };
       group.clips.push(clip);
       map.set(clip.film.id, group);
     }
     return [...map.values()];
-  }, [clips]);
+  }, [shown]);
+  // Page order: film by film, as the list shows them.
+  const ordered = useMemo(() => groups.flatMap((g) => g.clips), [groups]);
 
   // A clip plays once its drawings are in (or after a short wait), so a drawing on its first frame still pauses there.
   const play = useCallback(
-    (clip: ClipWithFilm) => {
+    (clip: ClipWithFilm, inQueue = false) => {
+      if (!inQueue) setQueueAt(null);
+      markWatched(clip.id);
       setActiveId(clip.id);
       setNowPlaying(clip);
       setPass((n) => n + 1);
@@ -63,7 +94,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
       });
       document.getElementById(`clip-${clip.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     },
-    [loadStrokes],
+    [loadStrokes, markWatched],
   );
 
   // "Follow me": the embed zoomed in on the player, once the drawings and their own boxes are in.
@@ -72,6 +103,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
       setActiveId(clip.id);
       setNowPlaying(clip);
       setError(null);
+      setQueueAt(null);
       ++playSeq.current;
       if (playerRef.current?.isPlaying()) playerRef.current.toggle();
       const seq = playSeq.current;
@@ -84,6 +116,43 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     },
     [loadStrokes],
   );
+
+  const playAt = (k: number) => {
+    const clip = ordered[k];
+    if (!clip) {
+      setQueueAt(null);
+      return;
+    }
+    setQueueAt(k);
+    play(clip, true);
+  };
+  // In "Play all", the end of one clip starts the next; the last one ends the run.
+  const clipEnded = () => {
+    if (queueAt !== null) playAt(queueAt + 1);
+  };
+
+  // A shared link opens on its clip, once.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || !openClipId) return;
+    const clip = clips.find((c) => c.id === openClipId);
+    if (!clip) return;
+    // After the first render, so the player and the list are on the page to load into and scroll to.
+    const t = setTimeout(() => {
+      opened.current = true;
+      play(clip);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [openClipId, clips, play]);
+
+  const copyLink = async (clip: { id: string }) => {
+    try {
+      await navigator.clipboard.writeText(clipLink(window.location.origin, window.location.pathname, clip.id));
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const first = clips[0];
   if (!first) {
@@ -100,6 +169,29 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:items-start">
       <div className="min-w-0 space-y-4 lg:order-1">
         {(coach || summary) && <SummaryPanel player={player} clips={clips} initial={summary} canWrite={coach} onCite={play} />}
+        {counts.size > 1 && (
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line p-0.5 text-sm sm:w-fit" role="group" aria-label="Show clips">
+            {([null, ...CLIP_TAGS.filter((t) => counts.has(t))] as (ClipTag | null)[]).map((tag) => (
+              <button
+                key={tag ?? "all"}
+                type="button"
+                aria-pressed={only === tag}
+                onClick={() => {
+                  setOnly(tag);
+                  setQueueAt(null);
+                }}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${only === tag ? "bg-accent text-accent-ink" : "text-soft hover:text-ink"}`}
+              >
+                {tag ? TAG_LABELS[tag] : "All"} <span className="tabular-nums opacity-80">{tag ? counts.get(tag) : clips.length}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {newCount > 0 && (
+          <p className="text-sm text-soft" data-new-count>
+            {newCount} new {newCount === 1 ? "clip" : "clips"} you have not played on this device yet.
+          </p>
+        )}
         {groups.map(({ film, clips: filmClips }) => (
           <section key={film.id} aria-label={film.title}>
             <h2 className="mb-2 text-base font-semibold leading-snug">
@@ -116,6 +208,8 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
                     onPlay={() => play(clip)}
                     onFollow={followClipIds.includes(clip.id) ? () => void follow(clip) : undefined}
                     followLabel="Follow me"
+                    onCopyLink={copyLink}
+                    isNew={seen !== null && !seen.has(clip.id)}
                   />
                 </div>
               ))}
@@ -137,16 +231,44 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
         )}
         {/* Kept mounted while following, so going back to a normal clip does not rebuild the embed. */}
         <div className={following ? "hidden" : undefined}>
-          <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId}>
+          <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId} onClipEnd={clipEnded}>
             {/* The coach's drawings on the clip, replayed in time with it; read-only here. */}
             <StrokeLayer player={playerRef} strokes={(nowPlaying && strokes.get(nowPlaying.id)) || NO_STROKES} pass={pass} />
           </YouTubePlayer>
         </div>
         <p className="mt-2 text-sm text-soft" aria-live="polite">
           {nowPlaying
-            ? `${nowPlaying.film.title} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`
+            ? `${queueAt !== null ? `Clip ${queueAt + 1} of ${ordered.length}: ` : ""}${nowPlaying.film.title} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`
             : "Tap a clip to play it here."}
         </p>
+        {ordered.length > 1 && !following && (
+          <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Play all">
+            {queueAt === null ? (
+              <button type="button" className={btn} onClick={() => playAt(0)}>
+                Play all ({ordered.length})
+              </button>
+            ) : (
+              <>
+                <button type="button" className={btn} disabled={queueAt === 0} onClick={() => playAt(queueAt - 1)}>
+                  Previous
+                </button>
+                <button type="button" className={btn} disabled={queueAt >= ordered.length - 1} onClick={() => playAt(queueAt + 1)}>
+                  Next
+                </button>
+                <button
+                  type="button"
+                  className={btn}
+                  onClick={() => {
+                    setQueueAt(null);
+                    if (playerRef.current?.isPlaying()) playerRef.current.toggle();
+                  }}
+                >
+                  Stop
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {error && (
           <p role="alert" className="mt-1 text-sm text-negative">
             {error}
