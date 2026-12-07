@@ -3,6 +3,7 @@
 Ultimate frisbee film review.
 Paste a YouTube link, talk through the plays while you watch, and every player gets their own page of clips to watch back.
 
+- **Films.** Each film card shows its clips and any drafts still to review ("1 draft to review"), with a line above the list saying how many films have drafts waiting; from six films there is a search box (title or date, like "nov 9" or "regionals").
 - **Review screen.** Embeds the YouTube video, with a timeline strip showing every clip and a side list to accept, edit, delete and jump to clips.
 - **Voice tagging.** Your microphone is transcribed while you review, by default by Whisper running inside your browser (free, no account or key), or optionally by Deepgram. A small LangGraph agent turns what you say into draft clips that you confirm in the side list.
 - **Hotkeys.** `S` marks a start, `E` marks the end and opens a new clip, so everything works without voice.

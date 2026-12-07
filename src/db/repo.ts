@@ -553,15 +553,15 @@ export function createRepo(db: Db) {
     },
 
     // ---- films ----
-    async listFilms(): Promise<Array<Film & { clipCount: number; createdAt: string }>> {
+    /** Every film, with its accepted clips and the drafts (pending clips) still waiting for the coach. */
+    async listFilms(): Promise<Array<Film & { clipCount: number; pendingCount: number; createdAt: string }>> {
       const counts = await db
-        .select({ filmId: clips.filmId, n: count() })
+        .select({ filmId: clips.filmId, status: clips.status, n: count() })
         .from(clips)
-        .where(eq(clips.status, "accepted"))
-        .groupBy(clips.filmId);
-      const byFilm = new Map(counts.map((c) => [c.filmId, c.n]));
+        .groupBy(clips.filmId, clips.status);
+      const n = (filmId: string, status: ClipStatus) => counts.find((c) => c.filmId === filmId && c.status === status)?.n ?? 0;
       const rows = await db.select().from(films).orderBy(desc(films.filmedOn), desc(films.createdAt));
-      return rows.map((r) => ({ ...toFilm(r), clipCount: byFilm.get(r.id) ?? 0, createdAt: r.createdAt.toISOString() }));
+      return rows.map((r) => ({ ...toFilm(r), clipCount: n(r.id, "accepted"), pendingCount: n(r.id, "pending"), createdAt: r.createdAt.toISOString() }));
     },
 
     async getFilm(id: string): Promise<Film | null> {
