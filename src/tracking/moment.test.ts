@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Box, TrackEnds } from "./labels";
 import { DEFAULT_LINKS } from "./links";
-import { proposeMoment, type MomentInput } from "./moment";
+import { NUMBER_LOG_ODDS, proposeMoment, type MomentInput } from "./moment";
 
 const box = (cx: number): Box => [cx - 0.01, 0.4, 0.02, 0.1];
 const track = (trackId: number, firstT: number, lastT: number, cx: number): TrackEnds => ({
@@ -51,5 +51,17 @@ describe("proposeMoment", () => {
     expect(one.picks.length).toBe(1);
     const surest = [...all.picks].sort((a, b) => b.logOdds - a.logOdds)[0]!;
     expect(one.picks[0]!.logOdds).toBe(surest.logOdds);
+  });
+
+  it("still proposes a player from their number read alone, at the app's threshold", () => {
+    const numbered = tracks.map((t) => (t.trackId === 2 ? { ...t, jersey: { "24": 6 } } : t));
+    const set = proposeMoment({
+      ...input,
+      tracks: numbered,
+      allTracks: numbered,
+      ourPlayers: new Set(["ana", "bo"]),
+      numbers: { byPlayer: new Map([["ana", "24"], ["bo", "7"]]), roster: new Set(["24", "7"]), logOdds: NUMBER_LOG_ODDS },
+    });
+    expect(set.picks.map((p) => [p.trackId, p.playerId])).toEqual([[2, "ana"]]);
   });
 });

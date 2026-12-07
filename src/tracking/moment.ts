@@ -23,10 +23,12 @@ export const MOMENT_MIN_LOG_ODDS = 5;
 export const MOMENT_MAX_PICKS = 4;
 
 /**
- * How sure a track saying a player's roster number makes the set of them, in log-odds (`naming-check.ts` on
- * the BBQ film: 4 and 2 gave the same names).
+ * How sure a track saying a player's roster number makes the set of them, in log-odds: just above
+ * `MOMENT_MIN_LOG_ODDS`, so a number read alone still names its player (`naming-check.ts` on the BBQ game film,
+ * with its number reads: 52.5% named at 5 clicks a point, against 42.8% with the 4 it was while the threshold
+ * was 0, and 52.0% before both changed; 6 gave 51.8%).
  */
-export const NUMBER_LOG_ODDS = 4;
+export const NUMBER_LOG_ODDS = 5.5;
 
 export interface MomentInput {
   /** The run's tracks the coach can name (hidden ones left out), with looks as the link model learned them. */
