@@ -278,6 +278,22 @@ test("a copied clip link opens the player page on that clip", async ({ page, con
   expect(errors).toEqual([]);
 });
 
+test("player page keys: N and P move through the clips", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  await expect(page.locator("[data-keys]")).toBeVisible();
+  await page.keyboard.press("n");
+  await expect(page.getByText(/ - 0:01/)).toBeVisible();
+  await page.keyboard.press("n");
+  await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  // Past the end stays on the last clip.
+  await page.keyboard.press("n");
+  await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  await page.keyboard.press("p");
+  await expect(page.getByText(/ - 0:01/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("theme switch survives a reload", async ({ page }) => {
   await page.goto("/players");
   await settle(page);

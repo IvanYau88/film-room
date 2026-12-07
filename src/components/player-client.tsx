@@ -18,6 +18,10 @@ import { useStoredSetting } from "./stored-setting";
 import { addWatched, watchedClips } from "./watched-clips";
 
 const NO_STROKES: Stroke[] = [];
+
+function Kbd({ children }: { children: string }) {
+  return <kbd className="rounded border border-line px-1 font-mono">{children}</kbd>;
+}
 /** The server's stand-in for the watched list, told apart by identity from an empty stored one. */
 const NOT_READ: string[] = [];
 
@@ -154,6 +158,35 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     }
   };
 
+  // Keys, never while typing: Space plays or pauses, N and P move through the list, R plays the clip again.
+  // Re-added each render so it always sees the current list and clip.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.closest("input, textarea, select, [contenteditable]") || e.metaKey || e.ctrlKey || e.altKey || following) return;
+      const key = e.key.toLowerCase();
+      if (key === " ") {
+        if (el.closest("button, a")) return;
+        e.preventDefault();
+        if (nowPlaying) playerRef.current?.toggle();
+        else if (ordered[0]) play(ordered[0]);
+      } else if (key === "n" || key === "p") {
+        const d = key === "n" ? 1 : -1;
+        if (queueAt !== null) {
+          if (ordered[queueAt + d]) playAt(queueAt + d);
+          return;
+        }
+        const at = ordered.findIndex((c) => c.id === activeId);
+        const next = ordered[at < 0 ? (d > 0 ? 0 : ordered.length - 1) : at + d];
+        if (next) play(next);
+      } else if (key === "r" && nowPlaying) {
+        play(nowPlaying, queueAt !== null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   const first = clips[0];
   if (!first) {
     return (
@@ -269,6 +302,9 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
             )}
           </div>
         )}
+        <p className="mt-2 hidden text-xs text-soft sm:block" data-keys>
+          Keys: <Kbd>Space</Kbd> play or pause, <Kbd>N</Kbd> next clip, <Kbd>P</Kbd> previous, <Kbd>R</Kbd> play again
+        </p>
         {error && (
           <p role="alert" className="mt-1 text-sm text-negative">
             {error}
