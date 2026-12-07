@@ -259,7 +259,14 @@ test("player page", async ({ page }) => {
   // Nothing played in this browser yet: both clips are new.
   await expect(page.locator("[data-new]")).toHaveCount(2);
   await expect(page.locator("[data-new-count]")).toHaveText(/^2 new clips/);
+  await expect(page.locator("[data-watched]")).toHaveText("0 of 2 watched");
   await checkPage(page, "player");
+  // Only new keeps the clips that were new when it was turned on, even once one is played.
+  await page.getByRole("button", { name: "Only new" }).click();
+  await page.getByRole("button", { name: /^Play clip 0:01/ }).click();
+  await expect(page.locator("[data-watched]")).toHaveText("1 of 2 watched");
+  await expect(page.getByText("Good cut")).toBeVisible();
+  await page.getByRole("button", { name: "Only new" }).click();
   // Play all goes through the clips in page order; Next moves on, Stop ends the run.
   await page.getByRole("button", { name: "Play all (2)" }).click();
   await expect(page.getByText(/^Clip 1 of 2: /)).toBeVisible();
