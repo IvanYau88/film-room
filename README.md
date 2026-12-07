@@ -56,8 +56,8 @@ the Team page and a player page. It seeds its own embedded database (`e2e/seed.t
 `.data/pglite`) with one film, the 45 s tracking fixture, a name, a field anchor, a clip and a helper key, then
 starts `next dev` on port 3100 with the server in UTC and the browser in Chicago time. A page fails on any
 console error (a hydration mismatch among them), a lost theme, or anything wider than the window; screenshots
-of every page land in `test-results/e2e/shots/`. Pull requests run it in CI (`e2e` job, screenshots as an
-artifact). Where Playwright cannot download its browser, use an installed Chrome:
+of every page land in `test-results/e2e/shots/`. Pull requests that change the pages, components or app routes run it in CI
+(`.github/workflows/e2e.yml`, screenshots as an artifact); use Run workflow to run it on any branch. Where Playwright cannot download its browser, use an installed Chrome:
 `PLAYWRIGHT_CHROME=/usr/bin/google-chrome npm run e2e`. Stop any other `next dev` in this folder first.
 `.claude/skills/verify` and `REVIEW.md` are the routine before committing.
 
@@ -195,7 +195,10 @@ Vercel still does the build, so `vercel-build` (migrations, then `next build`) a
 Anyone who can merge to `main` can now deploy, with no Vercel seat.
 
 The same workflow checks every pull request, and gates the deploy on it: `npx eslint .`, `npm run typecheck` and `npx vitest run` must pass before `main` is deployed.
-The tracker's Python lint and tests run beside them and show on the run, but they do not block a deploy.
+The browser smoke run (`e2e.yml`) and the tracker's Python lint and tests (`tracker.yml`) are separate workflows that run only when they can matter: pull requests that change the web pages, and changes under `tracker/`.
+Neither blocks a deploy.
+Pull requests that only change Markdown, and draft pull requests until they are marked ready for review, skip these checks.
+Actions minutes are limited on a private repository, which is why the slow checks are narrow: use Run workflow to run any of them on a branch they would otherwise skip.
 
 One-time setup, in this order:
 
