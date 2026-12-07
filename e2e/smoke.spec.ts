@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const seed = JSON.parse(readFileSync(new URL(".seed.json", import.meta.url), "utf8")) as {
   filmId: string;
+  playerId: string;
   playerSlug: string;
   twiceName: string;
   numberedName: string;
