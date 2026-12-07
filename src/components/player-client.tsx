@@ -140,9 +140,12 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     setQueueAt(k);
     play(clip, true);
   };
-  // In "Play all", the end of one clip starts the next; the last one ends the run.
+  // Loop: the clip plays again from its start until it is turned off.
+  const [loop, setLoop] = useState(false);
+  // In "Play all", the end of one clip starts the next; the last one ends the run. Loop wins over moving on.
   const clipEnded = () => {
-    if (queueAt !== null) playAt(queueAt + 1);
+    if (loop && nowPlaying) play(nowPlaying, queueAt !== null);
+    else if (queueAt !== null) playAt(queueAt + 1);
   };
 
   // A shared link opens on its clip, once.
@@ -358,8 +361,19 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
             )}
           </div>
         )}
-        <div className="mt-2 flex">
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <SpeedControl />
+          {!following && (
+            <button
+              type="button"
+              aria-pressed={loop}
+              onClick={() => setLoop(!loop)}
+              title="Play the clip again from its start each time it ends"
+              className={`rounded-lg border px-2.5 py-1 text-sm font-medium transition-colors ${loop ? "border-accent bg-accent text-accent-ink" : "border-line text-soft hover:text-ink"}`}
+            >
+              Loop clip
+            </button>
+          )}
         </div>
         <p className="mt-2 hidden text-xs text-soft sm:block" data-keys>
           Keys: <Kbd>Space</Kbd> play or pause, <Kbd>N</Kbd> next clip, <Kbd>P</Kbd> previous, <Kbd>R</Kbd> play again
