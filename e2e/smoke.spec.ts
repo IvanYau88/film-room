@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const seed = JSON.parse(readFileSync(new URL(".seed.json", import.meta.url), "utf8")) as {
   filmId: string;
+  playerId: string;
   playerSlug: string;
   twiceName: string;
   numberedName: string;
@@ -552,3 +553,27 @@ test("zoom in on the video while placing a field anchor, and back out", async ({
   expect(errors).toEqual([]);
 });
 
+
+// Last, since it adds clips to the film: two drafts with every name settled are accepted in one click, and the
+// voice draft with a name to check stays.
+test("accept every ready draft at once", async ({ page }) => {
+  const errors = watchErrors(page);
+  for (const [startSec, note] of [[40, "Nice huck"], [50, "Good mark"]] as const) {
+    const res = await page.request.post(`/api/films/${seed.filmId}/clips`, {
+      data: { startSec, endSec: startSec + 5, tag: "positive", note, status: "pending", playerIds: [seed.playerId] },
+    });
+    expect(res.ok()).toBe(true);
+  }
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const drafts = page.getByRole("region", { name: "Drafts to review" });
+  await expect(drafts.getByText("Nice huck")).toBeVisible();
+  await checkPage(page, "review-accept-ready");
+  await drafts.getByRole("button", { name: "Accept 2 ready" }).click();
+  const saved = page.getByRole("region", { name: "Saved clips" });
+  await expect(saved.getByText("Nice huck")).toBeVisible();
+  await expect(saved.getByText("Good mark")).toBeVisible();
+  await expect(drafts.getByText("Late on the mark")).toBeVisible();
+  await expect(drafts.getByRole("button", { name: /^Accept \d/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
