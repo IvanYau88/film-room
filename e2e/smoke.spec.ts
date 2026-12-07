@@ -351,6 +351,8 @@ test("player page keys: N and P move through the clips", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/players/${seed.playerSlug}`);
   await expect(page.locator("[data-keys]")).toBeVisible();
+  // The keys work once the page has hydrated.
+  await settle(page);
   await page.keyboard.press("n");
   await expect(page.getByText(/ - 0:01/)).toBeVisible();
   await page.keyboard.press("n");
