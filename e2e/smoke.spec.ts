@@ -278,6 +278,10 @@ test("player page", async ({ page }) => {
   await checkPage(page, "player-play-all");
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("button", { name: "Play all (2)" })).toBeVisible();
+  const loop = page.getByRole("button", { name: "Loop clip" });
+  await loop.click();
+  await expect(loop).toHaveAttribute("aria-pressed", "true");
+  await loop.click();
   // The kind filter: coaching points only, then back to all.
   const kinds = page.getByRole("group", { name: "Show clips" });
   await kinds.getByRole("button", { name: /^Coaching point/ }).click();
