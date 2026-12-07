@@ -1,0 +1,42 @@
+{
+  "film": "1021",
+  "team": "",
+  "label": "10-21 practice, main team, main f4810f5 (queue gain #162), export of 2026-12-04 (reid-cnn looks), no opponent marks",
+  "date": "2026-12-07",
+  "board": {
+    "named": 28.336948719893375,
+    "clicksPerPoint": 20.555555555555557,
+    "wrong": 0,
+    "throws": 0,
+    "detail": {
+      "budget": 5,
+      "points": 9,
+      "scoredOn": "all names",
+      "onFieldTruthSec": "-",
+      "allNamesPct": 28.3,
+      "allWrongPct": 0,
+      "truthSec": 4773,
+      "rightSec": 1353,
+      "wrongSec": 0,
+      "clicksInBudget": 37,
+      "suggestClicks": 4,
+      "setClicks": 11,
+      "handClicks": 22,
+      "findClicks": 0,
+      "find": "off",
+      "votes": "no",
+      "setNumbers": "4",
+      "order": "set-first",
+      "hand": "gain",
+      "offField": 0,
+      "setsOffField": "on",
+      "opponents": "off 0",
+      "fullClicks": 185,
+      "fullWrongPct": 0,
+      "thrower": "0/0",
+      "receiver": "0/0",
+      "picked": "0/0",
+      "throwsCeilingPct": 0
+    }
+  }
+}
