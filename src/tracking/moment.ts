@@ -56,6 +56,11 @@ export interface MomentInput {
   minLogOdds?: number;
   /** Most picks one set offers (the surest, longest first): `MOMENT_MAX_PICKS` when not given, null for all. */
   maxPicks?: number | null;
+  /**
+   * The coach's own moment (file time), e.g. a roll call or a huddle they paused on, instead of the busiest one.
+   * Nobody to name there gives `at: null`, like an empty film.
+   */
+  atT?: number;
 }
 
 export interface MomentProposal {
@@ -87,11 +92,16 @@ export function proposeMoment(input: MomentInput): MomentProposal {
       (opponent.get(t.trackId) ?? 0) < VERY_LIKELY &&
       t.lastT - t.firstT >= MIN_UNNAMED_SEC,
   );
-  const at = busiestMoment(
-    open.map((t) => [t.firstT, t.lastT] as const),
-    -Infinity,
-    Infinity,
-  );
+  const at =
+    input.atT !== undefined
+      ? open.some((t) => t.firstT <= input.atT! && input.atT! <= t.lastT)
+        ? { t: input.atT }
+        : null
+      : busiestMoment(
+          open.map((t) => [t.firstT, t.lastT] as const),
+          -Infinity,
+          Infinity,
+        );
   if (!at) return { at: null, open, here: [], picks: [] };
   const here = open.filter((t) => t.firstT <= at.t && at.t <= t.lastT);
   const looks = new Map([...input.playerLooks].filter(([p]) => ourPlayers.has(p)));
