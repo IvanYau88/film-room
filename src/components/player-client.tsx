@@ -71,7 +71,12 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   }, [clips]);
   // What was typed in the search box (shown from CLIP_SEARCH_FROM clips): note, film title or date.
   const [query, setQuery] = useState("");
-  const shown = useMemo(() => clips.filter((c) => (!only || c.tag === only) && clipMatches(c, query)), [clips, only, query]);
+  // "Only new": the clips that were new when it was turned on, so one does not vanish as soon as it is played.
+  const [onlyNewIds, setOnlyNewIds] = useState<ReadonlySet<string> | null>(null);
+  const shown = useMemo(
+    () => clips.filter((c) => (!only || c.tag === only) && (!onlyNewIds || onlyNewIds.has(c.id)) && clipMatches(c, query)),
+    [clips, only, onlyNewIds, query],
+  );
 
   const groups = useMemo(() => {
     const map = new Map<string, { film: ClipWithFilm["film"]; clips: ClipWithFilm[] }>();
@@ -237,10 +242,42 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
           />
         )}
         {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-soft">No clips match “{query}”.</p>}
-        {newCount > 0 && (
-          <p className="text-sm text-soft" data-new-count>
-            {newCount} new {newCount === 1 ? "clip" : "clips"} you have not played on this device yet.
-          </p>
+        {seen && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-soft">
+            <span className="flex min-w-32 items-center gap-2" data-watched>
+              <span
+                className="h-1.5 w-20 overflow-hidden rounded-full bg-surface-2"
+                role="progressbar"
+                aria-label="Clips watched"
+                aria-valuemin={0}
+                aria-valuemax={clips.length}
+                aria-valuenow={clips.length - newCount}
+              >
+                <span className="block h-full bg-accent" style={{ width: `${((clips.length - newCount) / clips.length) * 100}%` }} />
+              </span>
+              <span className="tabular-nums">
+                {clips.length - newCount} of {clips.length} watched
+              </span>
+            </span>
+            {newCount > 0 && (
+              <span data-new-count>
+                {newCount} new {newCount === 1 ? "clip" : "clips"}
+              </span>
+            )}
+            {(newCount > 0 || onlyNewIds) && (
+              <button
+                type="button"
+                aria-pressed={onlyNewIds !== null}
+                onClick={() => {
+                  setOnlyNewIds(onlyNewIds ? null : new Set(clips.filter((c) => !seen.has(c.id)).map((c) => c.id)));
+                  setQueueAt(null);
+                }}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${onlyNewIds ? "bg-accent text-accent-ink" : "border border-line text-soft hover:text-ink"}`}
+              >
+                Only new
+              </button>
+            )}
+          </div>
         )}
         {groups.map(({ film, clips: filmClips }) => (
           <section key={film.id} aria-label={film.title}>
