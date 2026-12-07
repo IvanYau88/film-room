@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { runCheck, scoreThrows, type CheckScore, type CheckThrow } from "../src/tracking/check";
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
 import { linkParamsFor, type LinkParams } from "../src/tracking/links";
-import { MOMENT_MIN_LOG_ODDS, NUMBER_LOG_ODDS } from "../src/tracking/moment";
+import { MOMENT_MAX_PICKS, MOMENT_MIN_LOG_ODDS, NUMBER_LOG_ODDS } from "../src/tracking/moment";
 import { withJersey } from "../src/tracking/numbers";
 import { anchorField, carryAnchors, type FieldAnchor } from "../src/tracking/field";
 import { readChunk } from "../src/tracking/import";
@@ -18,7 +18,7 @@ import type { TrackingFrame } from "../src/tracking/schema";
 // folder (header.json, for the tracker's receiver where the coach picked another).
 //   npx tsx scripts/naming-check.ts --dir "<Film Room>/naming-1021"            (the main team, 10-21 practice)
 //   npx tsx scripts/naming-check.ts --dir "<Film Room>/bbq" --film bbq --team "Texas BBQ"   (other teams' game film)
-//     [--budget 5] [--votes VOTES.json] [--order set-first|suggest-first] [--sets N|off] [--set-numbers N|off]
+//     [--budget 5] [--votes VOTES.json] [--order set-first|suggest-first] [--sets N|off] [--set-picks N|all] [--set-numbers N|off]
 //     [--find SEED,ROUNDS|off] [--hand gain|longest] [--baseline FILE] [--save --label TEXT]
 // Defaults are the app as it is: its set threshold and number weight, the export's number reads.
 // Prints the four numbers; with a baseline, the change from it, and exits 1 when the wrong-name rate rose.
@@ -32,6 +32,8 @@ const { values } = parseArgs({
     budget: { type: "string", default: "5" },
     // "Name everyone here" threshold (log-odds); "off" leaves sets out. Default: the app's.
     sets: { type: "string", default: String(MOMENT_MIN_LOG_ODDS) },
+    // Most names one "Name everyone here" set proposes; "all" for no limit. Default: the app's.
+    "set-picks": { type: "string", default: String(MOMENT_MAX_PICKS) },
     // "Find all" after a first pass: "SEED,ROUNDS" (clicks a point first, then rounds of Find all); "off" for none.
     find: { type: "string", default: "off" },
     header: { type: "string" },
@@ -135,6 +137,8 @@ const params = { ...linkParamsFor(naming.appearanceMethod, naming.appearanceLink
 const aspect = naming.width / naming.height;
 const hidden = new Set(naming.hidden);
 const sets = values.sets === "off" ? null : Number(values.sets);
+const setPicks = values["set-picks"] === "all" ? null : Number(values["set-picks"]);
+if (setPicks !== null && !(Number.isInteger(setPicks) && setPicks > 0)) throw new Error('--set-picks takes a whole number or "all"');
 if (values.find !== "off" && !/^\d+,\d+$/.test(values.find)) throw new Error('--find takes "SEED,ROUNDS" or "off"');
 const [seed, rounds] = values.find === "off" ? [null, null] : values.find.split(",").map(Number);
 const find = seed === null || seed === undefined ? null : { seedPerPoint: seed, rounds: rounds ?? 4 };
@@ -151,6 +155,7 @@ const run = (budget: number) =>
     setsSkipOffField: values["sets-off-field"] !== "off",
     opponentTracks,
     handPick: values.hand === "gain" ? "gain" : "longest",
+    setMaxPicks: setPicks,
   });
 
 const started = Date.now();
@@ -189,6 +194,7 @@ const board = (b: CheckScore, f: CheckScore): Board => ({
     find: values.find,
     votes: hasVotes ? "yes" : "no",
     setNumbers: values["set-numbers"],
+    setPicks: values["set-picks"],
     order: values.order,
     hand: values.hand,
     offField: offField.size,
