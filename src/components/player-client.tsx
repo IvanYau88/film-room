@@ -13,7 +13,8 @@ import { StrokeLayer } from "./stroke-layer";
 import { SummaryPanel } from "./summary-panel";
 import { useClipStrokes } from "./use-clip-strokes";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
-import { btn } from "./ui";
+import { btn, field } from "./ui";
+import { CLIP_SEARCH_FROM, clipMatches } from "@/lib/clip-search";
 import { useStoredSetting } from "./stored-setting";
 import { addWatched, watchedClips } from "./watched-clips";
 
@@ -68,7 +69,9 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     for (const clip of clips) c.set(clip.tag, (c.get(clip.tag) ?? 0) + 1);
     return c;
   }, [clips]);
-  const shown = useMemo(() => (only ? clips.filter((c) => c.tag === only) : clips), [clips, only]);
+  // What was typed in the search box (shown from CLIP_SEARCH_FROM clips): note, film title or date.
+  const [query, setQuery] = useState("");
+  const shown = useMemo(() => clips.filter((c) => (!only || c.tag === only) && clipMatches(c, query)), [clips, only, query]);
 
   const groups = useMemo(() => {
     const map = new Map<string, { film: ClipWithFilm["film"]; clips: ClipWithFilm[] }>();
@@ -220,6 +223,20 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
             ))}
           </div>
         )}
+        {clips.length >= CLIP_SEARCH_FROM && (
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setQueueAt(null);
+            }}
+            placeholder="Search clips by note, film or date"
+            aria-label="Search clips"
+            className={`${field} w-full`}
+          />
+        )}
+        {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-soft">No clips match “{query}”.</p>}
         {newCount > 0 && (
           <p className="text-sm text-soft" data-new-count>
             {newCount} new {newCount === 1 ? "clip" : "clips"} you have not played on this device yet.
