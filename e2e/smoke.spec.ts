@@ -625,3 +625,26 @@ test("accept every ready draft at once", async ({ page }) => {
   await expect(drafts.getByRole("button", { name: /^Accept \d/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+// After the test above, which gives the player 4 clips: two more bring the search box in.
+test("search a player's clips by note", async ({ page }) => {
+  const errors = watchErrors(page);
+  for (const [startSec, note] of [[60, "Break mark huck"], [70, "Stack spacing"]] as const) {
+    const res = await page.request.post(`/api/films/${seed.filmId}/clips`, {
+      data: { startSec, endSec: startSec + 5, tag: "coaching", note, status: "accepted", playerIds: [seed.playerId] },
+    });
+    expect(res.ok()).toBe(true);
+  }
+  await page.goto(`/players/${seed.playerSlug}`);
+  const search = page.getByRole("searchbox", { name: "Search clips" });
+  await search.fill("huck");
+  await expect(page.getByText("Nice huck")).toBeVisible();
+  await expect(page.getByText("Break mark huck")).toBeVisible();
+  await expect(page.getByText("Good cut")).toHaveCount(0);
+  await checkPage(page, "player-search");
+  await search.fill("zzz");
+  await expect(page.getByText("No clips match “zzz”.")).toBeVisible();
+  await search.fill("");
+  await expect(page.getByText("Good cut")).toBeVisible();
+  expect(errors).toEqual([]);
+});
