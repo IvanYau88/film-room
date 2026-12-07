@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
+import { readyDrafts } from "@/lib/ready-drafts";
 import { isOurs, ourTeamOnly } from "@/lib/teams";
 import { clampSideWidth, minSideWidth, parseSideWidth, SIDE_DEFAULT, sideWidthFor } from "@/lib/side-width";
 import { loadOverlayFrames } from "./overlay-frames";
@@ -203,6 +204,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   );
 
   const pending = useMemo(() => clips.filter((c) => c.status === "pending").sort(byStart), [clips]);
+  const ready = useMemo(() => readyDrafts(pending), [pending]);
   const accepted = useMemo(() => clips.filter((c) => c.status === "accepted").sort(byStart), [clips]);
 
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
@@ -282,6 +284,15 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     });
 
   const acceptClip = (clip: Clip) => saveClip(clip, { status: "accepted", unresolved: [] });
+
+  /** Accept every draft with no name left to settle, one request each; stops at the first that fails. */
+  const acceptReady = (ready: readonly Clip[]) =>
+    run(async () => {
+      for (const clip of ready) {
+        const { clip: updated } = await api<{ clip: Clip }>(`/api/clips/${clip.id}`, { method: "PATCH", body: { status: "accepted", unresolved: [] } });
+        replace(updated);
+      }
+    });
 
   const deleteClip = (clip: Clip) =>
     run(async () => {
@@ -979,9 +990,22 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
         {pending.length > 0 && (
           <section aria-label="Drafts to review">
-            <h2 className="mb-2 text-base font-semibold">
-              Review drafts <span className="font-normal text-soft">({pending.length})</span>
-            </h2>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold">
+                Review drafts <span className="font-normal text-soft">({pending.length})</span>
+              </h2>
+              {ready.length >= 2 && (
+                <button
+                  type="button"
+                  className={btn}
+                  disabled={busy}
+                  onClick={() => void acceptReady(ready)}
+                  title="Accept every draft whose names are all settled; drafts with a name to check stay here"
+                >
+                  Accept {ready.length === pending.length ? "all" : `${ready.length} ready`}
+                </button>
+              )}
+            </div>
             <ul className="space-y-2">
               {pending.map((c) => (
                 <ClipCard
