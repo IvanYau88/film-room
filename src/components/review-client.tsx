@@ -8,6 +8,7 @@ import { filterClips, NO_FILTER, type ClipFilter } from "@/lib/clip-filter";
 import { SavedClipFilter } from "./saved-clip-filter";
 import { withPlayer } from "@/lib/bulk-players";
 import { BulkPlayersBar } from "./bulk-players";
+import { useCountedTitle } from "./use-counted-title";
 import { clipsCsv, csvFileName } from "@/lib/clips-csv";
 import { filmName } from "@/lib/film-title";
 import { isOurs, ourTeamOnly } from "@/lib/teams";
@@ -212,6 +213,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   );
 
   const pending = useMemo(() => clips.filter((c) => c.status === "pending").sort(byStart), [clips]);
+  // "(2) Practice - Film Room" in the tab while drafts wait.
+  useCountedTitle(pending.length);
   const ready = useMemo(() => readyDrafts(pending), [pending]);
   const accepted = useMemo(() => clips.filter((c) => c.status === "accepted").sort(byStart), [clips]);
   // The saved list narrowed to one kind and/or player (the CSV still has every clip).
