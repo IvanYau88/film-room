@@ -288,12 +288,15 @@ On the 10-26 practice that removed the limit's 54 extra tracks and no player.
 Everyone on the field is small and near the others; someone off it is small (far away), or sitting (a short box), or stands well away from the crowd.
 In each frame with at least `min_reference_tracks` people, the crowd's height is the median box height of everyone tracked in it, and its core is the median foot position, refined to the median of the 60% of people nearest it.
 For a track, `hr` is its median box height over the crowd's, and `d` its median distance from the core in crowd heights.
-It is tagged when `hr <= crowd.max_height_ratio` (0.6; small, or sitting down, with no distance condition), or `d >= crowd.far_heights` (6) and `hr <= crowd.far_max_height_ratio` (1.2; far from the play and not tall).
-With the defaults that is: `hr <= 0.6`, or `d >= 6` and `hr <= 1.2`, exactly the rule the investigation fitted and measured.
+It is tagged when `hr <= crowd.max_height_ratio` (0.6; small, or sitting down) and `d >= crowd.core_heights` (1), or `d >= crowd.far_heights` (6) and `hr <= crowd.far_max_height_ratio` (1.2; far from the play and not tall).
+With the defaults that is: `hr <= 0.6` and `d >= 1`, or `d >= 6` and `hr <= 1.2`.
+The investigation fitted and measured the rule without `core_heights` (as `core_heights = 0`).
+`core_heights` came from the night clip at 7:58: a player in the far stack, mostly behind the others, had a box 0.55 of the crowd's height at 0.08 player heights from the core, and was tagged.
+Nobody off the field stands within a player height of the middle of the play, but that has not been re-measured on the labelled 10-26 result: run `tracker retag` on it with `--set field.crowd.core_heights=0` and with the default to compare.
 It needs `min_judged_obs` judged frames.
 It sees the whole crowd, so someone seated on the bench is caught by their height whether or not the ground is dark.
 Its known mistakes: a standing spectator at the players' depth passes, and a player can be tagged.
-That is a player who stays apart from the crowd (the far edge of a spread, or the one who stays deep), or, since the first part has no distance condition, a player who looks small (on the far side of an oblique drone shot) or bends down for much of the track, even in the middle of the play.
+That is a player who stays apart from the crowd (the far edge of a spread, or the one who stays deep), or a player more than a player height from the core who looks small (on the far side of an oblique drone shot) or bends down for much of the track.
 The coach puts such a player back with one click on Restore under "Show hidden".
 
 For all the rules, others are only the tracks that were not tagged by the ground rule, so a bench person does not count as company; filled-in boxes are not judged; a frame with too few people to compare is not judged.
@@ -318,6 +321,7 @@ Results written before this version dropped the people the ground and stray rule
 | `crowd.max_height_ratio` | 0.6 | Tagged when the median height over the crowd's is at most this. |
 | `crowd.far_heights` | 6.0 | Tagged when the median distance from the crowd's core is at least this many crowd heights... |
 | `crowd.far_max_height_ratio` | 1.2 | ...and the height ratio is at most this. |
+| `crowd.core_heights` | 1.0 | A small track whose median distance from the core is under this many crowd heights is not tagged (a half-hidden player in a stack); 0 tags small tracks anywhere. |
 
 **Fixing a result that is already made: `tracker retag`.**
 The stray and crowd rules only read boxes, so a result tracked before they existed is tagged again from the result folder alone, in seconds, with no video and no graphics card:

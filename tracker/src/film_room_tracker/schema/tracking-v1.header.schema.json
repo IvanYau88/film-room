@@ -558,6 +558,11 @@
                   "type": "number",
                   "minimum": 0,
                   "description": "...and its height ratio is at most this"
+                },
+                "core_heights": {
+                  "description": "A small track whose median distance from the core is under this many player heights is not tagged (a half-hidden player in a stack); absent before field filter version 4",
+                  "type": "number",
+                  "minimum": 0
                 }
               },
               "required": [
