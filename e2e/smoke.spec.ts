@@ -722,3 +722,20 @@ test("duplicate a clip and tag the copy differently", async ({ page }) => {
   await expect(saved.getByText("Good cut", { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("nudge a clip's start and end a second at a time", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const card = page.getByRole("region", { name: "Saved clips" }).getByRole("listitem").filter({ hasText: "Face the thrower" });
+  await card.getByRole("button", { name: "Edit" }).click();
+  await card.getByRole("button", { name: "Start 1 second earlier" }).click();
+  await card.getByRole("button", { name: "End 1 second later" }).click();
+  await card.getByRole("button", { name: "End 1 second later" }).click();
+  await expect(card.getByRole("textbox", { name: "Start" })).toHaveValue("0:29");
+  await expect(card.getByRole("textbox", { name: "End" })).toHaveValue("0:36");
+  await checkPage(page, "review-nudge");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card.getByRole("button", { name: /^Play clip 0:29 - 0:36/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
