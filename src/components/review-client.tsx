@@ -305,6 +305,17 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       setActiveId((id) => (id === clip.id ? null : id));
     });
 
+  // A copy of a saved clip, opened in its editor, for a second lesson from the same play. Drawings stay on the original.
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const duplicateClip = (c: Clip) =>
+    run(async () => {
+      const { clip } = await api<{ clip: Clip }>(`/api/films/${film.id}/clips`, {
+        body: { startSec: c.startSec, endSec: c.endSec, tag: c.tag, note: c.note, coachNote: c.coachNote, status: "accepted", playerIds: c.playerIds },
+      });
+      setClips((cs) => [...cs, clip]);
+      setCopiedId(clip.id);
+    });
+
   const createClip = (value: ClipFormValue) =>
     run(async () => {
       const { clip } = await api<{ clip: Clip }>(`/api/films/${film.id}/clips`, { body: value });
@@ -1061,6 +1072,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   onPlay={playClip}
                   onSave={saveClip}
                   onDelete={deleteClip}
+                  onDuplicate={duplicateClip}
+                  editOnMount={c.id === copiedId}
                   onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
                 />
               ))}

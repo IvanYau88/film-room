@@ -18,6 +18,10 @@ interface Props {
   onAccept?: (clip: Clip) => void;
   onSave?: (clip: Clip, patch: ClipPatch) => void;
   onDelete?: (clip: Clip) => void;
+  /** Copy the clip (same range, kind, players and notes) to change into a second lesson from the same play. */
+  onDuplicate?: (clip: Clip) => void;
+  /** Open with the editor showing (a copy just made). */
+  editOnMount?: boolean;
   /** Coach-only: play the clip zoomed in on a tracked player. */
   onFollow?: (clip: Clip) => void;
   /** The follow button's label: "Follow player" for the coach, "Follow me" on a player's own page. */
@@ -77,8 +81,8 @@ function UnresolvedPrompt({
   );
 }
 
-export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onFollow, followLabel = "Follow player", isNew, onCopyLink }: Props) {
-  const [editing, setEditing] = useState(false);
+export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onDuplicate, editOnMount = false, onFollow, followLabel = "Follow player", isNew, onCopyLink }: Props) {
+  const [editing, setEditing] = useState(editOnMount);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const pending = clip.status === "pending";
   const names = clip.playerIds.map((id) => roster.find((p) => p.id === id)?.name).filter(Boolean) as string[];
@@ -192,6 +196,11 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           {onSave && (
             <button type="button" className={btn} disabled={busy} onClick={() => setEditing(true)}>
               Edit
+            </button>
+          )}
+          {onDuplicate && !pending && (
+            <button type="button" className={btn} disabled={busy} onClick={() => onDuplicate(clip)} title="Make a copy of this clip to tag differently">
+              Duplicate
             </button>
           )}
           {onFollow && (
