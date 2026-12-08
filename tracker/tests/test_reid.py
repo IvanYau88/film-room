@@ -497,3 +497,54 @@ def test_fit_pool_learns_to_skip_crops_that_show_someone_else(tmp_path: Path) ->
     assert report["pool_loss"][1] < report["pool_loss"][0]
     embedder, _ = reid.load_embedder(path)
     assert embedder.pool is not None and embedder.pool["overlap"] < 0
+
+
+def _frames_steal() -> list[dict[str, object]]:
+    """Track 1 walks right; track 2 walks into it and stops at 5 s (its own track ends there)."""
+    frames = []
+    for k in range(0, 120):
+        t = k / 10
+        dets = [{"track_id": 1, "box": [0.3 + 0.01 * t, 0.5, 0.02, 0.06]}]
+        if t <= 5:
+            dets.append({"track_id": 2, "box": [0.3 + 0.01 * t + 0.02 * (5 - t), 0.5, 0.02, 0.06]})
+        frames.append({"i": k, "t": t, "dets": dets})
+    return frames
+
+
+def test_approaches_are_close_centres_from_each_side() -> None:
+    near = reid.approaches(_frames_steal())
+    assert {(a, b) for a, b, *_ in near} == {(1, 2), (2, 1)}
+    # Far apart all along: none.
+    far = [
+        {
+            "i": k,
+            "t": k / 10,
+            "dets": [
+                {"track_id": 1, "box": [0.1, 0.5, 0.02, 0.06]},
+                {"track_id": 2, "box": [0.8, 0.5, 0.02, 0.06]},
+            ],
+        }
+        for k in range(50)
+    ]
+    assert reid.approaches(far) == []
+
+
+def test_a_switch_check_finds_a_track_that_looks_like_someone_else_after_an_approach() -> None:
+    red, blue = np.eye(reid.DIMS)[0], np.eye(reid.DIMS)[1]
+    rng = np.random.default_rng(0)
+
+    def noisy(v: np.ndarray) -> np.ndarray:
+        return reid._unit(v + 0.05 * rng.standard_normal(reid.DIMS))
+
+    times = [t / 4 for t in range(0, 48)]
+    spans = {1: (0.0, 11.9), 2: (0.0, 5.0)}
+    # Track 1 is red, and blue after the approach with 2 (whose track ends there): the tracker took over.
+    switched = {
+        1: [(t, noisy(red if t < 5 else blue)) for t in times],
+        2: [(t, noisy(blue)) for t in times if t <= 5],
+    }
+    [check] = reid.switch_checks(_frames_steal(), switched, spans)
+    assert check["track"] == 1 and check["score"] > 2 * reid.SWITCH_KEEP
+    # Red all along: nothing to check.
+    same = {1: [(t, noisy(red)) for t in times], 2: switched[2]}
+    assert reid.switch_checks(_frames_steal(), same, spans) == []

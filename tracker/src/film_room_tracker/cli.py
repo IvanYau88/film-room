@@ -674,6 +674,27 @@ def cmd_reid_train(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_switch_eval(args: argparse.Namespace) -> int:
+    from film_room_tracker import switch_eval
+
+    report = switch_eval.evaluate(Path(args.result), Path(args.names))
+    for kind, rows in report.items():
+        print(kind)
+        print("  cut-off   checks  right  wrong  unknown  precision  found/switches  recall")
+        for r in rows:
+            cut = "all" if r["cut"] is None else f"{r['cut']:g}"
+            prec = "-" if r["precision"] is None else f"{100 * r['precision']:.0f}%"
+            rec = "-" if r["recall"] is None else f"{100 * r['recall']:.0f}%"
+            print(
+                f"  {cut:>7}  {r['checks']:7d}  {r['right']:5d}  {r['wrong']:5d}  {r['unknown']:7d}"
+                f"  {prec:>9}"
+                f"  {r['found']:6d}/{r['switches']:<7d}  {rec:>6}"
+            )
+    if args.json:
+        Path(args.json).write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return 0
+
+
 def cmd_reid_eval(args: argparse.Namespace) -> int:
     from film_room_tracker import reid
 
@@ -1091,6 +1112,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video", required=True, help="the film's video file")
     p.add_argument("--names", required=True, help="the film's naming export (JSON)")
     p.set_defaults(func=cmd_reid_eval)
+
+    p = sub.add_parser(
+        "switch-eval",
+        help="score a result's swap and switch checks against the switches in the coach's names; CPU only",
+    )
+    p.add_argument("result", help="result directory (header.json), after `tracker reid`")
+    p.add_argument("--names", required=True, help="the film's naming export (JSON)")
+    p.add_argument("--json", help="also write the numbers here")
+    p.set_defaults(func=cmd_switch_eval)
 
     p = sub.add_parser(
         "reid",

@@ -404,6 +404,21 @@ const headerShape = {
     .describe(
       "Crossings where the two tracks look swapped afterwards, by looks learned from names (`tracker reid`): for the coach to check",
     ),
+  switch_checks: z
+    .array(
+      z.object({
+        track: positiveInt,
+        other: positiveInt.describe("The box that came close"),
+        start_t: seconds,
+        end_t: seconds,
+        change: z.number().min(0).describe("How far the track's look moved from before the approach to after"),
+        score: z.number().min(0).describe("That change over the track's usual drift: the higher, the surer"),
+      }),
+    )
+    .optional()
+    .describe(
+      "Close approaches after which one track looks like someone else (`tracker reid`), also where the other track ends there; scored by `tracker switch-eval`",
+    ),
 };
 
 /** The whole result in one document (`result.json.gz`). */

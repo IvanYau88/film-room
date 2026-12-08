@@ -1354,6 +1354,53 @@
         "additionalProperties": false
       }
     },
+    "switch_checks": {
+      "description": "Close approaches after which one track looks like someone else (`tracker reid`), also where the other track ends there; scored by `tracker switch-eval`",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "track": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "other": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "The box that came close"
+          },
+          "start_t": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end_t": {
+            "type": "number",
+            "minimum": 0
+          },
+          "change": {
+            "type": "number",
+            "minimum": 0,
+            "description": "How far the track's look moved from before the approach to after"
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "description": "That change over the track's usual drift: the higher, the surer"
+          }
+        },
+        "required": [
+          "track",
+          "other",
+          "start_t",
+          "end_t",
+          "change",
+          "score"
+        ],
+        "additionalProperties": false
+      }
+    },
     "frames": {
       "type": "array",
       "items": {

@@ -18,6 +18,7 @@ PyTorch is imported only inside the functions that need it; the network is passe
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -81,6 +82,18 @@ CHECK_MARGIN_SEC = 0.3
 #: 0.75 the model flagged 4 of the 5 swaps the coach had fixed, and most of the rest it flagged were swaps
 #: the names had carried on unfixed.
 SWAP_RATIO = 0.75
+
+#: Close approaches (`switch_checks`): another box's centre within this many of the track's box heights. On
+#: 11-11, 189 of the 209 places the coach split a track between two names (90%) were inside one, against a
+#: median of 0.38 box heights at ordinary moments of named tracks (`tracker switch-eval`).
+APPROACH_NEAR = 0.35
+#: A track's look is compared over SWITCH_SEC before and after an approach (leaving out CHECK_MARGIN_SEC next
+#: to it), against how much its look drifts between other SWITCH_SEC stretches of the same track.
+SWITCH_SEC = 3.0
+SWITCH_MIN_SAMPLES = 2
+#: Approaches whose change is at least this many times the track's usual drift are written down, with their
+#: score, for `tracker switch-eval` to rank: what the coach sees is a choice of cut-off on top of this.
+SWITCH_KEEP = 1.5
 
 #: Crops (N, CROP_H, CROP_W, 3) uint8 RGB to vectors (N, DIMS).
 Embedder = Callable[[np.ndarray], np.ndarray]
@@ -1404,6 +1417,103 @@ def swap_checks(
     return out
 
 
+def approaches(
+    frames: list[dict[str, Any]], near: float = APPROACH_NEAR
+) -> list[tuple[int, int, float, float]]:
+    """(track, other, start_t, end_t) for every stretch another box's centre came within `near` of the track's
+    box heights (a crossing, a near miss or one box taking over from another), apart again after APART_SEC.
+    Each pair comes twice, once from each side, since the box heights differ."""
+    open_: dict[tuple[int, int], list[float]] = {}
+    done: list[tuple[int, int, float, float]] = []
+    for f in frames:
+        dets = f["dets"]
+        for d in dets:
+            x, y, w, h = d["box"]
+            if h <= 0:
+                continue
+            for o in dets:
+                if o is d:
+                    continue
+                ox, oy, ow, oh = o["box"]
+                # Boxes are fractions of a 16:9 frame: widths in units of the height.
+                dist = math.hypot((ox + ow / 2 - x - w / 2) * 16 / 9, oy + oh / 2 - y - h / 2) / h
+                if dist >= near:
+                    continue
+                key = (d["track_id"], o["track_id"])
+                span = open_.get(key)
+                if span and f["t"] - span[1] <= APART_SEC:
+                    span[1] = f["t"]
+                    continue
+                if span:
+                    done.append((*key, span[0], span[1]))
+                open_[key] = [f["t"], f["t"]]
+    done += [(*key, s[0], s[1]) for key, s in open_.items()]
+    return sorted(done, key=lambda c: (c[2], c[0], c[1]))
+
+
+def _drift(got: list[tuple[float, np.ndarray]]) -> float | None:
+    """How far a track's look moves between its consecutive SWITCH_SEC stretches: the median, leaving out
+    the largest step when there are three or more (a switch in the track would raise its own yardstick), or
+    None if the track has fewer than two stretches with enough samples."""
+    if not got:
+        return None
+    t0 = got[0][0]
+    bins: dict[int, list[np.ndarray]] = defaultdict(list)
+    for t, v in got:
+        bins[int((t - t0) // SWITCH_SEC)].append(v)
+    looks = [_unit(np.mean(bins[k], axis=0)) for k in sorted(bins) if len(bins[k]) >= SWITCH_MIN_SAMPLES]
+    steps = sorted(float(np.linalg.norm(a - b)) for a, b in itertools.pairwise(looks))
+    if len(steps) >= 3:
+        steps = steps[:-1]
+    return float(np.median(steps)) if steps else None
+
+
+def switch_checks(
+    frames: list[dict[str, Any]],
+    samples: dict[int, list[tuple[float, np.ndarray]]],
+    spans: dict[int, tuple[float, float]],
+) -> list[dict[str, Any]]:
+    """Close approaches after which a track looks like someone else: its look over SWITCH_SEC after against
+    SWITCH_SEC before, as a multiple of how much its look usually drifts (`score`). One-sided, so it also
+    finds a track that took over another player whose own track ends there, which `swap_checks` leaves out."""
+    drift = {tid: _drift(got) for tid, got in samples.items()}
+    known = [d for d in drift.values() if d]
+    usual = float(np.median(known)) if known else None
+    out: list[dict[str, Any]] = []
+    seen: dict[int, float] = {}
+    for track, other, start, end in approaches(frames):
+        span = spans.get(track)
+        if (
+            span is None
+            or span[0] > start - CHECK_MARGIN_SEC - SWITCH_SEC / 2
+            or span[1] < end + CHECK_MARGIN_SEC + SWITCH_SEC / 2
+        ):
+            continue  # the track starts or ends there: nothing on one side to compare
+        if seen.get(track, -1.0) >= start:
+            continue  # already checked through this stretch with another box
+        got = samples.get(track, [])
+        before = [v for t, v in got if start - CHECK_MARGIN_SEC - SWITCH_SEC <= t <= start - CHECK_MARGIN_SEC]
+        after = [v for t, v in got if end + CHECK_MARGIN_SEC <= t <= end + CHECK_MARGIN_SEC + SWITCH_SEC]
+        base = drift.get(track) or usual
+        if len(before) < SWITCH_MIN_SAMPLES or len(after) < SWITCH_MIN_SAMPLES or not base:
+            continue
+        change = float(np.linalg.norm(_unit(np.mean(before, axis=0)) - _unit(np.mean(after, axis=0))))
+        seen[track] = end
+        score = change / base
+        if score >= SWITCH_KEEP:
+            out.append(
+                {
+                    "track": track,
+                    "other": other,
+                    "start_t": round(start, 3),
+                    "end_t": round(end, 3),
+                    "change": round(change, 4),
+                    "score": round(score, 3),
+                }
+            )
+    return sorted(out, key=lambda c: -c["score"])
+
+
 # ---- writing looks into a result ----
 
 
@@ -1487,6 +1597,7 @@ def embed(
     header["pipeline"]["appearance"] = params
     spans = {t["track_id"]: (t["first_t"], t["last_t"]) for t in header["tracks"]}
     header["swap_checks"] = swap_checks(frames, samples, spans)
+    header["switch_checks"] = switch_checks(frames, samples, spans)
     window = header["pipeline"]["window"]
     base_header = {k: v for k, v in header.items() if k != "chunks"}
     output.write_result(
@@ -1497,7 +1608,11 @@ def embed(
         chunk_sec=header["chunks"]["window_sec"],
         thumbs=thumbs,
     )
-    log.info("reid: %d crossings look swapped", len(header["swap_checks"]))
+    log.info(
+        "reid: %d crossings look swapped, %d close approaches look like a switch",
+        len(header["swap_checks"]),
+        len(header["switch_checks"]),
+    )
     log.info(
         "reid looks: %d of %d tracks in %.1fs",
         sum(1 for t in header["tracks"] if t["appearance"]),
