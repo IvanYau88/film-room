@@ -111,6 +111,9 @@ beforeAll(async () => {
   joshAccount = await makeAccount(repo, "josh", "player", josh.id);
   stranger = await makeAccount(repo, "stranger", null);
   newcomer = await makeAccount(repo, "newcomer", "player");
+  // Load every route and page once here, so the first test of each block does not pay for compiling them
+  // all inside its own 5 s limit (it timed out on a busy CI runner).
+  await Promise.all([...Object.values(routeModules), ...Object.values(pageModules)].map((load) => load()));
 }, 60_000);
 
 afterAll(async () => {

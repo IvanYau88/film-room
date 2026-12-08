@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { hashPassword, normalizeUsername, passwordProblem, temporaryPassword, usernameProblem, verifyAccountPassword, verifyPassword } from "./passwords";
+import { PASSWORD_COST, hashPassword, normalizeUsername, passwordProblem, temporaryPassword, usernameProblem, verifyAccountPassword, verifyPassword } from "./passwords";
 
 describe("password hashes", () => {
   it("verify the password they were made from, and nothing else", async () => {
-    const hash = await hashPassword("correct horse battery");
+    const hash = await hashPassword("correct horse battery", PASSWORD_COST);
     expect(hash).toMatch(/^\$scrypt\$ln=16,r=8,p=2\$[\w-]{22}\$[\w-]{43}$/);
     expect(await verifyPassword("correct horse battery", hash)).toBe(true);
     expect(await verifyPassword("correct horse batterY", hash)).toBe(false);
