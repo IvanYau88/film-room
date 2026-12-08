@@ -690,7 +690,9 @@ test("accept every ready draft at once", async ({ page }) => {
   const drafts = page.getByRole("region", { name: "Drafts to review" });
   await expect(drafts.getByText("Nice huck")).toBeVisible();
   await checkPage(page, "review-accept-ready");
+  await expect(page).toHaveTitle(/^\(3\) /);
   await drafts.getByRole("button", { name: "Accept 2 ready" }).click();
+  await expect(page).toHaveTitle(/^\(1\) /);
   const saved = page.getByRole("region", { name: "Saved clips" });
   await expect(saved.getByText("Nice huck")).toBeVisible();
   await expect(saved.getByText("Good mark")).toBeVisible();
