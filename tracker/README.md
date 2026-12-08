@@ -705,6 +705,13 @@ Nothing beat the defaults, so they stay. Twelve seconds of one practice is a sma
 
 A hand-labelled test clip (for HOTA, IDF1 and ID-switch counts with `trackers eval`) is the next step for tuning beyond this.
 
+### One player boxed twice
+
+Mid-stride the detector sometimes draws two boxes on one player, a narrow one and a wide one, for a few frames.
+The tracker then keeps the old track on one box, starts a new track on the other, and the old one dies, so one player becomes two tracks.
+Stitching joins such a pair when the new track starts at most `postprocess.stitch_max_overlap_sec` (0.4 s, 0 turns it off) before the old one ends and, over the frames they share, the smaller box lies on average 80% inside the other (never under 60%), with the usual size and shirt checks and ambiguity rule.
+On the night clip at 7:58 this made one track of a player who had been two (15 tracks to 14, and never more than the 14 people on the field in a frame).
+
 ### Crossings
 
 When one player passes in front of another the tracker can hand each ID to the other player, and a name given before the crossing carries on to the wrong person.
