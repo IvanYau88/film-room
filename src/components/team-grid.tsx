@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { nameMatches, orderTeam, TEAM_ORDERS, TEAM_SEARCH_FROM, type TeamOrder } from "@/lib/team-order";
 import { CLIP_TAGS, TAG_LABELS, type ClipMix } from "@/lib/types";
+import { needsPositive } from "@/lib/feedback-balance";
 import { storedSetting, useStoredSetting } from "./stored-setting";
 import { field, TAG_STYLES } from "./ui";
 
@@ -76,6 +77,11 @@ export function TeamGrid({ players, mix }: { players: { id: string; name: string
                     data-clip-mix
                   >
                     {CLIP_TAGS.map((t) => (m[t] ? <span key={t} className={TAG_STYLES[t].fill} style={{ width: `${(m[t] / n) * 100}%` }} /> : null))}
+                  </span>
+                )}
+                {needsPositive(m) && (
+                  <span className="text-xs text-coaching" data-needs-positive title="Every clip so far is a correction: a positive one helps it land">
+                    No positive clips yet
                   </span>
                 )}
               </Link>

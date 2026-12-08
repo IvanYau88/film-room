@@ -11,6 +11,7 @@ const seed = JSON.parse(readFileSync(new URL(".seed.json", import.meta.url), "ut
   playerSlug: string;
   twiceName: string;
   numberedName: string;
+  numberedId: string;
 };
 
 // YouTube is not part of the app: the embed is blocked, so the run needs no network and never flakes on it.
@@ -779,5 +780,22 @@ test("add a player to several clips at once, and take them off again", async ({ 
   await expect(saved.getByRole("listitem").filter({ hasText: seed.numberedName })).toHaveCount(0);
   await bar.getByRole("button", { name: "Done" }).click();
   await expect(saved.getByRole("checkbox")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("the Team page flags a player whose clips are all corrections", async ({ page }) => {
+  const errors = watchErrors(page);
+  for (const startSec of [80, 90, 100]) {
+    const res = await page.request.post(`/api/films/${seed.filmId}/clips`, {
+      data: { startSec, endSec: startSec + 4, tag: "coaching", note: "Mark the break side", status: "accepted", playerIds: [seed.numberedId] },
+    });
+    expect(res.ok()).toBe(true);
+  }
+  await page.goto("/players");
+  const card = page.getByRole("listitem").filter({ hasText: seed.numberedName });
+  await expect(card.locator("[data-needs-positive]")).toHaveText("No positive clips yet");
+  // Only them: everyone else has a positive clip or too few clips.
+  await expect(page.locator("[data-needs-positive]")).toHaveCount(1);
+  await checkPage(page, "team-balance");
   expect(errors).toEqual([]);
 });
