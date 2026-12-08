@@ -874,6 +874,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     });
   };
 
+  const moveMark = (landmark: string, at: [number, number]) => {
+    setAnchorDraft((d) => (d ? { ...d, points: d.points.map((p) => (p.landmark === landmark ? { ...p, image: at } : p)) } : d));
+  };
+
   const goToThrow = (t: Throw) => {
     const player = playerRef.current;
     if (!player) return;
@@ -1560,6 +1564,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   draft={anchorDraft}
                   landmarkLabels={landmarkLabels}
                   onClick={placeMark}
+                  onMove={moveMark}
                 />
               )}
               {tracking?.run && showTracking && started && !drawing && !anchorDraft && !checkDraft && (

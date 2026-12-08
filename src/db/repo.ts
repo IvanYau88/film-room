@@ -1415,9 +1415,23 @@ export function createRepo(db: Db) {
       return repo.listFieldAnchors(runId);
     },
 
-    async addFieldAnchor(runId: string, anchor: Omit<FieldAnchor, "id">): Promise<FieldAnchor[]> {
-      await db.insert(fieldAnchors).values({ runId, ...anchor });
-      return repo.listFieldAnchors(runId);
+    /**
+     * Add an anchor; with `replaces`, in place of that one (the coach moved a mark), in one transaction.
+     * False when `replaces` names no anchor of this run.
+     */
+    async addFieldAnchor(runId: string, anchor: Omit<FieldAnchor, "id">, replaces?: string): Promise<FieldAnchor[] | false> {
+      const done = await db.transaction(async (tx) => {
+        if (replaces) {
+          const gone = await tx
+            .delete(fieldAnchors)
+            .where(and(eq(fieldAnchors.runId, runId), eq(fieldAnchors.id, replaces)))
+            .returning({ id: fieldAnchors.id });
+          if (gone.length === 0) return false;
+        }
+        await tx.insert(fieldAnchors).values({ runId, ...anchor });
+        return true;
+      });
+      return done ? repo.listFieldAnchors(runId) : false;
     },
 
     /** Remove one anchor; false when the run has no such anchor. */
