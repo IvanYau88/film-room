@@ -326,10 +326,33 @@ test("slow motion: the speed is remembered for the review screen too", async ({ 
   expect(errors).toEqual([]);
 });
 
+test("on a phone: Next and Previous clip buttons, and swiping under the video", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/players/${seed.playerSlug}`);
+  const steps = page.getByRole("group", { name: "Clip by clip" });
+  await steps.getByRole("button", { name: "Next clip" }).click();
+  await expect(page.getByText(/ - 0:01/)).toBeVisible();
+  await checkPage(page, "player-phone");
+  // Swipe left under the video: the next clip.
+  await page.locator("[data-youtube-player]").evaluate((video) => {
+    const bar = video.parentElement!.parentElement!;
+    const touch = (x: number) => new Touch({ identifier: 1, target: bar, clientX: x, clientY: 600 });
+    bar.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [touch(300)], changedTouches: [touch(300)] }));
+    bar.dispatchEvent(new TouchEvent("touchend", { bubbles: true, touches: [], changedTouches: [touch(120)] }));
+  });
+  await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  await steps.getByRole("button", { name: "Previous clip" }).click();
+  await expect(page.getByText(/ - 0:01/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("player page keys: N and P move through the clips", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/players/${seed.playerSlug}`);
   await expect(page.locator("[data-keys]")).toBeVisible();
+  // The keys work once the page has hydrated.
+  await settle(page);
   await page.keyboard.press("n");
   await expect(page.getByText(/ - 0:01/)).toBeVisible();
   await page.keyboard.press("n");

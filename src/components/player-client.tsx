@@ -171,6 +171,34 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     }
   };
 
+  // The next (1) or previous (-1) clip in the list, or in the Play all run; nothing past either end.
+  const step = (d: 1 | -1) => {
+    if (queueAt !== null) {
+      if (ordered[queueAt + d]) playAt(queueAt + d);
+      return;
+    }
+    const at = ordered.findIndex((c) => c.id === activeId);
+    const next = ordered[at < 0 ? (d > 0 ? 0 : ordered.length - 1) : at + d];
+    if (next) play(next);
+  };
+
+  // A sideways swipe under the video (phones): left for the next clip, right for the previous one. Touches on
+  // the video itself go to YouTube's frame and never reach the page.
+  const swipeFrom = useRef<{ x: number; y: number } | null>(null);
+  const swipeStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    swipeFrom.current = t && e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+  };
+  const swipeEnd = (e: React.TouchEvent) => {
+    const from = swipeFrom.current;
+    const t = e.changedTouches[0];
+    swipeFrom.current = null;
+    if (!from || !t || following) return;
+    const dx = t.clientX - from.x;
+    const dy = t.clientY - from.y;
+    if (Math.abs(dx) >= 50 && Math.abs(dx) > 2 * Math.abs(dy)) step(dx < 0 ? 1 : -1);
+  };
+
   // Keys, never while typing: Space plays or pauses, N and P move through the list, R plays the clip again.
   // Re-added each render so it always sees the current list and clip.
   useEffect(() => {
@@ -184,14 +212,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
         if (nowPlaying) playerRef.current?.toggle();
         else if (ordered[0]) play(ordered[0]);
       } else if (key === "n" || key === "p") {
-        const d = key === "n" ? 1 : -1;
-        if (queueAt !== null) {
-          if (ordered[queueAt + d]) playAt(queueAt + d);
-          return;
-        }
-        const at = ordered.findIndex((c) => c.id === activeId);
-        const next = ordered[at < 0 ? (d > 0 ? 0 : ordered.length - 1) : at + d];
-        if (next) play(next);
+        step(key === "n" ? 1 : -1);
       } else if (key === "r" && nowPlaying) {
         play(nowPlaying, queueAt !== null);
       }
@@ -310,7 +331,10 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
         ))}
       </div>
 
-      <div className="sticky top-0 z-20 -mx-4 sticky-bar px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:order-2 lg:top-20 lg:mx-0 lg:p-0">
+      <div
+        onTouchStart={swipeStart}
+        onTouchEnd={swipeEnd}
+        className="sticky top-0 z-20 -mx-4 sticky-bar px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:order-2 lg:top-20 lg:mx-0 lg:p-0">
         {following && (
           <FollowFrame
             key={following.pass}
@@ -333,6 +357,16 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
             ? `${queueAt !== null ? `Clip ${queueAt + 1} of ${ordered.length}: ` : ""}${nowPlaying.film.title} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`
             : "Tap a clip to play it here."}
         </p>
+        {ordered.length > 1 && !following && queueAt === null && (
+          <div className="mt-2 flex gap-2 sm:hidden" role="group" aria-label="Clip by clip">
+            <button type="button" className={`${btn} flex-1`} onClick={() => step(-1)}>
+              Previous clip
+            </button>
+            <button type="button" className={`${btn} flex-1`} onClick={() => step(1)}>
+              Next clip
+            </button>
+          </div>
+        )}
         {ordered.length > 1 && !following && (
           <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Play all">
             {queueAt === null ? (
