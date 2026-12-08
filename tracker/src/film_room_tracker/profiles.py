@@ -77,6 +77,9 @@ class TrackerSection(_Strict):
 class PostprocessSection(_Strict):
     stitch_max_gap_sec: float = Field(default=1.5, ge=0)
     stitch_max_dist_box_h: float = Field(default=1.5, ge=0)
+    # Join a track that starts on top of one ending at most this long after (one player boxed twice, then
+    # the old box lost; `postprocess.StitchParams.max_overlap_sec`). 0 turns it off.
+    stitch_max_overlap_sec: float = Field(default=0.4, ge=0)
     interpolate_max_gap_sec: float = Field(default=1.0, ge=0)
     min_track_sec: float = Field(default=1.0, ge=0)
     # Cut both tracks where two players crossed and each then looks like the other (`crossings.py`).
