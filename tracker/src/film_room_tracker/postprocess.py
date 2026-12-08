@@ -26,6 +26,8 @@ class Obs:
     interp: bool = False
     # Brightness of the ground around the feet (`field.py`); None when not measured or filled in.
     ground: float | None = None
+    # The player's outline (`outlines.py`, relative to `box`); None when not outlined or filled in.
+    outline: str | None = None
 
     @property
     def center(self) -> np.ndarray:

@@ -20,6 +20,7 @@ import { z } from "zod";
  *
  * - `jersey` (optional) on a track counts the jersey numbers read on its back; the app suggests the roster
  *   player wearing the number and never names on its own.
+ * - `outline` (optional) on a detected box is the person's shape, relative to the box (`pipeline.outlines`).
  * - `cam` (optional) on each frame is how the camera moved since the previous processed frame; with
  *   `pipeline.camera_motion` every processed frame is listed, so the motions chain (`field.ts`).
  *
@@ -44,6 +45,14 @@ export const detectionSchema = z.object({
   box: boxSchema,
   conf: unit.nullable().describe("Detector confidence; null for an interpolated box"),
   interp: z.literal(true).optional().describe("Present when the box was filled in across a short gap"),
+  outline: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+    .max(512)
+    .optional()
+    .describe(
+      "The person's outline (`pipeline.outlines`): base64 of x, y byte pairs, 0 to 255 across the box's width and height, clockwise from the top of the head",
+    ),
 });
 
 export const frameSchema = z.object({
@@ -311,6 +320,18 @@ export const pipelineSchema = z.object({
     })
     .optional()
     .describe("Present when every processed frame is listed (boxes or not) and carries `cam`, for carrying a field mapping through a moving shot"),
+  outlines: z
+    .object({
+      model: z.string().min(1),
+      package_version: z.string().optional(),
+      license: z.string().optional(),
+      points: positiveInt.describe("Points in every outline"),
+      format: z.literal("box-relative-u8-b64"),
+      threshold: unit.optional(),
+      wall_sec: seconds,
+    })
+    .optional()
+    .describe("Present when detected boxes carry an `outline`"),
   process_fps: z.number().positive().describe("Rate actually processed; frame_stride 2 on 29.97 fps is 14.985"),
   frame_stride: positiveInt,
   window: z

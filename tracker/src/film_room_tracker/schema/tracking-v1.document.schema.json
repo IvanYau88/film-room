@@ -796,6 +796,48 @@
           ],
           "additionalProperties": false
         },
+        "outlines": {
+          "description": "Present when detected boxes carry an `outline`",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "package_version": {
+              "type": "string"
+            },
+            "license": {
+              "type": "string"
+            },
+            "points": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Points in every outline"
+            },
+            "format": {
+              "type": "string",
+              "const": "box-relative-u8-b64"
+            },
+            "threshold": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "wall_sec": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "model",
+            "points",
+            "format",
+            "wall_sec"
+          ],
+          "additionalProperties": false
+        },
         "process_fps": {
           "type": "number",
           "exclusiveMinimum": 0,
@@ -1426,6 +1468,12 @@
                   "description": "Present when the box was filled in across a short gap",
                   "type": "boolean",
                   "const": true
+                },
+                "outline": {
+                  "description": "The person's outline (`pipeline.outlines`): base64 of x, y byte pairs, 0 to 255 across the box's width and height, clockwise from the top of the head",
+                  "type": "string",
+                  "maxLength": 512,
+                  "pattern": "^[A-Za-z0-9+/]+={0,2}$"
                 }
               },
               "required": [

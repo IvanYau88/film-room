@@ -28,6 +28,7 @@ from film_room_tracker import (
     disc,
     disc_net,
     field_filter,
+    outlines,
     output,
     postprocess,
     release,
@@ -252,6 +253,21 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
     hooks.on_device(opened)
     hooks.on_gpu(opened.choice.is_gpu)
     detector = opened.detector
+    outliner: outlines.Outliner | None = None
+    if profile.outlines.enabled and not replay:
+        hooks.on_phase("preparing", "loading the outline model")
+        try:
+            outliner = outlines.open_outliner(
+                detector.info.name,
+                opened.choice.kind,
+                profile.outlines.variant,
+                Path(spec.models_dir),
+                profile.outlines.on_cpu,
+            )
+        except BaseException:
+            detector.close()
+            raise
+    outline_sec = 0.0
     gate = hooks.gate if opened.choice.is_gpu else None
     if not opened.choice.is_gpu and hooks.gate is not None:
         hooks.gate.close()
@@ -414,6 +430,16 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                         ground.sample(ground.prepare(frame.rgb), xyxy) if ground is not None else None
                     )
                     rel_heights = appearance.relative_heights(xyxy) if looks_on else None
+                    shapes: list[str | None] = [None] * len(ids)
+                    if outliner is not None:
+                        tracked = [k for k, tid in enumerate(ids) if tid >= 0]
+                        if tracked:
+                            outline_t0 = time.perf_counter()
+                            for k, shape in zip(
+                                tracked, outliner.outline(frame.rgb, xyxy[tracked]), strict=True
+                            ):
+                                shapes[k] = shape
+                            outline_sec += time.perf_counter() - outline_t0
                     for k, (box, c, tid) in enumerate(zip(xyxy, conf, ids, strict=True)):
                         if tid < 0:
                             continue
@@ -426,6 +452,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                                 box=box.copy(),
                                 conf=float(c),
                                 ground=None if ground_luma is None else float(ground_luma[k]),
+                                outline=shapes[k],
                             )
                         )
                         if profile.teams.enabled and box[3] - box[1] >= MIN_COLOR_BOX_PX:
@@ -470,6 +497,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         )
     finally:
         detector.close()
+        if outliner is not None:
+            outliner.close()
         hooks.on_gpu(False)
 
     hooks.on_phase("finalizing", "cleaning up tracks and writing the result")
@@ -686,6 +715,9 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         header["pipeline"]["field_filter"] = field_doc
     if profile.camera.enabled:
         header["pipeline"]["camera_motion"] = camera.header_params()
+    if outliner is not None:
+        header["pipeline"]["outlines"] = {**outliner.header(), "wall_sec": round(outline_sec, 2)}
+        log.info("outlines: %.1fs", outline_sec)
     if disc_doc is not None:
         header["disc"] = disc_doc
     written = output.write_result(

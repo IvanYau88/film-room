@@ -108,6 +108,15 @@ class CameraSection(_Strict):
     enabled: bool = True
 
 
+class OutlinesSection(_Strict):
+    """Each tracked player's outline (`outlines.py`), for the app's "Outlines" overlay: RF-DETR Seg on a crop
+    around every tracked box. It needs PyTorch on a GPU; on any other device it is skipped unless on_cpu."""
+
+    enabled: bool = True
+    variant: Literal["nano", "small", "medium", "large"] = "small"
+    on_cpu: bool = False
+
+
 class TeamsSection(_Strict):
     enabled: bool = True
     min_samples: int = Field(default=5, ge=1)
@@ -341,6 +350,7 @@ class FootageProfile(_Strict):
     field: FieldSection = FieldSection()
     camera: CameraSection = CameraSection()
     disc: DiscSection = DiscSection()
+    outlines: OutlinesSection = OutlinesSection()
 
     def player_px_at(self, frame_height: int) -> tuple[float, float]:
         """Expected player height range in pixels for a frame of this height."""
