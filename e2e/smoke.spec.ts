@@ -259,6 +259,14 @@ test("team page", async ({ page }) => {
   await expect(cards.first()).toContainText("0 clips");
   await page.reload();
   await expect(order.getByRole("button", { name: "Longest without" })).toHaveAttribute("aria-pressed", "true");
+  // Every film's clips in one spreadsheet.
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download all clips (CSV)" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^team clips \d{4}-\d{2}-\d{2}\.csv$/);
+  const csv = readFileSync(await file.path(), "utf8");
+  expect(csv).toContain("Film,Date,Start,End,Seconds,Kind,Players,Note,Coach note,Link");
+  expect(csv).toContain("Good cut");
   // Find a player: part of the name, any case, leaves only them.
   const name = (await clipped.locator("span").first().textContent())!;
   const find = page.getByRole("searchbox", { name: "Find a player" });
