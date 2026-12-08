@@ -37,7 +37,15 @@ export function passwordProblem(password: string): string | null {
   return null;
 }
 
-const COST = { ln: 16, r: 8, p: 2 };
+/** The cost every real password is hashed at. */
+export const PASSWORD_COST = { ln: 16, r: 8, p: 2 };
+/**
+ * Under Vitest only: a cheap cost, so tests that sign up and sign in a dozen times stay well inside their
+ * time limit on a busy runner (each real hash takes a few hundred milliseconds). Verifying reads the cost
+ * stored in the hash, so nothing else changes; `passwords.test.ts` checks the real cost.
+ */
+const TEST_COST = { ln: 10, r: 8, p: 1 };
+const COST = process.env.VITEST === "true" ? TEST_COST : PASSWORD_COST;
 const KEY_BYTES = 32;
 const SALT_BYTES = 16;
 
@@ -50,10 +58,10 @@ function derive(text: string, salt: Buffer, ln: number, r: number, p: number): P
 }
 
 /** `$scrypt$ln=16,r=8,p=2$<salt>$<key>`, base64url. */
-export async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string, cost = COST): Promise<string> {
   const salt = randomBytes(SALT_BYTES);
-  const key = await derive(password, salt, COST.ln, COST.r, COST.p);
-  return `$scrypt$ln=${COST.ln},r=${COST.r},p=${COST.p}$${salt.toString("base64url")}$${key.toString("base64url")}`;
+  const key = await derive(password, salt, cost.ln, cost.r, cost.p);
+  return `$scrypt$ln=${cost.ln},r=${cost.r},p=${cost.p}$${salt.toString("base64url")}$${key.toString("base64url")}`;
 }
 
 const HASH_FORMAT = /^\$scrypt\$ln=(\d{1,2}),r=(\d{1,2}),p=(\d{1,2})\$([\w-]+)\$([\w-]+)$/;
