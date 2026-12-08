@@ -763,10 +763,10 @@ test("add a player to several clips at once, and take them off again", async ({ 
   await settle(page);
   const saved = page.getByRole("region", { name: "Saved clips" });
   await saved.getByRole("button", { name: "Select", exact: true }).click();
-  // .first(): the duplicate test above leaves a copy of the 0:01 clip.
-  await saved.getByRole("checkbox", { name: /^Select clip 0:01/ }).first().check();
-  // By its note: the nudge test above moves this clip's start from 0:30 to 0:29.
-  await saved.getByRole("listitem").filter({ hasText: "Face the thrower" }).getByRole("checkbox", { name: /^Select clip/ }).check();
+  // Picked by note, and the first of each: earlier tests may have moved a clip or left a copy of one.
+  const pick = (note: string) => saved.getByRole("listitem").filter({ hasText: note }).first().getByRole("checkbox", { name: /^Select clip/ });
+  await pick("Good cut").check();
+  await pick("Face the thrower").check();
   const bar = saved.getByRole("group", { name: "Selected clips" });
   await expect(bar).toContainText("2 clips selected");
   await bar.getByRole("combobox", { name: "Player for selected clips" }).selectOption({ label: seed.numberedName });
