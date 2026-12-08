@@ -36,6 +36,16 @@ export function filmMatches(f: { title: string; name: { playedOn: string } }, qu
   return words.every((w) => text.includes(w));
 }
 
+/** No clips and no drafts: nobody has reviewed this film yet. */
+export function unreviewed(f: { clipCount: number; pendingCount: number }): boolean {
+  return f.clipCount === 0 && f.pendingCount === 0;
+}
+
+/** The same order with the unreviewed films moved to the front (a stable sort keeps the rest as they were). */
+export function unreviewedFirst<F extends { clipCount: number; pendingCount: number }>(films: F[]): F[] {
+  return [...films].sort((a, b) => Number(unreviewed(b)) - Number(unreviewed(a)));
+}
+
 type Sort = "date" | "named";
 const SORT_KEY = "film-room:film-sort";
 
@@ -47,6 +57,8 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
   const [sort, setSort] = useState<Sort>("date");
   const [named, setNamed] = useState<Record<string, number | null>>({});
   const [query, setQuery] = useState("");
+  const [newFirst, setNewFirst] = useState(false);
+  const unreviewedCount = films.filter(unreviewed).length;
   const toReview = films.reduce((sum, f) => sum + (f.pendingCount > 0 ? 1 : 0), 0);
 
   // The saved choice is read after the first render, which the server made with the default.
@@ -87,9 +99,10 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
   const dated = useMemo(() => films.map((f) => ({ ...f, name: filmName(f.title, f.filmedOn) })), [films]);
   const shown = useMemo(() => {
     const found = dated.filter((f) => filmMatches(f, query));
-    if (sort === "date") return found.sort((a, b) => b.name.playedOn.localeCompare(a.name.playedOn));
-    return found.sort((a, b) => (named[b.id] ?? -1) - (named[a.id] ?? -1));
-  }, [dated, named, sort, query]);
+    if (sort === "date") found.sort((a, b) => b.name.playedOn.localeCompare(a.name.playedOn));
+    else found.sort((a, b) => (named[b.id] ?? -1) - (named[a.id] ?? -1));
+    return newFirst ? unreviewedFirst(found) : found;
+  }, [dated, named, sort, query, newFirst]);
 
   const toggle = (s: Sort, label: string) => (
     <button
@@ -110,6 +123,16 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
         <h2 id="films-heading" className="text-lg font-semibold tracking-tight">
           Films
         </h2>
+        {unreviewedCount > 0 && films.length > 1 && (
+          <button
+            type="button"
+            aria-pressed={newFirst}
+            onClick={() => setNewFirst(!newFirst)}
+            className={`ml-auto rounded-lg border px-2.5 py-1 text-sm font-medium transition-colors ${newFirst ? "border-accent bg-accent text-accent-ink" : "border-line text-soft hover:text-ink"}`}
+          >
+            Not reviewed first ({unreviewedCount})
+          </button>
+        )}
         {tracking && (
           <div className="flex items-center gap-1 rounded-lg border border-line p-0.5" role="group" aria-label="Sort films by">
             {toggle("date", "Date")}
@@ -160,6 +183,11 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
                     {" · "}
                     {f.clipCount} {f.clipCount === 1 ? "clip" : "clips"}
                   </p>
+                  {unreviewed(f) && (
+                    <p className="mt-0.5 text-xs font-medium text-accent" data-unreviewed>
+                      Not reviewed yet
+                    </p>
+                  )}
                   {f.pendingCount > 0 && (
                     <p className="mt-0.5 text-xs font-medium text-coaching" data-pending>
                       {f.pendingCount} {f.pendingCount === 1 ? "draft" : "drafts"} to review

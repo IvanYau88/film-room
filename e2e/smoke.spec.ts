@@ -799,3 +799,18 @@ test("the Team page flags a player whose clips are all corrections", async ({ pa
   await checkPage(page, "team-balance");
   expect(errors).toEqual([]);
 });
+
+test("films nobody has reviewed yet are marked and can go first", async ({ page }) => {
+  const errors = watchErrors(page);
+  const res = await page.request.post("/api/films", { data: { url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ", title: "Scrimmage", filmedOn: "2026-10-01" } });
+  expect(res.ok()).toBe(true);
+  await page.goto("/");
+  const cards = page.getByRole("listitem");
+  await expect(cards.filter({ hasText: "Scrimmage" }).locator("[data-unreviewed]")).toHaveText("Not reviewed yet");
+  // Newest first puts the October film last; Not reviewed first brings it to the front.
+  await expect(cards.last()).toContainText("Scrimmage");
+  await page.getByRole("button", { name: "Not reviewed first (1)" }).click();
+  await expect(cards.first()).toContainText("Scrimmage");
+  await checkPage(page, "films-unreviewed");
+  expect(errors).toEqual([]);
+});
