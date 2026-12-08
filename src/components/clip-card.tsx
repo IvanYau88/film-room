@@ -26,6 +26,9 @@ interface Props {
   onFollow?: (clip: Clip) => void;
   /** The follow button's label: "Follow player" for the coach, "Follow me" on a player's own page. */
   followLabel?: string;
+  /** Selecting clips for a bulk change: a checkbox shows when this is given. */
+  selected?: boolean;
+  onToggleSelect?: (clip: Clip) => void;
   /** Not played yet in this browser (player pages): marked "New". */
   isNew?: boolean;
   /** Copy a link that opens this clip (player pages); resolves to whether it worked. */
@@ -81,7 +84,7 @@ function UnresolvedPrompt({
   );
 }
 
-export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onDuplicate, editOnMount = false, onFollow, followLabel = "Follow player", isNew, onCopyLink }: Props) {
+export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onDuplicate, editOnMount = false, onFollow, followLabel = "Follow player", isNew, onCopyLink, selected = false, onToggleSelect }: Props) {
   const [editing, setEditing] = useState(editOnMount);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const pending = clip.status === "pending";
@@ -112,6 +115,15 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
       } ${pending ? "border-dashed" : ""}`}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        {onToggleSelect && (
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--color-accent)]"
+            checked={selected}
+            onChange={() => onToggleSelect(clip)}
+            aria-label={`Select clip ${formatRange({ start: clip.startSec, end: clip.endSec })}`}
+          />
+        )}
         <button
           type="button"
           onClick={() => onPlay(clip)}

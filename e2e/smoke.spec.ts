@@ -756,3 +756,26 @@ test("nudge a clip's start and end a second at a time", async ({ page }) => {
   await expect(card.getByRole("button", { name: /^Play clip 0:29 - 0:36/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("add a player to several clips at once, and take them off again", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const saved = page.getByRole("region", { name: "Saved clips" });
+  await saved.getByRole("button", { name: "Select", exact: true }).click();
+  // Picked by note, and the first of each: earlier tests may have moved a clip or left a copy of one.
+  const pick = (note: string) => saved.getByRole("listitem").filter({ hasText: note }).first().getByRole("checkbox", { name: /^Select clip/ });
+  await pick("Good cut").check();
+  await pick("Face the thrower").check();
+  const bar = saved.getByRole("group", { name: "Selected clips" });
+  await expect(bar).toContainText("2 clips selected");
+  await bar.getByRole("combobox", { name: "Player for selected clips" }).selectOption({ label: seed.numberedName });
+  await bar.getByRole("button", { name: "Add to selected" }).click();
+  await expect(saved.getByRole("listitem").filter({ hasText: seed.numberedName })).toHaveCount(2);
+  await checkPage(page, "review-bulk-players");
+  await bar.getByRole("button", { name: "Remove from selected" }).click();
+  await expect(saved.getByRole("listitem").filter({ hasText: seed.numberedName })).toHaveCount(0);
+  await bar.getByRole("button", { name: "Done" }).click();
+  await expect(saved.getByRole("checkbox")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
