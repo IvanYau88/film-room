@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type RefObject } from "react";
 import { PlaybackClock } from "@/lib/playback-clock";
-import { boxOnPath, cropTransform, EMBED_SCALE, FollowCamera, followPath, followStatus, type FollowStatus } from "@/tracking/follow";
+import { boxOnPath, cropTransform, EMBED_SCALE, FollowCamera, followPath, followStatus, stageUiScale, type FollowStatus } from "@/tracking/follow";
 import { contentRect } from "@/tracking/overlay";
 import type { OverlayFrame, TrackingRunInfo } from "@/tracking/types";
 import { loadOverlayFrames } from "./overlay-frames";
@@ -93,7 +93,10 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
       // Paused, the camera still settles, so stepping frame by frame keeps the player in view.
       const crop = camera.update(box, Math.min((ms - last) / 1000, 0.1));
       last = ms;
-      if (el) el.style.transform = cropTransform(crop, 1 / EMBED_SCALE);
+      if (el) {
+        el.style.transform = cropTransform(crop, 1 / EMBED_SCALE);
+        el.style.setProperty("--ui-scale", String(stageUiScale(crop, 1 / EMBED_SCALE)));
+      }
       if (ms - lastStatusAt > 250) {
         lastStatusAt = ms;
         const loaded = windows.has(start);
@@ -109,6 +112,7 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
         el.style.transform = "";
         el.style.width = "";
         el.style.height = "";
+        el.style.removeProperty("--ui-scale");
       }
     };
     // `key` covers the film, run, player and names.

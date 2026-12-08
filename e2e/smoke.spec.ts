@@ -888,6 +888,50 @@ test("dragging or clicking a placed mark never places the next one", async ({ pa
   expect(errors).toEqual([]);
 });
 
+test("zoom in on a player with the scroll wheel while naming, and back out", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  // Start the video and pause it: the players' boxes are drawn on a started, paused video.
+  await page.keyboard.press(" ");
+  await page.waitForTimeout(600);
+  await page.keyboard.press(" ");
+  const player = page.locator("[data-youtube-player]").first();
+  const stage = player.locator("> div").first();
+  const box = page.getByRole("button", { name: /track \d+$/ }).first();
+  await expect(box).toBeVisible();
+  await expect(player.getByText("Scroll over a player to zoom in")).toBeVisible();
+  await expect(stage).not.toHaveAttribute("style", /scale/);
+
+  // The wheel over a player zooms in around them; the boxes zoom with the picture and stay clickable.
+  const at = (await box.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.wheel(0, -300);
+  await expect(stage).toHaveAttribute("style", /scale/);
+  await expect(player).toContainText(/\dx/);
+  const bigger = (await box.boundingBox())!;
+  expect(bigger.height).toBeGreaterThan(at.height);
+  await checkPage(page, "naming-zoom");
+  await box.click();
+  await expect(box).toHaveAttribute("aria-pressed", "true");
+
+  // Zoomed in, the wheel works anywhere on the picture, not only over a player.
+  const frame = (await player.boundingBox())!;
+  await page.mouse.move(frame.x + 12, frame.y + frame.height / 2);
+  await page.mouse.wheel(0, 300);
+  await page.mouse.wheel(0, 300);
+  await page.mouse.wheel(0, 300);
+  await expect(stage).not.toHaveAttribute("style", /scale/);
+
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.wheel(0, -300);
+  await expect(stage).toHaveAttribute("style", /scale/);
+  await page.getByRole("button", { name: "Whole picture" }).click();
+  await expect(stage).not.toHaveAttribute("style", /scale/);
+  expect(errors).toEqual([]);
+});
+
 // Last, since it adds clips to the film: two drafts with every name settled are accepted in one click, and the
 // voice draft with a name to check stays.
 test("accept every ready draft at once", async ({ page }) => {
