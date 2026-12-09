@@ -510,6 +510,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         postprocess.StitchParams(
             max_gap_sec=pp.stitch_max_gap_sec,
             max_dist_box_h=pp.stitch_max_dist_box_h,
+            max_overlap_sec=pp.stitch_max_overlap_sec,
             scene_cuts=tuple(scene_cuts),
         ),
     )
@@ -688,6 +689,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             "postprocess": {
                 "stitch_max_gap_sec": pp.stitch_max_gap_sec,
                 "stitch_max_dist_box_h": pp.stitch_max_dist_box_h,
+                "stitch_max_overlap_sec": pp.stitch_max_overlap_sec,
                 "interpolate_max_gap_sec": pp.interpolate_max_gap_sec,
                 "min_track_sec": pp.min_track_sec,
             },

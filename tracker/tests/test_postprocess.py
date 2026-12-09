@@ -94,3 +94,44 @@ def test_interpolates_short_gaps_at_processed_frames_only() -> None:
     assert [o.i for o in filled] == [2, 4, 6]
     assert filled[1].conf is None
     np.testing.assert_allclose(filled[1].box, [4, 0, 14, 30])
+
+
+OVERLAP = StitchParams(max_gap_sec=1.5, max_dist_box_h=1.5, max_overlap_sec=0.4)
+
+
+def boxed(tid: int, rows: list[tuple[float, float, float, float]], fps: float = 15) -> RawTrack:
+    """A track from (t, x, width, height) rows: one player whose box keeps its top-left corner."""
+    tr = RawTrack(track_id=tid)
+    for t, x, w, h in rows:
+        tr.obs.append(Obs(i=round(t * fps), t=t, box=np.array([x, 100, x + w, 100 + h]), conf=0.9))
+    return tr
+
+
+def test_joins_a_track_that_starts_on_top_of_one_ending() -> None:
+    # The night clip's tracks 3 and 15: mid-stride the detector boxed one player twice, a narrow box (the
+    # old track) and a wide one (a new track), for 0.2 s; then the narrow one died.
+    old = boxed(
+        3, [(k / 15, 100 + k, 10, 40) for k in range(60)] + [(k / 15, 160, 4, 37) for k in range(60, 64)]
+    )
+    new = boxed(15, [(k / 15, 160, 11, 37) for k in range(60, 90)])
+    out, joins = stitch([old, new], OVERLAP)
+    assert joins == 1 and len(out) == 1
+    times = [o.t for o in out[0].obs]
+    assert times == sorted(times) and len(times) == len(set(times)) == 90
+    assert out[0].obs[60].box[2] - out[0].obs[60].box[0] == 11  # the newer box wins where they overlapped
+
+
+def test_overlap_joining_is_off_by_default_and_limited_in_time() -> None:
+    def pair(first_new: int) -> list[RawTrack]:
+        old = boxed(1, [(k / 15, 100, 10, 40) for k in range(40)])
+        return [old, boxed(2, [(k / 15, 100, 12, 40) for k in range(first_new, 70)])]
+
+    assert stitch(pair(36), PARAMS)[1] == 0  # 0.2 s on top of each other, joining not turned on
+    assert stitch(pair(36), OVERLAP)[1] == 1
+    assert stitch(pair(30), OVERLAP)[1] == 0  # 0.6 s on top of each other: two people
+
+
+def test_does_not_join_a_neighbour_who_overlaps_in_time() -> None:
+    old = boxed(1, [(k / 15, 100, 10, 40) for k in range(40)])
+    beside = boxed(2, [(k / 15, 108, 10, 40) for k in range(36, 70)])  # a teammate shoulder to shoulder
+    assert stitch([old, beside], OVERLAP)[1] == 0

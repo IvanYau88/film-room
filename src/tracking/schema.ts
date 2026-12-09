@@ -233,6 +233,8 @@ export const pipelineSchema = z.object({
   postprocess: z.object({
     stitch_max_gap_sec: seconds,
     stitch_max_dist_box_h: z.number().min(0),
+    // Joining a track that starts on top of one ending (one player boxed twice); absent in older results.
+    stitch_max_overlap_sec: seconds.optional(),
     interpolate_max_gap_sec: seconds,
     min_track_sec: seconds,
   }),
