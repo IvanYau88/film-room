@@ -924,7 +924,10 @@ test("zoom in on a player with the scroll wheel while naming, and back out", asy
   await page.mouse.wheel(0, 300);
   await expect(stage).not.toHaveAttribute("style", /scale/);
 
-  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  // At the whole picture the wheel is YouTube's again, so a tick past it scrolls the page: find the player again.
+  await box.scrollIntoViewIfNeeded();
+  const back = (await box.boundingBox())!;
+  await page.mouse.move(back.x + back.width / 2, back.y + back.height / 2);
   await page.mouse.wheel(0, -300);
   await expect(stage).toHaveAttribute("style", /scale/);
   await page.getByRole("button", { name: "Whole picture" }).click();

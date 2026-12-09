@@ -1,11 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { cropTransform, EMBED_SCALE, FULL_FRAME, MIN_ZOOM_SIZE, stageUiScale, zoomCropAt, type Crop } from "@/tracking/follow";
 import { btn } from "./ui";
 
 const WHEEL_STEP = 1.25;
 const BUTTON_STEP = 1.6;
+
+function wholePicture(stage: HTMLDivElement) {
+  stage.style.width = "";
+  stage.style.height = "";
+  stage.style.transform = "";
+  stage.style.removeProperty("--ui-scale");
+  stage.querySelector("iframe")?.style.removeProperty("pointer-events");
+}
 
 /**
  * Zoom on the video, to click exactly: while placing field anchors (`FieldOverlay`) and while naming players
@@ -15,34 +23,20 @@ const BUTTON_STEP = 1.6;
  * `EMBED_SCALE` times larger while zoomed, so YouTube serves a sharper picture. Back to the whole picture
  * when it unmounts (the anchor is done, or naming ends).
  *
- * The wheel reaches it only from what is drawn over the video: the YouTube frame keeps its own. While
- * anchoring the marks layer covers the picture; while naming, the players' boxes do, and once zoomed in the
- * page covers the picture under the boxes (`onZoomed`) so the wheel and right-drag work anywhere on it.
+ * An iframe keeps its own wheel and pointer events, so at the whole picture only what is drawn over the
+ * video (the marks layer, the players' boxes) starts a zoom, and YouTube's own clicks still work. Zoomed in,
+ * the YouTube frame takes no pointer events, so the wheel and right-drag work anywhere on the picture.
  */
 export function VideoZoom({
   getStage,
   hint,
-  onZoomed,
 }: {
   getStage: () => HTMLDivElement | null;
   /** Shown beside the buttons at the whole picture; null hides the buttons until zoomed in. */
   hint: string | null;
-  onZoomed?: (zoomed: boolean) => void;
 }) {
   const [crop, setCrop] = useState<Crop>(FULL_FRAME);
-  const latest = useRef(crop);
-  useEffect(() => {
-    latest.current = crop;
-  });
-  const zoomedNow = crop.size < 1;
-  const report = useRef(onZoomed);
-  useEffect(() => {
-    report.current = onZoomed;
-  });
-  useEffect(() => {
-    report.current?.(zoomedNow);
-  }, [zoomedNow]);
-  useEffect(() => () => report.current?.(false), []);
+  const cropNow = useEffectEvent(() => crop);
 
   // The zoom on the stage: laid out large and scaled back down to show the crop.
   useEffect(() => {
@@ -53,23 +47,17 @@ export function VideoZoom({
       el.style.height = `${EMBED_SCALE * 100}%`;
       el.style.transform = cropTransform(crop, 1 / EMBED_SCALE);
       el.style.setProperty("--ui-scale", String(stageUiScale(crop, 1 / EMBED_SCALE)));
+      el.querySelector("iframe")?.style.setProperty("pointer-events", "none");
     } else {
-      el.style.width = "";
-      el.style.height = "";
-      el.style.transform = "";
-      el.style.removeProperty("--ui-scale");
+      wholePicture(el);
     }
   }, [crop, getStage]);
 
-  // Leaving anchoring puts the picture back.
+  // Unmounting (the anchor is done, or naming ends) puts the picture back.
   useEffect(
     () => () => {
       const el = getStage();
-      if (!el) return;
-      el.style.width = "";
-      el.style.height = "";
-      el.style.transform = "";
-      el.style.removeProperty("--ui-scale");
+      if (el) wholePicture(el);
     },
     [getStage],
   );
@@ -90,7 +78,7 @@ export function VideoZoom({
     const onDown = (e: PointerEvent) => {
       if (e.button !== 2) return;
       e.preventDefault();
-      drag = { x: e.clientX, y: e.clientY, crop: latest.current, id: e.pointerId };
+      drag = { x: e.clientX, y: e.clientY, crop: cropNow(), id: e.pointerId };
       box.setPointerCapture(e.pointerId);
     };
     const onMove = (e: PointerEvent) => {

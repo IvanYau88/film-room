@@ -108,8 +108,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [clips, setClips] = useState(initialClips);
   const [nowSec, setNowSec] = useState(0);
   const [playing, setPlaying] = useState(false);
-  // Zoomed in while naming players (`VideoZoom`): the picture under the boxes then takes the wheel and right-drag.
-  const [namingZoomed, setNamingZoomed] = useState(false);
   // Nothing is drawn over YouTube's poster image: boxes and lines wait for the video's first frame.
   const [started, setStarted] = useState(false);
   // Theater off (the default): video and clips on the left, the other panels in a column on the right that the
@@ -1526,7 +1524,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                     key="naming"
                     getStage={getStage}
                     hint={playing ? null : "Scroll over a player to zoom in"}
-                    onZoomed={setNamingZoomed}
                   />
                 ) : null
               }
@@ -1537,10 +1534,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 setStarted(hasStarted);
               }}
             >
-              {namingZoomed && !anchorDraft && !followId && (
-                // Zoomed in while naming: the picture between the boxes takes the wheel and right-drag, not YouTube.
-                <div className="absolute inset-0" data-zoom-catcher aria-hidden />
-              )}
               {tracking?.run && checkDraft && (
                 <CheckOverlay
                   run={tracking.run}
