@@ -696,7 +696,32 @@ After stitching, `crossings.py` finds every pair of tracks whose boxes overlappe
 
 `tracker reid` checks crossings again with the looks learned from names (`swap_checks`, for the coach's Swaps list), and also every **close approach**: another box's centre within 0.35 of the track's box heights, overlapping or not (`switch_checks`). For each, it compares the track's look over the 3 s before and after with how much that track's look usually drifts between 3 s stretches, so it also finds a track that took over a player whose own track ends there (a steal, which `swap_checks` leaves out). `tracker switch-eval RESULT --names NAMING.json` scores both against the switches in the coach's names (a name that changes, or ends more than 2 s before its track; the Name tab's naming export).
 
-On 11-11 the coach split tracks at 209 switches. 189 of them (90%) fall inside a close approach, and in only 137 of the 256 matching approaches did both tracks carry on. Before `switch_checks`, the swap checks found few: 43 of the 209 switches (21%) with 25% of their checks right on the reid-cnn run, and 10 of 209 (5%) with 11% right on the live CLIP run.
+On 11-11 the coach split tracks at 209 switches. 189 of them (90%) fall inside a close approach, and in only 137 of the 256 matching approaches did both tracks carry on. Before `switch_checks`, the swap checks found 43 of the 209 switches (21%) with 25% of their checks right on the reid-cnn run.
+
+**Measured on 11-11** (2026-12-09): `tracker reid` with `reid-clip.pt` over the live CLIP run's tracks, then `tracker switch-eval` (209 switches). Reid took 14.3 h on a 2-core laptop CPU (69,859 crops). The swap checks are the same as the live run's. The Swaps list shows every swap check, so the bar is the "all" row: 56 found at 32% (the 10 of 209 at 11% quoted here before was another count).
+
+| 11-11 | Checks | Right | Wrong | Unknown | Precision | Switches found |
+| --- | --- | --- | --- | --- | --- | --- |
+| swap_checks, all | 130 | 35 | 74 | 21 | 32% | 56 (27%) |
+| swap, ratio ≤ 0.5 | 49 | 14 | 29 | 6 | 33% | 24 (12%) |
+| swap, ratio ≤ 0.4 | 25 | 9 | 14 | 2 | 39% | 14 (7%) |
+| swap, ratio ≤ 0.3 | 7 | 4 | 3 | 0 | 57% | 7 (3%) |
+| switch_checks, all (score ≥ 1.5) | 1,809 | 211 | 1,009 | 589 | 17% | 131 (63%) |
+| switch, score ≥ 2 | 1,085 | 165 | 598 | 322 | 22% | 106 (51%) |
+| switch, score ≥ 2.5 | 680 | 133 | 363 | 184 | 27% | 91 (44%) |
+| switch, score ≥ 3 | 417 | 93 | 220 | 104 | 30% | 65 (31%) |
+| switch, score ≥ 4 | 175 | 52 | 86 | 37 | 38% | 41 (20%) |
+| switch, score ≥ 5 | 56 | 14 | 24 | 18 | 37% | 12 (6%) |
+
+Unknown: checks on tracks the coach never named there, neither right nor wrong. The bar for showing switch checks in the app was twice the switches the swap checks find at one cut-off, with precision no worse. **Not met**:
+- The closest is score ≥ 4, which finds 41 (three times swap ≤ 0.4's 14) at 38% against 39%.
+- Against every swap check (56 at 32%), no cut-off finds 112.
+
+**Other settings**, tuned on the first half of 11-11 and reported on the second (`scripts/switch-tune`: `reid_dump.py` saves the look samples once, `tune.py` reruns `switch_checks` with its settings changed). The grid: approach distance 0.25 to 0.7 box heights, window 1.5 to 4 s, margin 0 to 0.6 s, and drift per track (in use), per track with every step kept, or the film's usual drift for every track.
+- **First half** (134 switches; swap all 35 found at 37%): three settings passed, all at 0.7 box heights with the film's drift. The pick kept the 3 s window and 0.3 s margin, at score ≥ 2.5: 70 found at 38%.
+- **Second half** (75 switches, held out; swap all 21 found at 27%): it fails, with 39 found at 26%. At ≥ 2 it finds 42 at 19%, at ≥ 3 30 at 31%. The settings in use fail there too (≥ 2: 43 at 16%).
+
+So `switch_checks` stays in the header for further work, and the app does not show it. A track's look changes across most close approaches even when no one switched (at score ≥ 2, 598 of the 763 judged checks are wrong). Look again with a look model that drifts less within a player.
 
 ### Shirt switches (games)
 
