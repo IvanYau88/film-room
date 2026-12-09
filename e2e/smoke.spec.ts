@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { fakeYouTube } from "./fake-youtube";
 
 // The pages a coach uses, signed in as the development coach on the seeded film (e2e/seed.ts). Each page must
 // render with no console error (a hydration mismatch is one: it re-renders the page and drops the theme), keep
@@ -804,6 +805,88 @@ test("zoom in on the video while placing a field anchor, and back out", async ({
   expect(errors).toEqual([]);
 });
 
+test("adjust the field lines by dragging one mark, without placing the others again", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Field/ }).click();
+  const panel = page.locator('[data-tab="field"]');
+  const anchors = panel.getByRole("listitem");
+  const before = await anchors.count();
+
+  // "Adjust here" starts an anchor on this frame with every mark in the picture placed from the lines.
+  await page.getByRole("button", { name: "Adjust here" }).click();
+  const marks = page.getByRole("button", { name: /^Move / });
+  await expect(marks.first()).toBeVisible();
+  expect(await marks.count()).toBeGreaterThanOrEqual(4);
+  // The panel says what to do; nothing over the picture covers the marks along its edges.
+  await expect(page.locator("[data-youtube-player]").getByRole("status")).toHaveCount(0);
+
+  // Drag one mark: it follows the pointer and stays where it is let go; the others do not move.
+  const mark = page.getByRole("button", { name: "Move End A brick mark" });
+  const other = page.getByRole("button", { name: /^Move Centre of the field/ });
+  const otherAt = await other.boundingBox();
+  const from = (await mark.boundingBox())!;
+  const fx = from.x + from.width / 2;
+  const fy = from.y + from.height / 2;
+  await page.mouse.move(fx, fy);
+  await page.mouse.down();
+  await page.mouse.move(fx + 30, fy + 20, { steps: 5 });
+  await page.mouse.up();
+  const to = (await mark.boundingBox())!;
+  expect(to.x - from.x).toBeCloseTo(30, -1);
+  expect(to.y - from.y).toBeCloseTo(20, -1);
+  expect(await other.boundingBox()).toEqual(otherAt);
+  await checkPage(page, "anchor-drag");
+
+  // Saving keeps the other marks where the lines had them and adds the anchor; remove it again.
+  await panel.getByRole("button", { name: /^Save anchor/ }).click();
+  await expect(anchors).toHaveCount(before + 1);
+  await expect(marks).toHaveCount(0);
+  const added = anchors.filter({ hasText: "marks" }).first();
+  await added.getByRole("button", { name: "Remove" }).click();
+  await expect(anchors).toHaveCount(before);
+  expect(errors).toEqual([]);
+});
+
+test("dragging or clicking a placed mark never places the next one", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Field/ }).click();
+  await page.getByRole("button", { name: "Anchor this frame" }).click();
+  const hint = page.getByRole("status").filter({ hasText: /^Click: / });
+  const marks = page.getByRole("button", { name: /^Move / });
+
+  // Place the first mark once the picture takes clicks; the hint moves on to the second mark.
+  await expect(hint).toBeVisible();
+  const box = (await page.locator("[data-youtube-player]").boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.4);
+  await expect(marks).toHaveCount(1);
+  const waiting = await hint.textContent();
+
+  // Dragging the placed mark moves it, and the second mark still waits.
+  const from = (await marks.first().boundingBox())!;
+  const fx = from.x + from.width / 2;
+  const fy = from.y + from.height / 2;
+  await page.mouse.move(fx, fy);
+  await page.mouse.down();
+  await page.mouse.move(fx + 40, fy + 30, { steps: 5 });
+  await page.mouse.up();
+  await expect(marks).toHaveCount(1);
+  await expect(hint).toHaveText(waiting!);
+  const to = (await marks.first().boundingBox())!;
+  expect(to.x - from.x).toBeCloseTo(40, -1);
+
+  // A plain click on it places nothing either.
+  await marks.first().click();
+  await expect(marks).toHaveCount(1);
+  await expect(hint).toHaveText(waiting!);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(errors).toEqual([]);
+});
 
 // Last, since it adds clips to the film: two drafts with every name settled are accepted in one click, and the
 // voice draft with a name to check stays.
