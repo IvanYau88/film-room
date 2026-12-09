@@ -466,6 +466,25 @@ test("name everyone here proposes a set and confirms it", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("name everyone on the frame the coach chose (a roll call)", async ({ page }) => {
+  const errors = watchErrors(page);
+  // The busiest moment, then a frame of the coach's own a moment later: the set is proposed there.
+  const busiest = await (await page.request.get(`/api/films/${seed.filmId}/tracking/moment`)).json();
+  expect(busiest.atSec).not.toBeNull();
+  const mine = await (await page.request.get(`/api/films/${seed.filmId}/tracking/moment?at=${busiest.atSec + 0.5}`)).json();
+  expect(mine.atSec).toBeCloseTo(busiest.atSec + 0.5, 5);
+  expect(mine.tracks.length).toBeGreaterThan(0);
+  // Long after the film ends, nobody is on screen.
+  const empty = await (await page.request.get(`/api/films/${seed.filmId}/tracking/moment?at=99999`)).json();
+  expect(empty.atSec).toBeNull();
+  expect((await page.request.get(`/api/films/${seed.filmId}/tracking/moment?at=-1`)).status()).toBe(400);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  await expect(page.getByRole("button", { name: "On this frame" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("same name on two boxes is settled in one click", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

@@ -1273,6 +1273,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             onPreview={setMomentNames}
             onFocus={setMomentFocus}
             onNamed={() => setLabelVersion((v) => v + 1)}
+            getTime={getTime}
           />
         )}
 

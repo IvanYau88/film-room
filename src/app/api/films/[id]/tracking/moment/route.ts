@@ -39,8 +39,13 @@ async function load(id: string) {
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
-  const skip = new Set(ids(new URL(req.url).searchParams.get("skip")));
+  const search = new URL(req.url).searchParams;
+  const skip = new Set(ids(search.get("skip")));
   if (skip.size > MAX_SKIP || ![...skip].every(Number.isInteger)) throw new HttpError(400, "skip must be track ids");
+  // ?at=<YouTube seconds>: the frame the coach is paused on (a roll call, a huddle) instead of the busiest moment.
+  const atRaw = search.get("at");
+  const atSec = atRaw === null ? null : Number(atRaw);
+  if (atSec !== null && !(Number.isFinite(atSec) && atSec >= 0)) throw new HttpError(400, "at must be a time in seconds");
   const { repo, run, tracks, labels, rejected, players, votes } = await load(id);
   // People on the bench and the sideline are left out where the field is mapped.
   const offField = await loadOffField(repo, run);
@@ -81,6 +86,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
           logOdds: NUMBER_LOG_ODDS,
         }
       : null,
+    atT: atSec === null ? undefined : atSec - run.youtubeOffsetSec,
   });
   if (at === null) return NextResponse.json({ atSec: null, tracks: [], left: 0, busy: [] });
   const byTrack = new Map(picks.map((p) => [p.trackId, p]));

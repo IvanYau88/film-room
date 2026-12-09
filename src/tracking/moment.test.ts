@@ -36,6 +36,14 @@ describe("proposeMoment", () => {
     expect(some.here.map((t) => t.trackId)).toEqual([1, 3]);
   });
 
+  it("names the coach's own moment when asked, not the busiest one", () => {
+    const mine = proposeMoment({ ...input, atT: 25 });
+    expect(mine.at).toBe(25);
+    expect(mine.here.map((t) => t.trackId)).toEqual([4]);
+    // Nobody unnamed on that frame.
+    expect(proposeMoment({ ...input, atT: 15 }).at).toBeNull();
+  });
+
   it("finds nobody when everyone left is off the field", () => {
     expect(proposeMoment({ ...input, offField: new Set([1, 2, 3, 4]) }).at).toBeNull();
   });
