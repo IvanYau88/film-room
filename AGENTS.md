@@ -15,11 +15,13 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
 
 - Checks: `npm run lint`, `npm run typecheck`, `npm test` (all must stay clean). Before committing, run the `verify` skill (`.claude/skills/verify`: the checks, `npm run e2e` on the real pages, a look at the screenshots) and the `REVIEW.md` items whose trigger matches the diff.
 - Local dev needs no database or keys: leave `DATABASE_URL` unset (embedded PGlite in `.data/`) and set `LLM_PROVIDER=mock`.
-- Schema lives in `src/db/schema.ts`, with its SQL in `drizzle/` (`npm run db:generate`; CI fails if it is stale). Migrations run before the new code is live, so never drop or rename what the running code uses in the same deploy (README "Database changes", `src/db/migrations.test.ts`).
+- Schema lives in `src/db/schema.ts`, with its SQL in `drizzle/` (`npm run db:generate`; CI fails if it is stale).
+  Migrations run before the new code is live, so never drop or rename what the running code uses in the same deploy (README "Database changes", `src/db/migrations.test.ts`).
   Row level security on every table (`src/db/rls.test.ts`) and no prepared statements (lint) are enforced; connection options live in `poolConfigFor` (`src/db/connect.ts`).
 - Pure logic with colocated tests: `src/lib/` (clip ranges, roster matching, video clock, playback clock), `src/agent/` (graph, segmentation, commands), `src/summary/`, `src/voice/` (speech providers, Whisper chunking), `src/pen/` (stroke timing, freeze-frame replay, canvas drawing).
 - Speech providers implement `SpeechProvider` (`src/voice/provider.ts`) and hand the hook final words already on the video clock; the agent never sees provider details. Whisper runs in a Web Worker behind the `WhisperEngine` interface, which tests fake.
-- The agent graph is `src/agent/graph.ts`. The LLM is only reached through `LlmClient` (`src/llm/`), so tests pass a fake (lint refuses an SDK import elsewhere).
+- The agent graph is `src/agent/graph.ts`.
+  The LLM is only reached through `LlmClient` (`src/llm/`), so tests pass a fake (lint refuses an SDK import elsewhere).
 - Drafted clips are stored as `pending` and only count on player pages once the reviewer accepts them. Names the agent cannot resolve go in `clips.unresolved`; never guess them.
 - Player tracking worker: `tracker/` (Python 3.12, its own uv project; `tracker/README.md`).
   It runs natively on Windows for the AMD GPU (`tracker/scripts/windows.sh` from WSL), or on Linux with an NVIDIA GPU (`tracker/scripts/cuda.sh`), and is never imported by the app.
