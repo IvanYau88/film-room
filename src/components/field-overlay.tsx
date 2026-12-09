@@ -98,6 +98,12 @@ export function FieldOverlay({
   if (!paused || (!showLines && !draft)) return null;
   const rect = contentRect(run.width, run.height);
   const shown = !draft && view?.key === key ? view.view : null;
+  const markAt = (p: { landmark: Landmark["id"]; image: Vec2 }) => (dragging?.landmark === p.landmark ? dragging.at : p.image);
+  // The hint takes the first corner with no mark in it, so it never covers a mark or its label.
+  const hintCorner =
+    HINT_CORNERS.find((c) => !draft?.points.some((p) => c.holds(markAt(p))))?.className ?? "left-2 top-2";
+  // With every mark placed and none waiting for a click, the panel says what to do; the picture stays clear.
+  const hintShown = !draft || draft.tracing !== null || draft.next !== null || draft.points.length === 0;
 
   const place = (e: React.MouseEvent<HTMLDivElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
@@ -116,7 +122,6 @@ export function FieldOverlay({
 
   const grab = (landmark: Landmark["id"], at: Vec2) => (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return; // the right button pans the zoom
-    e.stopPropagation();
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragging({ landmark, at });
@@ -146,8 +151,8 @@ export function FieldOverlay({
 
   return (
     <div className={`absolute inset-0 ${draft ? "" : "pointer-events-none"}`} aria-label="Field">
-      {(error || (shown && !shown.mapped) || draft) && (
-        <p className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-black/70 px-2 py-1 text-xs text-white" role="status">
+      {(error || (shown && !shown.mapped) || draft) && hintShown && (
+        <p className={`pointer-events-none absolute ${hintCorner} z-10 rounded bg-black/70 px-2 py-1 text-xs text-white`} role="status">
           {draft
             ? draft.tracing
               ? `Click along: ${landmarkLabels.get(draft.tracing) ?? draft.tracing} (any points on it)`
@@ -168,8 +173,9 @@ export function FieldOverlay({
         ref={frameRef}
         className={`absolute ${draft ? "cursor-crosshair" : ""}`}
         style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` }}
-        onClick={draft ? place : undefined}
       >
+        {/* The picture to click on, under the marks: a click or drag on a mark never reaches it. */}
+        {draft && <div className="absolute inset-0" onClick={place} aria-hidden />}
         {shown?.lines && (
           <svg className="absolute inset-0 size-full overflow-hidden" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
             {shown.lines.map(([a, b], k) => (
@@ -203,7 +209,7 @@ export function FieldOverlay({
           )),
         )}
         {draft?.points.map((p) => {
-          const at = dragging?.landmark === p.landmark ? dragging.at : p.image;
+          const at = markAt(p);
           const label = landmarkLabels.get(p.landmark) ?? p.landmark;
           return (
             <span
@@ -222,8 +228,6 @@ export function FieldOverlay({
                 onPointerUp={drop}
                 onPointerCancel={() => setDragging(null)}
                 onKeyDown={nudge(p.landmark, p.image)}
-                // A drag ends in a click on the frame; it must not place the next mark there.
-                onClick={(e) => e.stopPropagation()}
               >
                 <span className="block size-3 rounded-full border-2 border-black bg-sky-400" />
               </button>
@@ -242,6 +246,13 @@ export function FieldOverlay({
 }
 
 /** Mappings are fetched in windows of this many seconds; the next one is fetched ahead while playing. */
+/** Where the anchoring hint may sit (bottom right holds the zoom buttons), and the part of the picture each covers. */
+const HINT_CORNERS: { className: string; holds: (at: Vec2) => boolean }[] = [
+  { className: "left-2 top-2", holds: ([x, y]) => x < 0.5 && y < 0.1 },
+  { className: "right-2 top-2", holds: ([x, y]) => x >= 0.5 && y < 0.1 },
+  { className: "bottom-2 left-2", holds: ([x, y]) => x < 0.5 && y > 0.9 },
+];
+
 const LIVE_WINDOW_SEC = 20;
 
 /**

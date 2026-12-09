@@ -820,6 +820,8 @@ test("adjust the field lines by dragging one mark, without placing the others ag
   const marks = page.getByRole("button", { name: /^Move / });
   await expect(marks.first()).toBeVisible();
   expect(await marks.count()).toBeGreaterThanOrEqual(4);
+  // The panel says what to do; nothing over the picture covers the marks along its edges.
+  await expect(page.locator("[data-youtube-player]").getByRole("status")).toHaveCount(0);
 
   // Drag one mark: it follows the pointer and stays where it is let go; the others do not move.
   const mark = page.getByRole("button", { name: "Move End A brick mark" });
@@ -845,6 +847,44 @@ test("adjust the field lines by dragging one mark, without placing the others ag
   const added = anchors.filter({ hasText: "marks" }).first();
   await added.getByRole("button", { name: "Remove" }).click();
   await expect(anchors).toHaveCount(before);
+  expect(errors).toEqual([]);
+});
+
+test("dragging or clicking a placed mark never places the next one", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Field/ }).click();
+  await page.getByRole("button", { name: "Anchor this frame" }).click();
+  const hint = page.getByRole("status").filter({ hasText: /^Click: / });
+  const marks = page.getByRole("button", { name: /^Move / });
+
+  // Place the first mark once the picture takes clicks; the hint moves on to the second mark.
+  await expect(hint).toBeVisible();
+  const box = (await page.locator("[data-youtube-player]").boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.4);
+  await expect(marks).toHaveCount(1);
+  const waiting = await hint.textContent();
+
+  // Dragging the placed mark moves it, and the second mark still waits.
+  const from = (await marks.first().boundingBox())!;
+  const fx = from.x + from.width / 2;
+  const fy = from.y + from.height / 2;
+  await page.mouse.move(fx, fy);
+  await page.mouse.down();
+  await page.mouse.move(fx + 40, fy + 30, { steps: 5 });
+  await page.mouse.up();
+  await expect(marks).toHaveCount(1);
+  await expect(hint).toHaveText(waiting!);
+  const to = (await marks.first().boundingBox())!;
+  expect(to.x - from.x).toBeCloseTo(40, -1);
+
+  // A plain click on it places nothing either.
+  await marks.first().click();
+  await expect(marks).toHaveCount(1);
+  await expect(hint).toHaveText(waiting!);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(errors).toEqual([]);
 });
 
