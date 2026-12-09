@@ -10,7 +10,8 @@ Background for each area is in `AGENTS.md` and `README.md`; read the section for
 2. Any change under `src/`: `npm run e2e` (set `PLAYWRIGHT_CHROME` to an installed Chrome if Playwright has none).
 3. Open `test-results/e2e/shots/*.png` for every screen you touched: wrapping, overlap, empty states, dark theme.
 4. A new screen, tab or panel gets a visit in `e2e/smoke.spec.ts`.
-5. Naming or tracking logic: `npm run naming:check`; more wrong names does not ship. Log dead ends in `IMPOSSIBLE.md`.
+5. Naming or tracking logic: `npm run naming:check`; more wrong names does not ship.
+   Log dead ends in `IMPOSSIBLE.md`.
 6. After merge, open the changed screen on the live site and read the console.
 7. Local dev needs no keys: leave `DATABASE_URL` unset and set `LLM_PROVIDER=mock`.
 
