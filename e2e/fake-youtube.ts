@@ -24,10 +24,11 @@ const script = (duration: number) => `
       this.rate = 1;
       this.last = performance.now();
       // An iframe like the real embed, so the wheel and clicks over the picture behave as they do on YouTube.
+      // It keeps its first, empty document and the picture is its own background: a srcdoc or src would be a
+      // navigation, and Playwright sometimes never sees it finish, so the page never counts as network-idle.
       const frame = document.createElement("iframe");
       frame.dataset.fakeYoutube = "";
-      frame.style.cssText = "width:100%;height:100%;border:0;display:block";
-      frame.srcdoc = "<body style='margin:0;height:100vh;background:linear-gradient(135deg,#1f3a1f,#2f4f2f)'></body>";
+      frame.style.cssText = "width:100%;height:100%;border:0;display:block;background:linear-gradient(135deg,#1f3a1f,#2f4f2f)";
       mount.replaceWith(frame);
       this.frame = frame;
       this.timer = setInterval(() => this.advance(), 50);
