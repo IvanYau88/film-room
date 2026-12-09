@@ -4,7 +4,27 @@ import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "rea
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { fieldLines, type Vec2 } from "@/tracking/field";
-import { COLOUR_PARTS, DEFAULT_VIEW, nextRotation, PALETTE, parseViews, rotatePoint, viewSize, type ColourPart, type MapView, type PaletteName } from "./map-view";
+import {
+  COLOUR_PARTS,
+  DEFAULT_LAYERS,
+  DEFAULT_VIEW,
+  DOT_SIZES,
+  dotOpacity,
+  FADED_OPACITY,
+  nextRotation,
+  PALETTE,
+  parseLayers,
+  parseViews,
+  rotatePoint,
+  serializeLayers,
+  viewSize,
+  type ColourPart,
+  type DotSize,
+  type Layer,
+  type MapView,
+  type Others,
+  type PaletteName,
+} from "./map-view";
 import { discOnMap, FOLLOW_TRAIL_SEC, followPath, isFollowed, markPairs, openLanes, playersAt, type FieldMapWindow, type Followed, type MapPlayer } from "@/tracking/field-map";
 import type { Team } from "@/tracking/field-metrics";
 import type { TrackingRunInfo } from "@/tracking/types";
@@ -110,6 +130,24 @@ const oldFlipped = storedSetting<string[]>(
   (ids) => (ids.length ? JSON.stringify(ids) : null),
 );
 
+/** What the map draws, the same for every film in this browser (`map-view.ts`). */
+const layersSetting = storedSetting("film-room:map-layers", parseLayers, serializeLayers);
+
+const LAYER_LABELS: Record<Layer, string> = {
+  teamA: "Team 1",
+  teamB: "Team 2",
+  unknown: "Players with no team",
+  names: "Names",
+  marking: "Marking lines",
+  disc: "Disc",
+  discTrail: "Disc trail",
+  space: "Open space",
+  trail: "Followed player's path",
+  lines: "Field lines",
+};
+const OTHERS_LABELS: Record<Others, string> = { fade: "Fade them", hide: "Hide them", show: "Show as normal" };
+const DOT_LABELS: Record<DotSize, string> = { small: "Small", medium: "Medium", large: "Large" };
+
 const PART_LABELS: Record<ColourPart, string> = { A: "Team 1", B: "Team 2", disc: "Disc", space: "Open space" };
 
 /**
@@ -131,6 +169,9 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   const [flippedBefore] = useStoredSetting(oldFlipped, []);
   const mapView: MapView = views[filmId] ?? (flippedBefore.includes(filmId) ? { ...DEFAULT_VIEW, rotation: 180 } : DEFAULT_VIEW);
   const setView = (v: MapView) => setViews({ ...views, [filmId]: v });
+  const [layers, setLayers] = useStoredSetting(layersSetting, DEFAULT_LAYERS);
+  const { show } = layers;
+  const toggle = (l: Layer) => setLayers({ ...layers, show: { ...show, [l]: !show[l] } });
   const windows = useMemo(() => (loaded.key === key ? loaded.windows : new Map<number, MapResponse>()), [loaded, key]);
   const error = failed === key;
 
@@ -206,12 +247,12 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   // Open space: from the player holding the disc, the cones the other team leaves (`openLanes`).
   const holder = found?.holder != null ? placed.find((p) => p.trackId === found.holder) : undefined;
   const lanes =
-    found && holder?.team
+    show.space && found && holder?.team
       ? openLanes(found.at, placed.filter((p) => p.team !== null && p.team !== holder.team).map((p) => p.at), field).map(turn)
       : null;
   const players = placed.map((p) => ({ ...p, at: turn(p.at) }));
   const followed = follow ? placed.find((p) => isFollowed(p, follow)) : undefined;
-  const trail = follow ? followPath(frames, follow, t).map((piece) => piece.map(turn)) : [];
+  const trail = follow && show.trail ? followPath(frames, follow, t).map((piece) => piece.map(turn)) : [];
   // Named players on the loaded stretch of map, for the follow list.
   const followable = [...new Set(frames.flatMap((f) => f.players.map((p) => p.playerId)).filter((id): id is string => id !== null))]
     .map((id) => ({ id, name: names.get(id) ?? "Unknown" }))
@@ -235,8 +276,16 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
     }
   };
   // Distances do not change with the turn, so the pairs come from the drawn points.
-  const pairs = markPairs(players);
-  const disc = found && { ...found, at: turn(found.at), trail: found.trail.map(turn) };
+  const pairs = show.marking ? markPairs(players) : [];
+  const disc = show.disc && found && { ...found, at: turn(found.at), trail: found.trail.map(turn) };
+  // While a followed player is on the map, everyone else is faded or left out (`dotOpacity`), and so is what
+  // belongs to them: marking lines that do not touch the followed player, and the open space.
+  const focused = followed !== undefined;
+  const opacityOf = (p: MapPlayer) => dotOpacity(p.team, isFollowed(p, follow), focused, layers);
+  const drawn = players.map((p) => ({ p, opacity: opacityOf(p) })).filter((d): d is { p: MapPlayer; opacity: number } => d.opacity !== null);
+  const shownIds = new Set(drawn.map((d) => d.p.trackId));
+  const fadeRest = focused && layers.others !== "show" ? FADED_OPACITY : 1;
+  const dotScale = DOT_SIZES[layers.dotSize];
   const shirts = teamColours(current.colors);
   const picked = (part: ColourPart): string | null => {
     const name = mapView.colours[part];
@@ -264,7 +313,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
         viewBox={view}
         className="mx-auto max-h-[55vh] w-full rounded-lg"
         role="img"
-        aria-label={`Field map: ${players.length} players${disc ? ", the disc" : ""}${lanes ? ", open space" : ""}`}
+        aria-label={`Field map: ${drawn.length} players${disc ? ", the disc" : ""}${lanes ? ", open space" : ""}`}
       >
         <defs>
           {/* A soft white halo, so dots of any shirt colour stand out on the grass. */}
@@ -286,12 +335,13 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
             <rect {...box(field.length - field.endzone, 0, field.length, field.width)} fill={COLOURS.endzone} />
           </>
         )}
-        {fieldLines(field).map(([a, b]) => [turn(a), turn(b)] as const).map(([a, b], k) => (
+        {show.lines && fieldLines(field).map(([a, b]) => [turn(a), turn(b)] as const).map(([a, b], k) => (
           <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={COLOURS.chalk} strokeWidth={0.25} />
         ))}
         {lanes && (
           <polygon
             data-open-space
+            opacity={fadeRest}
             points={lanes.map(([x, y]) => `${x},${y}`).join(" ")}
             fill={spaceColour}
             fillOpacity={0.22}
@@ -301,7 +351,9 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
             strokeLinejoin="round"
           />
         )}
-        {pairs.map(([a, b]) => (
+        {pairs
+          .filter(([a, b]) => shownIds.has(a.trackId) && shownIds.has(b.trackId))
+          .map(([a, b]) => (
           <line
             key={`${a.trackId}-${b.trackId}`}
             data-mark-pair
@@ -312,6 +364,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
             stroke="rgb(255 255 255 / 0.55)"
             strokeWidth={0.3}
             strokeDasharray="0.8 0.5"
+            opacity={focused && !isFollowed(a, follow) && !isFollowed(b, follow) ? fadeRest : 1}
           />
         ))}
         {trail.map((piece, k) => (
@@ -327,10 +380,13 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
             strokeLinejoin="round"
           />
         ))}
-        {players.map((p) => (
+        {drawn.map(({ p, opacity }) => (
           <Dot
             key={p.trackId}
             p={p}
+            opacity={opacity}
+            scale={dotScale}
+            showName={show.names || isFollowed(p, follow)}
             colour={p.team ? colours[p.team] : COLOURS.unknown}
             glow={glow}
             name={p.playerId ? names.get(p.playerId) ?? null : null}
@@ -340,7 +396,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
         ))}
         {disc && (
           <g data-disc>
-            {disc.trail.length > 1 && (
+            {show.discTrail && disc.trail.length > 1 && (
               <polyline
                 points={disc.trail.map(([x, y]) => `${x},${y}`).join(" ")}
                 fill="none"
@@ -355,7 +411,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
             <circle
               cx={disc.at[0] + (disc.holder !== null ? 1.2 : 0)}
               cy={disc.at[1] - (disc.holder !== null ? 1.2 : 0)}
-              r={0.7}
+              r={0.7 * dotScale}
               data-colour={discColour}
               fill={discColour}
               stroke="#111827"
@@ -366,24 +422,30 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
         )}
       </svg>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-soft">
-        {(["A", "B"] as const).map((team) => (
+        {(["A", "B"] as const).filter((team) => show[team === "A" ? "teamA" : "teamB"]).map((team) => (
           <span key={team} className="inline-flex items-center gap-1.5">
             <span aria-hidden className="inline-block size-2.5 rounded-full ring-1 ring-white/80" style={{ background: colours[team] }} />
             {teamLabel(team)} <span className="tabular-nums">{counts[team]}</span>
           </span>
         ))}
-        <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="inline-block w-4 border-t border-dashed border-current" />
-          Marking (within 5 m)
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="inline-block size-1.5 rounded-full ring-1 ring-black/40" style={{ background: discColour }} />
-          Disc
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="inline-block size-2.5 rounded-sm opacity-60 ring-1 ring-white/50" style={{ background: spaceColour }} />
-          Open space from the disc
-        </span>
+        {show.marking && (
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden className="inline-block w-4 border-t border-dashed border-current" />
+            Marking (within 5 m)
+          </span>
+        )}
+        {show.disc && (
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden className="inline-block size-1.5 rounded-full ring-1 ring-black/40" style={{ background: discColour }} />
+            Disc
+          </span>
+        )}
+        {show.space && (
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden className="inline-block size-2.5 rounded-sm opacity-60 ring-1 ring-white/50" style={{ background: spaceColour }} />
+            Open space from the disc
+          </span>
+        )}
         <button
           type="button"
           onClick={() => setView({ ...mapView, rotation: nextRotation(rotation) })}
@@ -452,8 +514,52 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
           ))}
         </div>
       </details>
+      <details className="text-xs" data-map-layers>
+        <summary className="cursor-pointer text-soft">Show on the map</summary>
+        <div className="mt-2 space-y-2">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+            {(Object.keys(LAYER_LABELS) as Layer[]).map((l) => (
+              <label key={l} className="flex items-center gap-2">
+                <input type="checkbox" checked={show[l]} onChange={() => toggle(l)} />
+                {l === "teamA" || l === "teamB" ? teamLabel(l === "teamA" ? "A" : "B") : LAYER_LABELS[l]}
+              </label>
+            ))}
+          </div>
+          <label className="flex items-center gap-2">
+            <span className="w-40 shrink-0">Others while following</span>
+            <select
+              className={`${fieldClass} min-w-0 flex-1 !py-1 !text-xs`}
+              value={layers.others}
+              onChange={(e) => setLayers({ ...layers, others: e.target.value as Others })}
+            >
+              {(Object.keys(OTHERS_LABELS) as Others[]).map((o) => (
+                <option key={o} value={o}>
+                  {OTHERS_LABELS[o]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-2">
+            <span className="w-40 shrink-0">Dot size</span>
+            <select
+              className={`${fieldClass} min-w-0 flex-1 !py-1 !text-xs`}
+              value={layers.dotSize}
+              onChange={(e) => setLayers({ ...layers, dotSize: e.target.value as DotSize })}
+            >
+              {(Object.keys(DOT_LABELS) as DotSize[]).map((d) => (
+                <option key={d} value={d}>
+                  {DOT_LABELS[d]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className={`${btn} px-2 py-0.5 text-xs`} onClick={() => setLayers(DEFAULT_LAYERS)}>
+            Show everything
+          </button>
+        </div>
+      </details>
       <p className="text-xs text-soft">
-        From the field mapping and shirt colours: an estimate. Rotation and colours are kept for this film in this browser. Click a dot (or pick a name) to draw where that player ran over the last {FOLLOW_TRAIL_SEC} s. Mapped moments only. Between throws the disc is shown with
+        From the field mapping and shirt colours: an estimate. Rotation and colours are kept for this film in this browser, what the map shows for every film. Click a dot (or pick a name) to draw where that player ran over the last {FOLLOW_TRAIL_SEC} s, with everyone else faded. Mapped moments only. Between throws the disc is shown with
         the catcher or the next thrower, whoever is nearer in time. Open space is where a throw from the disc gets before
         a defender is in the way, shaded in the colour of the team with the disc.
       </p>
@@ -480,7 +586,13 @@ function Dot({
   name,
   followed,
   onPick,
+  opacity,
+  scale,
+  showName,
 }: {
+  opacity: number;
+  scale: number;
+  showName: boolean;
   p: MapPlayer;
   colour: string;
   glow: string;
@@ -488,16 +600,23 @@ function Dot({
   followed: boolean;
   onPick: () => void;
 }) {
-  const first = name?.split(" ")[0] ?? null;
+  const first = showName ? (name?.split(" ")[0] ?? null) : null;
   return (
-    <g data-player={p.team ?? "unknown"} data-followed={followed || undefined} className="cursor-pointer" onClick={onPick}>
+    <g
+      data-player={p.team ?? "unknown"}
+      data-followed={followed || undefined}
+      data-faded={opacity < 1 || undefined}
+      opacity={opacity}
+      className="cursor-pointer"
+      onClick={onPick}
+    >
       <title>{`${name ?? `Track ${p.trackId}`}: click to ${followed ? "stop following" : "follow"}`}</title>
-      {followed && <circle cx={p.at[0]} cy={p.at[1]} r={2.4} fill="none" stroke="#ffffff" strokeWidth={0.35} />}
-      <circle cx={p.at[0]} cy={p.at[1]} r={1.4} fill={colour} stroke="#ffffff" strokeWidth={0.3} filter={`url(#${glow})`} />
+      {followed && <circle cx={p.at[0]} cy={p.at[1]} r={2.4 * scale} fill="none" stroke="#ffffff" strokeWidth={0.35} />}
+      <circle cx={p.at[0]} cy={p.at[1]} r={1.4 * scale} fill={colour} stroke="#ffffff" strokeWidth={0.3} filter={`url(#${glow})`} />
       {first && (
         <text
           x={p.at[0]}
-          y={p.at[1] - 2.2}
+          y={p.at[1] - 2.2 * scale}
           textAnchor="middle"
           fontSize={2.6}
           fill="#ffffff"

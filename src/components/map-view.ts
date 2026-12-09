@@ -90,3 +90,78 @@ export function rotatePoint([x, y]: Vec2, length: number, width: number, rotatio
       return [x, y];
   }
 }
+
+/** The parts of the map the coach can switch off. */
+export const LAYERS = ["teamA", "teamB", "unknown", "names", "marking", "disc", "discTrail", "space", "trail", "lines"] as const;
+export type Layer = (typeof LAYERS)[number];
+
+/** While following a player: everyone else drawn as normal, faded or left out. */
+export const OTHERS = ["fade", "hide", "show"] as const;
+export type Others = (typeof OTHERS)[number];
+
+export const DOT_SIZES = { small: 0.75, medium: 1, large: 1.35 } as const;
+export type DotSize = keyof typeof DOT_SIZES;
+
+/** What the map draws, the same for every film in this browser. */
+export interface MapLayers {
+  show: Record<Layer, boolean>;
+  others: Others;
+  dotSize: DotSize;
+}
+
+export const DEFAULT_LAYERS: MapLayers = {
+  show: Object.fromEntries(LAYERS.map((l) => [l, true])) as Record<Layer, boolean>,
+  others: "fade",
+  dotSize: "medium",
+};
+
+/** How faded everyone else is while following a player (`others: "fade"`). */
+export const FADED_OPACITY = 0.2;
+
+/** The stored layers; anything missing or unreadable keeps its default. */
+export function parseLayers(raw: string | null): MapLayers {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(raw ?? "{}");
+  } catch {
+    return DEFAULT_LAYERS;
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return DEFAULT_LAYERS;
+  const { show, others, dotSize } = doc as { show?: unknown; others?: unknown; dotSize?: unknown };
+  const out: MapLayers = {
+    show: { ...DEFAULT_LAYERS.show },
+    others: OTHERS.includes(others as Others) ? (others as Others) : DEFAULT_LAYERS.others,
+    dotSize: typeof dotSize === "string" && dotSize in DOT_SIZES ? (dotSize as DotSize) : DEFAULT_LAYERS.dotSize,
+  };
+  if (show && typeof show === "object") {
+    for (const l of LAYERS) {
+      const v = (show as Record<string, unknown>)[l];
+      if (typeof v === "boolean") out.show[l] = v;
+    }
+  }
+  return out;
+}
+
+/** The layers to store, or null when they are all the defaults. */
+export function serializeLayers(v: MapLayers): string | null {
+  const same = v.others === DEFAULT_LAYERS.others && v.dotSize === DEFAULT_LAYERS.dotSize && LAYERS.every((l) => v.show[l]);
+  return same ? null : JSON.stringify(v);
+}
+
+/**
+ * How opaque a player's dot is: 1, or faded while another player is followed and on the map; null when it is
+ * not drawn at all (its team is switched off, or everyone else is hidden while following). The followed player
+ * is always drawn.
+ */
+export function dotOpacity(
+  team: "A" | "B" | null,
+  isFollowed: boolean,
+  followedOnMap: boolean,
+  layers: MapLayers,
+): number | null {
+  if (isFollowed) return 1;
+  const shown = team === "A" ? layers.show.teamA : team === "B" ? layers.show.teamB : layers.show.unknown;
+  if (!shown) return null;
+  if (!followedOnMap) return 1;
+  return layers.others === "hide" ? null : layers.others === "fade" ? FADED_OPACITY : 1;
+}
