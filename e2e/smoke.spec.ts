@@ -386,6 +386,23 @@ test("on a phone: Next and Previous clip buttons, and swiping under the video", 
   expect(errors).toEqual([]);
 });
 
+test("print a player's clip sheet, grouped by kind", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  await page.getByRole("link", { name: "Print sheet" }).click();
+  await expect(page).toHaveURL(new RegExp(`/players/${seed.playerSlug}/print$`));
+  await expect(page.getByRole("region", { name: "Positive" })).toContainText("Good cut");
+  await expect(page.getByRole("region", { name: "Coaching point" })).toContainText("Face the thrower");
+  await expect(page.getByRole("button", { name: "Print" })).toBeVisible();
+  // On paper: no top bar, no buttons.
+  await page.emulateMedia({ media: "print" });
+  await expect(page.getByRole("button", { name: "Print" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeHidden();
+  await checkPage(page, "player-print");
+  await page.emulateMedia({ media: "screen" });
+  expect(errors).toEqual([]);
+});
+
 test("player page keys: N and P move through the clips", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/players/${seed.playerSlug}`);

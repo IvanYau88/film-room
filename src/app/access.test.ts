@@ -350,7 +350,7 @@ describe("pages", () => {
   });
 
   it("finds the pages", () => {
-    expect(pages.map((p) => p.path).sort()).toEqual(["", "account", "films/[id]", "join/[code]", "players", "players/[slug]", "roster", "sign-in", "waiting"]);
+    expect(pages.map((p) => p.path).sort()).toEqual(["", "account", "films/[id]", "join/[code]", "players", "players/[slug]", "players/[slug]/print", "roster", "sign-in", "waiting"]);
   });
 
   it("send a signed-out visitor to sign in, and back afterwards", async () => {
@@ -376,9 +376,10 @@ describe("pages", () => {
     signIn(joshAccount);
     for (const p of teamPages()) {
       const outcome = await callPage(p.file, paramsFor(p.params, ryan.slug));
-      expect(outcome, p.path).toBe(p.path === "players/[slug]" ? "404" : `redirect /players/${josh.slug}`);
+      expect(outcome, p.path).toBe(p.path.startsWith("players/[slug]") ? "404" : `redirect /players/${josh.slug}`);
     }
     expect(await callPage("./players/[slug]/page.tsx", { slug: josh.slug })).toBe("rendered");
+    expect(await callPage("./players/[slug]/print/page.tsx", { slug: josh.slug })).toBe("rendered");
     expect(await callPage("./waiting/page.tsx", {})).toBe(`redirect /players/${josh.slug}`);
     expect(await callPage("./account/page.tsx", {})).toBe("rendered");
   });

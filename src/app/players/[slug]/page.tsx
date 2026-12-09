@@ -41,7 +41,14 @@ export default async function PlayerPage({ params, searchParams }: Props) {
           Back to team
         </Link>
       )}
-      <h1 className="mb-4 mt-1 text-3xl font-semibold tracking-tight">{page.player.name}</h1>
+      <div className="mb-4 mt-1 flex items-baseline justify-between gap-3">
+        <h1 className="text-3xl font-semibold tracking-tight">{page.player.name}</h1>
+        {page.clips.length > 0 && (
+          <Link href={`/players/${slug}/print`} className="text-sm text-soft underline underline-offset-2 hover:text-ink">
+            Print sheet
+          </Link>
+        )}
+      </div>
       <PlayerClient player={page.player} clips={page.clips} roster={page.roster} summary={page.summary} coach={page.coach} followClipIds={page.followClipIds} openClipId={clipId} />
     </div>
   );

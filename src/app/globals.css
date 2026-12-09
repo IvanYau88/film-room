@@ -155,6 +155,18 @@ body::before {
     var(--chalk);
 }
 
+/* Paper (the clip sheet): white page, black ink, no atmosphere, whatever the theme. */
+@media print {
+  html,
+  body {
+    background: #fff;
+    color: #000;
+  }
+  body::before {
+    display: none;
+  }
+}
+
 h1,
 h2,
 h3 {
