@@ -26,7 +26,7 @@ npm run dev
 ```
 
 With `DATABASE_URL` unset, the app uses an embedded Postgres (PGlite) stored in `.data/pglite`, migrates itself and seeds the 22-name roster, so you can try it with nothing else configured.
-Sign-in needs no setup either: in `npm run dev`, with `AUTH_SECRET` unset, the sign-in page also lets you sign in as the coach or as any player (see [Team login](#team-login)).
+Sign-in needs no setup either: in `npm run dev`, with `AUTH_SECRET` unset, the sign-in page also lets you sign in as the admin, a coach or any player (see [Team login](#team-login)).
 
 To use the real services, fill in `.env.local`:
 
@@ -223,12 +223,13 @@ Players join the team through an invite link from the coach.
 
 | Who | Gets in by | Sees |
 | --- | --- | --- |
-| Coach | An account made (or joined) with `COACH_SETUP_CODE` | Everything: films, the review screen, every player page, the roster, the Team login panel, summaries, coach notes and tracking. |
+| Admin | A coach an admin made an admin on the Team page (the team's first coach is one) | Everything a coach sees, plus the tracking's own work: naming players on the video, setting up the field, the tracking panels and queueing films for the helper. |
+| Coach | An account made (or joined) with `COACH_SETUP_CODE` | Films, the review screen, every player page, the roster, the Team login panel, summaries and coach notes. From tracking, the names on the video, Follow a player, the Map, the Stats and the Throws, but none of the setup behind them. |
 | Player | An account that joined with the invite and that the coach linked to their roster name | Their own page only: their accepted clips with the shared note and the coach's drawings, and their latest summary. Read-only. |
 | Anyone else | An account that has not joined, or a player not linked to a name yet | Only a waiting page (and their own password). |
 
 A player never sees coach notes, voice transcripts, unconfirmed drafts, the other players in a clip, other players' pages, the review screen or anything from tracking except their own follow path (below).
-Every API route and page checks this on the server (`src/auth/server.ts`), and `src/app/access.test.ts` calls every route and page as a signed-out visitor, an account not on the team, a player and the coach.
+Every API route and page checks this on the server (`src/auth/server.ts`), and `src/app/access.test.ts` calls every route and page as a signed-out visitor, an account not on the team, a player, a coach and an admin.
 The player's copy of a clip is built field by field in `clipForPlayer` (`src/auth/viewer.ts`), so a field added to clips later stays hidden until someone decides players may see it.
 Summaries are written from the shared notes only, never from coach notes, because players read them.
 
@@ -247,6 +248,14 @@ Why the coach links the name, rather than the player picking it: it is one step 
 **Coaches.** The first coach makes an account with `COACH_SETUP_CODE` typed in the "Invite code" field of **Create account** (an account not on the team yet can type it on its waiting page instead).
 Every account made with the code is a coach, so keep it secret; once your coaches have accounts you can remove it from the environment and redeploy, and set it again whenever you need to add a coach.
 A coach can take another coach off the team, but not themselves.
+
+**Admins.** An admin is a coach who also does the tracking's work, so the other coaches see the film without it.
+The team's first coach is its admin, and every coach from before admins existed became one.
+On **Team**, an admin presses **Make admin** or **Make coach** next to a coach; the last admin cannot stop being one, so the team always has one.
+Only an admin can reset an admin's password or take an admin off the team.
+**View as coach** in the header shows an admin the app as a coach sees it, with a line at the top and **Back to admin view** to return; it lasts on that browser until they go back.
+**View as player** on a player's page shows the admin that page exactly as the player sees it, and playing a clip there marks nothing watched.
+Why a flag on coach accounts rather than a third role: everything a coach may do, an admin may do too, so each check stays "is this a coach" plus one more where it matters (`requireAdmin()`, `adminOnly()`).
 
 **Passwords.** Passwords need at least 8 characters and are hashed with scrypt (`src/auth/passwords.ts`).
 Anyone signed in can change theirs by clicking their name in the header.

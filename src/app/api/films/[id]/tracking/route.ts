@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import { prepareRun, TrackingImportError, trackerJobSource } from "@/tracking/import";
 import { TrackingSchemaError } from "@/tracking/schema";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { isRequestActive } from "@/tracking/types";
 import { HttpError, parseBody, route, type Ctx } from "../../../_lib";
 
@@ -17,7 +17,7 @@ async function filmOr404(id: string) {
 }
 
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await filmOr404(id);
   // The run's info only: names come with the frames that draw them.
@@ -28,7 +28,7 @@ const importSchema = z.object({ jobId: z.string().trim().min(1).max(64) });
 
 /** Import a finished job from the tracker service (TRACKER_URL, TRACKER_API_TOKEN), replacing any run. */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  const config = await requireCoach();
+  const config = await requireAdmin();
   const { id } = await params;
   const { jobId } = await parseBody(req, importSchema);
   if (!config.trackerUrl || !config.trackerToken) {
@@ -49,7 +49,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
 const patchSchema = z.object({ youtubeOffsetSec: z.number().min(-86_400).max(86_400) });
 
 export const PATCH = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const { youtubeOffsetSec } = await parseBody(req, patchSchema);
   const run = await (await filmOr404(id)).setTrackingOffset(id, youtubeOffsetSec);
@@ -59,7 +59,7 @@ export const PATCH = route(async (req: Request, { params }: Ctx) => {
 
 /** Remove the film's run. Refused (409) while a "Track this film" request is queued or running: cancel it first. */
 export const DELETE = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await filmOr404(id);
   const request = await repo.getTrackingRequest(id);

@@ -43,6 +43,8 @@ export interface TeamAccount {
   id: string;
   username: string;
   role: "coach" | "player";
+  /** A coach who also runs the tracking (`accounts.admin`). */
+  admin: boolean;
   /** The roster player a player account is linked to; null until the coach links it. */
   player: { id: string; name: string } | null;
   createdAt: string;

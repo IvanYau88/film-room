@@ -4,7 +4,7 @@ import { detectCuts, possessionFromFlights } from "@/tracking/cuts";
 import { loadFieldWindow, windowField } from "@/tracking/field-load";
 import { inPlayByFrame, onlyInPlay } from "@/tracking/in-play";
 import { anchorField } from "@/tracking/field";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { trackTeams } from "@/tracking/teams";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, route, type Ctx } from "../../../../_lib";
@@ -17,7 +17,7 @@ const MAX_WINDOW_SEC = 300;
  * (`cuts.ts`). Needs a field anchor in the window; drafts for the coach, never clips on their own.
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const url = new URL(req.url);
   const from = Number(url.searchParams.get("from"));

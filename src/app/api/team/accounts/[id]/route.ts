@@ -29,6 +29,10 @@ export const DELETE = route(async (_req: Request, { params }: Ctx) => {
   const coach = await coachOnly();
   const { id } = await params;
   if (id === coach.accountId) throw new HttpError(400, "You cannot take yourself off the team");
-  if (!isUuid(id) || !(await (await getRepo()).removeFromTeam(id))) throw new HttpError(404, "Account not found");
+  const repo = await getRepo();
+  const account = isUuid(id) ? await repo.getAccount(id) : null;
+  if (!account?.role) throw new HttpError(404, "Account not found");
+  if (account.admin && !coach.admin) throw new HttpError(403, "Only an admin can take an admin off the team");
+  if (!(await repo.removeFromTeam(id))) throw new HttpError(404, "Account not found");
   return new NextResponse(null, { status: 204 });
 });

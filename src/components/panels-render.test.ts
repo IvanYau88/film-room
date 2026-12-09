@@ -76,6 +76,7 @@ describe("Throws panel", () => {
         drafted: [],
         roster,
         busy: false,
+        canNameBoxes: true,
         onGo: noop,
         onPlay: noop,
         onDraft: noop,

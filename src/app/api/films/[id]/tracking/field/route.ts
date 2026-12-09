@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import { checkAnchor, FIELD_IDS, FIELDS, fieldSpec, LANDMARK_IDS, landmarks, measurePitch, PITCH_LIMITS, type PitchFit } from "@/tracking/field";
 import { FEATURE_IDS, features, fitAnchor } from "@/tracking/field-fit";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin, requireCoach } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
 
@@ -59,7 +59,7 @@ const anchorSchema = z.object({
 
 /** Anchor a frame: the field marks the coach clicked on it. Refused with the reason when they do not fit a field. */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, anchorSchema);
   const { repo, run } = await load(id);
@@ -100,7 +100,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
 
 /** Remove an anchor (?anchor=<id>). */
 export const DELETE = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const anchorId = new URL(req.url).searchParams.get("anchor") ?? "";
   const { repo, run } = await load(id);

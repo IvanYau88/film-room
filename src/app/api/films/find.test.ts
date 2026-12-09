@@ -73,7 +73,7 @@ beforeAll(async () => {
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
   state.repo = Promise.resolve(repo);
-  coach = await makeAccount(repo, "coach", "coach");
+  coach = await makeAccount(repo, "coach", "admin");
   josh = (await repo.getPlayerBySlug("josh"))!.id;
 }, 60_000);
 

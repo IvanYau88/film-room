@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import { notToName, visibleLabels } from "@/tracking/hidden";
 import { hasNumbers, numberSummary, withJersey } from "@/tracking/numbers";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 /** Most tracks one request may carry reads for; a long game film has a few thousand. */
@@ -27,7 +27,7 @@ const bodySchema = z.object({
  * opening their "Find all" list. Only players of the film's teams are listed.
  */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
   const [run, film] = await Promise.all([repo.getTrackingRun(id), repo.getFilm(id)]);
@@ -56,7 +56,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
  * only: nothing is named.
  */
 export const PUT = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, bodySchema);
   const repo = await getRepo();

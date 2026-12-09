@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { suggestCheckFrames } from "@/tracking/detector-checks";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
 
 /**
@@ -9,7 +9,7 @@ import { HttpError, route, type Ctx } from "../../../../../_lib";
  * spread over shots and away from frames already checked. YouTube time; breaks in the practice sections are left out.
  */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);

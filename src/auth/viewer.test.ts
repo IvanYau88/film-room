@@ -6,7 +6,7 @@ import type { Stroke } from "@/pen/strokes";
 import { makeAccount } from "@/test/accounts";
 import { resolveAuthConfig } from "./config";
 import { accountSession } from "./session";
-import { clipForPlayer, loadClipStrokes, loadPlayerPage, resolveSession, type Viewer } from "./viewer";
+import { clipForPlayer, loadClipStrokes, loadPlayerPage, resolveSession, type Account, type Viewer } from "./viewer";
 
 let handle: DbHandle;
 let repo: Repo;
@@ -64,9 +64,15 @@ afterAll(async () => {
 describe("who is signed in", () => {
   const resolve = async (account: { id: string; sessionVersion: number }) => resolveSession(accountSession(account), prodConfig, repo);
 
-  it("lets coaches and linked players in, fresh on every request", async () => {
+  it("lets admins, coaches and linked players in, fresh on every request", async () => {
     const coach = await makeAccount(repo, "coach-a", "coach");
-    expect(await resolve(coach)).toMatchObject({ viewer: { role: "coach", accountId: coach.id, username: "coach-a" }, waitingFor: null });
+    expect(await resolve(coach)).toMatchObject({ viewer: { role: "coach", admin: false, accountId: coach.id, username: "coach-a" }, waitingFor: null });
+    const admin = await makeAccount(repo, "admin-a", "admin");
+    expect(await resolve(admin)).toMatchObject({ viewer: { role: "coach", admin: true, viewingAsCoach: false } });
+    // Made a plain coach (another admin keeps the team's), the same session has a coach's rights at its next request.
+    await makeAccount(repo, "admin-b", "admin");
+    expect(await repo.setAdmin(admin.id, false)).not.toBeNull();
+    expect(await resolve(admin)).toMatchObject({ viewer: { role: "coach", admin: false } });
     const player = await makeAccount(repo, "josh-a", "player", josh.id);
     expect(await resolve(player)).toMatchObject({ viewer: { role: "player", player: { id: josh.id } }, waitingFor: null });
   });
@@ -97,12 +103,22 @@ describe("who is signed in", () => {
     expect(await resolveSession({ kind: "account", accountId: "0b5a3c1e-8a1b-4c55-9a51-0e5d6f0b1a2c", version: 1 }, prodConfig, repo)).toBeNull();
   });
 
+  it("gives an admin looking at the coach's view exactly a coach's rights, and nobody else anything", async () => {
+    const admin = await makeAccount(repo, "admin-view", "admin");
+    const coach = await makeAccount(repo, "coach-view", "coach");
+    const asCoach = (account: Account) => resolveSession(accountSession(account), prodConfig, repo, { asCoach: true });
+    expect((await asCoach(admin))?.viewer).toMatchObject({ role: "coach", admin: false, viewingAsCoach: true });
+    expect((await asCoach(coach))?.viewer).toMatchObject({ role: "coach", admin: false, viewingAsCoach: false });
+  });
+
   it("honours development sessions only with development sign-in on", async () => {
     expect(await resolveSession({ kind: "dev-coach" }, devConfig, repo)).toEqual({
       account: null,
-      viewer: { role: "coach", accountId: null, username: null },
+      viewer: { role: "coach", admin: false, viewingAsCoach: false, accountId: null, username: null },
       waitingFor: null,
     });
+    expect((await resolveSession({ kind: "dev-admin" }, devConfig, repo))?.viewer).toMatchObject({ role: "coach", admin: true });
+    expect(await resolveSession({ kind: "dev-admin" }, prodConfig, repo)).toBeNull();
     expect((await resolveSession({ kind: "dev-player", playerId: josh.id }, devConfig, repo))?.viewer).toMatchObject({ role: "player", player: { id: josh.id } });
     expect(await resolveSession({ kind: "dev-coach" }, prodConfig, repo)).toBeNull();
     expect(await resolveSession({ kind: "dev-player", playerId: josh.id }, prodConfig, repo)).toBeNull();
@@ -111,7 +127,7 @@ describe("who is signed in", () => {
 
 describe("player pages", () => {
   const asJosh = (): Viewer => ({ role: "player", accountId: null, username: "josh", player: josh });
-  const coach: Viewer = { role: "coach", accountId: null, username: "coach" };
+  const coach: Viewer = { role: "coach", admin: false, viewingAsCoach: false, accountId: null, username: "coach" };
 
   it("are not found for another player", async () => {
     expect(await loadPlayerPage(asJosh(), "ryan", repo)).toBeNull();

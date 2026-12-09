@@ -78,6 +78,11 @@ interface Props {
   speech: SpeechConfig;
   /** Present only while tracking is enabled on the server; without it the screen works as before. */
   tracking?: TrackingState;
+  /**
+   * An admin also names players on the video, sets up the field and sees the tracker's own panels. A coach
+   * sees the names, the map, the stats and the throws that work gives them, and changes none of it.
+   */
+  admin: boolean;
 }
 
 const NO_STROKES: Stroke[] = [];
@@ -95,7 +100,7 @@ const tabSetting = storedSetting<ReviewTab | null>("film-room:review-tab", (raw)
 /** The width of the panel column beside the video (theater off, desktop). */
 const sideWidthSetting = storedSetting<number>("film-room:side-width", parseSideWidth, (w) => String(w));
 
-export function ReviewClient({ film: initialFilm, initialClips, roster, teams = [], speech, tracking: initialTracking }: Props) {
+export function ReviewClient({ film: initialFilm, initialClips, roster, teams = [], speech, tracking: initialTracking, admin }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [film, setFilm] = useState(initialFilm);
   // Names just given, shown before the server's boxes come back (`TrackingOverlay`).
@@ -254,7 +259,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [checkDraft, setCheckDraft] = useState<CheckDraft | null>(null);
   const hasRun = Boolean(initialTracking?.run);
   useEffect(() => {
-    if (!hasRun) return;
+    if (!hasRun || !admin) return;
     let cancelled = false;
     api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks`)
       .then((r) => !cancelled && setChecks(r.checks))
@@ -262,7 +267,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     return () => {
       cancelled = true;
     };
-  }, [film.id, hasRun]);
+  }, [film.id, hasRun, admin]);
   const saveCheck = () =>
     run(async () => {
       if (!checkDraft) return;
@@ -997,7 +1002,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
   const tabList: TabInfo[] = [
     ...(theater ? [{ key: "clips" as const, label: "Clips", badge: pending.length ? `${pending.length} to review` : String(accepted.length) }] : []),
-    ...(tracking ? [{ key: "name" as const, label: "Name" }] : []),
+    ...(tracking && admin ? [{ key: "name" as const, label: "Name" }] : []),
     ...(tracking?.run ? [{
             key: "throws" as const,
             label: "Throws",
@@ -1007,7 +1012,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               : undefined,
             badgeTitle: "Throws you have checked, of the ones the tracker found",
           }] : []),
-    ...(tracking?.run && field ? [{ key: "map" as const, label: "Map" }, { key: "stats" as const, label: "Stats" }, { key: "field" as const, label: "Field" }] : []),
+    ...(tracking?.run && field ? [{ key: "map" as const, label: "Map" }, { key: "stats" as const, label: "Stats" }] : []),
+    ...(tracking?.run && field && admin ? [{ key: "field" as const, label: "Field" }] : []),
     { key: "practice" as const, label: "Practice" },
     ];
   // The tab the coach chose, while it is offered; else Clips beside a theater-sized video, else naming.
@@ -1235,121 +1241,124 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       <div hidden={tab !== "clips"} data-tab="clips" role="tabpanel" className="space-y-4">
         {theater && clipsPane}
       </div>
-      <div hidden={tab !== "name"} data-tab="name" role="tabpanel" className="space-y-4">
-        {tracking?.run && (
-          <NamePlayers
-            state={queue}
-            busy={queueBusy}
-            error={queueError}
-            onStart={startQueue}
-            onStop={() => putQueue(null)}
-            onMarkLikely={(ids) => void markLikelyOpponents(ids, true)}
-            undoCount={lastBatch?.length ?? 0}
-            onUndoLikely={() => lastBatch && void markLikelyOpponents(lastBatch, false)}
-          />
-        )}
+      {/* Not mounted for a coach: its panels load what only an admin may read, even while the tab is hidden. */}
+      {admin && (
+        <div hidden={tab !== "name"} data-tab="name" role="tabpanel" className="space-y-4">
+          {tracking?.run && (
+            <NamePlayers
+              state={queue}
+              busy={queueBusy}
+              error={queueError}
+              onStart={startQueue}
+              onStop={() => putQueue(null)}
+              onMarkLikely={(ids) => void markLikelyOpponents(ids, true)}
+              undoCount={lastBatch?.length ?? 0}
+              onUndoLikely={() => lastBatch && void markLikelyOpponents(lastBatch, false)}
+            />
+          )}
 
-        {tracking?.run && (
-          <GameSetup
-            filmId={film.id}
-            runId={tracking.run.id}
-            onOpponents={(ids) => {
-              setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: ids } } : t));
-              setLabelVersion((v) => v + 1);
-            }}
-            onHidden={(ids) => {
-              setPicked(null);
-              setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: ids } } : t));
-              setLabelVersion((v) => v + 1);
-            }}
-          />
-        )}
+          {tracking?.run && (
+            <GameSetup
+              filmId={film.id}
+              runId={tracking.run.id}
+              onOpponents={(ids) => {
+                setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: ids } } : t));
+                setLabelVersion((v) => v + 1);
+              }}
+              onHidden={(ids) => {
+                setPicked(null);
+                setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: ids } } : t));
+                setLabelVersion((v) => v + 1);
+              }}
+            />
+          )}
 
-        {tracking?.run && (
-          <NumbersPanel filmId={film.id} roster={roster} version={labelVersion} onFindAll={findAll} />
-        )}
+          {tracking?.run && (
+            <NumbersPanel filmId={film.id} roster={roster} version={labelVersion} onFindAll={findAll} />
+          )}
 
-        {tracking?.run && (
-          <NameMoment
-            filmId={film.id}
-            roster={roster}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-            onPreview={setMomentNames}
-            onFocus={setMomentFocus}
-            onNamed={() => setLabelVersion((v) => v + 1)}
-            getTime={getTime}
-          />
-        )}
+          {tracking?.run && (
+            <NameMoment
+              filmId={film.id}
+              roster={roster}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+              onPreview={setMomentNames}
+              onFocus={setMomentFocus}
+              onNamed={() => setLabelVersion((v) => v + 1)}
+              getTime={getTime}
+            />
+          )}
 
-        {tracking?.run && (
-          <NamingProgressPanel
-            filmId={film.id}
-            roster={roster}
-            version={labelVersion}
-            sections={sections}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-          />
-        )}
+          {tracking?.run && (
+            <NamingProgressPanel
+              filmId={film.id}
+              roster={roster}
+              version={labelVersion}
+              sections={sections}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+            />
+          )}
 
-        {tracking?.run && (
-          <CrossingsPanel
-            filmId={film.id}
-            shot={currentShot}
-            names={names}
-            onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
-            onSwap={swapNames}
-            onNamesChanged={() => setLabelVersion((v) => v + 1)}
-            labelVersion={labelVersion}
-            onClearScope={clearNameScope}
-          />
-        )}
+          {tracking?.run && (
+            <CrossingsPanel
+              filmId={film.id}
+              shot={currentShot}
+              names={names}
+              onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
+              onSwap={swapNames}
+              onNamesChanged={() => setLabelVersion((v) => v + 1)}
+              labelVersion={labelVersion}
+              onClearScope={clearNameScope}
+            />
+          )}
 
-        {tracking && (
-          <TrackingPanel
-            filmId={film.id}
-            state={tracking}
-            show={showTracking}
-            onShow={setShowTracking}
-            showOffField={showOffField}
-            onShowOffField={setShowOffField}
-            onChange={(next) => {
-              setTracking(next);
-              // A "Track this film" request moving along changes neither the run nor its names.
-              if (next.run === tracking?.run) return;
-              setPicked(null);
-              setLabelVersion((v) => v + 1);
-            }}
-          />
-        )}
+          {tracking && (
+            <TrackingPanel
+              filmId={film.id}
+              state={tracking}
+              show={showTracking}
+              onShow={setShowTracking}
+              showOffField={showOffField}
+              onShowOffField={setShowOffField}
+              onChange={(next) => {
+                setTracking(next);
+                // A "Track this film" request moving along changes neither the run nor its names.
+                if (next.run === tracking?.run) return;
+                setPicked(null);
+                setLabelVersion((v) => v + 1);
+              }}
+            />
+          )}
 
-        {tracking?.run && (
-          <DetectorTrainingPanel
-            filmId={film.id}
-            checks={checks}
-            draft={checkDraft}
-            paused={!playing}
-            busy={busy}
-            onCheck={() =>
-              run(async () => {
-                const t = getTime();
-                const near = checks.find((c) => Math.abs(c.t - t) < 0.1);
-                // Unsure areas drawn on the nearest checked frame of this shot start this one too (often the
-                // same background people); a click takes one away.
-                const inShot = currentShot ? checks.filter((c) => c.t >= currentShot.start && c.t < currentShot.end && c !== near) : [];
-                const previous = inShot.sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
-                const draft = await startCheck(film.id, tracking.run!, t, near, near ? undefined : previous);
-                if (!draft) throw new Error("No tracking frame here to check");
-                playerRef.current?.pauseAt(draft.t);
-                setCheckDraft(draft);
-              })
-            }
-            onSave={() => void saveCheck()}
-            onCancel={() => setCheckDraft(null)}
-            onDelete={(c) => void deleteCheck(c)}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-          />
-        )}
-      </div>
+          {tracking?.run && (
+            <DetectorTrainingPanel
+              filmId={film.id}
+              checks={checks}
+              draft={checkDraft}
+              paused={!playing}
+              busy={busy}
+              onCheck={() =>
+                run(async () => {
+                  const t = getTime();
+                  const near = checks.find((c) => Math.abs(c.t - t) < 0.1);
+                  // Unsure areas drawn on the nearest checked frame of this shot start this one too (often the
+                  // same background people); a click takes one away.
+                  const inShot = currentShot ? checks.filter((c) => c.t >= currentShot.start && c.t < currentShot.end && c !== near) : [];
+                  const previous = inShot.sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+                  const draft = await startCheck(film.id, tracking.run!, t, near, near ? undefined : previous);
+                  if (!draft) throw new Error("No tracking frame here to check");
+                  playerRef.current?.pauseAt(draft.t);
+                  setCheckDraft(draft);
+                })
+              }
+              onSave={() => void saveCheck()}
+              onCancel={() => setCheckDraft(null)}
+              onDelete={(c) => void deleteCheck(c)}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+            />
+          )}
+        </div>
+      )}
       <div hidden={tab !== "throws"} data-tab="throws" role="tabpanel" className="space-y-4">
         {throws && throws.throws.length > 0 && (
           <ThrowsPanel
@@ -1362,10 +1371,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             onPickReceiver={pickReceiver}
             onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
             onDraft={draftThrows}
+            canNameBoxes={admin}
           />
         )}
 
-        {tracking?.run && (
+        {tracking?.run && admin && (
           <CutsPanel
             filmId={film.id}
             shot={currentShot}
@@ -1403,37 +1413,39 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           />
         )}
       </div>
-      <div hidden={tab !== "field"} data-tab="field" role="tabpanel" className="space-y-4">
-        {tracking?.run && field && (
-          <FieldPanel
-            filmId={film.id}
-            info={field}
-            roster={roster}
-            nowSec={nowSec}
-            range={activeClip ? { start: activeClip.startSec, end: activeClip.endSec } : null}
-            draft={anchorDraft}
-            showLines={showFieldLines}
-            onShowLines={setShowFieldLines}
-            onDraft={(d) => {
-              if (d && !anchorDraft) playerRef.current?.pauseAt(d.t);
-              setAnchorDraft(d);
-            }}
-            onAnchors={(anchors) => {
-              setFieldData((f) => (f && fieldKey ? { key: fieldKey, info: { ...f.info, anchors } } : f));
-              setFieldVersion((v) => v + 1);
-            }}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-            preview={fieldPreview?.id ?? null}
-            onPreview={(a) => {
-              setFieldPreview(a ? { id: a.id, t: a.t } : null);
-              if (a) {
-                playerRef.current?.pauseAt(a.t);
-                setShowFieldLines(true);
-              }
-            }}
-          />
-        )}
-      </div>
+      {admin && (
+        <div hidden={tab !== "field"} data-tab="field" role="tabpanel" className="space-y-4">
+          {tracking?.run && field && (
+            <FieldPanel
+              filmId={film.id}
+              info={field}
+              roster={roster}
+              nowSec={nowSec}
+              range={activeClip ? { start: activeClip.startSec, end: activeClip.endSec } : null}
+              draft={anchorDraft}
+              showLines={showFieldLines}
+              onShowLines={setShowFieldLines}
+              onDraft={(d) => {
+                if (d && !anchorDraft) playerRef.current?.pauseAt(d.t);
+                setAnchorDraft(d);
+              }}
+              onAnchors={(anchors) => {
+                setFieldData((f) => (f && fieldKey ? { key: fieldKey, info: { ...f.info, anchors } } : f));
+                setFieldVersion((v) => v + 1);
+              }}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+              preview={fieldPreview?.id ?? null}
+              onPreview={(a) => {
+                setFieldPreview(a ? { id: a.id, t: a.t } : null);
+                if (a) {
+                  playerRef.current?.pauseAt(a.t);
+                  setShowFieldLines(true);
+                }
+              }}
+            />
+          )}
+        </div>
+      )}
       <div hidden={tab !== "practice"} data-tab="practice" role="tabpanel" className="space-y-4">
         <SectionsPanel
           sections={sections}
@@ -1558,7 +1570,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   }}
                 />
               )}
-              {tracking?.run && field && started && !drawing && !checkDraft && (
+              {admin && tracking?.run && field && started && !drawing && !checkDraft && (
                 <FieldOverlay
                   filmId={film.id}
                   run={tracking.run}
@@ -1588,11 +1600,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   spotlight={finding && shownTrack !== null ? { trackId: shownTrack, name: names.get(finding) ?? "Them" } : null}
                   version={labelVersion}
                   throws={throws?.throws ?? []}
-                  onSelect={onPickBox}
-                  onHideArea={hideArea}
+                  onSelect={admin ? onPickBox : undefined}
+                  onHideArea={admin ? hideArea : undefined}
                   pending={momentNames ? { untilVersion: Infinity, names: momentNames } : pendingNames}
-                  onPausedFrame={preloadLikely}
-                  videoId={film.youtubeId}
+                  onPausedFrame={admin ? preloadLikely : undefined}
+                  videoId={admin ? film.youtubeId : undefined}
                   focusTrack={momentFocus ?? queueItem?.trackId ?? null}
                 />
               )}

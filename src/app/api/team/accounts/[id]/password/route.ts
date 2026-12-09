@@ -16,6 +16,8 @@ export const POST = route(async (_req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const account = isUuid(id) ? await repo.getAccount(id) : null;
   if (!account?.role) throw new HttpError(404, "Account not found");
+  // A new password is the account: a coach resetting an admin's would make themselves one.
+  if (account.admin && !coach.admin) throw new HttpError(403, "Only an admin can reset an admin's password");
   const password = temporaryPassword();
   await repo.setPassword(id, await hashPassword(password));
   return NextResponse.json({ password });
