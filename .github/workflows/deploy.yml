@@ -84,6 +84,17 @@ jobs:
       - name: Test
         if: steps.prior.outputs.skip != 'true'
         run: npx vitest run
+      - name: Generated files are up to date
+        if: steps.prior.outputs.skip != 'true'
+        run: |
+          npx drizzle-kit generate
+          npm run -s tracking:schema
+          changed=$(git status --porcelain -- drizzle tracker/src/film_room_tracker/schema)
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            echo "::error::Regenerate and commit: npm run db:generate (schema.ts) and npm run tracking:schema (src/tracking/schema.ts)."
+            exit 1
+          fi
 
   deploy:
     needs: check

@@ -986,3 +986,29 @@ test("a film added with tracking ticked is queued for the helper right away", as
   await auto.uncheck();
   expect(errors).toEqual([]);
 });
+
+test("edit roster and account pages", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/roster");
+  await expect(page.getByRole("heading", { name: "Edit roster" })).toBeVisible();
+  await checkPage(page, "roster");
+  await page.goto("/account");
+  await expect(page.getByRole("heading", { name: "Your account" })).toBeVisible();
+  await expect(page.getByText("This is a development sign-in")).toBeVisible();
+  await checkPage(page, "account");
+  expect(errors).toEqual([]);
+});
+
+test("signed out: the sign-in page and an invite link that no longer works", async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await context.clearCookies();
+  await page.goto("/sign-in");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in as the coach" })).toBeVisible();
+  await checkPage(page, "sign-in");
+  await page.goto("/join/not-a-current-code");
+  await expect(page.getByRole("heading", { name: "Join the team" })).toBeVisible();
+  await expect(page.getByText("This invite link is not working any more. Ask your coach for the current one.")).toBeVisible();
+  await checkPage(page, "join-old-link");
+  expect(errors).toEqual([]);
+});
