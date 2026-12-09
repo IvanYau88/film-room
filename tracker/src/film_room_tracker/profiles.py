@@ -150,6 +150,9 @@ class CrowdSection(_Strict):
     max_height_ratio: float = Field(default=0.6, gt=0, le=1)
     far_heights: float = Field(default=6.0, gt=0)
     far_max_height_ratio: float = Field(default=1.2, gt=0)
+    # A small track whose median distance from the core is under this many player heights is not tagged:
+    # in the middle of a stack a player is often half hidden, so their box is short (0 turns this off).
+    core_heights: float = Field(default=1.0, ge=0)
 
 
 class FieldSection(_Strict):

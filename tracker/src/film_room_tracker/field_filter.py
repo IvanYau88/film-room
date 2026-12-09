@@ -36,9 +36,11 @@ in it: its height is their median box height, and its core is the median foot po
 of the 60% of people nearest it. A track is tagged when its median box height over the crowd's is at most
 `crowd.max_height_ratio` (0.6: small, or sitting down, wherever it is), or when its median distance from the
 core is at least `crowd.far_heights` (6) player heights and its height ratio is at most
-`crowd.far_max_height_ratio` (1.2: a person far from the play and not tall). The first part has no distance
-condition, so a player who looks small (on the far side of an oblique drone shot) or bends down for much of
-the track is tagged even in the middle of the play. Fitted on the 10-26 practice only (tracker README
+`crowd.far_max_height_ratio` (1.2: a person far from the play and not tall). The first part spares a track
+whose median distance from the core is under `crowd.core_heights` (1): a player in the middle of a stack is
+often half hidden behind the others, so their box is short, but nobody off the field stands there. Further
+out it has no distance condition, so a player who looks small (on the far side of an oblique drone shot) or
+bends down for much of the track can be tagged. Fitted on the 10-26 practice only (tracker README
 "Off-field people"), so it is a suggestion the coach undoes with one Restore click: a standing spectator at
 the players' depth passes, and a few players can be tagged.
 
@@ -59,7 +61,7 @@ from film_room_tracker.postprocess import OffField, RawTrack
 from film_room_tracker.profiles import FieldSection
 
 METHOD = "ground-luma"
-VERSION = 3
+VERSION = 4  # 4: the crowd rule spares small tracks in the middle of the play (core_heights)
 REASON_GROUND = "ground"  # off the lit field for most of its life
 REASON_STRAY = "stray"  # tiny and far from the players
 REASON_CROWD = "crowd"  # small, sitting or far from the crowd
@@ -86,6 +88,9 @@ class CrowdParams:
     max_height_ratio: float
     far_heights: float
     far_max_height_ratio: float
+    # The small part of the rule does not tag a track whose median distance from the core is under this many
+    # crowd heights (0: tag small tracks anywhere, as before version 4).
+    core_heights: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -143,7 +148,10 @@ def params_of(section: FieldSection) -> FieldParams:
         if section.stray_enabled
         else None,
         crowd=CrowdParams(
-            section.crowd.max_height_ratio, section.crowd.far_heights, section.crowd.far_max_height_ratio
+            section.crowd.max_height_ratio,
+            section.crowd.far_heights,
+            section.crowd.far_max_height_ratio,
+            section.crowd.core_heights,
         )
         if section.crowd.enabled
         else None,
@@ -280,7 +288,8 @@ def _is_off_crowd(params: CrowdParams, min_judged_obs: int, ratio: np.ndarray, d
     if judged.sum() < min_judged_obs:
         return False
     hr, d = float(np.median(ratio[judged])), float(np.median(dist[judged]))
-    return hr <= params.max_height_ratio or (d >= params.far_heights and hr <= params.far_max_height_ratio)
+    small = hr <= params.max_height_ratio and d >= params.core_heights
+    return small or (d >= params.far_heights and hr <= params.far_max_height_ratio)
 
 
 def to_document(params: FieldParams, tags: Iterable[OffField | None]) -> dict[str, object]:
@@ -308,6 +317,7 @@ def to_document(params: FieldParams, tags: Iterable[OffField | None]) -> dict[st
             "max_height_ratio": params.crowd.max_height_ratio,
             "far_heights": params.crowd.far_heights,
             "far_max_height_ratio": params.crowd.far_max_height_ratio,
+            "core_heights": params.crowd.core_heights,
         }
     counts = {reason: 0 for reason in REASONS}
     for tag in tags:

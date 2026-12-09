@@ -263,6 +263,11 @@ export const pipelineSchema = z.object({
           max_height_ratio: unit.describe("Tagged when the track's median height over the crowd's is at most this (small, or sitting)"),
           far_heights: z.number().min(0).describe("Tagged when its median distance from the crowd's core is at least this many player heights..."),
           far_max_height_ratio: z.number().min(0).describe("...and its height ratio is at most this"),
+          core_heights: z
+            .number()
+            .min(0)
+            .optional()
+            .describe("A small track whose median distance from the core is under this many player heights is not tagged (a half-hidden player in a stack); absent before field filter version 4"),
         })
         .optional()
         .describe("Settings of the crowd rule, which tags small, sitting or far-off people; absent when it was off"),
