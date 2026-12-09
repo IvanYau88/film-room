@@ -197,7 +197,7 @@ export function FieldOverlay({
             <span
               key={`${tr.feature}-${k}`}
               className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
-              style={{ left: `${p[0] * 100}%`, top: `${p[1] * 100}%` }}
+              style={{ left: `${p[0] * 100}%`, top: `${p[1] * 100}%`, scale: "var(--ui-scale, 1)" }}
             >
               <span className={`block size-2 rounded-full border border-black ${tr.feature === draft.tracing ? "bg-amber-300" : "bg-amber-500"}`} />
               {k === 0 && (
@@ -215,7 +215,7 @@ export function FieldOverlay({
             <span
               key={p.landmark}
               className="absolute z-20 -translate-x-1/2 -translate-y-1/2"
-              style={{ left: `${at[0] * 100}%`, top: `${at[1] * 100}%` }}
+              style={{ left: `${at[0] * 100}%`, top: `${at[1] * 100}%`, scale: "var(--ui-scale, 1)" }}
             >
               <button
                 type="button"

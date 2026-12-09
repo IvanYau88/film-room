@@ -215,6 +215,15 @@ export function zoomCropAt(crop: Crop, at: readonly [number, number], factor: nu
  * `fit` scales an element laid out at another size down to the container first: the YouTube embed is
  * laid out large, so YouTube serves a stream sharp enough to zoom into.
  */
+/**
+ * The `--ui-scale` a zoomed stage sets for what is drawn on it at a fixed size on screen (name tags, mark
+ * dots, box borders): the stage is laid out `1 / fit` times larger and scaled by `fit / crop.size`, so
+ * without it an 11 px tag shows at 4 px when zoomed in a little.
+ */
+export function stageUiScale(crop: Crop, fit = 1): number {
+  return crop.size / fit;
+}
+
 export function cropTransform(crop: Crop, fit = 1): string {
   const s = fit / crop.size;
   return `scale(${s}) translate(${-crop.x * 100}%, ${-crop.y * 100}%)`;

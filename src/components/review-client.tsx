@@ -42,7 +42,7 @@ import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
-import { AnchorZoom } from "./anchor-zoom";
+import { VideoZoom } from "./video-zoom";
 import { MainFollow } from "./main-follow";
 import { useFoldMemory } from "./fold";
 import { SideDivider } from "./side-divider";
@@ -1505,9 +1505,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               stageRef={stageRef}
               rate={speed}
               front={
-                // Placing a field anchor: zoom in on the marks (`AnchorZoom`); it takes over from following.
+                // Placing a field anchor: zoom in on the marks (`VideoZoom`); it takes over from following.
                 anchorDraft ? (
-                  <AnchorZoom getStage={getStage} />
+                  <VideoZoom key="anchor" getStage={getStage} hint="Scroll to zoom in on the marks" />
                 ) : followId && tracking?.run ? (
                   <MainFollow
                     filmId={film.id}
@@ -1517,6 +1517,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                     player={playerRef}
                     getStage={getStage}
                     version={labelVersion}
+                  />
+                ) : tracking?.run && showTracking && started && !drawing && !checkDraft ? (
+                  // Naming players: scroll over a player to zoom in on them.
+                  <VideoZoom
+                    key="naming"
+                    getStage={getStage}
+                    hint={playing ? null : "Scroll over a player to zoom in"}
                   />
                 ) : null
               }
