@@ -8,6 +8,8 @@ import { isRequestActive, type HiddenTrack, type TrackingRequestState, type Trac
 import { TrackingRequest } from "./tracking-request";
 import { throwsMissing, trackingSummary } from "./tracking-summary";
 import { TrackingUpload } from "./tracking-upload";
+import { overlayShapeSetting, type OverlayShape } from "./overlay-shape";
+import { useStoredSetting } from "./stored-setting";
 import { btn, btnDanger, field } from "./ui";
 
 export interface TrackingState {
@@ -39,6 +41,7 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
   const [deliveredRunId, setDeliveredRunId] = useState<string | null>(null);
   const [carried, setCarried] = useState<TrackingRunInfo["carriedNames"] | null>(null);
 
+  const [shape, setShape] = useStoredSetting(overlayShapeSetting, "outlines");
   const [showHidden, setShowHidden] = useState(false);
   const [hidden, setHidden] = useState<HiddenTrack[]>([]);
   const runId = state.run?.id;
@@ -209,6 +212,20 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={show} onChange={(e) => onShow(e.target.checked)} />
               Show tracked players when paused
+            </label>
+            <label
+              className="flex items-center gap-2"
+              title="Outlines follow each person's shape. Films tracked before outlines existed show boxes until they are tracked again."
+            >
+              Draw players as
+              <select
+                className={`${field} w-auto`}
+                value={shape}
+                onChange={(e) => setShape(e.target.value as OverlayShape)}
+              >
+                <option value="outlines">Outlines</option>
+                <option value="boxes">Boxes</option>
+              </select>
             </label>
             {onShowOffField && (
               <label className="flex items-center gap-2" title="Where the field is mapped, people off it (sideline, bench, the next line) are left off the video and out of the numbers">

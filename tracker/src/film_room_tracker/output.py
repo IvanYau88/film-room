@@ -89,6 +89,8 @@ def build_frames(
             }
             if o.interp:
                 det["interp"] = True
+            if o.outline is not None:
+                det["outline"] = o.outline
             by_frame.setdefault(o.i, (o.t, []))[1].append(det)
     if cams is not None:
         for i, (t, _cam) in cams.items():

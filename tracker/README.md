@@ -492,6 +492,23 @@ python gpu_train2.py --train crops-1111j.npz crops-1109j.npz --test crops-1021.n
 python eval_all.py small resnet50 clip
 ```
 
+## Person outlines
+
+With `[outlines]` on (the default), every tracked box also gets the player's outline, which the app draws
+instead of the box ("Draw players as" in Player tracking; Boxes is still there). `outlines.py` cuts a square
+crop around each box (1.35 times its height), runs RF-DETR Seg (`outlines.variant`, Apache-2.0 sizes only,
+weights `rf-detr-seg-<variant>.pt` beside the detector's) on the batch of crops, and keeps the mask that best
+fills the box. Crops show far-side players several times larger than whole tiles do, so their outlines follow
+arms and legs. The mask edge is smoothed, then resampled to 32 points evenly along it, clockwise from the
+top of the head, and stored on the box as base64 bytes relative to it (`outline` in tracking v1). The fixed
+count and start let the app morph each outline into the next frame's while the video plays, and draw it as
+a smooth curve.
+
+It needs PyTorch on a GPU (ROCm or CUDA). On ONNX devices (DirectML, TensorRT, OpenVINO) and the CPU it is
+skipped and the result has boxes only, unless `--set outlines.on_cpu=true` (slow: one model run per
+player per tracked frame). Interpolated boxes carry no outline; the app borrows the track's nearest one. Films
+tracked before this show boxes until they are tracked again.
+
 ## Devices and speed
 
 Measured with `tracker bench` on the 45 s test clip (1080p, 28 tiles per frame), RF-DETR medium, on the RX 7800 XT under Windows:

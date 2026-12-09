@@ -2,6 +2,7 @@
 // film that exercises the review screen: the real 45 s tracking fixture, a named player, a player named on two
 // boxes at once, a field anchor, disc flights and a clip. Writes the ids the tests need to e2e/.seed.json. Run by playwright.config.ts before `next dev`.
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { connectPglite, migrateAndSeed } from "../src/db/connect";
 import { createRepo } from "../src/db/repo";
 import { prepareRun, type TrackingSource } from "../src/tracking/import";
@@ -9,6 +10,14 @@ import { prepareRun, type TrackingSource } from "../src/tracking/import";
 const dir = process.env.PGLITE_DIR;
 if (!dir || dir === ".data/pglite") throw new Error("Set PGLITE_DIR to the end-to-end database, not the dev one");
 rmSync(dir, { recursive: true, force: true });
+
+/** An oval person outline: 32 points around the box, clockwise from the top (`src/tracking/outline.ts`). */
+const OVAL = Buffer.from(
+  Array.from({ length: 32 }, (_, k) => {
+    const a = (k / 32) * 2 * Math.PI;
+    return [Math.round(127.5 + 127.5 * Math.sin(a)), Math.round(127.5 - 127.5 * Math.cos(a))];
+  }).flat(),
+).toString("base64");
 
 const FIXTURE = new URL("../tracker/tests/fixtures/schema/real-run/", import.meta.url);
 const source: TrackingSource = {
@@ -37,7 +46,12 @@ const source: TrackingSource = {
     };
     return header;
   },
-  chunk: async () => readFileSync(new URL("0000.json.gz", FIXTURE)),
+  // The fixture predates person outlines: every detected box gets an oval one, as the tracker would write it.
+  chunk: async () => {
+    const chunk = JSON.parse(gunzipSync(readFileSync(new URL("0000.json.gz", FIXTURE))).toString("utf8"));
+    for (const f of chunk.frames) for (const d of f.dets) if (!d.interp) d.outline = OVAL;
+    return gzipSync(JSON.stringify(chunk));
+  },
 };
 
 const handle = await connectPglite(dir);

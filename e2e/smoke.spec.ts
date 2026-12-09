@@ -615,6 +615,34 @@ test("follow a player on the main video, and stop", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("players are drawn as their outlines, or as boxes when the coach picks boxes", async ({ page }) => {
+  const errors = watchErrors(page);
+  // Outlines are sent only when asked for: each box then carries its outline after the 8 numbers.
+  const res = await page.request.get(`/api/films/${seed.filmId}/tracking/frames?from=0&to=5&outlines=1`);
+  const packed = (await res.json()) as { frames: [number, (number | string)[][]][] };
+  expect(packed.frames.flatMap(([, b]) => b).some((b) => b.length === 9 && typeof b[8] === "string")).toBe(true);
+
+  // The overlay itself draws over the YouTube player, which never starts here (offsite is blocked): its
+  // outlines are covered by `outline-layer.test.ts`. The coach's choice lives in the Player tracking panel.
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const draw = page.getByRole("combobox", { name: "Draw players as" });
+  const panel = page.locator('details[data-fold="player-tracking"]');
+  await expect(async () => {
+    if (!(await panel.evaluate((d) => (d as HTMLDetailsElement).open))) await panel.locator("summary").first().click();
+    await expect(draw).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(draw).toHaveValue("outlines");
+  await checkPage(page, "draw-players-as");
+  await draw.selectOption("boxes");
+  // The choice is remembered.
+  await page.reload();
+  await settle(page);
+  await expect(page.getByRole("combobox", { name: "Draw players as" })).toHaveValue("boxes");
+  expect(errors).toEqual([]);
+});
+
 test("a slip of Not a player is undone in one click, or turned into the other team", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

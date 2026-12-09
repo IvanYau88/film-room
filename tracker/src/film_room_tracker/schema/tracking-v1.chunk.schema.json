@@ -100,6 +100,12 @@
                   "description": "Present when the box was filled in across a short gap",
                   "type": "boolean",
                   "const": true
+                },
+                "outline": {
+                  "description": "The person's outline (`pipeline.outlines`): base64 of x, y byte pairs, 0 to 255 across the box's width and height, clockwise from the top of the head",
+                  "type": "string",
+                  "maxLength": 512,
+                  "pattern": "^[A-Za-z0-9+/]+={0,2}$"
                 }
               },
               "required": [

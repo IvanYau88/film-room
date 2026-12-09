@@ -75,6 +75,11 @@ export interface OverlayBox {
   opponent: boolean;
   /** Off the field at this moment (sideline, bench: `in-play.ts`); drawn only when the coach asks for them. */
   offField?: boolean;
+  /** The person's outline, relative to the box (`outline.ts`); only when outlines were asked for. */
+  outline?: string;
+  /** Between two frames (`boxesAt`): the next frame's outline and how far along to it the shape is. */
+  outlineTo?: string;
+  outlineK?: number;
 }
 
 export interface OverlayFrame {

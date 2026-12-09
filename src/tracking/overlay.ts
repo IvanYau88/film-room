@@ -34,6 +34,7 @@ export function buildOverlayFrames(
           team: team.get(d.track_id) ?? null,
           opponent,
           ...(playing && !playing.has(d.track_id) ? { offField: true } : {}),
+          ...(d.outline ? { outline: d.outline } : {}),
         };
       }),
     };
@@ -100,7 +101,9 @@ export function boxesAt(frames: readonly OverlayFrame[], t: number, maxGapSec: n
     const n = next.get(b.trackId);
     if (!n) return k < 0.5 ? b : null;
     const box = b.box.map((v, i) => v + (n.box[i]! - v) * k) as typeof b.box;
-    return { ...(k < 0.5 ? b : n), box };
+    // The outline morphs from this frame's shape to the next one's, so it flows rather than jumping halfway.
+    const shape = b.outline && n.outline ? { outline: b.outline, outlineTo: n.outline, outlineK: k } : {};
+    return { ...(k < 0.5 ? b : n), box, ...shape };
   });
   const seen = new Set(before.boxes.map((b) => b.trackId));
   for (const n of after.boxes) if (!seen.has(n.trackId) && k >= 0.5) boxes.push(n);
@@ -117,14 +120,20 @@ export interface PackedOverlay {
   players: string[];
   /** Per track: team, opponent, suggestion. */
   tracks: Record<string, [OverlayBox["team"], boolean, Suggestion | null]>;
-  /** Each frame: t and its boxes as [trackId, x, y, w, h, interp (0/1), player index or -1, off the field (0/1)]. */
-  frames: [number, [number, number, number, number, number, number, number, number][]][];
+  /**
+   * Each frame: t and its boxes as [trackId, x, y, w, h, interp (0/1), player index or -1, off the field (0/1)],
+   * then the outline when outlines were asked for and the box has one.
+   */
+  frames: [number, PackedBox[]][];
 }
+
+type PackedBox = [number, number, number, number, number, number, number, number] | [number, number, number, number, number, number, number, number, string];
 
 /** Boxes are fractions of the frame: 4 decimals is a fifth of a pixel at 1080p. */
 const round4 = (v: number) => Math.round(v * 1e4) / 1e4;
 
-export function packOverlayFrames(frames: readonly OverlayFrame[]): PackedOverlay {
+/** `outlines`: send each box's outline too (several times the size, so only when the overlay draws them). */
+export function packOverlayFrames(frames: readonly OverlayFrame[], outlines = false): PackedOverlay {
   const players: string[] = [];
   const playerIndex = new Map<string, number>();
   const tracks: PackedOverlay["tracks"] = {};
@@ -144,7 +153,8 @@ export function packOverlayFrames(frames: readonly OverlayFrame[]): PackedOverla
         }
       }
       const [x, y, w, h] = b.box;
-      return [b.trackId, round4(x), round4(y), round4(w), round4(h), b.interp ? 1 : 0, p, b.offField ? 1 : 0];
+      const packed: PackedBox = [b.trackId, round4(x), round4(y), round4(w), round4(h), b.interp ? 1 : 0, p, b.offField ? 1 : 0];
+      return outlines && b.outline ? [...packed, b.outline] : packed;
     }),
   ]);
   return { players, tracks, frames: out };
@@ -153,7 +163,7 @@ export function packOverlayFrames(frames: readonly OverlayFrame[]): PackedOverla
 export function unpackOverlayFrames(packed: PackedOverlay): OverlayFrame[] {
   return packed.frames.map(([t, boxes]) => ({
     t,
-    boxes: boxes.map(([trackId, x, y, w, h, interp, p, off]) => {
+    boxes: boxes.map(([trackId, x, y, w, h, interp, p, off, outline]) => {
       const [team, opponent, suggestion] = packed.tracks[trackId] ?? [null, false, null];
       const playerId = p >= 0 ? (packed.players[p] ?? null) : null;
       return {
@@ -165,6 +175,7 @@ export function unpackOverlayFrames(packed: PackedOverlay): OverlayFrame[] {
         team,
         opponent,
         ...(off === 1 ? { offField: true } : {}),
+        ...(outline ? { outline } : {}),
       };
     }),
   }));
