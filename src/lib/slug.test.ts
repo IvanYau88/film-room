@@ -3,7 +3,7 @@ import { slugify, uniqueSlug } from "./slug";
 
 describe("slugify", () => {
   it("makes url-safe slugs", () => {
-    expect(slugify("Josh")).toBe("josh");
+    expect(slugify("Joel")).toBe("joel");
     expect(slugify("  Zoë O'Brien ")).toBe("zoe-o-brien");
     expect(slugify("!!!")).toBe("player");
   });
@@ -11,8 +11,8 @@ describe("slugify", () => {
 
 describe("uniqueSlug", () => {
   it("avoids taken slugs", () => {
-    expect(uniqueSlug("Josh", new Set())).toBe("josh");
-    expect(uniqueSlug("Josh", new Set(["josh"]))).toBe("josh-2");
-    expect(uniqueSlug("Josh", new Set(["josh", "josh-2"]))).toBe("josh-3");
+    expect(uniqueSlug("Joel", new Set())).toBe("joel");
+    expect(uniqueSlug("Joel", new Set(["joel"]))).toBe("joel-2");
+    expect(uniqueSlug("Joel", new Set(["joel", "joel-2"]))).toBe("joel-3");
   });
 });

@@ -27,9 +27,9 @@ describe("orderTeam", () => {
 
 describe("nameMatches", () => {
   it("finds every word, ignoring case and accents", () => {
-    expect(nameMatches("Zoë Adusei", "")).toBe(true);
-    expect(nameMatches("Zoë Adusei", "zoe")).toBe(true);
-    expect(nameMatches("Zoë Adusei", "adu ZO")).toBe(true);
-    expect(nameMatches("Zoë Adusei", "sam")).toBe(false);
+    expect(nameMatches("Zoë Adeola", "")).toBe(true);
+    expect(nameMatches("Zoë Adeola", "zoe")).toBe(true);
+    expect(nameMatches("Zoë Adeola", "ade ZO")).toBe(true);
+    expect(nameMatches("Zoë Adeola", "sam")).toBe(false);
   });
 });

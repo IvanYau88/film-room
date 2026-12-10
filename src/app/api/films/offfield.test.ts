@@ -164,15 +164,15 @@ describe("tracks marked as the other team", () => {
 
 describe("one player named on two boxes at once", () => {
   it("is listed in YouTube time, unless one of the tracks is hidden", async () => {
-    const josh = (await repo.getPlayerBySlug("josh"))!.id;
+    const joel = (await repo.getPlayerBySlug("joel"))!.id;
     await repo.setTrackingOffset(filmId, 100);
-    await repo.setTrackLabel(runId, 1, { startT: 0, endT: 8 }, josh);
-    await repo.setTrackLabel(runId, 2, { startT: 3, endT: 8 }, josh);
+    await repo.setTrackLabel(runId, 1, { startT: 0, endT: 8 }, joel);
+    await repo.setTrackLabel(runId, 2, { startT: 3, endT: 8 }, joel);
     const list = async () =>
       ((await (await conflictsRoute.GET(new Request("http://localhost/api/x"), params())).json()) as {
         conflicts: { playerId: string; older: number; newer: number; startT: number; endT: number }[];
       }).conflicts;
-    expect(await list()).toEqual([{ playerId: josh, older: 1, newer: 2, startT: 103, endT: 108, keeper: 2, sure: false, olderFrom: expect.any(Number), newerFrom: expect.any(Number) }]);
+    expect(await list()).toEqual([{ playerId: joel, older: 1, newer: 2, startT: 103, endT: 108, keeper: 2, sure: false, olderFrom: expect.any(Number), newerFrom: expect.any(Number) }]);
     await put({ trackId: 2, hidden: true });
     expect(await list()).toEqual([]);
   });
@@ -190,13 +190,13 @@ describe("the same tracking delivered again", () => {
     repo.saveTrackingRun(filmId, await prepareRun({ header: async () => header, chunk: async () => chunk }));
 
   it("keeps names, the offset and what the coach restored, and hides what is newly tagged", async () => {
-    const josh = (await repo.getPlayerBySlug("josh"))!.id;
-    await repo.setTrackLabel(runId, 1, { startT: 0, endT: 5 }, josh);
-    await repo.applyFindAll(runId, josh, [], [4]);
+    const joel = (await repo.getPlayerBySlug("joel"))!.id;
+    await repo.setTrackLabel(runId, 1, { startT: 0, endT: 5 }, joel);
+    await repo.applyFindAll(runId, joel, [], [4]);
     await repo.setTrackingOffset(filmId, 899.5);
     await repo.setTrackHidden(runId, 3, true); // by the coach
     await repo.setTrackHidden(runId, 21, false); // restored a suggestion
-    await repo.setReceiverPick(runId, 1, josh);
+    await repo.setReceiverPick(runId, 1, joel);
     await repo.setTracksOpponent(runId, [5], true);
     await repo.setJerseyVotes(runId, { "1": { "12": 4 } }, true);
 
@@ -208,18 +208,18 @@ describe("the same tracking delivered again", () => {
     // 3 (the coach's), 15 and 22 (still hidden), and 7 (a new suggestion); 21 stays restored.
     expect(run.hiddenTracks).toEqual([3, 7, 15, 22]);
     expect(run.opponentTracks).toEqual([5]);
-    expect((await repo.listTrackLabels(run.id)).map((l) => [l.trackId, l.playerId, l.startT, l.endT])).toEqual([[1, josh, 0, 5]]);
-    expect((await repo.listTrackRejections(run.id)).get(josh)).toEqual(new Set([4]));
+    expect((await repo.listTrackLabels(run.id)).map((l) => [l.trackId, l.playerId, l.startT, l.endT])).toEqual([[1, joel, 0, 5]]);
+    expect((await repo.listTrackRejections(run.id)).get(joel)).toEqual(new Set([4]));
     expect(await repo.listTrackLabels(runId)).toEqual([]);
-    expect((await repo.getDiscFlights(run.id)).receiverPicks).toEqual({ "1": josh });
+    expect((await repo.getDiscFlights(run.id)).receiverPicks).toEqual({ "1": joel });
     expect(await repo.getJerseyVotes(run.id)).toEqual({ "1": { "12": 4 } });
     runId = run.id;
   });
 
   it("moves names, answers and the coach's hidden marks to another tracking of the film by where the boxes are", async () => {
-    const josh = (await repo.getPlayerBySlug("josh"))!.id;
-    await repo.setTrackLabel(runId, 1, { startT: 0, endT: 5 }, josh);
-    await repo.applyFindAll(runId, josh, [], [4]);
+    const joel = (await repo.getPlayerBySlug("joel"))!.id;
+    await repo.setTrackLabel(runId, 1, { startT: 0, endT: 5 }, joel);
+    await repo.applyFindAll(runId, joel, [], [4]);
     await repo.setTrackHidden(runId, 3, true);
     await repo.setTracksOpponent(runId, [2], true);
     await repo.setJerseyVotes(runId, { "1": { "7": 3 } }, true);
@@ -233,8 +233,8 @@ describe("the same tracking delivered again", () => {
     const run = await deliver(header, gzipSync(JSON.stringify(chunk)));
     expect(run.carriedNames).toEqual({ carried: 1, unmatched: 0 });
     const labels = await repo.listTrackLabels(run.id);
-    expect(labels.map((l) => [l.trackId, l.playerId])).toEqual([[101, josh]]);
-    expect((await repo.listTrackRejections(run.id)).get(josh)).toEqual(new Set([104]));
+    expect(labels.map((l) => [l.trackId, l.playerId])).toEqual([[101, joel]]);
+    expect((await repo.listTrackRejections(run.id)).get(joel)).toEqual(new Set([104]));
     expect(run.hiddenTracks).toContain(103);
     expect(run.opponentTracks).toEqual([102]);
     expect(await repo.getJerseyVotes(run.id)).toEqual({ "101": { "7": 3 } });

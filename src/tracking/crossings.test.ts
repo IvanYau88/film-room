@@ -26,23 +26,23 @@ describe("overlapShare", () => {
 
 describe("findCrossings", () => {
   it("finds two named players passing, to check once they are apart", () => {
-    const [c, ...rest] = findCrossings(passing(), [label(1, "josh"), label(2, "ryan")]);
+    const [c, ...rest] = findCrossings(passing(), [label(1, "joel"), label(2, "rory")]);
     expect(rest).toEqual([]);
-    expect(c).toMatchObject({ a: 1, b: 2, playerA: "josh", playerB: "ryan" });
+    expect(c).toMatchObject({ a: 1, b: 2, playerA: "joel", playerB: "rory" });
     expect(c!.startT).toBeLessThan(1);
     expect(c!.endT).toBeGreaterThan(1);
     expect(c!.checkT).toBeGreaterThanOrEqual(c!.endT + 0.5);
   });
 
   it("keeps a crossing with one named player, drops it with none or with a hidden track", () => {
-    expect(findCrossings(passing(), [label(1, "josh")])).toHaveLength(1);
+    expect(findCrossings(passing(), [label(1, "joel")])).toHaveLength(1);
     expect(findCrossings(passing(), [])).toEqual([]);
-    expect(findCrossings(passing(), [label(1, "josh")], new Set([2]))).toEqual([]);
+    expect(findCrossings(passing(), [label(1, "joel")], new Set([2]))).toEqual([]);
   });
 
   it("ignores boxes that only brush", () => {
     // Overlapping in one frame only (0.1 s).
     const frames = Array.from({ length: 20 }, (_, k) => ({ t: k / 10, dets: [det(1, 0.4), det(2, k === 10 ? 0.41 : 0.5)] }) as TrackingFrame);
-    expect(findCrossings(frames, [label(1, "josh")])).toEqual([]);
+    expect(findCrossings(frames, [label(1, "joel")])).toEqual([]);
   });
 });

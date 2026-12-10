@@ -4,7 +4,7 @@ import type { ClipWithFilm, Player } from "@/lib/types";
 import { clipsFingerprint } from "./fingerprint";
 import { generatePlayerSummary, summaryPrompt } from "./generate";
 
-const player: Player = { id: "p1", slug: "josh", name: "Josh" };
+const player: Player = { id: "p1", slug: "joel", name: "Joel" };
 const film = { id: "f1", title: "Regionals pool play", youtubeId: "dQw4w9WgXcQ", filmedOn: "2026-09-12", durationSec: 3000 };
 
 function clip(id: string, tag: ClipWithFilm["tag"], note: string, startSec = 10, coachNote = ""): ClipWithFilm {

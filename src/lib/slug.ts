@@ -8,7 +8,7 @@ export function slugify(name: string): string {
   return slug || "player";
 }
 
-/** First free slug: `josh`, then `josh-2`, `josh-3`, ... */
+/** First free slug: `joel`, then `joel-2`, `joel-3`, ... */
 export function uniqueSlug(name: string, taken: ReadonlySet<string>): string {
   const base = slugify(name);
   if (!taken.has(base)) return base;

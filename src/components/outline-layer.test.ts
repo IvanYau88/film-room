@@ -26,11 +26,11 @@ const box = (trackId: number, extra: Partial<OverlayBox> = {}): OverlayBox => ({
 });
 
 const render = (boxes: OverlayBox[], selectedTrack: number | null = null) =>
-  renderToStaticMarkup(createElement(OutlineLayer, { boxes, names: new Map([["josh", "Josh"]]), selectedTrack }));
+  renderToStaticMarkup(createElement(OutlineLayer, { boxes, names: new Map([["joel", "Joel"]]), selectedTrack }));
 
 describe("OutlineLayer", () => {
   it("draws each person as a smooth closed outline in the overlay's colours", () => {
-    const html = render([box(1, { playerId: "josh" }), box(2), box(3, { opponent: true })]);
+    const html = render([box(1, { playerId: "joel" }), box(2), box(3, { opponent: true })]);
     expect(html).toContain("data-outlines");
     expect(html.match(/<path /g)).toHaveLength(3);
     // Curves, not corners: one Bézier per point, closed.

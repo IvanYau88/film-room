@@ -31,17 +31,17 @@ describe("Lines", () => {
     const a = { n: 1, start: 0, end: 60 };
     const b = { n: 2, start: 80, end: 140 };
     const results = [
-      shotResult(a, [{ mappedShare: 1, seconds: 60, players: [metrics("josh", 210.4), metrics("ryan", 150)] }]),
-      shotResult(b, [{ mappedShare: 1, seconds: 60, players: [metrics("josh", 120)] }]),
+      shotResult(a, [{ mappedShare: 1, seconds: 60, players: [metrics("joel", 210.4), metrics("rory", 150)] }]),
+      shotResult(b, [{ mappedShare: 1, seconds: 60, players: [metrics("joel", 120)] }]),
     ];
     const html = renderToStaticMarkup(
-      createElement(LinesTable, { lines: lineGrid(results, new Set([1, 2])), names: new Map([["josh", "Josh"], ["ryan", "Ryan"]]), onGo: noop }),
+      createElement(LinesTable, { lines: lineGrid(results, new Set([1, 2])), names: new Map([["joel", "Joel"], ["rory", "Rory"]]), onGo: noop }),
     );
-    expect(html).toContain("Josh");
+    expect(html).toContain("Joel");
     // In yards by default (210.4 m is 230 yd, 120 m is 131 yd, 150 m is 164 yd).
     expect(html).toContain("(yd)");
-    expect(html).toMatch(/Josh<\/td><td[^>]*>230<\/td><td[^>]*>131<\/td><td[^>]*>2<\/td>/);
-    expect(html).toMatch(/Ryan<\/td><td[^>]*>164<\/td><td[^>]*>·<\/td><td[^>]*>1<\/td>/);
+    expect(html).toMatch(/Joel<\/td><td[^>]*>230<\/td><td[^>]*>131<\/td><td[^>]*>2<\/td>/);
+    expect(html).toMatch(/Rory<\/td><td[^>]*>164<\/td><td[^>]*>·<\/td><td[^>]*>1<\/td>/);
   });
 });
 
@@ -60,14 +60,14 @@ describe("Throws panel", () => {
     estimate: true as const,
   });
   const labels = [
-    { id: "a", trackId: 12, playerId: "josh", startT: 0, endT: 30 },
-    { id: "b", trackId: 9, playerId: "noah", startT: 0, endT: 30 },
-    { id: "c", trackId: 14, playerId: "ryan", startT: 0, endT: 30 },
+    { id: "a", trackId: 12, playerId: "joel", startT: 0, endT: 30 },
+    { id: "b", trackId: 9, playerId: "nolan", startT: 0, endT: 30 },
+    { id: "c", trackId: 14, playerId: "rory", startT: 0, endT: 30 },
   ];
   const roster = [
-    { id: "josh", slug: "josh", name: "Josh" },
-    { id: "noah", slug: "noah", name: "Noah" },
-    { id: "ryan", slug: "ryan", name: "Ryan" },
+    { id: "joel", slug: "joel", name: "Joel" },
+    { id: "nolan", slug: "nolan", name: "Nolan" },
+    { id: "rory", slug: "rory", name: "Rory" },
   ];
   const render = (receiverPicks: Record<string, string | null> = {}) =>
     renderToStaticMarkup(
@@ -86,13 +86,13 @@ describe("Throws panel", () => {
 
   it("offers the next thrower as the receiver, with the roster to choose from", () => {
     const html = render();
-    expect(html).toContain("Ryan threw next, so probably caught it.");
-    expect(html).toContain("Ryan?</button>");
+    expect(html).toContain("Rory threw next, so probably caught it.");
+    expect(html).toContain("Rory?</button>");
     expect(html).toContain("Nobody (incomplete)");
   });
 
   it("stops offering once the coach has set the receiver, and shows an incomplete throw", () => {
-    expect(render({ "1": "noah" })).not.toContain("threw next");
+    expect(render({ "1": "nolan" })).not.toContain("threw next");
     const html = render({ "1": null });
     expect(html).not.toContain("threw next");
     expect(html).toContain("incomplete</span>");
@@ -101,9 +101,9 @@ describe("Throws panel", () => {
 
 describe("naming panel and workload shots", () => {
   const roster = [
-    { id: "c", name: "Connor", slug: "connor" },
-    { id: "a", name: "Asher", slug: "asher" },
-    { id: "b", name: "barr", slug: "barr" },
+    { id: "c", name: "Cormac", slug: "cormac" },
+    { id: "a", name: "Aspen", slug: "aspen" },
+    { id: "b", name: "bart", slug: "bart" },
   ] as never[];
 
   it("lists the roster in alphabetical order, with a name filter and Swap here on a named track", () => {
@@ -124,8 +124,8 @@ describe("naming panel and workload shots", () => {
     );
     expect(html).toContain('aria-label="Filter the roster"');
     // Alphabetical whatever the roster's own order, ignoring case, so a name never moves between boxes.
-    expect(html.indexOf(">Asher<")).toBeLessThan(html.indexOf(">barr<"));
-    expect(html.indexOf(">barr<")).toBeLessThan(html.indexOf(">Connor<"));
+    expect(html.indexOf(">Aspen<")).toBeLessThan(html.indexOf(">bart<"));
+    expect(html.indexOf(">bart<")).toBeLessThan(html.indexOf(">Cormac<"));
     expect(html).toContain("Swap here");
     // A named track is ours: no Opponent button.
     expect(html).not.toContain(">Opponent<");
@@ -184,7 +184,7 @@ describe("Find all rows", () => {
           filmId: "f",
           runId: "r",
           busy: false,
-          others: [{ id: "b", name: "Barr", slug: "barr" }] as never[],
+          others: [{ id: "b", name: "Bart", slug: "bart" }] as never[],
           onShow: noop,
           onAnswer: async () => {},
           onElse: noop,
@@ -193,7 +193,7 @@ describe("Find all rows", () => {
         }),
       );
     expect(row(true)).toContain("Someone else");
-    expect(row(true)).toContain(">Barr<");
+    expect(row(true)).toContain(">Bart<");
     expect(row(true)).toContain("Yes to here (3)");
     expect(row(false)).not.toContain("Yes to here");
   });

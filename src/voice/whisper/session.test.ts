@@ -35,11 +35,11 @@ function setup(transcripts: ChunkWord[][]) {
 
 describe("WhisperSession", () => {
   it("stamps each word with the video time at which it was spoken", async () => {
-    const { session, speak, words } = setup([[{ text: "Josh", start: 1, end: 1.5 }, { text: "cut", start: 1.5, end: 2 }]]);
+    const { session, speak, words } = setup([[{ text: "Joel", start: 1, end: 1.5 }, { text: "cut", start: 1.5, end: 2 }]]);
     speak(4.5);
     await session.finish();
     // The video played at 1x from 100 while the first chunk was recorded: audio 1 s is video 101.
-    expect(words.map((w) => w.text)).toEqual(["Josh", "cut"]);
+    expect(words.map((w) => w.text)).toEqual(["Joel", "cut"]);
     expect(words[0]).toMatchObject({ start: expect.closeTo(101, 1), end: expect.closeTo(101.5, 1) });
     expect(words[1]!.start).toBeCloseTo(101.5, 1);
   });
