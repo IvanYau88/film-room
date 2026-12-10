@@ -270,8 +270,7 @@ export function FindRow({
         {missing ? (
           <span className="text-xs text-white/70">No picture</span>
         ) : (
-          // A tiny JPEG served by our own API; next/image would only re-encode it.
-          // eslint-disable-next-line @next/next/no-img-element
+          // eslint-disable-next-line @next/next/no-img-element -- a tiny JPEG from our own API; next/image would only re-encode it
           <img
             src={`/api/films/${filmId}/tracking/thumbs/${c.trackId}?run=${runId}`}
             alt={`Track ${c.trackId}`}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { loadOverlayFrames } from "./overlay-frames";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
@@ -14,6 +14,9 @@ import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 
 /** The frames API serves at most 30 s per request. */
 const FETCH_SEC = 25;
+
+/** A YouTube time on the video file's clock, when the file starts `offsetSec` into the YouTube video. */
+const fileTime = (yt: number, offsetSec: number) => yt - offsetSec;
 
 interface Props {
   filmId: string;
@@ -98,12 +101,10 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
     return [...clip.playerIds.filter((id) => present.includes(id)), ...present.filter((id) => !clip.playerIds.includes(id))];
   }, [frames, clip.playerIds]);
 
-  const fileTime = (yt: number) => yt - run.youtubeOffsetSec;
-
   const restart = () => {
     const v = videoRef.current;
     if (v) {
-      v.currentTime = Math.max(0, fileTime(clip.startSec));
+      v.currentTime = Math.max(0, fileTime(clip.startSec, run.youtubeOffsetSec));
       void v.play().catch(() => setPlaying(false));
     } else {
       embedRef.current?.load(youtubeId, { start: clip.startSec, end: clip.endSec });
@@ -141,7 +142,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
         yt = v.currentTime + run.youtubeOffsetSec;
         if (!v.paused && yt >= clip.endSec) {
           v.pause();
-          v.currentTime = fileTime(clip.endSec);
+          v.currentTime = fileTime(clip.endSec, run.youtubeOffsetSec);
         }
       } else {
         const e = embedRef.current;
@@ -214,19 +215,17 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-    // fileTime only depends on the offset, which is part of `run`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frames, run.youtubeOffsetSec, clip.endSec, camera, names, embed, embedClock, rect]);
 
   // Play the clip from YouTube as soon as the tracking is in (the player holds this until it is ready).
   const started = useRef(false);
+  const playFromStart = useEffectEvent(() => restart());
   useEffect(() => {
+    // Once, when the frames first arrive.
     if (embed && frames && !started.current) {
       started.current = true;
-      restart();
+      playFromStart();
     }
-    // Once, when the frames first arrive.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [embed, frames]);
 
   const onLoaded = () => {

@@ -115,9 +115,7 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
         el.style.removeProperty("--ui-scale");
       }
     };
-    // `key` covers the film, run, player and names.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, filmId, playerId, player, getStage, run.width, run.height]);
 
   const text =
     status === "following"

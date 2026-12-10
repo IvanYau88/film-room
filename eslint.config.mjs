@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import comments from "@eslint-community/eslint-plugin-eslint-comments/configs";
 
 // Each message names the fix, so the error teaches the architecture instead of inviting a workaround.
 const LLM_SDK = {
@@ -38,6 +39,21 @@ const TRACKING_SERVER = ["src/tracking/server.ts", "src/tracking/staging.ts", "s
 export default defineConfig([
   ...nextVitals,
   ...nextTs,
+  comments.recommended,
+  {
+    linterOptions: { reportUnusedDisableDirectives: "error" },
+  },
+  {
+    files: ["**/*.{ts,tsx}"],
+    rules: {
+      // A missing dependency is a stale value waiting to happen. Declare it; read a value without re-running the
+      // effect through useEffectEvent; pass a value an effect only needs once as the effect event's result.
+      "react-hooks/exhaustive-deps": "error",
+      "@eslint-community/eslint-comments/no-restricted-disable": ["error", "react-hooks/exhaustive-deps"],
+      // Every other exception says why, so the next reader can judge whether it still holds.
+      "@eslint-community/eslint-comments/require-description": "error",
+    },
+  },
   {
     files: ["src/**/*.{ts,tsx}"],
     ignores: ["src/llm/**"],
