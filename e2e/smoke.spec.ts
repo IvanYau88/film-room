@@ -31,8 +31,46 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
+/** Every page's requests still waiting for an answer, counted from the test's start (`beforeEach`). */
+const inFlight = new WeakMap<Page, Set<unknown>>();
+
+function countRequests(page: Page) {
+  const pending = new Set<unknown>();
+  inFlight.set(page, pending);
+  page.on("request", (r) => pending.add(r));
+  page.on("requestfinished", (r) => pending.delete(r));
+  page.on("requestfailed", (r) => pending.delete(r));
+}
+
+/**
+ * The page is loaded and no request has been open for half a second: Playwright's "networkidle", counted from
+ * the requests themselves. Its own also waits for every frame to report idle, and an empty frame added late
+ * (the magnifier's second player) sometimes never does on CI, so that wait never ended.
+ */
+async function networkQuiet(page: Page, quietMs = 500) {
+  await page.waitForLoadState("load");
+  const pending = inFlight.get(page)!;
+  await new Promise<void>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      clearTimeout(timer);
+      if (pending.size > 0) return;
+      timer = setTimeout(() => {
+        page.off("request", check);
+        page.off("requestfinished", check);
+        page.off("requestfailed", check);
+        resolve();
+      }, quietMs);
+    };
+    page.on("request", check);
+    page.on("requestfinished", check);
+    page.on("requestfailed", check);
+    check();
+  });
+}
+
 async function settle(page: Page) {
-  await page.waitForLoadState("networkidle");
+  await networkQuiet(page);
   await page.waitForTimeout(500);
 }
 
@@ -46,6 +84,7 @@ async function checkPage(page: Page, name: string) {
 }
 
 test.beforeEach(async ({ page, context }) => {
+  countRequests(page);
   await context.route(OFFSITE, (route) => route.abort());
   const res = await page.request.post("/api/auth/dev", { data: { as: "admin" } });
   expect(res.ok()).toBe(true);

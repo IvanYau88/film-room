@@ -23,9 +23,9 @@ const script = (duration: number) => `
       this.time = 0;
       this.rate = 1;
       this.last = performance.now();
-      // An iframe like the real embed, so the wheel and clicks over the picture behave as they do on YouTube.
-      // It keeps its first, empty document and the picture is its own background: a srcdoc or src would be a
-      // navigation, and Playwright sometimes never sees it finish, so the page never counts as network-idle.
+      // An iframe like the real embed, so the wheel and clicks over the picture behave as they do on YouTube
+      // (and the app finds it as one, \`video-zoom.tsx\`). It keeps its first, empty document and the picture is
+      // its own background, so it makes no request of its own.
       const frame = document.createElement("iframe");
       frame.dataset.fakeYoutube = "";
       frame.style.cssText = "width:100%;height:100%;border:0;display:block;background:linear-gradient(135deg,#1f3a1f,#2f4f2f)";
