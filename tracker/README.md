@@ -723,6 +723,31 @@ Unknown: checks on tracks the coach never named there, neither right nor wrong. 
 
 So `switch_checks` stays in the header for further work, and the app does not show it. A track's look changes across most close approaches even when no one switched (at score ≥ 2, 598 of the 763 judged checks are wrong). Look again with a look model that drifts less within a player.
 
+**Look, motion and track ends combined** (2026-12-09, the same 11-11 reid run, `scripts/switch-tune/features.py` and `model.py`):
+- **Candidates:** every close approach on a track not hidden, at 0.7 box heights. That covers 206 of the 209 switches, against 189 at 0.35: 16,544 candidates.
+- **Look features:** `switch_checks`' score and raw change, whether the change could be measured, and the swap check's ratio if the two crossed.
+- **Motion features,** with the drone's motion (`cam`) taken out: closest centre distance, the largest jump of the track's box per frame over ±1 s, box height change over ±1 s, and how long the two stayed close.
+- **Ends:** seconds to the other track's start or end and to this track's own, the track's number of approaches, and its length.
+- **Label:** a switch in the coach's names within 1.5 s. Candidates on tracks the coach never named there were left out of training.
+
+Trained on points 1–13 (4,378 candidates, 469 switches). The cut-off was picked there from out-of-fold scores (5 folds of whole points), as the most switches found at no lower precision than the swap checks'. Overlapping candidates on one track count as one check, the surest. Scored once on points 14–27:
+
+| 11-11 | First half (points 1–13, 120 switches; out-of-fold) | Second half (points 14–27, 89 switches; held out) |
+| --- | --- | --- |
+| Swap checks, all | 53 checks, 18 right, 29 wrong: 38%, 31 found (26%) | 77 checks, 17 right, 45 wrong: 27%, 25 found (28%) |
+| Swap checks, ratio ≤ 0.5 | 21 checks, 5 right, 13 wrong: 28%, 10 found | 28 checks, 9 right, 16 wrong: 36%, 14 found |
+| `switch_checks` alone, score ≥ 3 | 151 checks, 47 right, 92 wrong: 34%, 31 found | 266 checks, 46 right, 128 wrong: 26%, 34 found |
+| Logistic regression, p ≥ 0.447 | 83 checks, 25 right, 39 wrong: 39%, 28 found (23%) | 172 checks, 38 right, 66 wrong: 36.5%, 41 found (46%) |
+| Boosted trees (depth 3), p ≥ 0.507 | 115 checks, 30 right, 48 wrong: 38%, 35 found (29%) | 228 checks, 32 right, 86 wrong: 27%, 35 found (39%) |
+
+**Not met** against the swap checks the Swaps list shows (25 found at 27% on the second half, so 50 were needed). Logistic regression is the better model: 41 found at 36.5%, more precise than every swap check, but 9 short. It would pass against swap checks at ratio ≤ 0.5 (14 at 36.0%), a cut-off the app doesn't use, by half a point of precision.
+
+What the models lean on:
+- **Logistic regression** (weights per standard deviation): look change 0.96, change not measurable (the track starts or ends there) 0.92, number of the track's approaches 0.35, `switch_checks` score 0.30, largest jump 0.23, track length −0.15, time close 0.11. Everything else is under 0.06, the swap check's ratio −0.007.
+- **Boosted trees** (importances): look change 0.31, largest jump 0.16, approaches 0.14, track length 0.13, `switch_checks` score 0.07, own end 0.06, height change 0.05.
+
+Motion adds little to the look, and the swap check nothing.
+
 ### Shirt switches (games)
 
 In a game the teams wear different jerseys, so a track whose torso colour switches from one team's shirt to the other's has two people in it: the tracker handed an ID over, often while one player was hidden behind the other, so the crossing check above never sees two boxes come apart.
