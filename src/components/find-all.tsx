@@ -127,7 +127,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
                 Most likely first. Reject any that are not {name}, or pick who it is under Someone else; then accept the rest, or
                 use Yes to here on the last row you checked.
               </p>
-              <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto pr-1">
+              <ul className="@container max-h-[28rem] space-y-1.5 overflow-y-auto pr-1">
                 {likely.map((c, k) => (
                   <FindRow
                     key={c.trackId}
@@ -176,7 +176,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
               <p className="mb-2 text-sm text-soft">
                 Not in Accept all. Each Yes shows the site more of how {name} looks, and the list above is found again.
               </p>
-              <ul className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+              <ul className="@container max-h-72 space-y-1.5 overflow-y-auto pr-1">
                 {maybe.map((c) => (
                   <FindRow
                     key={c.trackId}
@@ -204,7 +204,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
                 {showConflicts ? "Hide" : "Show"} {conflicts.length} more on screen at the same time as one above
               </button>
               {showConflicts && (
-                <ul className="mt-2 max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                <ul className="@container mt-2 max-h-72 space-y-1.5 overflow-y-auto pr-1">
                   {conflicts.map((c) => (
                     <FindRow
                     key={c.trackId}
@@ -255,10 +255,10 @@ export function FindRow({
 }) {
   const [missing, setMissing] = useState(false);
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface/70 p-1.5 sm:flex-nowrap sm:pr-2">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface/70 p-1.5 @2xl:flex-nowrap @2xl:pr-2">
       <button
         type="button"
-        className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-md bg-black/80 sm:w-36"
+        className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-md bg-black/80 @2xl:w-36"
         title="Show this moment"
         onClick={() => onShow(c.trackId, Math.min(c.firstT + 0.5, c.lastT))}
       >
@@ -299,7 +299,7 @@ export function FindRow({
           </span>
         </div>
       </div>
-      <div className="flex w-full flex-wrap gap-1.5 sm:w-auto sm:shrink-0 [&>button]:flex-1 sm:[&>button]:flex-none">
+      <div className="flex w-full flex-wrap gap-1.5 @2xl:w-auto @2xl:shrink-0 [&>button]:flex-1 @2xl:[&>button]:flex-none">
         <select
           className="min-h-9 rounded-lg border border-line bg-surface px-2 text-sm text-ink"
           disabled={busy}

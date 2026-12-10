@@ -189,7 +189,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                         {c.sure ? "looks like" : "maybe"} the box from {formatTime(boxFrom(c, c.keeper))}
                       </span>
                     )}
-                    <span className="ml-auto flex gap-1.5">
+                    <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                       <button type="button" className={btn} onClick={() => onGo(c.startT + 0.3)} title="Pause where both boxes carry the name">
                         Check
                       </button>
@@ -248,7 +248,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                     <span className="font-medium">
                       {names.get(w.playerId) ?? "Unnamed player"}
                     </span>
-                    <span className="ml-auto flex gap-1.5">
+                    <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                       <button type="button" className={btn} onClick={() => onGo(w.startT + 0.5)}>
                         Check
                       </button>
@@ -299,7 +299,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                   {who(s.playerA, s.a)} × {who(s.playerB, s.b)}
                 </span>
                 <span className="text-xs text-soft">{Math.round((1 - s.ratio) * 100)}% sure</span>
-                <span className="ml-auto flex gap-1.5">
+                <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                   <button type="button" className={btn} onClick={() => onGo(s.checkT)} title="Pause just after they come apart">
                     Check
                   </button>
@@ -360,7 +360,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                 <span className="font-medium">
                   {who(c.playerA, c.a)} × {who(c.playerB, c.b)}
                 </span>
-                <span className="ml-auto flex gap-1.5">
+                <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                   <button type="button" className={btn} onClick={() => onGo(c.checkT)} title="Pause just after they come apart">
                     Check
                   </button>
