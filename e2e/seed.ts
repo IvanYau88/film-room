@@ -69,6 +69,10 @@ try {
   const twice = players[1]!;
   await repo.setTrackLabel(run.id, a!.trackId, { startT: a!.firstT, endT: a!.lastT }, twice.id);
   await repo.setTrackLabel(run.id, b!.trackId, { startT: b!.firstT, endT: b!.lastT }, twice.id);
+  // A player whose track ends part way through, so the tracks starting just after are offered as them ("Name
+  // players" has a name to propose, which the keyboard test accepts with Enter).
+  const early = ends.filter((t) => t.lastT < 6).sort((x, y) => x.lastT - y.lastT)[0]!;
+  await repo.setTrackLabel(run.id, early.trackId, { startT: early.firstT, endT: early.lastT }, players[3]!.id);
   // A top-down mapping: the frame (0..1) onto the 100 x 37 m field.
   await repo.addFieldAnchor(run.id, { t: 2, field: "usau", points: [], homography: [100, 0, 0, 0, 37, 0, 0, 0, 1] });
   // A jersey number read on an unnamed track, for "Name by number".

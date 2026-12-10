@@ -435,6 +435,54 @@ test("theme switch survives a reload", async ({ page }) => {
 });
 
 // Before "Name everyone here": its set now names the track wearing #7 from the number read.
+// Before the other naming tests, which name most of the seeded film's people: this one needs people still to name.
+test("name a track with the keyboard only: S skips, Enter takes the first name", async ({ page }) => {
+  const errors = watchErrors(page);
+  // The queue as the panel will get it, and which people in it have a name to offer (a suggestion or a likely
+  // player): the ones before the first such person are skipped with S.
+  const { items } = (await (await page.request.get(`/api/films/${seed.filmId}/tracking/queue`)).json()) as {
+    items: { kind: string; trackId: number; suggestion: unknown }[];
+  };
+  const ids = items.slice(0, 40).map((i) => i.trackId);
+  const { byTrack } = (await (await page.request.get(`/api/films/${seed.filmId}/tracking/likely?tracks=${ids.join(",")}`)).json()) as {
+    byTrack: Record<string, string[]>;
+  };
+  const skips = items.findIndex((i) => i.kind === "name" && (i.suggestion || byTrack[i.trackId]?.length));
+  expect(skips, "the seeded film has someone to skip before a person with a name offered").toBeGreaterThan(0);
+
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Name players", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("region", { name: "Who is this?" });
+  const status = page.getByRole("status").filter({ hasText: "This sitting:" });
+  await expect(panel).toBeVisible();
+  await expect(status).toContainText("0 named");
+  await expect(page.getByLabel("Keys")).toContainText("skip");
+  await checkPage(page, "name-keys");
+
+  // S skips to the next person, and is not the review screen's "Mark start".
+  for (let k = 0; k < skips; k++) {
+    await expect(panel.getByRole("heading")).toContainText(`Track ${items[k]!.trackId},`);
+    await page.keyboard.press("s");
+  }
+  await expect(panel.getByRole("heading")).toContainText(`Track ${items[skips]!.trackId},`);
+  await expect(page.getByRole("button", { name: /^Mark end/ })).not.toHaveClass(/\bbtn-primary\b/);
+
+  // Enter names them with the first name offered.
+  await expect(panel.getByRole("group", { name: /Suggested names|Likely players/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("1 named");
+  expect(errors).toEqual([]);
+
+  // Take the name back, so the naming tests after this one start from the seeded film.
+  const named = items[skips]!.trackId;
+  const undo = await page.request.put(`/api/films/${seed.filmId}/tracking/labels`, { data: { trackId: named, playerId: null, scope: "track", atSec: 0 } });
+  expect(undo.ok()).toBe(true);
+});
+
 test("name by number: a player's number read on a track opens their Find all", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

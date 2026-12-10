@@ -466,6 +466,21 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
   const onNamedInBulk = useCallback(() => setLabelVersion((v) => v + 1), []);
 
+  // "Not them" to the name the panel offers first: remembered for the track, then the question is asked again
+  // with that name left out.
+  const notThem = (playerId: string) => {
+    if (!picked) return;
+    const { box } = picked;
+    void run(async () => {
+      await api(`/api/films/${film.id}/tracking/moment`, { method: "POST", body: { names: [], notThem: [{ trackId: box.trackId, playerId }] } });
+      setNotice({ text: `Not ${names.get(playerId) ?? "them"}: they will not be offered for this person again.` });
+      setLabelVersion((v) => v + 1);
+      const item = currentItem(queueRef.current);
+      if (item?.trackId === box.trackId) reviewItem(item);
+      else setPicked(null);
+    });
+  };
+
   const assignTrack = (playerId: string | null, scope: LabelScope, addToClip: boolean) => {
     if (!picked) return;
     const { box, atSec } = picked;
@@ -1211,6 +1226,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           onHide={hideTrack}
           onOpponent={markOpponent}
           onCancel={() => setPicked(null)}
+          onNotThem={notThem}
+          focusFilter={!queueItem}
         />
       )}
 
@@ -1278,6 +1295,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             onFocus={setMomentFocus}
             onNamed={() => setLabelVersion((v) => v + 1)}
             getTime={getTime}
+            keys={!queueItem && !picked}
           />
         )}
 
