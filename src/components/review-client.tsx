@@ -66,6 +66,7 @@ import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
 import { SpeedControl, useSpeed } from "./speed-control";
+import { saveFile, textDataUrl } from "./save-file";
 import { MicButton, VoicePanel } from "./voice-panel";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 
@@ -1110,7 +1111,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               <button
                 type="button"
                 className="min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
-                onClick={() => downloadText(clipsCsv(accepted, roster, film.youtubeId), csvFileName(filmName(film.title, film.filmedOn).display), "text/csv")}
+                onClick={() => saveFile(csvFileName(filmName(film.title, film.filmedOn).display), textDataUrl(clipsCsv(accepted, roster, film.youtubeId), "text/csv"))}
               >
                 Download CSV
               </button>
@@ -1784,13 +1785,4 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       )}
     </div>
   );
-}
-
-/** Saves text as a file through a temporary link. */
-function downloadText(text: string, fileName: string, type: string) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
-  a.download = fileName;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

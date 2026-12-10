@@ -31,6 +31,7 @@ import type { TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
 import type { PlayerHandle } from "./youtube-player";
 import { storedSetting, useStoredSetting } from "./stored-setting";
+import { saveFile, textDataUrl } from "./save-file";
 import { btn, field as fieldClass } from "./ui";
 
 /** Seconds of positions per request (the route allows 30). */
@@ -64,28 +65,17 @@ export async function saveMapImage(svg: SVGSVGElement, fileName: string, scale =
   copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   copy.setAttribute("width", String(Math.round(box.width * scale)));
   copy.setAttribute("height", String(Math.round(box.height * scale)));
-  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml" }));
-  try {
-    const img = new Image();
-    await new Promise<void>((done, fail) => {
-      img.onload = () => done();
-      img.onerror = () => fail(new Error("Could not draw the map"));
-      img.src = url;
-    });
-    const canvas = document.createElement("canvas");
-    canvas.width = img.width;
-    canvas.height = img.height;
-    canvas.getContext("2d")?.drawImage(img, 0, 0);
-    const png = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
-    if (!png) throw new Error("Could not save the map");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(png);
-    a.download = fileName;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const img = new Image();
+  await new Promise<void>((done, fail) => {
+    img.onload = () => done();
+    img.onerror = () => fail(new Error("Could not draw the map"));
+    img.src = textDataUrl(new XMLSerializer().serializeToString(copy), "image/svg+xml");
+  });
+  const canvas = document.createElement("canvas");
+  canvas.width = img.width;
+  canvas.height = img.height;
+  canvas.getContext("2d")?.drawImage(img, 0, 0);
+  saveFile(fileName, canvas.toDataURL("image/png"));
 }
 
 /** Two shirt colours closer than this (RGB distance) are drawn in the fixed colours instead. */

@@ -437,19 +437,11 @@ h3 {
   }
 }
 
-/* Only while the theme is changing (the toggle adds this for one transition): colours cross-fade. Not under reduced motion. */
-@media (prefers-reduced-motion: no-preference) {
-  html.theme-switching,
-  html.theme-switching *,
-  html.theme-switching *::before,
-  html.theme-switching *::after {
-    transition:
-      background-color var(--dur-theme) var(--ease),
-      border-color var(--dur-theme) var(--ease),
-      color var(--dur-theme) var(--ease),
-      fill var(--dur-theme) var(--ease),
-      box-shadow var(--dur-theme) var(--ease) !important;
-  }
+/* The theme toggle cross-fades the whole page as one picture (a view transition); it skips it under reduced motion. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--dur-theme);
+  animation-timing-function: var(--ease);
 }
 
 @media (prefers-reduced-motion: reduce) {
