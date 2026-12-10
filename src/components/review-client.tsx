@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
 import { readyDrafts } from "@/lib/ready-drafts";
@@ -82,6 +83,8 @@ interface Props {
 }
 
 const NO_STROKES: Stroke[] = [];
+const NO_SECTIONS: Section[] = [];
+const NO_CHECKS: DetectorCheck[] = [];
 
 const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.localeCompare(b.createdAt);
 
@@ -148,7 +151,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
   const [labelVersion, setLabelVersion] = useState(0);
   /** Practice sections of this film (`src/lib/sections.ts`), read once the screen opens. */
-  const [sections, setSections] = useState<Section[]>([]);
+  const sectionsLoad = useApi<{ sections: Section[] }>(`/api/films/${film.id}/sections`);
+  const sections = sectionsLoad.data?.sections ?? NO_SECTIONS;
 
   // A line after an action; `actions` are quick fixes for it (Undo, "Other team instead").
   const [notice, setNotice] = useState<{
@@ -166,7 +170,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [followClip, setFollowClip] = useState<Clip | null>(null);
   // The coach's copy of the original file, for follow-crop. Chosen per visit; it never leaves the device.
   const [reviewFile, setReviewFile] = useState<File | null>(null);
-  const [throwData, setThrowData] = useState<{ key: string; throws: Throw[]; drafted: number[] } | null>(null);
   const [durationSec, setDurationSec] = useState(film.durationSec ?? 0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [markStart, setMarkStart] = useState<number | null>(null);
@@ -235,46 +238,25 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     }
   }
 
-  useEffect(() => {
-    let cancelled = false;
-    api<{ sections: Section[] }>(`/api/films/${film.id}/sections`)
-      .then((r) => !cancelled && setSections(r.sections))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [film.id]);
   const saveSections = (next: Section[]) =>
     run(async () => {
-      const r = await api<{ sections: Section[] }>(`/api/films/${film.id}/sections`, { method: "PUT", body: { sections: next } });
-      setSections(r.sections);
+      sectionsLoad.set(await api<{ sections: Section[] }>(`/api/films/${film.id}/sections`, { method: "PUT", body: { sections: next } }));
     });
 
   // Frames checked for training the person detector (`check-frame.tsx`), and the frame being checked.
-  const [checks, setChecks] = useState<DetectorCheck[]>([]);
-  const [checkDraft, setCheckDraft] = useState<CheckDraft | null>(null);
   const hasRun = Boolean(initialTracking?.run);
-  useEffect(() => {
-    if (!hasRun) return;
-    let cancelled = false;
-    api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks`)
-      .then((r) => !cancelled && setChecks(r.checks))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [film.id, hasRun]);
+  const checksLoad = useApi<{ checks: DetectorCheck[] }>(hasRun ? `/api/films/${film.id}/tracking/checks` : null);
+  const checks = checksLoad.data?.checks ?? NO_CHECKS;
+  const [checkDraft, setCheckDraft] = useState<CheckDraft | null>(null);
   const saveCheck = () =>
     run(async () => {
       if (!checkDraft) return;
-      const r = await api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks`, { method: "PUT", body: draftResult(checkDraft) });
-      setChecks(r.checks);
+      checksLoad.set(await api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks`, { method: "PUT", body: draftResult(checkDraft) }));
       setCheckDraft(null);
     });
   const deleteCheck = (c: DetectorCheck) =>
     run(async () => {
-      const r = await api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks?id=${c.id}`, { method: "DELETE" });
-      setChecks(r.checks);
+      checksLoad.set(await api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks?id=${c.id}`, { method: "DELETE" }));
     });
 
   const replace = (clip: Clip) => setClips((cs) => cs.map((c) => (c.id === clip.id ? clip : c)));
@@ -831,37 +813,26 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   // Throws depend on the run, its offset and the names given so far; a change of any refetches them.
   const coachRun = tracking?.run ?? null;
   const throwsKey = coachRun && coachRun.throwCount > 0 ? `${coachRun.id}:${coachRun.youtubeOffsetSec}:${labelVersion}` : null;
-  useEffect(() => {
-    if (!throwsKey) return;
-    let cancelled = false;
-    api<{ throws: Throw[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`)
-      .then((d) => !cancelled && setThrowData({ key: throwsKey, ...d }))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load throws"));
-    return () => {
-      cancelled = true;
-    };
-  }, [throwsKey, film.id]);
-  const throws = throwData && throwData.key === throwsKey ? throwData : null;
+  const throwsLoad = useApi<{ throws: Throw[]; drafted: number[] }>(throwsKey ? `/api/films/${film.id}/tracking/throws` : null, {
+    version: throwsKey ?? "",
+    failure: "Could not load throws",
+  });
+  const throws = throwsLoad.data ?? null;
 
   // Field mapping: anchors per run and offset (anchor times are on the YouTube clock).
   const fieldKey = coachRun ? `${coachRun.id}:${coachRun.youtubeOffsetSec}` : null;
-  const [fieldData, setFieldData] = useState<{ key: string; info: FieldInfo } | null>(null);
   const [anchorDraft, setAnchorDraft] = useState<AnchorDraft | null>(null);
   const [showFieldLines, setShowFieldLines] = useState(false);
   // A venue-matching proposal whose lines are shown on its frame, before it is accepted.
   const [fieldPreview, setFieldPreview] = useState<{ id: string; t: number } | null>(null);
   const [fieldVersion, setFieldVersion] = useState(0);
-  useEffect(() => {
-    if (!fieldKey) return;
-    let cancelled = false;
-    api<FieldInfo>(`/api/films/${film.id}/tracking/field`)
-      .then((info) => !cancelled && setFieldData({ key: fieldKey, info }))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load the field"));
-    return () => {
-      cancelled = true;
-    };
-  }, [fieldKey, film.id]);
-  const field = fieldData && fieldData.key === fieldKey ? fieldData.info : null;
+  const fieldLoad = useApi<FieldInfo>(fieldKey ? `/api/films/${film.id}/tracking/field` : null, {
+    version: fieldKey ?? "",
+    failure: "Could not load the field",
+  });
+  const field = fieldLoad.data ?? null;
+  // The banner shows an action's error, else a failed load's.
+  const shownError = error ?? throwsLoad.error ?? fieldLoad.error;
   const landmarkLabels = useMemo(
     () => {
       const f = field?.fields.find((x) => x.id === anchorDraft?.field);
@@ -908,7 +879,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     run(async () => {
       const res = await api<{ clips: Clip[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`, { body: {} });
       setClips((cs) => [...cs, ...res.clips]);
-      setThrowData((d) => (d ? { ...d, drafted: res.drafted } : d));
+      if (throwsLoad.data) throwsLoad.set({ ...throwsLoad.data, drafted: res.drafted });
       setNotice({ text: res.clips.length ? `Drafted ${res.clips.length} throw clip${res.clips.length === 1 ? "" : "s"} for review.` : "No new throws to draft." });
     });
 
@@ -918,7 +889,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         method: "PUT",
         body: typeof pick === "object" && pick !== null ? { flightId: t.flightId, thrower: pick } : { flightId: t.flightId, trackId: pick },
       });
-      setThrowData((d) => (d ? { ...d, ...res } : d));
+      throwsLoad.set(res);
     });
 
   const pickReceiver = (t: Throw, receiver: { playerId: string } | "incomplete" | null) =>
@@ -927,7 +898,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         method: "PUT",
         body: { flightId: t.flightId, receiver },
       });
-      setThrowData((d) => (d ? { ...d, ...res } : d));
+      throwsLoad.set(res);
     });
 
   const markIn = useCallback(() => setMarkStart(getTime()), [getTime]);
@@ -1438,7 +1409,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               setAnchorDraft(d);
             }}
             onAnchors={(anchors) => {
-              setFieldData((f) => (f && fieldKey ? { key: fieldKey, info: { ...f.info, anchors } } : f));
+              if (fieldLoad.data) fieldLoad.set({ ...fieldLoad.data, anchors });
               setFieldVersion((v) => v + 1);
             }}
             onGo={(t) => playerRef.current?.pauseAt(t)}
@@ -1754,9 +1725,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           />
         )}
 
-        {error && (
+        {shownError && (
           <p role="alert" className="rounded-lg bg-negative-bg p-2.5 text-sm text-negative">
-            {error}
+            {shownError}
           </p>
         )}
 

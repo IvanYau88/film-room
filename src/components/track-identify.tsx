@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useLoad } from "@/hooks/use-load";
 import { likelyFor, photosFor } from "./likely-cache";
 import { formatTime } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
@@ -39,6 +40,9 @@ interface Props {
   focusFilter?: boolean;
 }
 
+const NO_PLAYERS: string[] = [];
+const NO_PHOTOS: Record<string, number> = {};
+
 /** "Who is this?": name a tracked box from the roster. */
 export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = false, box, atSec, roster, clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel, onNotThem, focusFilter = true }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
@@ -55,31 +59,16 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   });
   const [filter, setFilter] = useState("");
   // Unnamed with no sure name: the three likeliest players, to pick from in one click.
-  const [likely, setLikely] = useState<string[]>([]);
   const wantsLikely = !current && !box.opponent && options.length < 2;
-  useEffect(() => {
-    if (!wantsLikely) return;
-    let live = true;
-    likelyFor(filmId, likelyVersion, box.trackId)
-      .then((players) => live && setLikely(players))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [filmId, likelyVersion, box.trackId, wantsLikely]);
+  const likelyLoad = useLoad(wantsLikely ? `${filmId}:${likelyVersion}:${box.trackId}` : null, () =>
+    likelyFor(filmId, likelyVersion, box.trackId),
+  );
+  const likely = likelyLoad.data ?? NO_PLAYERS;
   const shortlisted = likely.filter((id) => names.has(id) && !options.some((o) => o.playerId === id));
   // A picture of each suggested player (their longest named track here), to compare with this one.
-  const [photos, setPhotos] = useState<Record<string, number>>({});
-  useEffect(() => {
-    if (!runId) return;
-    let live = true;
-    photosFor(filmId, likelyVersion)
-      .then((r) => live && r.runId === runId && setPhotos(r.photos))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [filmId, likelyVersion, runId]);
+  const photosLoad = useLoad(runId ? `${filmId}:${likelyVersion}:${runId}` : null, () => photosFor(filmId, likelyVersion));
+  const photoData = photosLoad.data;
+  const photos = photoData && photoData.runId === runId ? photoData.photos : NO_PHOTOS;
   const thumb = (trackId: number) => `/api/films/${filmId}/tracking/thumbs/${trackId}?run=${runId}`;
   const face = (playerId: string) =>
     runId && photos[playerId] !== undefined ? (
