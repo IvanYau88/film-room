@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { usePollEffect } from "@/hooks/use-poll";
 import { api } from "@/lib/api";
 import { isRequestActive, type TrackingRequestInfo, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
 import { percent, throwsMissing } from "./tracking-summary";
@@ -66,27 +67,26 @@ export function TrackingRequest({ filmId, run, disabled, state, problem, onState
     latest.current = { onState, onDelivered };
   });
 
-  useEffect(() => {
-    if (!active) return;
-    let stopped = false;
-    const timer = setInterval(async () => {
+  usePollEffect(() => {
+    if (!active) return null;
+    return async (isCurrent) => {
       try {
         const next = await api<TrackingRequestState>(`/api/films/${filmId}/tracking/request`);
-        if (stopped) return;
+        if (!isCurrent()) return null;
         if (next.request?.status === "ready") {
           // The run and the request's new state arrive together: two updates would overwrite each other.
           const { run } = await api<{ run: TrackingRunInfo | null }>(`/api/films/${filmId}/tracking`);
-          if (stopped) return;
-          if (run) return latest.current.onDelivered(run, next);
+          if (!isCurrent()) return null;
+          if (run) {
+            latest.current.onDelivered(run, next);
+            return null;
+          }
         }
         latest.current.onState(next);
       } catch {
-        // A passing network error: the next tick asks again.
+        // A passing network error: the next call asks again.
       }
-    }, POLL_MS);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
+      return POLL_MS;
     };
   }, [active, filmId]);
 

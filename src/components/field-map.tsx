@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { useId, useMemo, useRef, useState, type RefObject } from "react";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { fieldLines, type Vec2 } from "@/tracking/field";
@@ -165,12 +166,11 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   const windows = useMemo(() => (loaded.key === key ? loaded.windows : new Map<number, MapResponse>()), [loaded, key]);
   const error = failed === key;
 
-  useEffect(() => {
+  useAnimationFrameEffect(() => {
     const got = new Map<number, MapResponse>();
     const loading = new Set<number>();
     const clock = new PlaybackClock();
     let stopped = false;
-    let raf = 0;
     let lastDraw = -Infinity;
     let lastT = NaN;
     const want = (start: number) => {
@@ -189,7 +189,6 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
     };
 
     const tick = (ms: number) => {
-      raf = requestAnimationFrame(tick);
       const p = player.current;
       if (!p) return;
       clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
@@ -203,10 +202,11 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
         setT(now);
       }
     };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      stopped = true;
-      cancelAnimationFrame(raf);
+    return {
+      frame: tick,
+      stop: () => {
+        stopped = true;
+      },
     };
   }, [key, filmId, player]);
 
