@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runCheck, scoreThrows, scoreTime, type CheckThrow } from "./check";
+import { linesFromNames, runCheck, scoreThrows, scoreTime, shotIndex, type CheckThrow } from "./check";
 import type { Box, TrackEnds, TrackLabel } from "./labels";
 import { DEFAULT_LINKS } from "./links";
 
@@ -126,5 +126,50 @@ describe("runCheck", () => {
     const kept = runCheck(numbered, truth, [], ASPECT, [], DEFAULT_LINKS, { ...opts, setsSkipOffField: false });
     expect(kept.rightSec).toBeGreaterThan(s.rightSec);
     expect(runCheck(numbered, truth, [], ASPECT, [], DEFAULT_LINKS, { ...opts, offField: undefined }).onField).toBeNull();
+  });
+
+  it("offers only the players who were there", () => {
+    // Ana's tracks misread as 7, the number of Cy, who was not at this practice.
+    const numbered = tracks.map((t) => (t.trackId <= 3 ? { ...t, jersey: { "7": 6 } } : t.trackId <= 6 ? { ...t, jersey: { "10": 6 } } : t));
+    const roster = [
+      { id: "ana", team: "BBQ", number: "24" },
+      { id: "bo", team: "BBQ", number: "10" },
+      { id: "cy", team: "BBQ", number: "7" },
+    ];
+    const opts = { budget: Infinity, setMinLogOdds: 0, roster, numberLogOdds: 4, order: "set-first" as const };
+    const everyone = runCheck(numbered, truth, [], ASPECT, [], DEFAULT_LINKS, opts);
+    const there = runCheck(numbered, truth, [], ASPECT, [], DEFAULT_LINKS, { ...opts, present: new Set(["ana", "bo"]) });
+    // Cy is proposed for Ana and turned down, which costs a click; with the attendance Cy is never offered.
+    expect(there.clicks).toBeLessThan(everyone.clicks);
+    expect(there.rightSec).toBeCloseTo(there.truthSec);
+    expect(there.wrongSec).toBeCloseTo(0);
+  });
+
+  it("offers only each point's line", () => {
+    // Bo plays the first point only; Ana both, looking the same in both. A cut at 15 s makes two points.
+    const cut = [15];
+    const [ana, bo] = [[1, 0, 0, 0], [0, 1, 0, 0]];
+    const two = [{ ...track(1, 0, 10, 0.2, 0.5), look: ana }, { ...track(2, 0, 10, 0.8, 0.5), look: bo }, { ...track(3, 16, 30, 0.2, 0.5), look: ana }];
+    const names = [label(1, "ana", 0, 10), label(2, "bo", 0, 10), label(3, "ana", 16, 30)];
+    const lines = linesFromNames(names, cut);
+    expect([...lines.get(0)!].sort()).toEqual(["ana", "bo"]);
+    expect([...lines.get(1)!]).toEqual(["ana"]);
+    expect(shotIndex(cut, 15)).toBe(1);
+    const opts = { budget: Infinity, setMinLogOdds: null };
+    const off = runCheck(two, names, cut, ASPECT, [], DEFAULT_LINKS, opts);
+    const on = runCheck(two, names, cut, ASPECT, [], DEFAULT_LINKS, { ...opts, lines });
+    expect(on.rightSec).toBeCloseTo(on.truthSec);
+    expect(on.clicks).toBeLessThanOrEqual(off.clicks);
+    // Point by point: Ana and Bo's 20 s in the first, Ana's 14 s in the second.
+    expect(on.byPoint.map((p) => [p.shot, Math.round(p.truthSec), Math.round(p.rightSec)])).toEqual([
+      [0, 20, 20],
+      [1, 14, 14],
+    ]);
+    // A line that leaves Ana out of the second point: she is never offered there, so she is named by hand.
+    const wrongLine = new Map([...lines, [1, new Set(["bo"])]]);
+    const without = runCheck(two, names, cut, ASPECT, [], DEFAULT_LINKS, { ...opts, lines: wrongLine });
+    expect(off.handClicks).toBe(4);
+    expect(without.handClicks).toBe(6);
+    expect(without.wrongSec).toBeCloseTo(0);
   });
 });

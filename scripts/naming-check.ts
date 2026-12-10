@@ -2,7 +2,7 @@ import type { AppearanceLinks } from "../src/tracking/schema";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { runCheck, scoreThrows, type CheckScore, type CheckThrow } from "../src/tracking/check";
+import { linesFromNames, runCheck, scoreThrows, type CheckScore, type CheckThrow } from "../src/tracking/check";
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
 import { linkParamsFor, type LinkParams } from "../src/tracking/links";
 import { MOMENT_MAX_PICKS, MOMENT_MIN_LOG_ODDS, NUMBER_LOG_ODDS } from "../src/tracking/moment";
@@ -19,7 +19,8 @@ import type { TrackingFrame } from "../src/tracking/schema";
 //   npx tsx scripts/naming-check.ts --dir "<Film Room>/naming-1021"            (the main team, 10-21 practice)
 //   npx tsx scripts/naming-check.ts --dir "<Film Room>/bbq" --film bbq --team "Texas BBQ"   (other teams' game film)
 //     [--budget 5] [--votes VOTES.json] [--order set-first|suggest-first] [--sets N|off] [--set-picks N|all] [--set-numbers N|off]
-//     [--find SEED,ROUNDS|off] [--hand gain|longest] [--baseline FILE] [--save --label TEXT]
+//     [--find SEED,ROUNDS|off] [--hand gain|longest] [--present off|named|named+N [--seed N]] [--lines off|named]
+//     [--baseline FILE] [--save --label TEXT]
 // Defaults are the app as it is: its set threshold and number weight, the export's number reads.
 // Prints the four numbers; with a baseline, the change from it, and exits 1 when the wrong-name rate rose.
 const { values } = parseArgs({
@@ -64,6 +65,13 @@ const { values } = parseArgs({
     // Which track the coach names by hand: "gain" (the most film its name brings, as the queue orders them) or
     // "longest" in the point (the app before #162).
     hand: { type: "string", default: "gain" },
+    // Who was there: "named" is every team player the coach named in the film (attendance), "named+N" the same
+    // plus N roster players who were not there (a checklist is never perfect; picked with --seed). Candidate
+    // lists offer only them.
+    present: { type: "string", default: "off" },
+    seed: { type: "string", default: "1" },
+    // Who was on the field each point: "named" is the players named in it (an upper bound for a coach's lines).
+    lines: { type: "string", default: "off" },
   },
 });
 const baselinePath = values.baseline ?? (values.film === "bbq" ? "scripts/naming-check.baseline.json" : `scripts/naming-check.baseline-${values.film}.json`);
@@ -142,6 +150,8 @@ if (setPicks !== null && !(Number.isInteger(setPicks) && setPicks > 0)) throw ne
 if (values.find !== "off" && !/^\d+,\d+$/.test(values.find)) throw new Error('--find takes "SEED,ROUNDS" or "off"');
 const [seed, rounds] = values.find === "off" ? [null, null] : values.find.split(",").map(Number);
 const find = seed === null || seed === undefined ? null : { seedPerPoint: seed, rounds: rounds ?? 4 };
+const present = presentPlayers(values.present);
+const lines = values.lines === "named" ? linesFromNames(truth, naming.sceneCuts) : values.lines === "off" ? null : bad("--lines takes named or off");
 const run = (budget: number) =>
   runCheck(naming.tracks, truth, naming.sceneCuts, aspect, checkThrows, params, {
     budget,
@@ -156,6 +166,8 @@ const run = (budget: number) =>
     opponentTracks,
     handPick: values.hand === "gain" ? "gain" : "longest",
     setMaxPicks: setPicks,
+    present,
+    lines,
   });
 
 const started = Date.now();
@@ -197,6 +209,8 @@ const board = (b: CheckScore, f: CheckScore): Board => ({
     setPicks: values["set-picks"],
     order: values.order,
     hand: values.hand,
+    present: present ? `${values.present} (${present.size})` : "off",
+    lines: values.lines,
     offField: offField.size,
     setsOffField: values["sets-off-field"],
     opponents: naming.opponentTracks ? `export ${opponentTracks.length}` : `${opponentsRule} ${opponentTracks.length}`,
@@ -223,6 +237,7 @@ if (existsSync(baselinePath)) {
 }
 console.log(row("now", now));
 console.log(Object.entries(now.detail).map(([k, v]) => `${k} ${v}`).join(", "));
+console.log(`points (right s / named s): ${budgeted.byPoint.map((p) => `${Math.round(p.rightSec)}/${Math.round(p.truthSec)}`).join(" ")}`);
 console.log("goal: (a) >= 90% at <= 5 clicks a point, (c) <= 2%");
 
 if (values.save) {
@@ -234,6 +249,26 @@ if (values.save) {
 } else if (base && now.wrong > base.wrong + 0.005) {
   console.error(`wrong names rose: ${base.wrong.toFixed(2)}% -> ${now.wrong.toFixed(2)}%. This change does not ship.`);
   process.exit(1);
+}
+
+function bad(message: string): never {
+  throw new Error(message);
+}
+
+/** The players who were there, for --present: the team's players named in the film, plus N who were not. */
+function presentPlayers(rule: string): Set<string> | null {
+  if (rule === "off") return null;
+  const m = /^named(?:\+(\d+))?$/.exec(rule) ?? bad("--present takes off, named or named+N");
+  const named = new Set(truth.map((l) => l.playerId));
+  const away = players.filter((p) => (p.team ?? "") === values.team && !named.has(p.id)).map((p) => p.id).sort();
+  // A small seeded shuffle, so a run can be repeated.
+  let x = Number(values.seed) >>> 0 || 1;
+  const next = () => ((x = (Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0) / 2 ** 32);
+  for (let i = away.length - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1));
+    [away[i], away[j]] = [away[j]!, away[i]!];
+  }
+  return new Set([...named, ...away.slice(0, Number(m[1] ?? 0))]);
 }
 
 /** Hidden tracks in the other shirt group (the tracker's `team`) than most of the team's named tracks. */
