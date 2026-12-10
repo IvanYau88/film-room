@@ -877,7 +877,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     // thrower still holds the disc.
     player.pauseAt(Math.max(0, (t.releaseSec ?? t.startSec) - 0.3));
     setShowTracking(true);
-    setNotice({ text: "Paused on the release: click the thrower's and the receiver's boxes to name them." });
+    setNotice({
+      text: admin
+        ? "Paused on the release: click the thrower's and the receiver's boxes to name them."
+        : "Paused on the release: pick who threw it and who caught it in the Throws list.",
+    });
   };
 
   const draftThrows = () =>
@@ -1399,6 +1403,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             sections={sections}
             throws={throws?.throws ?? []}
             ourTeamOnly={ourTeamOnly(film)}
+            admin={admin}
             onGo={(t) => playerRef.current?.pauseAt(t)}
           />
         )}

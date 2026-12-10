@@ -69,14 +69,14 @@ describe("Throws panel", () => {
     { id: "nolan", slug: "nolan", name: "Nolan" },
     { id: "rory", slug: "rory", name: "Rory" },
   ];
-  const render = (receiverPicks: Record<string, string | null> = {}) =>
+  const render = (receiverPicks: Record<string, string | null> = {}, named = labels, canNameBoxes = true) =>
     renderToStaticMarkup(
       createElement(ThrowsPanel, {
-        throws: resolveThrows([flight(1, 5.9, 7.3, 12, 9), flight(2, 10, 11, 14, 9)], 0, labels, {}, [], receiverPicks),
+        throws: resolveThrows([flight(1, 5.9, 7.3, 12, 9), flight(2, 10, 11, 14, 9)], 0, named, {}, [], receiverPicks),
         drafted: [],
         roster,
         busy: false,
-        canNameBoxes: true,
+        canNameBoxes,
         onGo: noop,
         onPlay: noop,
         onDraft: noop,
@@ -97,6 +97,19 @@ describe("Throws panel", () => {
     const html = render({ "1": null });
     expect(html).not.toContain("threw next");
     expect(html).toContain("incomplete</span>");
+  });
+
+  it("tells an admin to name the boxes, and a coach, who cannot, to pick from the lists", () => {
+    const admin = render({}, []);
+    expect(admin).toContain("Name the players");
+    expect(admin).toContain("track 12");
+    const coach = render({}, [], false);
+    expect(coach).not.toContain("Name the players");
+    expect(coach).not.toContain("click a box");
+    expect(coach).not.toMatch(/track \d/);
+    expect(coach).toContain("Pick the players");
+    expect(coach).toContain("pick them from the lists");
+    expect(coach).toContain("unnamed player");
   });
 });
 
@@ -167,12 +180,30 @@ describe("naming panel and workload shots", () => {
         roster,
         anchored: true,
         anchorTimes: [10],
+        admin: true,
         onGo: noop,
       }),
     );
     expect(html).toContain("1 of 2 shots have field lines");
     expect(html.match(/>field mapped</g)).toHaveLength(1);
     expect(html.match(/>no field</g)).toHaveLength(1);
+  });
+
+  it("points only an admin to the Field tab", () => {
+    const html = (admin: boolean, anchored: boolean) =>
+      renderToStaticMarkup(
+        createElement(WorkloadPanel, {
+          filmId: "f",
+          shots: [{ n: 1, start: 0, end: 60 }],
+          roster,
+          anchored,
+          admin,
+          onGo: noop,
+        }),
+      );
+    expect(html(true, false)).toContain("Map the field first (Field tab)");
+    expect(html(false, false)).toContain("until an admin maps the field");
+    for (const anchored of [true, false]) expect(html(false, anchored)).not.toContain("Field tab");
   });
 });
 
@@ -246,6 +277,7 @@ describe("practice sections", () => {
         roster: [],
         anchored: false,
         sections,
+        admin: true,
         onGo: noop,
       }),
     );
