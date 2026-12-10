@@ -1266,6 +1266,14 @@ test("a coach sees the film, names, map, stats and throws, without the tracking'
     await page.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
     await checkPage(page, `coach-review-${name.toLowerCase()}`);
   }
+  // Nothing points a coach at naming or field setup, which only an admin can do.
+  for (const name of ["Throws", "Stats"]) {
+    await page.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+    const panel = page.locator(`[data-tab="${name.toLowerCase()}"]`);
+    await expect(panel).toBeVisible();
+    await expect(panel).not.toContainText(/Name the players|click a box|track \d|Field tab|anchor/);
+    await expect(panel.locator('[title*="Field tab"]')).toHaveCount(0);
+  }
   await page.getByRole("tab", { name: /^Map/ }).click();
   await expect(page.locator("[data-field-map]").getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
   // The Team page: the admins are marked, and a coach cannot reset or remove one.
