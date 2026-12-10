@@ -297,6 +297,7 @@ test("mark end is the highlighted step only after a start is marked", async ({ p
 test("team page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/players");
+  await expect(page.getByRole("heading", { name: "Tracking helpers" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   // Each card: clips, the latest film with one, and the mix of kinds (one positive, one coaching point).
   const cards = page.getByRole("listitem");
@@ -1280,6 +1281,7 @@ test("a coach sees the film, names, map, stats and throws, without the tracking'
   await page.goto("/players");
   const admin = page.getByRole("listitem").filter({ hasText: "Admin" });
   await expect(page.getByRole("button", { name: "Make admin" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Tracking helpers" })).toHaveCount(0);
   if ((await admin.count()) > 0) await expect(admin.getByRole("button", { name: "Reset password" })).toHaveCount(0);
   await checkPage(page, "coach-team");
   expect(refused).toEqual([]);
