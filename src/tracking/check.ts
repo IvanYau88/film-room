@@ -78,6 +78,13 @@ export interface CheckOptions {
   handPick?: "longest" | "gain";
   /** Most picks one "Name everyone here" set offers (`MomentInput.maxPicks`): the app's when not given, null for all. */
   setMaxPicks?: number | null;
+  /**
+   * Who was there (the film's attendance): every candidate list (suggestions, "Name everyone here", "Find all",
+   * number reads) offers only them, as if the coach had said "Not them" to everyone else on every track.
+   */
+  present?: ReadonlySet<string> | null;
+  /** Who was on the field each point, by shot (`shotIndex`): a point's candidate lists offer only them. */
+  lines?: ReadonlyMap<number, ReadonlySet<string>> | null;
 }
 
 export interface CheckScore {
@@ -95,6 +102,8 @@ export interface CheckScore {
   handClicks: number;
   findClicks: number;
   throws: { thrower: Tally; receiver: Tally; picked: Tally };
+  /** Player-seconds named right in each point (by `shotIndex`), to see which points a change moves. */
+  byPoint: { shot: number; truthSec: number; rightSec: number }[];
 }
 
 export interface Tally {
@@ -103,6 +112,23 @@ export interface Tally {
 }
 
 const HAND_CLICKS = 2;
+
+/** The shot (point) a time falls in: how many scene cuts come at or before it. */
+export function shotIndex(sceneCuts: readonly number[], t: number): number {
+  let i = 0;
+  for (const c of sceneCuts) if (c <= t) i++;
+  return i;
+}
+
+/** The players named in each point (by `shotIndex` of a name's start): the most a coach's lines could say. */
+export function linesFromNames(labels: readonly TrackLabel[], sceneCuts: readonly number[]): Map<number, Set<string>> {
+  const out = new Map<number, Set<string>>();
+  for (const l of labels) {
+    const s = shotIndex(sceneCuts, l.startT);
+    out.set(s, (out.get(s) ?? new Set()).add(l.playerId));
+  }
+  return out;
+}
 
 /** Seconds of [a0, a1] and [b0, b1] in common. */
 const common = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
@@ -176,13 +202,13 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
   const theirs = new Set(opponentTracks);
   const guessTracks = tracks.filter((t) => !hidden.has(t.trackId) || theirs.has(t.trackId));
-  const numbered = roster.filter((p) => p.number);
+  const numbered = roster.filter((p) => p.number && (!present || present.has(p.id)));
   const ourPlayers = new Set(roster.map((p) => p.id));
   const momentNumbers: MomentNumbers | null =
     numberLogOdds !== null && numbered.length
@@ -196,11 +222,7 @@ export function simulateNaming(
     if (p) truth.set(t.trackId, p);
   }
   const cuts = [...sceneCuts].sort((a, b) => a - b);
-  const shotOf = (t: number) => {
-    let i = 0;
-    while (i < cuts.length && cuts[i]! <= t) i++;
-    return i;
-  };
+  const shotOf = (t: number) => shotIndex(cuts, t);
   const byShot = new Map<number, TrackEnds[]>();
   for (const t of visible) {
     const s = shotOf(t.firstT);
@@ -216,6 +238,15 @@ export function simulateNaming(
   // Tracks left for later or turned down in a set: the panel skips them for the rest of the sitting.
   const later = new Set<number>();
   const reject = (playerId: string, trackId: number) => rejected.set(playerId, (rejected.get(playerId) ?? new Set()).add(trackId));
+  // Players who were not there (or not on the field that point) are never offered: a "Not them" on every
+  // track, which every candidate list already honours, costing no clicks.
+  if (present || lines) {
+    const everyone = new Set([...roster.map((p) => p.id), ...truthLabels.map((l) => l.playerId)]);
+    for (const t of visible) {
+      const line = lines?.get(shotOf(t.firstT));
+      for (const p of everyone) if ((present && !present.has(p)) || (lines && !line?.has(p))) reject(p, t.trackId);
+    }
+  }
   const clicks = { suggest: 0, set: 0, hand: 0, find: 0 };
   const spentAll = () => clicks.suggest + clicks.set + clicks.hand + clicks.find;
   const name = (t: TrackEnds, playerId: string) => {
@@ -332,7 +363,7 @@ export function simulateNaming(
     const done = new Set<string>();
     for (let round = 0; round < rounds; round++) {
       let gained = 0;
-      const numbered = roster.filter((p) => p.number).map((p) => p.id);
+      const numbered = roster.filter((p) => p.number && (!present || present.has(p.id))).map((p) => p.id);
       const players = [...new Set([...given.map((g) => g.playerId), ...numbered])].filter((p) => !done.has(p));
       for (const player of players) {
         if (filmBudget - spentAll() < 2) return;
@@ -400,5 +431,22 @@ export function runCheck(
     handClicks: sim.handClicks,
     findClicks: sim.findClicks,
     throws: scoreThrows(throws, sim.given),
+    byPoint: scoreByPoint(truth, sim.given, sceneCuts),
   };
+}
+
+/** `scoreTime` point by point, each name counted in the point its track starts in. */
+function scoreByPoint(truth: readonly TrackLabel[], given: readonly TrackLabel[], sceneCuts: readonly number[]) {
+  const cuts = [...sceneCuts].sort((a, b) => a - b);
+  const starts = new Map<number, number>();
+  for (const l of [...truth, ...given]) starts.set(l.trackId, Math.min(starts.get(l.trackId) ?? Infinity, l.startT));
+  const shotOfTrack = (trackId: number) => shotIndex(cuts, starts.get(trackId)!);
+  const shots = [...new Set(truth.map((l) => shotOfTrack(l.trackId)))].sort((a, b) => a - b);
+  return shots.map((shot) => {
+    const { truthSec, rightSec } = scoreTime(
+      truth.filter((l) => shotOfTrack(l.trackId) === shot),
+      given.filter((g) => shotOfTrack(g.trackId) === shot),
+    );
+    return { shot, truthSec, rightSec };
+  });
 }
