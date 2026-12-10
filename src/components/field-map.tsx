@@ -218,9 +218,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
       stopped = true;
       cancelAnimationFrame(raf);
     };
-    // `key` covers the film, run and everything the positions depend on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, filmId, player]);
 
   const current = windows.get(Math.floor(t / WINDOW_SEC) * WINDOW_SEC) ?? null;
   // Positions either side of a window's edge: the frames of both windows, in order.

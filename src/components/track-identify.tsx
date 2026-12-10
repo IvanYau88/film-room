@@ -78,7 +78,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   const thumb = (trackId: number) => `/api/films/${filmId}/tracking/thumbs/${trackId}?run=${runId}`;
   const face = (playerId: string) =>
     runId && photos[playerId] !== undefined ? (
-      // eslint-disable-next-line @next/next/no-img-element
+      // eslint-disable-next-line @next/next/no-img-element -- a tiny JPEG from our own API; next/image would only re-encode it
       <img
         src={thumb(photos[playerId]!)}
         alt=""
@@ -154,7 +154,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
 
       {runId && !livePicture && (
         <div className="mb-3">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {/* eslint-disable-next-line @next/next/no-img-element -- a tiny JPEG from our own API; next/image would only re-encode it */}
           <img
             src={thumb(box.trackId)}
             alt={`Track ${box.trackId} at three moments`}
