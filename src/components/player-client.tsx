@@ -38,6 +38,8 @@ interface Props {
   followClipIds?: string[];
   /** A shared link's clip (`?clip=<id>`): played as the page opens, if it is one of this player's. */
   openClipId?: string | null;
+  /** An admin looking at the page as the player sees it: playing a clip marks nothing watched in this browser. */
+  preview?: boolean;
 }
 
 /** The link that opens a player's page on one clip. */
@@ -45,7 +47,7 @@ export function clipLink(origin: string, path: string, clipId: string): string {
   return `${origin}${path}?clip=${encodeURIComponent(clipId)}`;
 }
 
-export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [], openClipId = null }: Props) {
+export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [], openClipId = null, preview = false }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const speed = useSpeed();
   // A shared link's clip is the page's clip from the first render; it loads into the player once that is ready.
@@ -64,7 +66,12 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   // Clips played in this browser; NOT_READ on the server and during hydration, so nothing is marked new there.
   const [watched, setWatched] = useStoredSetting(watchedClips, NOT_READ);
   const seen = useMemo(() => (watched === NOT_READ ? null : new Set(watched)), [watched]);
-  const markWatched = useCallback((id: string) => setWatched(addWatched(watchedClips.get(), id)), [setWatched]);
+  const markWatched = useCallback(
+    (id: string) => {
+      if (!preview) setWatched(addWatched(watchedClips.get(), id));
+    },
+    [setWatched, preview],
+  );
   const newCount = seen ? clips.filter((c) => !seen.has(c.id)).length : 0;
   // Which kind of clip the list shows (and Play all plays); null for all of them.
   const [only, setOnly] = useState<ClipTag | null>(null);

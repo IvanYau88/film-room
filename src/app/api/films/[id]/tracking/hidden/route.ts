@@ -5,7 +5,7 @@ import { tracksInArea } from "@/tracking/area-hide";
 import { anchorField, carryAnchors } from "@/tracking/field";
 import { offFieldTracks } from "@/tracking/game-setup";
 import { toFileTime } from "@/tracking/schema";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import type { HiddenTrack } from "@/tracking/types";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
@@ -35,7 +35,7 @@ async function hiddenTracks(filmId: string): Promise<HiddenTrack[]> {
 }
 
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   return NextResponse.json({ hidden: await hiddenTracks(id) });
 });
@@ -71,7 +71,7 @@ const bodySchema = z.union([
  * tracker tagged as off the field start hidden and are restored the same way.
  */
 export const PUT = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, bodySchema);
   const { repo, run } = await load(id);

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { checkStagedRun } from "@/tracking/staging";
 import { HttpError, isUuid, route, type Ctx } from "../../../../../_lib";
 
@@ -8,7 +8,7 @@ import { HttpError, isUuid, route, type Ctx } from "../../../../../_lib";
 export const maxDuration = 300;
 
 async function params(ctx: Ctx<"id" | "uploadId">) {
-  await requireCoach();
+  await requireAdmin();
   const { id, uploadId } = await ctx.params;
   if (!isUuid(id) || !isUuid(uploadId)) throw new HttpError(404, "Not found");
   return { id, uploadId, repo: await getRepo() };

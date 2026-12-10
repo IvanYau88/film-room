@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { RequestBusyError } from "@/db/repo";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import type { TrackingRequestState } from "@/tracking/types";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
 
@@ -11,7 +11,7 @@ import { HttpError, route, type Ctx } from "../../../../../_lib";
  * the Field panel lists to check and accept. GET is the latest such request; POST queues one; DELETE cancels.
  */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
   const state: TrackingRequestState = { request: await repo.getTrackingRequest(id, "field"), helperOnline: await repo.helperOnline() };
@@ -19,7 +19,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
 });
 
 export const POST = route(async (_req: Request, { params }: Ctx) => {
-  const config = await requireCoach();
+  const config = await requireAdmin();
   if (!config.helperToken) {
     throw new HttpError(503, config.helperProblem ?? "Set TRACKER_HELPER_TOKEN on the server to use the tracking helper");
   }
@@ -40,7 +40,7 @@ export const POST = route(async (_req: Request, { params }: Ctx) => {
 });
 
 export const DELETE = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
   const request = await repo.cancelTrackingRequest(id, "field");

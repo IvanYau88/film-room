@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { loadFieldWindow, projectFieldLines, projectLandmarks } from "@/tracking/field-load";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { anchorField, checkAnchor } from "@/tracking/field";
 import { HttpError, isUuid, route, type Ctx } from "../../../../../_lib";
@@ -14,7 +14,7 @@ const NEAR_SEC = 0.5;
  * lines. With ?anchor=<id>, that anchor's own mapping (a proposed anchor, checked before accepting it).
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const url = new URL(req.url);
   const at = Number(url.searchParams.get("at"));

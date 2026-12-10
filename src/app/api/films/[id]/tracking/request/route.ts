@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
 import { RequestBusyError } from "@/db/repo";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import type { TrackingRequestState } from "@/tracking/types";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
 
@@ -22,7 +22,7 @@ async function readQueueBody(req: Request): Promise<z.infer<typeof queueBody>> {
 
 /** The film's latest "Track this film" request and whether the helper is running; the review screen polls it. */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await filmRepo(id);
   const state: TrackingRequestState = {
@@ -38,7 +38,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
  * is replaced only when a new result is delivered.
  */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  const config = await requireCoach();
+  const config = await requireAdmin();
   if (!config.helperToken) {
     throw new HttpError(503, config.helperProblem ?? "Set TRACKER_HELPER_TOKEN on the server to track films from here");
   }
@@ -59,7 +59,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
 
 /** Cancel the film's active request. The helper stops at its next report; the film's tracking is untouched. */
 export const DELETE = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await filmRepo(id);
   const request = await repo.cancelTrackingRequest(id);

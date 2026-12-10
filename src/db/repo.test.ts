@@ -78,7 +78,7 @@ describe("accounts", () => {
 
   it("are unique by username and never hand out the hash except for sign-in", async () => {
     const a = (await make("alice"))!;
-    expect(a).toEqual({ id: a.id, username: "alice", role: null, playerId: null, sessionVersion: 1 });
+    expect(a).toEqual({ id: a.id, username: "alice", role: null, playerId: null, admin: false, sessionVersion: 1 });
     expect(await make("alice")).toBeNull();
     expect(await repo.findAccountForSignIn("alice")).toEqual({ account: a, passwordHash: "hash" });
     expect(await repo.findAccountForSignIn("nobody")).toBeNull();
@@ -90,8 +90,28 @@ describe("accounts", () => {
     expect((await repo.joinTeam(b.id, "player"))?.role).toBe("player");
     const joel = (await repo.getPlayerBySlug("joel"))!;
     await repo.linkAccount(b.id, joel.id);
-    expect(await repo.joinTeam(b.id, "coach")).toMatchObject({ role: "coach", playerId: null });
+    // The team's first coach is its admin, so a new team always has one.
+    expect(await repo.joinTeam(b.id, "coach")).toMatchObject({ role: "coach", playerId: null, admin: true });
     expect((await repo.joinTeam(b.id, "player"))?.role).toBe("coach");
+  });
+
+  it("admins: later coaches join as plain coaches, an admin makes them admins, and the last admin stays one", async () => {
+    const g = (await make("gina"))!;
+    expect(await repo.joinTeam(g.id, "coach")).toMatchObject({ role: "coach", admin: false });
+    const bob = (await repo.findAccountForSignIn("bob"))!.account;
+    expect(await repo.setAdmin(bob.id, false)).toBeNull();
+    expect(await repo.setAdmin(g.id, true)).toMatchObject({ admin: true, sessionVersion: g.sessionVersion });
+    expect(await repo.setAdmin(bob.id, false)).toMatchObject({ admin: false });
+    expect(await repo.setAdmin(g.id, false)).toBeNull();
+    // Only a coach can be an admin, and taking an admin off the team ends it.
+    const h = (await make("hank", "player"))!;
+    expect(await repo.setAdmin(h.id, true)).toBeNull();
+    expect(await repo.setAdmin(bob.id, true)).toMatchObject({ admin: true });
+    expect(await repo.removeFromTeam(g.id)).toBe(true);
+    expect(await repo.getAccount(g.id)).toMatchObject({ role: null, admin: false });
+    expect((await repo.joinTeam(g.id, "coach"))?.admin).toBe(false);
+    await repo.removeFromTeam(g.id);
+    await repo.removeFromTeam(h.id);
   });
 
   it("link one account per roster player, only for player accounts, and unlink when the player is deleted", async () => {
@@ -252,7 +272,9 @@ describe("strokes", () => {
     expect(await repo.saveStroke(randomUUID(), stroke())).toBe("no-clip");
     expect(await repo.saveStroke(a.id, s)).toBe("saved");
     expect(await repo.saveStroke(b.id, s)).toBe("taken");
-    for (let i = 0; i < MAX_CLIP_STROKES; i++) await repo.saveStroke(b.id, stroke());
+    // Filled to the limit in one insert: a save per stroke is 300 transactions, past the time limit on a busy machine.
+    await handle.db.insert(clipStrokes).values(Array.from({ length: MAX_CLIP_STROKES - 1 }, () => ({ ...stroke(), clipId: b.id })));
+    expect(await repo.saveStroke(b.id, stroke())).toBe("saved");
     expect(await repo.saveStroke(b.id, stroke())).toBe("full");
     expect((await repo.listStrokes(b.id))).toHaveLength(MAX_CLIP_STROKES);
   });

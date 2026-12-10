@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
 /**
@@ -8,7 +8,7 @@ import { HttpError, route, type Ctx } from "../../../../_lib";
  * named as them for longest, so the "Who is this?" panel can put a face to each suggested name.
  */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);

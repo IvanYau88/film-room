@@ -10,7 +10,7 @@ import { trackingConfig } from "@/tracking/server";
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  await coachPage("/");
+  const viewer = await coachPage("/");
   const repo = await getRepo();
   const films = await repo.listFilms();
   // Before the first film, the setup steps take the empty list's place.
@@ -24,10 +24,12 @@ export default async function Home() {
         })
       : null;
   const tracking = trackingConfig();
+  // Queueing films for tracking and how much of each is named are an admin's; a coach sees just the films.
+  const adminTracking = tracking.enabled && viewer.admin;
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
-      <AddFilmForm canTrack={tracking.enabled && Boolean(tracking.helperToken)} />
+      <AddFilmForm canTrack={adminTracking && Boolean(tracking.helperToken)} />
       <section aria-labelledby="films-heading">
         {films.length === 0 ? (
           <>
@@ -39,7 +41,7 @@ export default async function Home() {
         ) : (
           <FilmList
             films={films.map(({ id, title, youtubeId, filmedOn, clipCount, pendingCount }) => ({ id, title, youtubeId, filmedOn, clipCount, pendingCount }))}
-            tracking={tracking.enabled}
+            tracking={adminTracking}
           />
         )}
       </section>

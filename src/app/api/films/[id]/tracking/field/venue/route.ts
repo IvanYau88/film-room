@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { anchorField, checkAnchor } from "@/tracking/field";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, isUuid, route, type Ctx } from "../../../../../_lib";
 
 /**
@@ -10,7 +10,7 @@ import { HttpError, isUuid, route, type Ctx } from "../../../../../_lib";
  * venue. ?anchor=<id>.
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const anchorId = new URL(req.url).searchParams.get("anchor") ?? "";
   const repo = await getRepo();

@@ -8,16 +8,33 @@ export function trackingConfig(): TrackingConfig {
   return resolveTrackingConfig(process.env);
 }
 
+/** Tracking is on and a coach is signed in (404 / 401 / 404, see `requireCoach`); their viewer. */
+async function trackingCoach(): Promise<{ config: TrackingConfig; admin: boolean }> {
+  const config = trackingConfig();
+  if (!config.enabled) throw new HttpError(404, "Not found");
+  const signedIn = await getSignedIn();
+  if (!signedIn) throw new HttpError(401, "Sign in first");
+  const viewer = signedIn.viewer;
+  if (viewer?.role !== "coach") throw new HttpError(404, "Not found");
+  return { config, admin: viewer.admin };
+}
+
 /**
  * For tracking routes, before anything else: 404 while tracking is off, 401 when signed out, and 404 for
  * a player or an account not on the team too, so they do not learn tracking exists.
  */
 export async function requireCoach(): Promise<TrackingConfig> {
-  const config = trackingConfig();
-  if (!config.enabled) throw new HttpError(404, "Not found");
-  const signedIn = await getSignedIn();
-  if (!signedIn) throw new HttpError(401, "Sign in first");
-  if (signedIn.viewer?.role !== "coach") throw new HttpError(404, "Not found");
+  return (await trackingCoach()).config;
+}
+
+/**
+ * For the tracking's machinery (naming players on the video, field setup, the tracker's own panels): as
+ * `requireCoach`, and 403 for a coach who is not an admin. A coach reads the names and the map the admin's
+ * work gives them through `requireCoach` routes, and changes none of it.
+ */
+export async function requireAdmin(): Promise<TrackingConfig> {
+  const { config, admin } = await trackingCoach();
+  if (!admin) throw new HttpError(403, "Only an admin can do that");
   return config;
 }
 

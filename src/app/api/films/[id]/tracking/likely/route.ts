@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor, shortlist } from "@/tracking/links";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { cachedLinks } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
@@ -15,7 +15,7 @@ const MAX_TRACKS = 40;
  * (`byTrack`), so the page can load them for everyone on screen when it pauses.
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const url = new URL(req.url);
   const many = url.searchParams.get("tracks");

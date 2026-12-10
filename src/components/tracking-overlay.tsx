@@ -36,7 +36,11 @@ interface Props {
   version: number;
   /** Disc flights, drawn as a dot with a short trail while the disc is in the air. */
   throws?: Throw[];
-  onSelect: (box: OverlayBox, t: number) => void;
+  /**
+   * Paused, a click on a box asks who it is (naming players, an admin's work). Without it the boxes only
+   * show the names, as a coach sees them: no guesses, nothing to click.
+   */
+  onSelect?: (box: OverlayBox, t: number) => void;
   /**
    * "Hide area": the unnamed people whose box centre is inside the area the coach dragged over (far background,
    * a crowd off the field), to mark them all "Not a player"; with the area (fractions of the picture) and the
@@ -71,8 +75,8 @@ export function boxesInArea(boxes: OverlayBox[], area: [number, number, number, 
 }
 
 /**
- * Tracked boxes over the video (coach-only). Paused, each box is a button: clicking one asks who it is.
- * Playing, the boxes and names follow the players on a canvas.
+ * Tracked boxes over the video (coach-only). Paused, for an admin naming players, each box is a button:
+ * clicking one asks who it is. Playing, the boxes and names follow the players on a canvas.
  */
 export function TrackingOverlay({
   filmId,
@@ -199,6 +203,7 @@ export function TrackingOverlay({
           {error}
         </p>
       ) : (
+        onSelect &&
         frame &&
         frame.boxes.length > 0 &&
         selectedTrack === null && (
@@ -310,7 +315,8 @@ export function TrackingOverlay({
           // A player on two boxes in this frame: one of the names is wrong (Crossings, "Same name on two boxes").
           const twice = !!b.playerId && all.some((o) => o !== b && o.playerId === b.playerId);
           const asked = !name && spotlight?.trackId === b.trackId ? spotlight.name : undefined;
-          const guess = asked ?? (!name && b.suggestion ? names.get(b.suggestion.playerId) : undefined);
+          // The tracker's guesses are for whoever names players; a coach sees only the names given.
+          const guess = asked ?? (onSelect && !name && b.suggestion ? names.get(b.suggestion.playerId) : undefined);
           const other = !asked && guess && b.suggestion?.alternative ? names.get(b.suggestion.alternative.playerId) : undefined;
           const selected = b.trackId === selectedTrack || asked !== undefined;
           const focused = b.trackId === focusTrack;
@@ -332,6 +338,33 @@ export function TrackingOverlay({
           const label = name ?? (guess ? (other ? `${guess} or ${other}?` : `${guess}?`) : null);
           // A box at the frame's edge (a player walking in or out) keeps its tag inside the picture.
           const tagAt = x + w / 2 > 0.9 ? "right-0" : x + w / 2 < 0.1 ? "left-0" : "left-1/2 -translate-x-1/2";
+          const tag = label && (
+            <span
+              className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${
+                focused ? "bg-fuchsia-400 text-black" : twice ? "bg-negative text-white" : name ? "bg-accent text-accent-ink" : "bg-coaching text-black"
+              }`}
+              // Zoomed in, the tag stays readable: the same size on screen, grown from the box's top edge.
+              style={{ scale: "var(--ui-scale, 1)", transformOrigin: tagAt === "right-0" ? "bottom right" : tagAt === "left-0" ? "bottom left" : "bottom center" }}
+            >
+              {label}
+            </span>
+          );
+          const place = {
+            left: `calc(${(x + w / 2) * 100}% - max(${(w / 2) * 100}%, 7px))`,
+            top: `calc(${(y + h / 2) * 100}% - max(${(h / 2) * 100}%, 10px))`,
+            width: `max(${w * 100}%, 14px)`,
+            height: `max(${h * 100}%, 20px)`,
+            zIndex: selected ? 3 : label ? 2 : 1,
+            // Zoomed in (`VideoZoom`, `MainFollow`), the border stays 2 px on screen.
+            borderWidth: "calc(2px * var(--ui-scale, 1))",
+          };
+          if (!onSelect) {
+            return (
+              <span key={b.trackId} className={`absolute rounded-[3px] border-2 ${tone} ${b.interp ? "opacity-60" : ""}`} style={place}>
+                {tag}
+              </span>
+            );
+          }
           return (
             <button
               key={b.trackId}
@@ -354,27 +387,9 @@ export function TrackingOverlay({
               }`}
               // A minimum hit size, centred on the box, so far players stay clickable. Named and selected
               // boxes sit on top so their name tags are not hidden under a neighbour.
-              style={{
-                left: `calc(${(x + w / 2) * 100}% - max(${(w / 2) * 100}%, 7px))`,
-                top: `calc(${(y + h / 2) * 100}% - max(${(h / 2) * 100}%, 10px))`,
-                width: `max(${w * 100}%, 14px)`,
-                height: `max(${h * 100}%, 20px)`,
-                zIndex: selected ? 3 : label ? 2 : 1,
-                // Zoomed in (`VideoZoom`, `MainFollow`), the border stays 2 px on screen.
-                borderWidth: "calc(2px * var(--ui-scale, 1))",
-              }}
+              style={place}
             >
-              {label && (
-                <span
-                  className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${
-                    focused ? "bg-fuchsia-400 text-black" : twice ? "bg-negative text-white" : name ? "bg-accent text-accent-ink" : "bg-coaching text-black"
-                  }`}
-                  // Zoomed in, the tag stays readable: the same size on screen, grown from the box's top edge.
-                  style={{ scale: "var(--ui-scale, 1)", transformOrigin: tagAt === "right-0" ? "bottom right" : tagAt === "left-0" ? "bottom left" : "bottom center" }}
-                >
-                  {label}
-                </span>
-              )}
+              {tag}
             </button>
           );
         })}
