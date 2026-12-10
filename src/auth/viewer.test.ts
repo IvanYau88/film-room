@@ -159,9 +159,9 @@ describe("player pages", () => {
 
   it("give the coach the numbers from the names so far, and never a player", async () => {
     // Tracking is on, but no film here has a tracking run yet: the coach gets an empty list.
-    expect((await loadPlayerPage(coach, "josh", repo, { tracking: true }))!.soFar).toEqual([]);
-    expect((await loadPlayerPage(coach, "josh", repo))!.soFar).toBeUndefined();
-    expect(await loadPlayerPage(asJosh(), "josh", repo, { tracking: true })).not.toHaveProperty("soFar");
+    expect((await loadPlayerPage(coach, "joel", repo, { tracking: true }))!.soFar).toEqual([]);
+    expect((await loadPlayerPage(coach, "joel", repo))!.soFar).toBeUndefined();
+    expect(await loadPlayerPage(asJosh(), "joel", repo, { tracking: true })).not.toHaveProperty("soFar");
   });
 
   it("keep summary staleness from the real clips", async () => {

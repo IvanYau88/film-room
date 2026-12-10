@@ -492,11 +492,11 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
 
   it("gives the coach a player's numbers from the names so far, and the player none", async () => {
     const asCoach = { role: "coach" as const, accountId: null, username: "coach" };
-    const soFar = (await loadPlayerPage(asCoach, "josh", repo, { tracking: true }))!.soFar!;
+    const soFar = (await loadPlayerPage(asCoach, "joel", repo, { tracking: true }))!.soFar!;
     expect(soFar).toHaveLength(1);
     expect(soFar[0]!.clips).toBeGreaterThan(0);
     expect(soFar[0]!.namedPct).toBeGreaterThan(0);
-    const asJosh = { role: "player" as const, accountId: null, username: "josh", player: (await repo.getPlayer(josh.id))! };
-    expect(JSON.stringify(await loadPlayerPage(asJosh, "josh", repo, { tracking: true }))).not.toContain("namedPct");
+    const asJoel = { role: "player" as const, accountId: null, username: "joel", player: (await repo.getPlayer(joel.id))! };
+    expect(JSON.stringify(await loadPlayerPage(asJoel, "joel", repo, { tracking: true }))).not.toContain("namedPct");
   });
 });
