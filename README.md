@@ -197,8 +197,9 @@ Anyone who can merge to `main` can now deploy, with no Vercel seat.
 The same workflow checks every pull request, and gates the deploy on it: `npx eslint .`, `npm run typecheck` and `npx vitest run` must pass before `main` is deployed.
 The browser smoke run (`e2e.yml`) and the tracker's Python lint and tests (`tracker.yml`) are separate workflows that run only when they can matter: pull requests that change the web pages, and changes under `tracker/`.
 Neither blocks a deploy.
-Pull requests that only change Markdown, and draft pull requests until they are marked ready for review, skip these checks.
-Actions minutes are limited on a private repository, which is why the slow checks are narrow: use Run workflow to run any of them on a branch they would otherwise skip.
+Draft pull requests skip these checks until they are marked ready for review, and a merge that only changes Markdown does not deploy.
+`main` is protected: a pull request merges only once `check` has passed, so every pull request runs it, documentation-only ones included.
+The slow checks stay narrow so a pull request gets its answer sooner: use Run workflow to run any of them on a branch they would otherwise skip.
 
 One-time setup, in this order:
 
