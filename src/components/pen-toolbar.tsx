@@ -97,7 +97,7 @@ export function PenToolbar({ tool, color, playing, count, status, canDraw, onToo
   );
 
   return (
-    <div role="toolbar" aria-label="Drawing tools" className="space-y-1.5 glass rounded-xl p-2">
+    <div role="toolbar" aria-label="Drawing tools" className="space-y-1.5 panel rounded-xl p-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
         <button type="button" className={iconBtn} onClick={onTogglePlay} aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause (Space)" : "Play (Space)"}>
           <PlayPauseIcon playing={playing} />

@@ -146,7 +146,7 @@ export function QueueCard({
     <div
       ref={card}
       tabIndex={-1}
-      className="glass flex max-w-sm flex-col justify-between gap-2 rounded-xl border border-coaching/60 p-3 text-sm outline-none"
+      className="panel flex max-w-sm flex-col justify-between gap-2 rounded-xl border border-coaching/60 p-3 text-sm outline-none"
       aria-live="polite"
     >
       {item.kind === "check" ? (

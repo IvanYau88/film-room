@@ -46,7 +46,7 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
   }
 
   return (
-    <form onSubmit={submit} className="glass rounded-2xl p-4 sm:p-5">
+    <form onSubmit={submit} className="panel rounded-2xl p-4 sm:p-5">
       <label htmlFor="film-url" className="block text-lg font-semibold tracking-tight">
         Paste a YouTube link to review a film
       </label>

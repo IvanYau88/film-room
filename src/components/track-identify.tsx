@@ -84,7 +84,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   const quick = current ? [] : [...options.map((o) => o.playerId), ...shortlisted].slice(0, 3);
   const keyHint = (playerId: string) => {
     const k = quick.indexOf(playerId);
-    return k < 0 ? null : <kbd className="ml-1 rounded border border-current/40 px-1 text-[10px] opacity-70">{k + 1}</kbd>;
+    return k < 0 ? null : <kbd className="ml-1 rounded border border-current/40 px-1 text-[11px] opacity-70">{k + 1}</kbd>;
   };
   // Enter takes the first name offered (what the filter's Enter does with nothing typed), N turns it down.
   const proposed = quick[0];
@@ -131,7 +131,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   };
 
   return (
-    <section aria-label="Who is this?" className="glass glass-accent rounded-xl p-3">
+    <section aria-label="Who is this?" className="panel panel-focus rounded-xl p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
           {current ? `Track ${box.trackId}: ${current}` : box.opponent ? `Track ${box.trackId}: opponent` : "Who is this?"}{" "}
@@ -203,7 +203,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
         <div className="mb-3">
           <button type="button" className={btn} disabled={busy} onClick={() => onNotThem(proposed)}>
             Not {names.get(proposed)}
-            <kbd className="ml-1 rounded border border-current/40 px-1 text-[10px] opacity-70">N</kbd>
+            <kbd className="ml-1 rounded border border-current/40 px-1 text-[11px] opacity-70">N</kbd>
           </button>
         </div>
       )}

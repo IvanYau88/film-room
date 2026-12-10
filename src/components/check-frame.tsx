@@ -327,7 +327,7 @@ export function DetectorTrainingPanel({
   const removed = checks.reduce((s, c) => s + c.removed, 0);
   const people = draft ? draftResult(draft) : null;
   return (
-    <details data-fold="train-detector" className="glass rounded-xl p-3 text-sm">
+    <details data-fold="train-detector" className="panel rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">
         Train the detector{" "}
         <span className="font-normal text-soft">

@@ -24,10 +24,10 @@ export async function Header() {
 
   return (
     // Sticks on desktop only: on phones the video is what sticks to the top (review and player pages).
-    <header className="glass-float z-30 lg:sticky lg:top-0 print:hidden">
+    <header className="float-bar z-30 lg:sticky lg:top-0 print:hidden">
       <div className="flex h-14 w-full items-center justify-between gap-2 px-4 sm:px-6">
         <Link href="/" aria-label="Film Room" className="flex shrink-0 items-center gap-2 text-lg font-semibold tracking-tight">
-          <span aria-hidden className="grid size-6 place-items-center rounded-full bg-accent text-accent-ink shadow-(--accent-glow)">
+          <span aria-hidden className="grid size-6 place-items-center rounded-full bg-accent text-accent-ink">
             <span className="size-2 rounded-full border-2 border-accent-ink" />
           </span>
           {/* The mark alone on the narrowest phones, so the nav and toggles fit beside it. */}

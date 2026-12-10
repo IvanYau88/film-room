@@ -109,7 +109,7 @@ export function CutsPanel({ filmId, shot, names, onGo, onDraft }: Props) {
   const cuts = answer && !stale ? answer.cuts : [];
 
   return (
-    <details data-fold="cuts" className="glass rounded-xl p-3 text-sm">
+    <details data-fold="cuts" className="panel rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">Cuts</summary>
       <div className="mt-2 space-y-2">
         <p className="text-xs text-soft">
