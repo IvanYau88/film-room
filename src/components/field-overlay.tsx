@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
 import type { AnchorPoint, FieldId, Landmark, PitchSize, Vec2 } from "@/tracking/field";
@@ -298,15 +299,14 @@ function LiveFieldLines({
     }
   }, [filmId, start, version]);
 
-  useEffect(() => {
+  useAnimationFrameEffect(() => {
     const canvas = canvasRef.current;
     const host = hostRef.current;
     const ctx = canvas?.getContext("2d");
-    if (!canvas || !host || !ctx) return;
+    if (!canvas || !host || !ctx) return null;
     const clock = new PlaybackClock();
     const rect = contentRect(run.width, run.height);
     let size = { w: 0, h: 0, dpr: 1 };
-    let raf = 0;
     // The lines of the frame last drawn, so a frame's projection is worked out once.
     let drawn: { m: LiveMappings; k: number; lines: [Vec2, Vec2][] | null } | null = null;
     const resize = () => {
@@ -322,7 +322,6 @@ function LiveFieldLines({
     observer.observe(host);
 
     const tick = (ms: number) => {
-      raf = requestAnimationFrame(tick);
       const p = player.current;
       if (!p) return;
       clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
@@ -353,11 +352,7 @@ function LiveFieldLines({
       ctx.stroke();
       ctx.restore();
     };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-    };
+    return { frame: tick, stop: () => observer.disconnect() };
   }, [player, run.width, run.height, maxGapSec, version]);
 
   return (

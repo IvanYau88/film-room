@@ -34,7 +34,7 @@ import { FieldPanel, type FieldInfo } from "./field-panel";
 import { TrackingOverlay } from "./tracking-overlay";
 import { ThrowsPanel } from "./throws-panel";
 import { TrackingPanel, type TrackingState } from "./tracking-panel";
-import { useClipStrokes } from "./use-clip-strokes";
+import { useClipStrokes } from "@/hooks/use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
 import { FieldMap } from "./field-map";
 import { NamingProgressPanel } from "./naming-progress";

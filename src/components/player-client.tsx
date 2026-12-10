@@ -11,7 +11,7 @@ import { ClipCard } from "./clip-card";
 import { FollowFrame } from "./follow-frame";
 import { StrokeLayer } from "./stroke-layer";
 import { SummaryPanel } from "./summary-panel";
-import { useClipStrokes } from "./use-clip-strokes";
+import { useClipStrokes } from "@/hooks/use-clip-strokes";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 import { btn, field } from "./ui";
 import { SpeedControl, useSpeed } from "./speed-control";

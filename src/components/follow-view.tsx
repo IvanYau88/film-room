@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { loadOverlayFrames } from "./overlay-frames";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
@@ -129,9 +130,8 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
   };
 
   // The render loop: read the clock, move the camera, draw the boxes.
-  useEffect(() => {
-    if (!frames) return;
-    let raf = 0;
+  useAnimationFrameEffect(() => {
+    if (!frames) return null;
     let lastNow = performance.now();
     const draw = (now: number) => {
       const dt = (now - lastNow) / 1000;
@@ -211,10 +211,8 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
           ctx.stroke();
         }
       }
-      raf = requestAnimationFrame(draw);
     };
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
+    return draw;
   }, [frames, run.youtubeOffsetSec, clip.endSec, camera, names, embed, embedClock, rect]);
 
   // Play the clip from YouTube as soon as the tracking is in (the player holds this until it is ready).
