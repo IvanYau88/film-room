@@ -23,6 +23,13 @@ export function loupeCrop(box: Box): { x: number; y: number; size: number } {
   return { x: clamp(x + w / 2 - size / 2), y: clamp(y + h / 2 - size / 2), size };
 }
 
+/** Pauses the player on `atSec`, unless it is already showing that frame (YouTube reports ready more than once). */
+function showFrame(player: PlayerHandle | null, shownAt: { current: number | null }, atSec: number) {
+  if (!player || shownAt.current === atSec) return;
+  player.pauseAt(atSec);
+  shownAt.current = atSec;
+}
+
 /**
  * A magnified view of one person on the paused frame: a second, muted YouTube embed paused at the same
  * moment and zoomed in on their box. The video's own pixels cannot be read, so it is shown, not copied.
@@ -42,24 +49,18 @@ export function Loupe({
 }) {
   const player = useRef<PlayerHandle>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const ready = useRef(false);
   const shownAt = useRef<number | null>(null);
 
-  // Pause the second embed on the same frame; retried until the player is ready.
+  // The second embed shows the same frame: when it becomes ready, and whenever the moment changes after that.
+  // `pauseAt` holds it on the frame even though YouTube starts playing a video that is seeked before it has played.
   useEffect(() => {
-    let tries = 0;
-    const timer = setInterval(() => {
-      const p = player.current;
-      if (p && p.getDuration() > 0) {
-        if (shownAt.current !== atSec || Math.abs(p.getTime() - atSec) > 0.05) {
-          p.pauseAt(atSec);
-          shownAt.current = atSec;
-        }
-        if (Math.abs(p.getTime() - atSec) <= 0.05 && !p.isPlaying()) clearInterval(timer);
-      }
-      if (++tries > 40) clearInterval(timer);
-    }, 150);
-    return () => clearInterval(timer);
+    if (ready.current) showFrame(player.current, shownAt, atSec);
   }, [atSec]);
+  const onReady = () => {
+    ready.current = true;
+    showFrame(player.current, shownAt, atSec);
+  };
 
   useEffect(() => {
     if (box && stage.current) stage.current.style.transform = cropTransform(loupeCrop(box), 1 / LOUPE_EMBED_SCALE);
@@ -80,7 +81,7 @@ export function Loupe({
         className="absolute left-0 top-0 origin-top-left will-change-transform"
         style={{ width: `${LOUPE_EMBED_SCALE * 100}%`, height: `${LOUPE_EMBED_SCALE * 100}%` }}
       >
-        <YouTubePlayer ref={player} videoId={videoId} controls={false} muted />
+        <YouTubePlayer ref={player} videoId={videoId} controls={false} muted onReady={onReady} />
       </div>
       {box && <BoxOutline box={box} />}
     </div>

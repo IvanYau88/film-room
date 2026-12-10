@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useLoad } from "@/hooks/use-load";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { loadOverlayFrames } from "./overlay-frames";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
@@ -14,6 +16,9 @@ import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 
 /** The frames API serves at most 30 s per request. */
 const FETCH_SEC = 25;
+
+/** A YouTube time on the video file's clock, when the file starts `offsetSec` into the YouTube video. */
+const fileTime = (yt: number, offsetSec: number) => yt - offsetSec;
 
 interface Props {
   filmId: string;
@@ -46,9 +51,19 @@ async function loadFrames(filmId: string, from: number, to: number): Promise<Ove
  */
 export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickFile, throws = [], onClose }: Props) {
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
-  const [rawFrames, setFrames] = useState<OverlayFrame[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [playerId, setPlayerId] = useState<string | null>(null);
+  const framesLoad = useLoad(`${filmId}:${clip.startSec}:${clip.endSec}`, () => loadFrames(filmId, clip.startSec - 1, clip.endSec + 1), {
+    failure: "Could not load tracking",
+  });
+  const rawFrames = framesLoad.data ?? null;
+  const error = framesLoad.error;
+  // The coach's pick (undefined until they make one), else the clip's first player on screen, else anyone on screen.
+  const [picked, setPlayerId] = useState<string | null | undefined>(undefined);
+  const firstPlayer = useMemo(() => {
+    if (!rawFrames) return null;
+    const present = playersInFrames(rawFrames);
+    return clip.playerIds.find((id) => present.includes(id)) ?? present[0] ?? null;
+  }, [rawFrames, clip.playerIds]);
+  const playerId = picked !== undefined ? picked : firstPlayer;
   const [follow, setFollow] = useState(true);
   const [showBoxes, setShowBoxes] = useState(true);
   const [playing, setPlaying] = useState(false);
@@ -70,21 +85,6 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
     [rawFrames, embed, rect],
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    loadFrames(filmId, clip.startSec - 1, clip.endSec + 1)
-      .then((f) => {
-        if (cancelled) return;
-        setFrames(f);
-        const present = playersInFrames(f);
-        setPlayerId(clip.playerIds.find((id) => present.includes(id)) ?? present[0] ?? null);
-      })
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load tracking"));
-    return () => {
-      cancelled = true;
-    };
-  }, [filmId, clip.startSec, clip.endSec, clip.playerIds]);
-
   const path = useMemo(() => (frames && playerId ? pathOf(frames, playerId) : []), [frames, playerId]);
   const throwsRef = useRef(throws);
   const settings = useRef({ follow, showBoxes, playerId, path });
@@ -98,12 +98,10 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
     return [...clip.playerIds.filter((id) => present.includes(id)), ...present.filter((id) => !clip.playerIds.includes(id))];
   }, [frames, clip.playerIds]);
 
-  const fileTime = (yt: number) => yt - run.youtubeOffsetSec;
-
   const restart = () => {
     const v = videoRef.current;
     if (v) {
-      v.currentTime = Math.max(0, fileTime(clip.startSec));
+      v.currentTime = Math.max(0, fileTime(clip.startSec, run.youtubeOffsetSec));
       void v.play().catch(() => setPlaying(false));
     } else {
       embedRef.current?.load(youtubeId, { start: clip.startSec, end: clip.endSec });
@@ -128,9 +126,8 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
   };
 
   // The render loop: read the clock, move the camera, draw the boxes.
-  useEffect(() => {
-    if (!frames) return;
-    let raf = 0;
+  useAnimationFrameEffect(() => {
+    if (!frames) return null;
     let lastNow = performance.now();
     const draw = (now: number) => {
       const dt = (now - lastNow) / 1000;
@@ -141,7 +138,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
         yt = v.currentTime + run.youtubeOffsetSec;
         if (!v.paused && yt >= clip.endSec) {
           v.pause();
-          v.currentTime = fileTime(clip.endSec);
+          v.currentTime = fileTime(clip.endSec, run.youtubeOffsetSec);
         }
       } else {
         const e = embedRef.current;
@@ -210,23 +207,19 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
           ctx.stroke();
         }
       }
-      raf = requestAnimationFrame(draw);
     };
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-    // fileTime only depends on the offset, which is part of `run`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return draw;
   }, [frames, run.youtubeOffsetSec, clip.endSec, camera, names, embed, embedClock, rect]);
 
   // Play the clip from YouTube as soon as the tracking is in (the player holds this until it is ready).
   const started = useRef(false);
+  const playFromStart = useEffectEvent(() => restart());
   useEffect(() => {
+    // Once, when the frames first arrive.
     if (embed && frames && !started.current) {
       started.current = true;
-      restart();
+      playFromStart();
     }
-    // Once, when the frames first arrive.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [embed, frames]);
 
   const onLoaded = () => {

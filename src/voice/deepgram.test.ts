@@ -9,21 +9,21 @@ describe("parseDeepgramMessage", () => {
   it("parses final results with punctuated words", () => {
     const event = parseDeepgramMessage(
       results(true, [
-        { word: "josh", punctuated_word: "Josh", start: 1.2, end: 1.5 },
+        { word: "joel", punctuated_word: "Joel", start: 1.2, end: 1.5 },
         { word: "cut", start: 1.5, end: 1.8 },
       ]),
     );
     expect(event).toEqual({
       type: "final",
       words: [
-        { text: "Josh", start: 1.2, end: 1.5 },
+        { text: "Joel", start: 1.2, end: 1.5 },
         { text: "cut", start: 1.5, end: 1.8 },
       ],
     });
   });
 
   it("surfaces interim transcripts for live display", () => {
-    expect(parseDeepgramMessage(results(false, [], "josh cu"))).toEqual({ type: "interim", transcript: "josh cu" });
+    expect(parseDeepgramMessage(results(false, [], "joel cu"))).toEqual({ type: "interim", transcript: "joel cu" });
   });
 
   it("recognises utterance end and ignores everything else", () => {
@@ -36,10 +36,10 @@ describe("parseDeepgramMessage", () => {
 
 describe("buildDeepgramUrl", () => {
   it("requests streaming results and boosts the roster names", () => {
-    const url = new URL(buildDeepgramUrl(["Adusei", "Sureyya"]));
+    const url = new URL(buildDeepgramUrl(["Adeola", "Selene"]));
     expect(url.host).toBe("api.deepgram.com");
     expect(url.searchParams.get("interim_results")).toBe("true");
-    expect(url.searchParams.getAll("keyterm")).toEqual(["Adusei", "Sureyya"]);
+    expect(url.searchParams.getAll("keyterm")).toEqual(["Adeola", "Selene"]);
   });
 });
 

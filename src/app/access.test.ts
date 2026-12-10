@@ -76,8 +76,8 @@ const pages = Object.keys(pageModules).map((file) => ({ file, ...describePath(fi
 
 let handle: DbHandle;
 let repo: Repo;
-let josh: { id: string; slug: string };
-let ryan: { id: string; slug: string };
+let joel: { id: string; slug: string };
+let rory: { id: string; slug: string };
 /** A coach who is an admin: everything a coach does, plus tracking and choosing admins. */
 let coach: Account;
 /** A coach who is not an admin. */
@@ -124,11 +124,11 @@ beforeAll(async () => {
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
   state.repo = Promise.resolve(repo);
-  josh = (await repo.getPlayerBySlug("josh"))!;
-  ryan = (await repo.getPlayerBySlug("ryan"))!;
+  joel = (await repo.getPlayerBySlug("joel"))!;
+  rory = (await repo.getPlayerBySlug("rory"))!;
   coach = await makeAccount(repo, "coach", "admin");
   plainCoach = await makeAccount(repo, "plain-coach", "coach");
-  joshAccount = await makeAccount(repo, "josh", "player", josh.id);
+  joshAccount = await makeAccount(repo, "joel", "player", joel.id);
   stranger = await makeAccount(repo, "stranger", null);
   newcomer = await makeAccount(repo, "newcomer", "player");
   // Load every route and page once here, so the first test of each block does not pay for compiling them
@@ -389,7 +389,7 @@ describe("pages", () => {
     expect(await callPage("./join/[code]/page.tsx", { code: "ABCDEFGHJKMN" })).toBe("rendered");
     signIn(joshAccount);
     expect(await callPage("./sign-in/page.tsx", {})).toBe("redirect /");
-    expect(await callPage("./join/[code]/page.tsx", { code: "ABCDEFGHJKMN" })).toBe(`redirect /players/${josh.slug}`);
+    expect(await callPage("./join/[code]/page.tsx", { code: "ABCDEFGHJKMN" })).toBe(`redirect /players/${joel.slug}`);
     signIn(stranger);
     expect(await callPage("./sign-in/page.tsx", {})).toBe("redirect /waiting");
     expect(await callPage("./join/[code]/page.tsx", { code: "ABCDEFGHJKMN" })).toBe("rendered");
@@ -402,7 +402,7 @@ describe("pages", () => {
   it("send a signed-out visitor to sign in, and back afterwards", async () => {
     signIn(null);
     for (const p of pages.filter((x) => !PUBLIC_PAGES.has(x.path))) {
-      const outcome = await callPage(p.file, paramsFor(p.params, "josh"));
+      const outcome = await callPage(p.file, paramsFor(p.params, "joel"));
       expect(outcome, p.path).toMatch(/^redirect \/sign-in\?next=%2F/);
     }
   });
@@ -411,7 +411,7 @@ describe("pages", () => {
     for (const who of [stranger, newcomer]) {
       signIn(who);
       for (const p of teamPages()) {
-        expect(await callPage(p.file, paramsFor(p.params, josh.slug)), `${who.username}: ${p.path}`).toBe("redirect /waiting");
+        expect(await callPage(p.file, paramsFor(p.params, joel.slug)), `${who.username}: ${p.path}`).toBe("redirect /waiting");
       }
       expect(await callPage("./waiting/page.tsx", {})).toBe("rendered");
       expect(await callPage("./account/page.tsx", {})).toBe("rendered");
@@ -421,23 +421,23 @@ describe("pages", () => {
   it("show a player only their own page", async () => {
     signIn(joshAccount);
     for (const p of teamPages()) {
-      const outcome = await callPage(p.file, paramsFor(p.params, ryan.slug));
-      expect(outcome, p.path).toBe(p.path.startsWith("players/[slug]") ? "404" : `redirect /players/${josh.slug}`);
+      const outcome = await callPage(p.file, paramsFor(p.params, rory.slug));
+      expect(outcome, p.path).toBe(p.path.startsWith("players/[slug]") ? "404" : `redirect /players/${joel.slug}`);
     }
-    expect(await callPage("./players/[slug]/page.tsx", { slug: josh.slug })).toBe("rendered");
-    expect(await callPage("./players/[slug]/print/page.tsx", { slug: josh.slug })).toBe("rendered");
-    expect(await callPage("./waiting/page.tsx", {})).toBe(`redirect /players/${josh.slug}`);
+    expect(await callPage("./players/[slug]/page.tsx", { slug: joel.slug })).toBe("rendered");
+    expect(await callPage("./players/[slug]/print/page.tsx", { slug: joel.slug })).toBe("rendered");
+    expect(await callPage("./waiting/page.tsx", {})).toBe(`redirect /players/${joel.slug}`);
     expect(await callPage("./account/page.tsx", {})).toBe("rendered");
   });
 
   it("show a coach and an admin every page", async () => {
     signIn(plainCoach);
     for (const p of teamPages().filter((x) => x.path !== "films/[id]")) {
-      expect(await callPage(p.file, paramsFor(p.params, ryan.slug)), p.path).not.toMatch(/^redirect|404/);
+      expect(await callPage(p.file, paramsFor(p.params, rory.slug)), p.path).not.toMatch(/^redirect|404/);
     }
     signIn(coach);
     for (const p of teamPages().filter((x) => x.path !== "films/[id]")) {
-      expect(await callPage(p.file, paramsFor(p.params, ryan.slug)), p.path).not.toMatch(/^redirect|404/);
+      expect(await callPage(p.file, paramsFor(p.params, rory.slug)), p.path).not.toMatch(/^redirect|404/);
     }
     const film = await repo.createFilm({ title: "Pool play", youtubeId: "aaaaaaaaaaa", filmedOn: "2026-10-01" });
     expect(await callPage("./films/[id]/page.tsx", { id: film.id })).toBe("rendered");
@@ -474,13 +474,13 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
     runId = run.id;
     myTrackId = mine.track_id;
     const offset = run.youtubeOffsetSec;
-    await repo.setTrackLabel(run.id, mine.track_id, { startT: 0, endT: 1e6 }, josh.id);
-    await repo.setTrackLabel(run.id, theirs.track_id, { startT: 0, endT: 1e6 }, ryan.id);
+    await repo.setTrackLabel(run.id, mine.track_id, { startT: 0, endT: 1e6 }, joel.id);
+    await repo.setTrackLabel(run.id, theirs.track_id, { startT: 0, endT: 1e6 }, rory.id);
     const from = first.t + offset;
-    clipId = (await repo.createClip(film.id, { startSec: from, endSec: from + 2, tag: "coaching", playerIds: [josh.id, ryan.id], coachNote: "secret note" })).id;
-    pendingId = (await repo.createClip(film.id, { startSec: from, endSec: from + 2, tag: "coaching", playerIds: [josh.id], status: "pending" })).id;
-    // Ryan is named too, but josh is not in this clip.
-    ryanOnlyId = (await repo.createClip(film.id, { startSec: from, endSec: from + 2, tag: "coaching", playerIds: [ryan.id] })).id;
+    clipId = (await repo.createClip(film.id, { startSec: from, endSec: from + 2, tag: "coaching", playerIds: [joel.id, rory.id], coachNote: "secret note" })).id;
+    pendingId = (await repo.createClip(film.id, { startSec: from, endSec: from + 2, tag: "coaching", playerIds: [joel.id], status: "pending" })).id;
+    // Rory is named too, but joel is not in this clip.
+    ryanOnlyId = (await repo.createClip(film.id, { startSec: from, endSec: from + 2, tag: "coaching", playerIds: [rory.id] })).id;
     others = first.dets.filter((d) => d.track_id !== mine.track_id).map((d) => ({ trackId: d.track_id, box: d.box }));
   }, 60_000);
 
@@ -504,7 +504,7 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
     const text = JSON.stringify(body);
     for (const other of others) expect(text).not.toContain(JSON.stringify(other.box.map((v) => Math.round(v * 10000) / 10000)));
     expect(text).not.toContain("secret note");
-    expect(text).not.toContain(ryan.id);
+    expect(text).not.toContain(rory.id);
     expect(text).not.toContain("trackId");
     expect(text).not.toContain("track_id");
   });
@@ -513,8 +513,8 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
     await repo.setTrackHidden(runId, myTrackId, true);
     signIn(joshAccount);
     expect((await call(clipId)).status).toBe(404);
-    const asJosh = { role: "player" as const, accountId: null, username: "josh", player: (await repo.getPlayer(josh.id))! };
-    expect((await loadPlayerPage(asJosh, "josh", repo, { tracking: true }))!.followClipIds).toEqual([]);
+    const asJosh = { role: "player" as const, accountId: null, username: "joel", player: (await repo.getPlayer(joel.id))! };
+    expect((await loadPlayerPage(asJosh, "joel", repo, { tracking: true }))!.followClipIds).toEqual([]);
     await repo.setTrackHidden(runId, myTrackId, false);
     expect((await call(clipId)).status).toBe(200);
   });
@@ -527,7 +527,7 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
     vi.stubEnv("TRACKING_ENABLED", "");
     expect((await call(clipId)).status).toBe(404);
     vi.stubEnv("TRACKING_ENABLED", "true");
-    const ryanAccount = await makeAccount(repo, "ryan", "player", ryan.id);
+    const ryanAccount = await makeAccount(repo, "rory", "player", rory.id);
     signIn(ryanAccount);
     expect((await call(ryanOnlyId)).status).toBe(200);
     signIn(coach);
@@ -535,8 +535,8 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
   });
 
   it("offers Follow me only for accepted clips with the player named, and only while tracking is on", async () => {
-    const asJosh = { role: "player" as const, accountId: null, username: "josh", player: (await repo.getPlayer(josh.id))! };
-    expect((await loadPlayerPage(asJosh, "josh", repo, { tracking: true }))!.followClipIds).toEqual([clipId]);
-    expect((await loadPlayerPage(asJosh, "josh", repo))!.followClipIds).toEqual([]);
+    const asJosh = { role: "player" as const, accountId: null, username: "joel", player: (await repo.getPlayer(joel.id))! };
+    expect((await loadPlayerPage(asJosh, "joel", repo, { tracking: true }))!.followClipIds).toEqual([clipId]);
+    expect((await loadPlayerPage(asJosh, "joel", repo))!.followClipIds).toEqual([]);
   });
 });

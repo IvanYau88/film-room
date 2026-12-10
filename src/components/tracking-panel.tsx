@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { formatTime } from "@/lib/clip-range";
 import { hiddenReasonText } from "@/tracking/hidden";
 import { api } from "@/lib/api";
@@ -43,19 +44,16 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
 
   const [shape, setShape] = useStoredSetting(overlayShapeSetting, "outlines");
   const [showHidden, setShowHidden] = useState(false);
-  const [hidden, setHidden] = useState<HiddenTrack[]>([]);
   const runId = state.run?.id;
   const hiddenCount = state.run?.hiddenTracks.length ?? 0;
-  useEffect(() => {
-    if (!showHidden || !runId) return;
-    let cancelled = false;
-    api<{ hidden: HiddenTrack[] }>(`/api/films/${filmId}/tracking/hidden`)
-      .then((res) => !cancelled && setHidden(res.hidden))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load hidden tracks"));
-    return () => {
-      cancelled = true;
-    };
-  }, [showHidden, runId, hiddenCount, filmId]);
+  // Read when the list is open, and again whenever a track is hidden or put back.
+  const hiddenList = useApi<{ hidden: HiddenTrack[] }>(showHidden && runId ? `/api/films/${filmId}/tracking/hidden` : null, {
+    version: `${runId}:${hiddenCount}`,
+    failure: "Could not load hidden tracks",
+    keep: true,
+  });
+  const hidden = hiddenList.data?.hidden ?? [];
+  const setHidden = (list: HiddenTrack[]) => hiddenList.set({ hidden: list });
 
   const suggested = hidden.filter((h) => h.reason !== "coach").length;
   const restoreAllSuggested = () =>
@@ -133,9 +131,9 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
         </span>
       </summary>
       <div className="mt-3 space-y-3">
-        {error && (
+        {(error ?? hiddenList.error) && (
           <p role="alert" className="rounded-lg bg-negative-bg p-2 text-negative">
-            {error}
+            {error ?? hiddenList.error}
           </p>
         )}
 

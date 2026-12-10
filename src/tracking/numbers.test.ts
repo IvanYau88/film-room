@@ -59,12 +59,12 @@ describe("numberSummary", () => {
     ];
     const players = [
       { id: "tommy", number: "31" },
-      { id: "ryan", number: "34" },
+      { id: "rory", number: "34" },
       { id: "nick", number: "14" },
       { id: "nobody" },
     ];
-    expect(numberSummary(players, tracks, new Set(), new Map([["ryan", new Set([3])]]))).toEqual([
-      { playerId: "ryan", number: "34", tracks: 1, seconds: 30, ambiguous: 2 },
+    expect(numberSummary(players, tracks, new Set(), new Map([["rory", new Set([3])]]))).toEqual([
+      { playerId: "rory", number: "34", tracks: 1, seconds: 30, ambiguous: 2 },
       { playerId: "tommy", number: "31", tracks: 1, seconds: 10, ambiguous: 0 },
     ]);
     expect(numberSummary(players, tracks, new Set([1]))).not.toContainEqual(expect.objectContaining({ playerId: "tommy" }));
@@ -75,7 +75,7 @@ describe("saysOtherNumber and findNumbers", () => {
   it("only counts numbers worn on the player's own team", () => {
     const players = [
       { id: "tommy", number: "31" },
-      { id: "ryan", number: "34" },
+      { id: "rory", number: "34" },
       { id: "theirs", team: "Dreadnought", number: "77" },
       { id: "sam" },
     ];
@@ -97,7 +97,7 @@ describe("withJersey and parseRosterLine", () => {
   });
 
   it("splits a pasted roster line into name and number", () => {
-    expect(parseRosterLine("Ryan N #34")).toEqual({ name: "Ryan N", number: "34" });
+    expect(parseRosterLine("Rory N #34")).toEqual({ name: "Rory N", number: "34" });
     expect(parseRosterLine("  Jared #00 ")).toEqual({ name: "Jared", number: "00" });
     expect(parseRosterLine("Zach W")).toEqual({ name: "Zach W" });
     expect(parseRosterLine("#4")).toEqual({ name: "#4" });

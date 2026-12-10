@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { fakeYouTube } from "./fake-youtube";
+import { fakePlayers, fakeYouTube } from "./fake-youtube";
 
 // The pages a coach uses, signed in as the development coach on the seeded film (e2e/seed.ts). Each page must
 // render with no console error (a hydration mismatch is one: it re-renders the page and drops the theme), keep
@@ -277,10 +277,10 @@ test("who is in this film's clips, and who has none yet", async ({ page }) => {
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
   const box = page.getByRole("region", { name: "Players in this film" });
-  await expect(box.locator("[data-with-clips]")).toHaveText(/^Adusei 2$/);
+  await expect(box.locator("[data-with-clips]")).toHaveText(/^Adeola 2$/);
   await box.getByText(/^No clips yet: \d+ players$/).click();
   await expect(box.locator("[data-without-clips]")).toContainText(seed.numberedName);
-  await expect(box.locator("[data-without-clips]")).not.toContainText("Adusei");
+  await expect(box.locator("[data-without-clips]")).not.toContainText("Adeola");
   await checkPage(page, "review-film-players");
   expect(errors).toEqual([]);
 });
@@ -378,6 +378,7 @@ test("player page", async ({ page }) => {
 test("a copied clip link opens the player page on that clip", async ({ page, context }) => {
   const errors = watchErrors(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await fakeYouTube(page);
   await page.goto(`/players/${seed.playerSlug}`);
   const card = page.locator("[id^=clip-]", { hasText: "Face the thrower" });
   await card.getByRole("button", { name: "Copy link" }).click();
@@ -388,6 +389,8 @@ test("a copied clip link opens the player page on that clip", async ({ page, con
   await page.goto(link);
   await expect(page.getByText("Tap a clip to play it here.")).toHaveCount(0);
   await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  // Once the player is ready, the clip loads into it from its start (0:30).
+  await expect.poll(async () => (await fakePlayers(page)).find((p) => !p.muted)?.time ?? 0).toBeGreaterThanOrEqual(30);
   await checkPage(page, "player-clip-link");
   expect(errors).toEqual([]);
 });
@@ -474,6 +477,54 @@ test("theme switch survives a reload", async ({ page }) => {
 });
 
 // Before "Name everyone here": its set now names the track wearing #7 from the number read.
+// Before the other naming tests, which name most of the seeded film's people: this one needs people still to name.
+test("name a track with the keyboard only: S skips, Enter takes the first name", async ({ page }) => {
+  const errors = watchErrors(page);
+  // The queue as the panel will get it, and which people in it have a name to offer (a suggestion or a likely
+  // player): the ones before the first such person are skipped with S.
+  const { items } = (await (await page.request.get(`/api/films/${seed.filmId}/tracking/queue`)).json()) as {
+    items: { kind: string; trackId: number; suggestion: unknown }[];
+  };
+  const ids = items.slice(0, 40).map((i) => i.trackId);
+  const { byTrack } = (await (await page.request.get(`/api/films/${seed.filmId}/tracking/likely?tracks=${ids.join(",")}`)).json()) as {
+    byTrack: Record<string, string[]>;
+  };
+  const skips = items.findIndex((i) => i.kind === "name" && (i.suggestion || byTrack[i.trackId]?.length));
+  expect(skips, "the seeded film has someone to skip before a person with a name offered").toBeGreaterThan(0);
+
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Name players", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("region", { name: "Who is this?" });
+  const status = page.getByRole("status").filter({ hasText: "This sitting:" });
+  await expect(panel).toBeVisible();
+  await expect(status).toContainText("0 named");
+  await expect(page.getByLabel("Keys")).toContainText("skip");
+  await checkPage(page, "name-keys");
+
+  // S skips to the next person, and is not the review screen's "Mark start".
+  for (let k = 0; k < skips; k++) {
+    await expect(panel.getByRole("heading")).toContainText(`Track ${items[k]!.trackId},`);
+    await page.keyboard.press("s");
+  }
+  await expect(panel.getByRole("heading")).toContainText(`Track ${items[skips]!.trackId},`);
+  await expect(page.getByRole("button", { name: /^Mark end/ })).not.toHaveClass(/\bbtn-primary\b/);
+
+  // Enter names them with the first name offered.
+  await expect(panel.getByRole("group", { name: /Suggested names|Likely players/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("1 named");
+  expect(errors).toEqual([]);
+
+  // Take the name back, so the naming tests after this one start from the seeded film.
+  const named = items[skips]!.trackId;
+  const undo = await page.request.put(`/api/films/${seed.filmId}/tracking/labels`, { data: { trackId: named, playerId: null, scope: "track", atSec: 0 } });
+  expect(undo.ok()).toBe(true);
+});
+
 test("name by number: a player's number read on a track opens their Find all", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
@@ -924,6 +975,31 @@ test("dragging or clicking a placed mark never places the next one", async ({ pa
   await expect(marks).toHaveCount(1);
   await expect(hint).toHaveText(waiting!);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(errors).toEqual([]);
+});
+
+test("the magnifier shows the picked player on the paused frame", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const main = async () => (await fakePlayers(page)).find((p) => !p.muted);
+  await page.keyboard.press(" ");
+  await expect.poll(async () => (await main())?.time ?? 0).toBeGreaterThan(0.3);
+  await page.keyboard.press(" ");
+  await expect.poll(async () => (await main())?.state).toBe(2);
+  await page.getByRole("button", { name: /track \d+$/ }).first().click();
+  // The magnifier is a second, muted embed. YouTube starts playing a video seeked before it has played, so it has to
+  // end up paused, on the main video's frame.
+  await expect
+    .poll(async () => {
+      const players = await fakePlayers(page);
+      const video = players.find((p) => !p.muted);
+      const loupe = players.find((p) => p.muted);
+      return video && loupe ? { paused: loupe.state === 2, sameFrame: Math.abs(loupe.time - video.time) < 0.1 } : null;
+    })
+    .toEqual({ paused: true, sameFrame: true });
+  await checkPage(page, "magnifier");
   expect(errors).toEqual([]);
 });
 

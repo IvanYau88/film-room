@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useFlash } from "@/hooks/use-timeout";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player, UnresolvedMention } from "@/lib/types";
 import { ClipEditor, type ClipPatch } from "./clip-editor";
@@ -86,7 +87,7 @@ function UnresolvedPrompt({
 
 export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onDuplicate, editOnMount = false, onFollow, followLabel = "Follow player", isNew, onCopyLink, selected = false, onToggleSelect }: Props) {
   const [editing, setEditing] = useState(editOnMount);
-  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  const [copied, flashCopied] = useFlash<"yes" | "no">(2000);
   const pending = clip.status === "pending";
   const names = clip.playerIds.map((id) => roster.find((p) => p.id === id)?.name).filter(Boolean) as string[];
 
@@ -144,10 +145,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
             type="button"
             className="ml-auto min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
             onClick={() =>
-              void onCopyLink(clip).then((ok) => {
-                setCopied(ok ? "yes" : "no");
-                setTimeout(() => setCopied(null), 2000);
-              })
+              void onCopyLink(clip).then((ok) => flashCopied(ok ? "yes" : "no"))
             }
             aria-live="polite"
           >

@@ -50,7 +50,7 @@ export function resolveMentions(
     if (match.status === "resolved" && match.kind === "exact") {
       playerIds.add(match.player.id);
     } else if (match.status === "resolved") {
-      // A close name is a guess ("Bryan" when only Ryan is on the roster): offered to the reviewer, never applied.
+      // A close name is a guess ("Tory" when only Rory is on the roster): offered to the reviewer, never applied.
       fuzzy.push({ heard: mention, playerId: match.player.id });
       unresolved.push({ mention, reason: "near", candidateIds: [match.player.id] });
     } else if (match.status === "ambiguous") {

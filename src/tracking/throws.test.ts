@@ -27,21 +27,21 @@ const label = (trackId: number, playerId: string, startT: number, endT: number):
 });
 
 const names = new Map([
-  ["josh", "Josh"],
-  ["ryan", "Ryan"],
+  ["joel", "Joel"],
+  ["rory", "Rory"],
 ]);
 
 describe("resolveThrows", () => {
-  const labels = [label(12, "josh", 0, 20), label(9, "ryan", 6, 20), label(9, "noah", 0, 6)];
+  const labels = [label(12, "joel", 0, 20), label(9, "rory", 6, 20), label(9, "nolan", 0, 6)];
 
   it("moves flights to YouTube time and names the ends from labels at the release and the catch", () => {
     const [a, b] = resolveThrows([flight(2, 10, 11, 9, null), flight(1, 5.9, 7.3, 12, 9)], 899.13, labels);
     expect(a!.flightId).toBe(1);
     expect(a!.startSec).toBeCloseTo(905.03);
     expect(a!.points[1]).toEqual({ t: expect.closeTo(905.73), xy: [0.4, 0.45], interp: true });
-    expect(a!.thrower).toEqual({ trackId: 12, playerId: "josh" });
-    // Track 9 was Noah until 6 s and Ryan after: the catch at 7.3 s is Ryan's.
-    expect(a!.receiver).toEqual({ trackId: 9, playerId: "ryan" });
+    expect(a!.thrower).toEqual({ trackId: 12, playerId: "joel" });
+    // Track 9 was Nolan until 6 s and Rory after: the catch at 7.3 s is Rory's.
+    expect(a!.receiver).toEqual({ trackId: 9, playerId: "rory" });
     expect(b!.receiver).toEqual({ trackId: null, playerId: null });
   });
 
@@ -60,8 +60,8 @@ describe("resolveThrows", () => {
     expect(t!.thrower).toEqual({ trackId: null, playerId: null });
     expect(t!.receiver).toEqual({ trackId: null, playerId: null });
     expect(throwerAlternatives(t!).map((c) => c.trackId)).toEqual([30]);
-    const named = resolveThrows([f], 0, [label(30, "josh", 0, 20), label(31, "ryan", 0, 20)], {}, [12]);
-    expect(throwDraft({ ...named[0]!, receiver: { trackId: 31, playerId: "ryan" } }, names)).toBeNull();
+    const named = resolveThrows([f], 0, [label(30, "joel", 0, 20), label(31, "rory", 0, 20)], {}, [12]);
+    expect(throwDraft({ ...named[0]!, receiver: { trackId: 31, playerId: "rory" } }, names)).toBeNull();
     const [chosen] = resolveThrows([f], 0, labels, { "1": 30 }, [12, 9]);
     expect(chosen!.thrower).toEqual({ trackId: 30, playerId: null });
     expect(chosen!.throwerPicked).toBe(true);
@@ -75,8 +75,8 @@ describe("resolveThrows", () => {
       flightId: 1,
       startSec: expect.closeTo(903.03),
       endSec: expect.closeTo(907.93),
-      note: "Josh to Ryan",
-      playerIds: ["josh", "ryan"],
+      note: "Joel to Rory",
+      playerIds: ["joel", "rory"],
     });
     expect(throwDraft(half!, names)).toBeNull();
     expect(throwDraft(named!, names, 907)!.endSec).toBe(907);
@@ -93,22 +93,22 @@ describe("resolveThrows", () => {
 });
 
 describe("receiver picks", () => {
-  const labels = [label(12, "josh", 0, 20), label(9, "noah", 0, 20)];
+  const labels = [label(12, "joel", 0, 20), label(9, "nolan", 0, 20)];
 
   it("replace the tracker's receiver with the coach's player, whatever track it named", () => {
-    const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 0, labels, {}, [], { "1": "ryan" });
-    expect(t!.receiver).toEqual({ trackId: null, playerId: "ryan" });
+    const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 0, labels, {}, [], { "1": "rory" });
+    expect(t!.receiver).toEqual({ trackId: null, playerId: "rory" });
     expect(t!).toMatchObject({ receiverPicked: true, incomplete: false });
-    expect(throwDraft(t!, names)!.note).toBe("Josh to Ryan");
+    expect(throwDraft(t!, names)!.note).toBe("Joel to Rory");
     // No receiver track at all: the coach's pick still counts, so it is not "no players".
-    const [lost] = resolveThrows([flight(2, 1, 2, null, null)], 0, labels, {}, [], { "2": "ryan" });
+    const [lost] = resolveThrows([flight(2, 1, 2, null, null)], 0, labels, {}, [], { "2": "rory" });
     expect(throwStatus(lost!, names, new Set())).toBe("needs-names");
   });
 
   it("mark a throw incomplete, drafted as the thrower's alone", () => {
     const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 0, labels, {}, [], { "1": null });
     expect(t!).toMatchObject({ incomplete: true, receiverPicked: true, receiver: { trackId: null, playerId: null } });
-    expect(throwDraft(t!, names)).toMatchObject({ note: "Throw by Josh, incomplete", playerIds: ["josh"] });
+    expect(throwDraft(t!, names)).toMatchObject({ note: "Throw by Joel, incomplete", playerIds: ["joel"] });
     expect(throwStatus(t!, names, new Set())).toBe("ready");
     // The thrower still needs a name.
     const [unnamed] = resolveThrows([flight(1, 5.9, 7.3, 30, 9)], 0, labels, {}, [], { "1": null });
@@ -116,14 +116,14 @@ describe("receiver picks", () => {
   });
 
   it("offer the next throw's named thrower as the receiver when it comes soon after", () => {
-    const labelled = [label(12, "josh", 0, 30), label(9, "noah", 0, 30), label(14, "ryan", 0, 30)];
+    const labelled = [label(12, "joel", 0, 30), label(9, "nolan", 0, 30), label(14, "rory", 0, 30)];
     const [first, second, third] = resolveThrows(
       [flight(1, 5.9, 7.3, 12, 9), flight(2, 10, 11, 14, 9), flight(3, 30, 31, 12, 9)],
       0,
       labelled,
     );
-    // Ryan threw 2.7 s after the first flight ended: he caught it, whatever box the tracker named.
-    expect(first!.nextThrower).toBe("ryan");
+    // Rory threw 2.7 s after the first flight ended: he caught it, whatever box the tracker named.
+    expect(first!.nextThrower).toBe("rory");
     // The third throw is 19 s later: too long to say.
     expect(second!.nextThrower).toBeNull();
     expect(third!.nextThrower).toBeNull();
@@ -132,8 +132,8 @@ describe("receiver picks", () => {
   });
 
   it("leave the tracker's guess when there is none for the flight", () => {
-    const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 0, labels, {}, [], { "2": "ryan" });
-    expect(t!).toMatchObject({ receiver: { trackId: 9, playerId: "noah" }, receiverPicked: false, incomplete: false });
+    const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 0, labels, {}, [], { "2": "rory" });
+    expect(t!).toMatchObject({ receiver: { trackId: 9, playerId: "nolan" }, receiverPicked: false, incomplete: false });
   });
 });
 
@@ -145,27 +145,27 @@ const ranked = (...p: Array<[number, number]>): TrackingDiscFlight => ({
 });
 
 describe("thrower candidates", () => {
-  const labels = [label(14, "josh", 0, 20), label(12, "ryan", 0, 20)];
+  const labels = [label(14, "joel", 0, 20), label(12, "rory", 0, 20)];
   const f = () => ranked([14, 0.43], [12, 0.29], [4, 0.22]);
 
   it("keep the tracker's order, name each track as of the release, and lead with the tracker's first", () => {
     const [t] = resolveThrows([f()], 899.13, labels);
-    expect(t!.thrower).toEqual({ trackId: 14, playerId: "josh" });
+    expect(t!.thrower).toEqual({ trackId: 14, playerId: "joel" });
     expect(t!.throwerPicked).toBe(false);
     expect(t!.throwerCandidates).toEqual([
-      { trackId: 14, p: 0.43, playerId: "josh" },
-      { trackId: 12, p: 0.29, playerId: "ryan" },
+      { trackId: 14, p: 0.43, playerId: "joel" },
+      { trackId: 12, p: 0.29, playerId: "rory" },
       { trackId: 4, p: 0.22, playerId: null },
     ]);
     expect(t!.releaseSec).toBeCloseTo(904.6);
-    // Judged at the release, not the first disc point: track 14 is Josh only until 5.6 s.
-    const [early] = resolveThrows([f()], 0, [label(14, "josh", 0, 5.6), label(14, "noah", 5.6, 20)]);
-    expect(early!.thrower.playerId).toBe("josh");
+    // Judged at the release, not the first disc point: track 14 is Joel only until 5.6 s.
+    const [early] = resolveThrows([f()], 0, [label(14, "joel", 0, 5.6), label(14, "nolan", 5.6, 20)]);
+    expect(early!.thrower.playerId).toBe("joel");
   });
 
   it("let the coach pick another candidate, but never a track the tracker did not offer", () => {
     const [t] = resolveThrows([f()], 899.13, labels, { "1": 12 });
-    expect(t!.thrower).toEqual({ trackId: 12, playerId: "ryan" });
+    expect(t!.thrower).toEqual({ trackId: 12, playerId: "rory" });
     expect(t!.throwerPicked).toBe(true);
     expect(t!.throwerCandidates.map((c) => c.trackId)).toEqual([14, 12, 4]);
     expect(resolveThrows([f()], 0, labels, { "1": 77 })[0]!.thrower.trackId).toBe(14);
@@ -173,12 +173,12 @@ describe("thrower candidates", () => {
   });
 
   it("drafts a clip with the coach's thrower", () => {
-    const all = [...labels, label(9, "noah", 0, 20)];
-    const draftNames = new Map([["ryan", "Ryan"], ["josh", "Josh"], ["noah", "Noah"]]);
+    const all = [...labels, label(9, "nolan", 0, 20)];
+    const draftNames = new Map([["rory", "Rory"], ["joel", "Joel"], ["nolan", "Nolan"]]);
     const [asTracked] = resolveThrows([f()], 899.13, all);
-    expect(throwDraft(asTracked!, draftNames)).toMatchObject({ note: "Josh to Noah" });
+    expect(throwDraft(asTracked!, draftNames)).toMatchObject({ note: "Joel to Nolan" });
     const [asPicked] = resolveThrows([f()], 899.13, all, { "1": 12 });
-    expect(throwDraft(asPicked!, draftNames)).toMatchObject({ note: "Ryan to Noah", playerIds: ["ryan", "noah"] });
+    expect(throwDraft(asPicked!, draftNames)).toMatchObject({ note: "Rory to Nolan", playerIds: ["rory", "nolan"] });
   });
 
   it("always offer the others, however sure the tracker is", () => {
@@ -194,8 +194,8 @@ describe("thrower candidates", () => {
   });
 
   it("change nothing for runs from before the tracker ranked throwers", () => {
-    const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 899.13, [label(12, "josh", 0, 20)], { "1": 12 });
-    expect(t).toMatchObject({ thrower: { trackId: 12, playerId: "josh" }, throwerCandidates: [], throwerPicked: false, releaseSec: null });
+    const [t] = resolveThrows([flight(1, 5.9, 7.3, 12, 9)], 899.13, [label(12, "joel", 0, 20)], { "1": 12 });
+    expect(t).toMatchObject({ thrower: { trackId: 12, playerId: "joel" }, throwerCandidates: [], throwerPicked: false, releaseSec: null });
     expect(throwerAlternatives(t!)).toEqual([]);
   });
 });
@@ -222,7 +222,7 @@ describe("discAt", () => {
 
 describe("nextThrower with releaseSec", () => {
   it("uses releaseSec when available to check NEXT_THROW_MAX_SEC", () => {
-    const labels = [label(12, "josh", 0, 30), label(9, "noah", 0, 30)];
+    const labels = [label(12, "joel", 0, 30), label(9, "nolan", 0, 30)];
     const first = flight(1, 1, 2, 12, 9);
     // Next flight starts at 10.2s (> 8s after 2s), but its release was at 9.8s (<= 8s after 2s).
     const second: TrackingDiscFlight = {
@@ -230,11 +230,11 @@ describe("nextThrower with releaseSec", () => {
       release: { t: 9.8, xy: [0.2, 0.5] },
     };
     const [a] = resolveThrows([first, second], 0, labels);
-    expect(a!.nextThrower).toBe("noah");
+    expect(a!.nextThrower).toBe("nolan");
   });
 
   it("leaves nextThrower null on throws marked incomplete", () => {
-    const labels = [label(12, "josh", 0, 30), label(9, "noah", 0, 30)];
+    const labels = [label(12, "joel", 0, 30), label(9, "nolan", 0, 30)];
     const [a] = resolveThrows([flight(1, 1, 2, 12, 9), flight(2, 4, 5, 9, 12)], 0, labels, {}, [], { "1": null });
     expect(a!.incomplete).toBe(true);
     expect(a!.nextThrower).toBeNull();

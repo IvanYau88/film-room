@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 
 export interface PlayerHandle {
   getTime(): number;
@@ -167,10 +167,14 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, onClipEnd, contro
     },
   }));
 
+  // YouTube takes these only when it creates the player, which happens once; a new video goes through the handle.
+  const creationOptions = useEffectEvent(() => ({ controls, muted }));
+
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setInterval> | undefined;
     const host = hostRef.current;
+    const options = creationOptions();
 
     loadYouTubeApi().then(() => {
       if (cancelled || !host) return;
@@ -185,12 +189,12 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, onClipEnd, contro
           rel: 0,
           modestbranding: 1,
           origin: window.location.origin,
-          ...(controls ? {} : { controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3 }),
+          ...(options.controls ? {} : { controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3 }),
         },
         events: {
           onReady: () => {
             readyRef.current = true;
-            if (muted) playerRef.current?.mute();
+            if (options.muted) playerRef.current?.mute();
             playerRef.current?.setPlaybackRate?.(rateRef.current);
             callbacks.current.onReady?.(playerRef.current?.getDuration() ?? 0);
             const pending = pendingRef.current;
@@ -253,8 +257,6 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, onClipEnd, contro
       readyRef.current = false;
       if (host) host.innerHTML = "";
     };
-    // The player is created once (so `controls` is read once); later video changes go through the handle.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

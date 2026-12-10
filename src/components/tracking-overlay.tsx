@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
+import { useTimeout } from "@/hooks/use-timeout";
 import { loadOverlayFrames } from "./overlay-frames";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { boxesAt, contentRect, frameAt } from "@/tracking/overlay";
@@ -102,16 +104,14 @@ export function TrackingOverlay({
   // Hovering a box a moment magnifies that person (`Loupe`); the magnifier stays loaded while paused.
   const [hovered, setHovered] = useState<number | null>(null);
   const [loupeOn, setLoupeOn] = useState(false);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hoverOn = (trackId: number) => {
-    if (hoverTimer.current) clearTimeout(hoverTimer.current);
-    hoverTimer.current = setTimeout(() => {
+  const hoverDelay = useTimeout();
+  const hoverOn = (trackId: number) =>
+    hoverDelay.start(250, () => {
       setHovered(trackId);
       setLoupeOn(true);
-    }, 250);
-  };
+    });
   const hoverOff = () => {
-    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverDelay.cancel();
     setHovered(null);
   };
   // Outlines (the coach's choice in the tracking panel) where the tracker made them, boxes otherwise.
@@ -437,15 +437,14 @@ function LiveBoxes({
     latest.current = { windows, names, throws, focusTrack, outlines };
   }, [windows, names, throws, focusTrack, outlines]);
 
-  useEffect(() => {
+  useAnimationFrameEffect(() => {
     const canvas = canvasRef.current;
     const host = hostRef.current;
-    if (!canvas || !host) return;
+    if (!canvas || !host) return null;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) return null;
     const clock = new PlaybackClock();
     let size = { w: 0, h: 0, dpr: 1 };
-    let raf = 0;
     const resize = () => {
       const r = host.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
@@ -458,7 +457,6 @@ function LiveBoxes({
     observer.observe(host);
 
     const tick = (ms: number) => {
-      raf = requestAnimationFrame(tick);
       const p = player.current;
       if (!p) return;
       clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
@@ -535,11 +533,7 @@ function LiveBoxes({
         ctx.fill();
       }
     };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-    };
+    return { frame: tick, stop: () => observer.disconnect() };
   }, [player, rect.x, rect.y, rect.w, rect.h, maxGapSec]);
 
   return (

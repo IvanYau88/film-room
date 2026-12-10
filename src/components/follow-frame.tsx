@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { PlaybackClock } from "@/lib/playback-clock";
 import type { PenView } from "@/pen/render";
 import type { Stroke } from "@/pen/strokes";
@@ -43,14 +44,12 @@ export function FollowFrame({ videoId, range, path, strokes = [], pass = 0 }: Pr
     player.current?.load(videoId, latest.current.range);
   }, [videoId, run]);
 
-  useEffect(() => {
+  useAnimationFrameEffect(() => {
     const clock = new PlaybackClock();
     const camera = new FollowCamera();
     let last = performance.now();
     let lastT = -Infinity;
-    let frame = 0;
     const tick = (ms: number) => {
-      frame = requestAnimationFrame(tick);
       const p = player.current;
       const isPlaying = p?.isPlaying() ?? false;
       if (p) clock.observe(p.getTime(), isPlaying, p.getPlaybackRate(), ms);
@@ -65,8 +64,7 @@ export function FollowFrame({ videoId, range, path, strokes = [], pass = 0 }: Pr
       view.current = crop;
       if (stage.current) stage.current.style.transform = cropTransform(crop, 1 / EMBED_SCALE);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return tick;
   }, []);
 
   const restart = () => setRun((n) => n + 1);

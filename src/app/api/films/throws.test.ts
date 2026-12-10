@@ -125,10 +125,10 @@ describe("throws route", () => {
     expect((await pick(9, 14)).status).toBe(404);
     expect((await call("PUT", { flightId: "x", trackId: 14 })).status).toBe(400);
     expect((await repo.getDiscFlights(runId)).picks).toEqual({});
-    const josh = (await repo.getPlayerBySlug("josh"))!;
-    const ryan = (await repo.getPlayerBySlug("ryan"))!;
-    await repo.setTrackLabel(runId, 9, { startT: 0, endT: 45 }, ryan.id);
-    await repo.setTrackLabel(runId, 14, { startT: 0, endT: 45 }, josh.id);
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    const rory = (await repo.getPlayerBySlug("rory"))!;
+    await repo.setTrackLabel(runId, 9, { startT: 0, endT: 45 }, rory.id);
+    await repo.setTrackLabel(runId, 14, { startT: 0, endT: 45 }, joel.id);
     expect((await call("POST", {})).status).toBe(200);
     expect((await pick(1, 12)).status).toBe(409);
     expect((await repo.getDiscFlights(runId)).picks).toEqual({});
@@ -142,20 +142,20 @@ describe("thrower from the roster", () => {
   });
 
   it("sets a thrower the tracker never offered, drafts with it, and clears it", async () => {
-    const josh = (await repo.getPlayerBySlug("josh"))!;
-    const noah = (await repo.getPlayerBySlug("noah"))!;
-    const set = await listed(await call("PUT", { flightId: 1, thrower: { playerId: josh.id } }));
-    expect(set.throws[0]).toMatchObject({ thrower: { trackId: null, playerId: josh.id }, throwerPicked: true });
-    expect((await repo.getDiscFlights(runId)).picks).toEqual({ "1": { playerId: josh.id } });
-    await repo.setTrackLabel(runId, 9, { startT: 0, endT: 45 }, noah.id);
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    const nolan = (await repo.getPlayerBySlug("nolan"))!;
+    const set = await listed(await call("PUT", { flightId: 1, thrower: { playerId: joel.id } }));
+    expect(set.throws[0]).toMatchObject({ thrower: { trackId: null, playerId: joel.id }, throwerPicked: true });
+    expect((await repo.getDiscFlights(runId)).picks).toEqual({ "1": { playerId: joel.id } });
+    await repo.setTrackLabel(runId, 9, { startT: 0, endT: 45 }, nolan.id);
     const { clips } = (await (await call("POST", {})).json()) as { clips: Array<{ note: string }> };
-    expect(clips[0]!.note).toBe("Josh to Noah");
+    expect(clips[0]!.note).toBe("Joel to Nolan");
   });
 
   it("refuses a player not on the roster, and a candidate pick replaces a roster one", async () => {
     expect((await call("PUT", { flightId: 1, thrower: { playerId: "nobody" } })).status).toBe(400);
-    const josh = (await repo.getPlayerBySlug("josh"))!;
-    await call("PUT", { flightId: 1, thrower: { playerId: josh.id } });
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    await call("PUT", { flightId: 1, thrower: { playerId: joel.id } });
     const back = await listed(await pick(1, null));
     expect(back.throws[0]).toMatchObject({ thrower: { trackId: 14 }, throwerPicked: false });
   });
@@ -170,12 +170,12 @@ describe("receiver picks", () => {
   const receive = (flightId: number, receiver: unknown) => call("PUT", { flightId, receiver });
 
   it("sets the receiver from the roster or as incomplete, keeps it, and clears it", async () => {
-    const ryan = (await repo.getPlayerBySlug("ryan"))!;
-    const set = (await (await receive(1, { playerId: ryan.id })).json()) as { throws: Array<Record<string, unknown>> };
-    expect(set.throws[0]).toMatchObject({ receiver: { trackId: null, playerId: ryan.id }, receiverPicked: true });
-    expect((await repo.getDiscFlights(runId)).receiverPicks).toEqual({ "1": ryan.id });
+    const rory = (await repo.getPlayerBySlug("rory"))!;
+    const set = (await (await receive(1, { playerId: rory.id })).json()) as { throws: Array<Record<string, unknown>> };
+    expect(set.throws[0]).toMatchObject({ receiver: { trackId: null, playerId: rory.id }, receiverPicked: true });
+    expect((await repo.getDiscFlights(runId)).receiverPicks).toEqual({ "1": rory.id });
     await receive(2, "incomplete");
-    expect((await repo.getDiscFlights(runId)).receiverPicks).toEqual({ "1": ryan.id, "2": null });
+    expect((await repo.getDiscFlights(runId)).receiverPicks).toEqual({ "1": rory.id, "2": null });
     const listedNow = (await (await call("GET")).json()) as { throws: Array<Record<string, unknown>> };
     expect(listedNow.throws[1]).toMatchObject({ incomplete: true });
     await receive(1, null);
@@ -192,27 +192,27 @@ describe("receiver picks", () => {
   });
 
   it("drafts an incomplete throw as the thrower's", async () => {
-    const josh = (await repo.getPlayerBySlug("josh"))!;
-    await repo.setTrackLabel(runId, 14, { startT: 0, endT: 45 }, josh.id);
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    await repo.setTrackLabel(runId, 14, { startT: 0, endT: 45 }, joel.id);
     await receive(1, "incomplete");
     const { clips } = (await (await call("POST", {})).json()) as { clips: Array<{ note: string }> };
-    expect(clips.map((c) => c.note)).toEqual(["Throw by Josh, incomplete"]);
+    expect(clips.map((c) => c.note)).toEqual(["Throw by Joel, incomplete"]);
   });
 });
 
 describe("drafting throws", () => {
   it("names the thrower the coach picked, not the tracker's first", async () => {
     ({ filmId, runId } = await newRun("drafting"));
-    const josh = (await repo.getPlayerBySlug("josh"))!;
-    const ryan = (await repo.getPlayerBySlug("ryan"))!;
-    const noah = (await repo.getPlayerBySlug("noah"))!;
-    await repo.setTrackLabel(runId, 14, { startT: 0, endT: 45 }, josh.id);
-    await repo.setTrackLabel(runId, 12, { startT: 0, endT: 45 }, ryan.id);
-    await repo.setTrackLabel(runId, 9, { startT: 0, endT: 45 }, noah.id);
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    const rory = (await repo.getPlayerBySlug("rory"))!;
+    const nolan = (await repo.getPlayerBySlug("nolan"))!;
+    await repo.setTrackLabel(runId, 14, { startT: 0, endT: 45 }, joel.id);
+    await repo.setTrackLabel(runId, 12, { startT: 0, endT: 45 }, rory.id);
+    await repo.setTrackLabel(runId, 9, { startT: 0, endT: 45 }, nolan.id);
     await pick(1, 12);
     const { clips } = (await (await call("POST", {})).json()) as { clips: Array<{ note: string }> };
-    // Not "Josh to Noah". Flight 2 is thrown and caught by the same track, hence the second.
-    expect(clips.map((c) => c.note)).toEqual(["Ryan to Noah", "Throw by Noah"]);
+    // Not "Joel to Nolan". Flight 2 is thrown and caught by the same track, hence the second.
+    expect(clips.map((c) => c.note)).toEqual(["Rory to Nolan", "Throw by Nolan"]);
     await repo.deleteFilm(filmId);
   });
 });

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
@@ -27,21 +28,15 @@ const percent = (p: number) => `${Math.round(p * 100)}%`;
  * picture of each. The coach rejects the wrong ones and accepts the rest; nothing is named without a click.
  */
 export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClose }: Props) {
-  const [list, setList] = useState<FindList | null>(null);
+  const finding = useApi<FindList>(`/api/films/${filmId}/tracking/find?player=${playerId}`, { failure: "Could not look for the player" });
+  const list = finding.data ?? null;
+  const setList = finding.set;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An action's error, else the load's.
+  const shownError = error ?? finding.error;
   const [showConflicts, setShowConflicts] = useState(false);
   const [found, setFound] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    api<FindList>(`/api/films/${filmId}/tracking/find?player=${playerId}`)
-      .then((l) => !cancelled && setList(l))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not look for the player"));
-    return () => {
-      cancelled = true;
-    };
-  }, [filmId, playerId]);
 
   const answer = useCallback(
     async (accept: number[], reject: number[]) => {
@@ -60,7 +55,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
         setBusy(false);
       }
     },
-    [filmId, playerId, onNamed],
+    [filmId, playerId, onNamed, setList],
   );
 
   /** A row that is somebody else the coach recognises: name its whole track as them, then look again. */
@@ -81,7 +76,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
         setBusy(false);
       }
     },
-    [filmId, playerId, onNamed],
+    [filmId, playerId, onNamed, setList],
   );
   const others = roster.filter((p) => p.id !== playerId);
 
@@ -106,12 +101,12 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
         </button>
       </div>
 
-      {error && (
+      {shownError && (
         <p role="alert" className="mb-2 text-sm text-negative">
-          {error}
+          {shownError}
         </p>
       )}
-      {!list && !error && <p className="text-sm text-soft">Looking through the film…</p>}
+      {!list && !shownError && <p className="text-sm text-soft">Looking through the film…</p>}
 
       {list && (
         <>
@@ -132,7 +127,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
                 Most likely first. Reject any that are not {name}, or pick who it is under Someone else; then accept the rest, or
                 use Yes to here on the last row you checked.
               </p>
-              <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto pr-1">
+              <ul className="@container max-h-[28rem] space-y-1.5 overflow-y-auto pr-1">
                 {likely.map((c, k) => (
                   <FindRow
                     key={c.trackId}
@@ -181,7 +176,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
               <p className="mb-2 text-sm text-soft">
                 Not in Accept all. Each Yes shows the site more of how {name} looks, and the list above is found again.
               </p>
-              <ul className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+              <ul className="@container max-h-72 space-y-1.5 overflow-y-auto pr-1">
                 {maybe.map((c) => (
                   <FindRow
                     key={c.trackId}
@@ -209,7 +204,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
                 {showConflicts ? "Hide" : "Show"} {conflicts.length} more on screen at the same time as one above
               </button>
               {showConflicts && (
-                <ul className="mt-2 max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                <ul className="@container mt-2 max-h-72 space-y-1.5 overflow-y-auto pr-1">
                   {conflicts.map((c) => (
                     <FindRow
                     key={c.trackId}
@@ -260,18 +255,17 @@ export function FindRow({
 }) {
   const [missing, setMissing] = useState(false);
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface/70 p-1.5 sm:flex-nowrap sm:pr-2">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface/70 p-1.5 @2xl:flex-nowrap @2xl:pr-2">
       <button
         type="button"
-        className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-md bg-black/80 sm:w-36"
+        className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-md bg-black/80 @2xl:w-36"
         title="Show this moment"
         onClick={() => onShow(c.trackId, Math.min(c.firstT + 0.5, c.lastT))}
       >
         {missing ? (
           <span className="text-xs text-white/70">No picture</span>
         ) : (
-          // A tiny JPEG served by our own API; next/image would only re-encode it.
-          // eslint-disable-next-line @next/next/no-img-element
+          // eslint-disable-next-line @next/next/no-img-element -- a tiny JPEG from our own API; next/image would only re-encode it
           <img
             src={`/api/films/${filmId}/tracking/thumbs/${c.trackId}?run=${runId}`}
             alt={`Track ${c.trackId}`}
@@ -305,7 +299,7 @@ export function FindRow({
           </span>
         </div>
       </div>
-      <div className="flex w-full flex-wrap gap-1.5 sm:w-auto sm:shrink-0 [&>button]:flex-1 sm:[&>button]:flex-none">
+      <div className="flex w-full flex-wrap gap-1.5 @2xl:w-auto @2xl:shrink-0 [&>button]:flex-1 @2xl:[&>button]:flex-none">
         <select
           className="min-h-9 rounded-lg border border-line bg-surface px-2 text-sm text-ink"
           disabled={busy}

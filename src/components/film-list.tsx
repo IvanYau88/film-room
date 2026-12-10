@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { useLoad } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { filmName } from "@/lib/film-title";
 import { field } from "./ui";
@@ -46,6 +47,8 @@ export function unreviewedFirst<F extends { clipCount: number; pendingCount: num
   return [...films].sort((a, b) => Number(unreviewed(b)) - Number(unreviewed(a)));
 }
 
+const NO_SHARES: Record<string, number | null> = {};
+
 type Sort = "date" | "named";
 const SORT_KEY = "film-room:film-sort";
 
@@ -55,7 +58,25 @@ const SORT_KEY = "film-room:film-sort";
  */
 export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boolean }) {
   const [sort, setSort] = useState<Sort>("date");
-  const [named, setNamed] = useState<Record<string, number | null>>({});
+  // Each film's share named (null where it could not be read), read together so the list can sort by it.
+  const progress = useLoad(
+    tracking ? films.map((f) => f.id).join(",") : null,
+    async () =>
+      Object.fromEntries(
+        await Promise.all(
+          films.map(async (f) => {
+            try {
+              const p = await api<{ namedSec: number; trackedSec: number }>(`/api/films/${f.id}/tracking/progress`);
+              return [f.id, p.trackedSec > 0 ? p.namedSec / p.trackedSec : 0] as const;
+            } catch {
+              return [f.id, null] as const;
+            }
+          }),
+        ),
+      ),
+    { keep: true },
+  );
+  const named: Record<string, number | null> = progress.data ?? NO_SHARES;
   const [query, setQuery] = useState("");
   const [newFirst, setNewFirst] = useState(false);
   const unreviewedCount = films.filter(unreviewed).length;
@@ -82,19 +103,6 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
       // As above.
     }
   };
-
-  useEffect(() => {
-    if (!tracking) return;
-    let live = true;
-    for (const f of films) {
-      api<{ namedSec: number; trackedSec: number }>(`/api/films/${f.id}/tracking/progress`)
-        .then((p) => live && setNamed((n) => ({ ...n, [f.id]: p.trackedSec > 0 ? p.namedSec / p.trackedSec : 0 })))
-        .catch(() => live && setNamed((n) => ({ ...n, [f.id]: null })));
-    }
-    return () => {
-      live = false;
-    };
-  }, [films, tracking]);
 
   const dated = useMemo(() => films.map((f) => ({ ...f, name: filmName(f.title, f.filmedOn) })), [films]);
   const shown = useMemo(() => {

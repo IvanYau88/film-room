@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { boxOnPath, cropTransform, EMBED_SCALE, FollowCamera, followPath, followStatus, stageUiScale, type FollowStatus } from "@/tracking/follow";
 import { contentRect } from "@/tracking/overlay";
@@ -36,7 +37,7 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
   const [status, setStatus] = useState<FollowStatus | "loading" | "error">("loading");
   const key = `${filmId}:${run.id}:${run.youtubeOffsetSec}:${playerId}:${version}`;
 
-  useEffect(() => {
+  useAnimationFrameEffect(() => {
     const windows = new Map<number, OverlayFrame[]>();
     const loading = new Set<number>();
     const rect = contentRect(run.width, run.height);
@@ -47,7 +48,6 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
     let last = performance.now();
     let lastT = -Infinity;
     let lastStatusAt = 0;
-    let raf = 0;
     let stopped = false;
 
     const rebuild = () => {
@@ -77,7 +77,6 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
     }
 
     const tick = (ms: number) => {
-      raf = requestAnimationFrame(tick);
       const p = player.current;
       if (!p) return;
       const isPlaying = p.isPlaying();
@@ -103,21 +102,18 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
         setStatus((s) => (loaded ? followStatus(frames, playerId, t) : s === "error" ? s : "loading"));
       }
     };
-    raf = requestAnimationFrame(tick);
-
-    return () => {
-      stopped = true;
-      cancelAnimationFrame(raf);
-      if (el) {
+    return {
+      frame: tick,
+      stop: () => {
+        stopped = true;
+        if (!el) return;
         el.style.transform = "";
         el.style.width = "";
         el.style.height = "";
         el.style.removeProperty("--ui-scale");
-      }
+      },
     };
-    // `key` covers the film, run, player and names.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, filmId, playerId, player, getStage, run.width, run.height]);
 
   const text =
     status === "following"

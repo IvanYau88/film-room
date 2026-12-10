@@ -1,4 +1,4 @@
 export const ROSTER_SEED = [
-  "Adusei", "Andy", "Asher", "Barr", "Braedon", "Chris", "Connor", "Ivan", "Jacob", "Jeff", "Josh",
-  "Justin", "Kian", "Logan", "Nathan", "Noah", "Owen", "Parker", "Peter", "Riley", "Ryan", "Sureyya",
+  "Adeola", "Amir", "Aspen", "Bart", "Brody", "Clive", "Cormac", "Ilan", "Jalen", "Jens", "Joel",
+  "Jules", "Kofi", "Luca", "Nico", "Nolan", "Otis", "Paxton", "Pierce", "Remy", "Rory", "Selene",
 ] as const;

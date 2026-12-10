@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { drawScene, WHOLE_PICTURE, type PenView } from "@/pen/render";
 import {
@@ -73,15 +74,14 @@ export function StrokeLayer({ player, strokes, pen = null, pass, view }: Props) 
     shown.current.clear();
   }, [pass]);
 
-  useEffect(() => {
+  useAnimationFrameEffect(() => {
     const canvas = canvasRef.current;
     const host = hostRef.current;
-    if (!canvas || !host) return;
+    if (!canvas || !host) return null;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) return null;
     let size = { w: 0, h: 0, dpr: 1 };
     let drawn = "";
-    let frame = 0;
 
     const resize = () => {
       const rect = host.getBoundingClientRect();
@@ -99,7 +99,6 @@ export function StrokeLayer({ player, strokes, pen = null, pass, view }: Props) 
     let hold: { since: number; until: number } | null = null;
 
     const tick = (ms: number) => {
-      frame = requestAnimationFrame(tick);
       const p = player.current;
       const playing = p?.isPlaying() ?? false;
       if (p) clock.current.observe(p.getTime(), playing, p.getPlaybackRate(), ms);
@@ -130,11 +129,7 @@ export function StrokeLayer({ player, strokes, pen = null, pass, view }: Props) 
       ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
       drawScene(ctx, all, now, current, size.w, size.h, zoom);
     };
-    frame = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
+    return { frame: tick, stop: () => observer.disconnect() };
   }, [player, view]);
 
   const position = (e: { clientX: number; clientY: number }) => {
