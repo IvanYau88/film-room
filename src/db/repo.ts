@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, not, or, sql } from "drizzle-orm";
 import type { Account, AccountRole } from "@/auth/viewer";
 import type { Section } from "@/lib/sections";
 import { filmName } from "@/lib/film-title";
@@ -99,6 +99,7 @@ const toAccount = (r: AccountRow): Account => ({
   username: r.username,
   role: r.role,
   playerId: r.playerId,
+  admin: r.admin,
   sessionVersion: r.sessionVersion,
 });
 
@@ -1518,7 +1519,15 @@ export function createRepo(db: Db) {
      */
     async joinTeam(accountId: string, role: AccountRole): Promise<Account | null> {
       if (role === "coach") {
-        await db.update(accounts).set({ role: "coach", playerId: null }).where(eq(accounts.id, accountId));
+        // The team's first coach is its admin, so a new team always has one; later coaches start as plain coaches.
+        await db.transaction(async (tx) => {
+          const [anyAdmin] = await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.admin, true)).limit(1);
+          const [me] = await tx.select({ admin: accounts.admin }).from(accounts).where(eq(accounts.id, accountId));
+          await tx
+            .update(accounts)
+            .set({ role: "coach", playerId: null, admin: (me?.admin ?? false) || !anyAdmin })
+            .where(eq(accounts.id, accountId));
+        });
       } else {
         await db.update(accounts).set({ role: "player" }).where(and(eq(accounts.id, accountId), isNull(accounts.role)));
       }
@@ -1537,6 +1546,7 @@ export function createRepo(db: Db) {
         id: a.id,
         username: a.username,
         role: a.role!,
+        admin: a.admin,
         player: a.playerId && playerName !== null ? { id: a.playerId, name: playerName } : null,
         createdAt: a.createdAt.toISOString(),
       }));
@@ -1564,10 +1574,34 @@ export function createRepo(db: Db) {
     async removeFromTeam(accountId: string): Promise<boolean> {
       const rows = await db
         .update(accounts)
-        .set({ role: null, playerId: null, sessionVersion: sql`${accounts.sessionVersion} + 1` })
+        .set({ role: null, playerId: null, admin: false, sessionVersion: sql`${accounts.sessionVersion} + 1` })
         .where(and(eq(accounts.id, accountId), isNotNull(accounts.role)))
         .returning({ id: accounts.id });
       return rows.length > 0;
+    },
+
+    /**
+     * Make a coach an admin, or an admin a plain coach. Null when there is no such coach, and when it would
+     * leave the team with no admin (the last one cannot stop being one).
+     */
+    async setAdmin(accountId: string, admin: boolean): Promise<Account | null> {
+      return db.transaction(async (tx) => {
+        if (!admin) {
+          const others = await tx
+            .select({ id: accounts.id })
+            .from(accounts)
+            .where(and(eq(accounts.admin, true), ne(accounts.id, accountId)))
+            .limit(1);
+          if (!others.length) return null;
+        }
+        const [row] = await tx
+          .update(accounts)
+          // No sign-out needed: the role is looked up on every request (`resolveSession`).
+          .set({ admin })
+          .where(and(eq(accounts.id, accountId), eq(accounts.role, "coach")))
+          .returning();
+        return row ? toAccount(row) : null;
+      });
     },
 
     async getInviteCode(): Promise<string | null> {

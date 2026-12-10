@@ -19,6 +19,8 @@ interface Props {
   onPickThrower: (t: Throw, pick: number | { playerId: string } | null) => void;
   /** Set who caught it from the roster, "incomplete", or null to go back to the tracker's guess. */
   onPickReceiver: (t: Throw, receiver: { playerId: string } | "incomplete" | null) => void;
+  /** Whoever names players on the video (an admin): a coach picks the players from the lists only. */
+  canNameBoxes: boolean;
 }
 
 const STATUS_TEXT: Record<ThrowStatus, string> = {
@@ -29,7 +31,7 @@ const STATUS_TEXT: Record<ThrowStatus, string> = {
 };
 
 /** The disc flights the tracker found, and one button to draft clips for those between named players. */
-export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft, onPickThrower, onPickReceiver }: Props) {
+export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft, onPickThrower, onPickReceiver, canNameBoxes }: Props) {
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const done = new Set(drafted);
   const statuses = throws.map((t) => throwStatus(t, names, done));
@@ -54,7 +56,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
     >
       <p className="mt-1 text-xs text-soft">
         Found from the disc&apos;s motion, so some are missed and a few are not throws. A clip is drafted only when both
-        players are named; open a throw and click a box to name someone. The tracker&apos;s best guess at the thrower comes
+        players are named{canNameBoxes ? "; open a throw and click a box to name someone" : ""}. The tracker&apos;s best guess at the thrower comes
         first, with the other likely throwers offered next to it: pick one if it is them. The receiver is often wrong (the
         tracker loses the disc in the catch), so set it from the list when it is.
       </p>

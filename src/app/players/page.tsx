@@ -44,7 +44,7 @@ export default async function PlayersPage() {
         </div>
       </div>
       <TeamGrid players={players.map(({ id, name, slug }) => ({ id, name, slug }))} mix={mix} />
-      <TeamAccess invite={invite} accounts={accounts} roster={players.map(({ id, name }) => ({ id, name }))} selfId={coach.accountId} />
+      <TeamAccess invite={invite} accounts={accounts} roster={players.map(({ id, name }) => ({ id, name }))} selfId={coach.accountId} admin={coach.admin} />
       {helperOn && <HelperKeys initial={helperKeys} />}
     </div>
   );

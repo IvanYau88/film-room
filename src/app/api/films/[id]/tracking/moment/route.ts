@@ -7,7 +7,7 @@ import { linkParamsFor } from "@/tracking/links";
 import { loadOffField } from "@/tracking/field-load";
 import { NUMBER_LOG_ODDS, proposeMoment } from "@/tracking/moment";
 import { withJersey } from "@/tracking/numbers";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { cachedLinks } from "@/tracking/suggest-cache";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
@@ -37,7 +37,7 @@ async function load(id: string) {
  * passed over in this sitting. Names nothing: the coach confirms the set (POST).
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const search = new URL(req.url).searchParams;
   const skip = new Set(ids(search.get("skip")));
@@ -125,7 +125,7 @@ const bodySchema = z.object({
  * player would be in two places at once.
  */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, bodySchema);
   const { repo, run, tracks, labels } = await load(id);

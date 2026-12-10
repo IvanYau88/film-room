@@ -11,14 +11,25 @@ import type { SessionSubject } from "./session";
 /**
  * Who is looking, and what they may see.
  *
- * - The coach can do everything.
+ * - An admin (a coach with `admin`) can do everything, the tracking included.
+ * - A coach reviews film, makes clips and runs the team, but never sees the tracking's machinery: naming
+ *   players on the video, field setup and the tracker's own panels. They see the names and the map the
+ *   admin's work gives them.
  * - A player sees their own page and the accepted clips they are in, read-only, without coach notes,
  *   transcripts, other players, the review screen or anything from tracking.
  * - An account that is not on the team yet, or a player the coach has not linked to a roster name, sees
  *   only the waiting page.
  */
 export type Viewer =
-  | { role: "coach"; accountId: string | null; username: string | null }
+  | {
+      role: "coach";
+      /** What this request may do: false for a plain coach, and for an admin looking at the coach's view. */
+      admin: boolean;
+      /** An admin looking at the app as a coach sees it (`VIEW_COOKIE`): offered the way back. */
+      viewingAsCoach: boolean;
+      accountId: string | null;
+      username: string | null;
+    }
   | { role: "player"; accountId: string | null; username: string | null; player: Player };
 
 export type AccountRole = "coach" | "player";
@@ -31,6 +42,8 @@ export interface Account {
   role: AccountRole | null;
   /** The roster player it is linked to (players only). */
   playerId: string | null;
+  /** A coach who also runs the tracking and sets who else is an admin. */
+  admin: boolean;
   sessionVersion: number;
 }
 
@@ -51,24 +64,37 @@ export interface SessionStore {
 
 const DEV = { accountId: null, username: null };
 
+/** A coach viewer; an admin who asked to see the coach's view gets exactly a coach's rights. */
+function coachViewer(admin: boolean, asCoach: boolean, who: { accountId: string | null; username: string | null }): Viewer {
+  return { role: "coach", admin: admin && !asCoach, viewingAsCoach: admin && asCoach, ...who };
+}
+
 /**
  * Who a session belongs to and what they may do, looked up fresh on every request; null when the
- * session no longer counts (the account is gone, or its session version moved on).
+ * session no longer counts (the account is gone, or its session version moved on). `asCoach`: an admin
+ * looking at the app as a coach sees it (`VIEW_COOKIE`); it changes nothing for anyone else.
  */
-export async function resolveSession(subject: SessionSubject, config: AuthConfig, store: SessionStore): Promise<SignedIn | null> {
+export async function resolveSession(
+  subject: SessionSubject,
+  config: AuthConfig,
+  store: SessionStore,
+  { asCoach = false }: { asCoach?: boolean } = {},
+): Promise<SignedIn | null> {
   switch (subject.kind) {
     case "account": {
       const account = await store.getAccount(subject.accountId);
       if (!account || account.sessionVersion !== subject.version) return null;
       const signedIn = (viewer: Viewer | null, waitingFor: SignedIn["waitingFor"]): SignedIn => ({ account, viewer, waitingFor });
       const who = { accountId: account.id, username: account.username };
-      if (account.role === "coach") return signedIn({ role: "coach", ...who }, null);
+      if (account.role === "coach") return signedIn(coachViewer(account.admin, asCoach, who), null);
       if (account.role === null) return signedIn(null, "invite");
       const player = account.playerId ? await store.getPlayer(account.playerId) : null;
       return player ? signedIn({ role: "player", ...who, player }, null) : signedIn(null, "roster");
     }
+    case "dev-admin":
+      return config.devSignIn ? { account: null, viewer: coachViewer(true, asCoach, DEV), waitingFor: null } : null;
     case "dev-coach":
-      return config.devSignIn ? { account: null, viewer: { role: "coach", ...DEV }, waitingFor: null } : null;
+      return config.devSignIn ? { account: null, viewer: coachViewer(false, false, DEV), waitingFor: null } : null;
     case "dev-player": {
       if (!config.devSignIn) return null;
       const player = await store.getPlayer(subject.playerId);

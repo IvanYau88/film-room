@@ -15,12 +15,19 @@ export function authConfig(): AuthConfig {
   return resolveAuthConfig(process.env);
 }
 
+/**
+ * Set while an admin looks at the app as a coach sees it. Not signed: it can only take rights away, and
+ * it changes nothing for anyone who is not an admin.
+ */
+export const VIEW_COOKIE = "film_room_view";
+
 /** Whoever holds a valid session, on the team or still waiting; null when signed out. */
 export async function getSignedIn(config: AuthConfig = authConfig()): Promise<SignedIn | null> {
   if (!config.secret) return null;
-  const subject = readSessionToken((await cookies()).get(SESSION_COOKIE)?.value, config.secret);
+  const jar = await cookies();
+  const subject = readSessionToken(jar.get(SESSION_COOKIE)?.value, config.secret);
   if (!subject) return null;
-  return resolveSession(subject, config, await getRepo());
+  return resolveSession(subject, config, await getRepo(), { asCoach: jar.get(VIEW_COOKIE)?.value === "coach" });
 }
 
 /** The signed-in team member, or null (signed out, a bad or expired session, or not on the team). */
@@ -44,11 +51,18 @@ export async function requireSignedIn(): Promise<Viewer> {
   return signedIn.viewer;
 }
 
-/** API: the coach only (401 signed out, 403 for anyone else). */
+/** API: a coach or an admin (401 signed out, 403 for anyone else). */
 export async function coachOnly(): Promise<Viewer & { role: "coach" }> {
   const viewer = await requireSignedIn();
   if (viewer.role !== "coach") throw new HttpError(403, "Only the coach can do that");
   return viewer;
+}
+
+/** API: an admin only (401 signed out, 403 for a coach or anyone else). */
+export async function adminOnly(): Promise<Viewer & { role: "coach"; admin: true }> {
+  const viewer = await coachOnly();
+  if (!viewer.admin) throw new HttpError(403, "Only an admin can do that");
+  return viewer as Viewer & { role: "coach"; admin: true };
 }
 
 function signInPath(next: string): string {
@@ -79,6 +93,13 @@ export async function coachPage(next: string): Promise<Viewer & { role: "coach" 
   return viewer;
 }
 
+/** Page: an admin only. A coach goes to the films, a player to their own page. */
+export async function adminPage(next: string): Promise<Viewer & { role: "coach"; admin: true }> {
+  const viewer = await coachPage(next);
+  if (!viewer.admin) redirect("/");
+  return viewer as Viewer & { role: "coach"; admin: true };
+}
+
 /** Where a team member starts: the films for the coach, their own page for a player. */
 export function homeFor(viewer: Viewer): string {
   return viewer.role === "coach" ? "/" : `/players/${viewer.player.slug}`;
@@ -96,7 +117,9 @@ export async function startSession(subject: SessionSubject, config: AuthConfig):
 }
 
 export async function endSession(): Promise<void> {
-  (await cookies()).delete(SESSION_COOKIE);
+  const jar = await cookies();
+  jar.delete(SESSION_COOKIE);
+  jar.delete(VIEW_COOKIE);
 }
 
 /** The client's IP for throttling: Vercel sets `x-forwarded-for` itself, so its first entry is trusted there. */

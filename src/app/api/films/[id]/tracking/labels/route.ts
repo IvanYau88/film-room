@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import { exclusiveName } from "@/tracking/conflict-fix";
 import { notToName } from "@/tracking/hidden";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 const bodySchema = z.object({
@@ -24,7 +24,7 @@ const bodySchema = z.object({
  * elsewhere. `cleared` and `trimmed` say what that changed, in YouTube time.
  */
 export const PUT = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, bodySchema);
   const repo = await getRepo();

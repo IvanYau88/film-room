@@ -447,6 +447,8 @@ export const accountRoleEnum = pgEnum("account_role", ["coach", "player"]);
  * - `role` null: not on the team yet (sees only the waiting page). A team invite makes it a player, the
  *   coach setup code a coach.
  * - A player sees their page once the coach links them to a roster player (`player_id`).
+ * - `admin`: a coach who also sees and runs the tracking (naming players on the video, field setup, the
+ *   tracker's own panels) and sets who else is an admin. Plain coaches see only the coaching.
  *
  * Coach-only: nothing a player sees reads this table except their own row.
  */
@@ -459,6 +461,7 @@ export const accounts = pgTable(
     passwordHash: text("password_hash").notNull(),
     /** Set by the coach's password reset: the account is asked to choose its own password. */
     role: accountRoleEnum("role"),
+    admin: boolean("admin").notNull().default(false),
     playerId: uuid("player_id")
       .unique()
       .references(() => players.id, { onDelete: "set null" }),
@@ -466,7 +469,10 @@ export const accounts = pgTable(
     sessionVersion: integer("session_version").notNull().default(1),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check("accounts_player_is_player", sql`${t.playerId} is null or ${t.role} = 'player'`)],
+  (t) => [
+    check("accounts_player_is_player", sql`${t.playerId} is null or ${t.role} = 'player'`),
+    check("accounts_admin_is_coach", sql`not ${t.admin} or ${t.role} = 'coach'`),
+  ],
 ).enableRLS();
 
 /**
