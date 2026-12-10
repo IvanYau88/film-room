@@ -714,6 +714,48 @@ test("a slip of Not a player is undone in one click, or turned into the other te
   expect(errors).toEqual([]);
 });
 
+/** The film's Name tab with its "Stats so far" panel open. */
+async function openStatsSoFar(page: Page) {
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const panel = page.locator("[data-fold=stats-so-far]");
+  await panel.evaluate((d) => ((d as HTMLDetailsElement).open = true));
+  return panel;
+}
+
+test("stats from the names so far on the film's Name tab", async ({ page }) => {
+  const errors = watchErrors(page);
+  const panel = await openStatsSoFar(page);
+  await expect(panel).toContainText(/from the names so far \((\d+%|under 1%) named\)/);
+  await expect(panel.getByRole("row", { name: /Player Clips Throws Catches/ })).toBeVisible();
+  await expect(panel.getByRole("row")).not.toHaveCount(1);
+  await checkPage(page, "stats-so-far");
+  await panel.screenshot({ path: "test-results/e2e/shots/stats-so-far-panel.png" });
+  expect(errors).toEqual([]);
+});
+
+test("stats from the names so far before anything is named", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.route(`**/api/films/${seed.filmId}/tracking/stats-so-far`, (route) => route.fulfill({ json: { namedPct: 0, players: [] } }));
+  const empty = await openStatsSoFar(page);
+  await expect(empty).toContainText("from the names so far (0% named)");
+  await expect(empty).toContainText("Nothing named yet.");
+  await checkPage(page, "stats-so-far-empty");
+  await empty.screenshot({ path: "test-results/e2e/shots/stats-so-far-empty-panel.png" });
+  expect(errors).toEqual([]);
+});
+
+test("stats from the names so far on the coach's view of a player page", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  const mine = page.getByRole("region", { name: "Stats so far" });
+  await expect(mine).toContainText(/\d+ clips?, \d+ throws?, \d+ catch(es)?/);
+  await expect(mine).toContainText("from the names so far");
+  await checkPage(page, "player-stats-so-far");
+  expect(errors).toEqual([]);
+});
+
 test("the map shows everyone on a diagram of the field, in their team's colours", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

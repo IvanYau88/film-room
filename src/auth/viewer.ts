@@ -4,6 +4,7 @@ import { labelledIn, playerPath, type PathPoint } from "@/tracking/follow";
 import { visibleLabels } from "@/tracking/hidden";
 import type { TrackLabel } from "@/tracking/labels";
 import type { TrackingFrame } from "@/tracking/schema";
+import { loadStatsSoFar, type StatsSoFarStore } from "@/tracking/stats-load";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { AuthConfig } from "./config";
 import type { SessionSubject } from "./session";
@@ -119,8 +120,9 @@ export interface FollowStore {
   trackingFrames(runId: string, fromT: number, toT: number): Promise<TrackingFrame[]>;
 }
 
-export interface PlayerPageStore extends Pick<FollowStore, "getTrackingRun" | "listTrackLabels"> {
+export interface PlayerPageStore extends Pick<FollowStore, "getTrackingRun" | "listTrackLabels">, StatsSoFarStore {
   getPlayerBySlug(slug: string): Promise<Player | null>;
+  listFilms(): Promise<Array<{ id: string; title: string; filmedOn: string }>>;
   listPlayerClips(playerId: string): Promise<ClipWithFilm[]>;
   getSummary(playerId: string, clips: ClipWithFilm[]): Promise<PlayerSummary | null>;
   listPlayers(): Promise<Player[]>;
@@ -139,6 +141,32 @@ export interface PlayerPageData {
    * as this player in the clip. Worked out from the labels alone; no boxes are read or sent here.
    */
   followClipIds: string[];
+  /**
+   * Coach only, with tracking on: the player's clips, throws and catches in each tracked film they are named in,
+   * from the names so far (`stats-so-far.ts`). Never on a player's own page.
+   */
+  soFar?: FilmSoFar[];
+}
+
+export interface FilmSoFar {
+  film: { id: string; title: string; filmedOn: string };
+  /** Share of the film's tracked time named, 0 to 100. */
+  namedPct: number;
+  clips: number;
+  throws: number;
+  catches: number;
+}
+
+/** The player's numbers from the names so far, film by film, for the films they are named in. */
+async function playerSoFar(store: PlayerPageStore, playerId: string): Promise<FilmSoFar[]> {
+  const films = await store.listFilms();
+  const stats = await Promise.all(films.map((film) => loadStatsSoFar(store, film.id)));
+  return films.flatMap((film, k) => {
+    const s = stats[k];
+    const p = s?.players.find((x) => x.playerId === playerId);
+    if (!s || !p) return [];
+    return [{ film: { id: film.id, title: film.title, filmedOn: film.filmedOn }, namedPct: s.namedPct, clips: p.clips, throws: p.throws, catches: p.catches }];
+  });
 }
 
 /** Clips the player is named in on their film's tracking, by labels only. */
@@ -174,7 +202,8 @@ export async function loadPlayerPage(
   const clips = await store.listPlayerClips(player.id);
   const summary = await store.getSummary(player.id, clips);
   if (viewer.role === "coach") {
-    return { player, clips, summary, roster: await store.listPlayers(), coach: true, followClipIds: [] };
+    const soFar = options.tracking ? await playerSoFar(store, player.id) : undefined;
+    return { player, clips, summary, roster: await store.listPlayers(), coach: true, followClipIds: [], ...(soFar ? { soFar } : {}) };
   }
   const followClipIds = options.tracking ? await followableClips(clips, player.id, store) : [];
   return { player, clips: clips.map((c) => clipForPlayer(c, player.id)), summary, roster: [player], coach: false, followClipIds };
