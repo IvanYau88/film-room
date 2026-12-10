@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
@@ -27,21 +28,15 @@ const percent = (p: number) => `${Math.round(p * 100)}%`;
  * picture of each. The coach rejects the wrong ones and accepts the rest; nothing is named without a click.
  */
 export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClose }: Props) {
-  const [list, setList] = useState<FindList | null>(null);
+  const finding = useApi<FindList>(`/api/films/${filmId}/tracking/find?player=${playerId}`, { failure: "Could not look for the player" });
+  const list = finding.data ?? null;
+  const setList = finding.set;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An action's error, else the load's.
+  const shownError = error ?? finding.error;
   const [showConflicts, setShowConflicts] = useState(false);
   const [found, setFound] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    api<FindList>(`/api/films/${filmId}/tracking/find?player=${playerId}`)
-      .then((l) => !cancelled && setList(l))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not look for the player"));
-    return () => {
-      cancelled = true;
-    };
-  }, [filmId, playerId]);
 
   const answer = useCallback(
     async (accept: number[], reject: number[]) => {
@@ -60,7 +55,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
         setBusy(false);
       }
     },
-    [filmId, playerId, onNamed],
+    [filmId, playerId, onNamed, setList],
   );
 
   /** A row that is somebody else the coach recognises: name its whole track as them, then look again. */
@@ -81,7 +76,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
         setBusy(false);
       }
     },
-    [filmId, playerId, onNamed],
+    [filmId, playerId, onNamed, setList],
   );
   const others = roster.filter((p) => p.id !== playerId);
 
@@ -106,12 +101,12 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
         </button>
       </div>
 
-      {error && (
+      {shownError && (
         <p role="alert" className="mb-2 text-sm text-negative">
-          {error}
+          {shownError}
         </p>
       )}
-      {!list && !error && <p className="text-sm text-soft">Looking through the film…</p>}
+      {!list && !shownError && <p className="text-sm text-soft">Looking through the film…</p>}
 
       {list && (
         <>

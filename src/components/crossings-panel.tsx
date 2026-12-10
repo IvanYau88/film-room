@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import { conflictKey, type NameConflict } from "@/tracking/conflicts";
@@ -64,29 +65,21 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not clear the name"))
       .finally(() => setBusy(false));
   };
-  const [conflicts, setConflicts] = useState<Clash[] | null>(null);
+  // The clash count is always shown on the panel, so a name on two boxes is never missed.
+  const clashes = useApi<{ conflicts: Clash[] }>(`/api/films/${filmId}/tracking/conflicts`, { version: labelVersion, keep: true });
+  const conflicts = clashes.data?.conflicts ?? null;
   const [conflictNote, setConflictNote] = useState<string | null>(null);
   const loadConflicts = async () => {
     setBusy(true);
     setError(null);
     try {
-      setConflicts((await api<{ conflicts: Clash[] }>(`/api/films/${filmId}/tracking/conflicts`)).conflicts);
+      clashes.set(await api<{ conflicts: Clash[] }>(`/api/films/${filmId}/tracking/conflicts`));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not look for names on two boxes");
     } finally {
       setBusy(false);
     }
   };
-  // The clash count is always shown on the panel, so a name on two boxes is never missed.
-  useEffect(() => {
-    let stale = false;
-    api<{ conflicts: Clash[] }>(`/api/films/${filmId}/tracking/conflicts`)
-      .then((r) => !stale && setConflicts(r.conflicts))
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [filmId, labelVersion]);
   const sureCount = conflicts?.filter((c) => c.sure).length ?? 0;
   const boxFrom = (c: Clash, trackId: number) => (trackId === c.older ? c.olderFrom : c.newerFrom);
   // Settle clashes on the server (`.../tracking/conflicts` POST), then list what is left.
