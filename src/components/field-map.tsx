@@ -453,7 +453,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
           Play / pause
         </button>
         <select
-          className={`${fieldClass} min-w-0 flex-1 !py-1 !text-xs`}
+          className={`${fieldClass} min-w-40 flex-1 !py-1 !text-xs`}
           aria-label="Follow a player on the map"
           value={follow ? ("playerId" in follow ? follow.playerId : `track:${follow.trackId}`) : ""}
           onChange={(e) => {

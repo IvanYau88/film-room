@@ -119,7 +119,7 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
     });
 
   return (
-    <div className="glass rounded-2xl p-4">
+    <div className="panel rounded-2xl p-4">
       <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1">
         {(["sign-in", "sign-up"] as const).map((m) => (
           <button
@@ -210,7 +210,7 @@ export function DevSignIn({ next, players }: { next: string; players: Array<{ id
     });
 
   return (
-    <div className="glass space-y-4 rounded-2xl p-4">
+    <div className="panel space-y-4 rounded-2xl p-4">
       <p className="text-sm text-soft">Local development: AUTH_SECRET is not set, so you can also pick who to sign in as. This never appears in production.</p>
       <div className="grid gap-2 sm:grid-cols-2">
         <button type="button" className={`${btnPrimary} w-full`} disabled={busy} onClick={() => void signIn({ as: "admin" })}>

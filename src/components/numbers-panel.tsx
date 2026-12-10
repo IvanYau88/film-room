@@ -78,7 +78,7 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
   if (!info) return null;
   if (!info.hasReads)
     return (
-      <details data-fold="numbers" className="glass rounded-xl p-3 text-sm">
+      <details data-fold="numbers" className="panel rounded-xl p-3 text-sm">
         <summary className="cursor-pointer font-semibold text-ink">Name by number</summary>
         <div className="mt-2 space-y-2">
           <p className="text-xs text-soft">No jersey numbers were read on this film yet.</p>
@@ -90,7 +90,7 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
   const total = info.players.reduce((s, p) => s + p.tracks, 0);
 
   return (
-    <details data-fold="numbers" className="glass rounded-xl p-3 text-sm" open={total > 0}>
+    <details data-fold="numbers" className="panel rounded-xl p-3 text-sm" open={total > 0}>
       <summary className="cursor-pointer font-semibold text-ink">
         Name by number{total > 0 && <span className="font-normal text-soft"> ({total} {total === 1 ? "track" : "tracks"})</span>}
       </summary>

@@ -86,7 +86,7 @@ function InvitePanel({ invite }: { invite: string | null }) {
   }
 
   return (
-    <div className="glass rounded-2xl p-4">
+    <div className="panel rounded-2xl p-4">
       <h3 className="font-medium">Invite link</h3>
       {invite ? (
         <>
@@ -142,7 +142,7 @@ function AccountList({ accounts, roster, selfId, admin }: { accounts: TeamAccoun
   const admins = accounts.filter((a) => a.admin).length;
 
   return (
-    <div className="glass rounded-2xl p-4">
+    <div className="panel rounded-2xl p-4">
       <h3 className="font-medium">Accounts</h3>
       <p className="mt-1 text-sm text-soft">
         {players === 0

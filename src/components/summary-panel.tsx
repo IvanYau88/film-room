@@ -79,7 +79,7 @@ export function SummaryPanel({ player, clips, initial, canWrite, onCite }: Props
   const empty = summary && !summary.content.strengths.length && !summary.content.recurringIssues.length && !summary.content.coachingPoints.length;
 
   return (
-    <section aria-labelledby="summary-heading" className="glass rounded-2xl p-4">
+    <section aria-labelledby="summary-heading" className="panel rounded-2xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 id="summary-heading" className="text-lg font-semibold tracking-tight">

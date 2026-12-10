@@ -68,7 +68,7 @@ export function ChangePasswordForm() {
 
   return (
     <form
-      className="space-y-3 glass rounded-2xl p-4"
+      className="space-y-3 panel rounded-2xl p-4"
       onSubmit={(e) => {
         e.preventDefault();
         setDone(false);

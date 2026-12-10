@@ -1013,7 +1013,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   useFoldMemory(layoutRef);
 
   const composerPane = composer ? (
-    <section aria-label="New clip" className="glass glass-accent rounded-xl p-3">
+    <section aria-label="New clip" className="panel panel-focus rounded-xl p-3">
             <h2 className="mb-2 text-base font-semibold">New clip {rangeLabel(composer)}</h2>
             <ClipEditor
               initial={{ startSec: composer.start, endSec: composer.end, tag: "coaching", note: "", coachNote: "", playerIds: [] }}

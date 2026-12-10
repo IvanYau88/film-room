@@ -85,7 +85,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
   const conflicts = list?.candidates.filter((c) => c.conflictsWith !== null) ?? [];
 
   return (
-    <section aria-label={`Find all of ${name}`} className="glass glass-accent rounded-xl p-3">
+    <section aria-label={`Find all of ${name}`} className="panel panel-focus rounded-xl p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
           Find all of {name}

@@ -1,10 +1,10 @@
-/** Light and dark glass themes. The choice lives in `data-theme` on <html> and in localStorage. */
+/** Light and dark themes. The choice lives in `data-theme` on <html> and in localStorage. */
 export type Theme = "light" | "dark";
 
 export const THEME_KEY = "film-room-theme";
 
 /** Browser chrome colour per theme: the page background (`--chalk` in `globals.css`). */
-export const THEME_COLOR: Record<Theme, string> = { light: "#f3f5fa", dark: "#080c18" };
+export const THEME_COLOR: Record<Theme, string> = { light: "#f5f6f8", dark: "#0f1013" };
 
 /** A stored choice wins; with none (first visit), the system preference decides. */
 export function resolveTheme(stored: string | null, systemDark: boolean): Theme {

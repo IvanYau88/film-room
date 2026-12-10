@@ -93,7 +93,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
 
   if (editing && onSave) {
     return (
-      <li className="glass rounded-xl p-3">
+      <li className="panel rounded-xl p-3">
         <ClipEditor
           initial={clip}
           roster={roster}
@@ -111,7 +111,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
 
   return (
     <li
-      className={`glass rounded-xl border-l-4 p-3 ${TAG_STYLES[clip.tag].bar} ${
+      className={`panel rounded-xl border-l-4 p-3 ${TAG_STYLES[clip.tag].bar} ${
         active ? "border-accent ring-2 ring-accent/30" : "border-line"
       } ${pending ? "border-dashed" : ""}`}
     >
@@ -136,7 +136,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
         </button>
         <TagBadge tag={clip.tag} />
         {isNew && (
-          <span data-new className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-accent-ink">
+          <span data-new className="text-xs font-medium text-accent">
             New
           </span>
         )}

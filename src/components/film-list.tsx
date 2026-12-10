@@ -176,9 +176,9 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
           const weekday = day.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
           return (
             <li key={f.id}>
-              <Link href={`/films/${f.id}`} className="glass glass-hover group flex items-stretch gap-4 rounded-xl p-4">
+              <Link href={`/films/${f.id}`} className="panel panel-link group flex h-full items-stretch gap-4 rounded-xl p-4">
                 <div className="flex w-14 shrink-0 flex-col items-center justify-center rounded-lg border border-line bg-surface-2 py-2 leading-none">
-                  <span className="text-xs font-medium uppercase tracking-wide text-soft">{month}</span>
+                  <span className="text-xs font-medium text-soft">{month}</span>
                   <span className="tnum mt-1 text-2xl font-semibold">{day.getUTCDate()}</span>
                 </div>
                 <div className="min-w-0 flex-1">
@@ -189,7 +189,9 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
                     {weekday}
                     {f.name.fromTitle ? "" : `, ${month} ${day.getUTCDate()}`}
                     {" · "}
-                    {f.clipCount} {f.clipCount === 1 ? "clip" : "clips"}
+                    <span className="whitespace-nowrap">
+                      {f.clipCount} {f.clipCount === 1 ? "clip" : "clips"}
+                    </span>
                   </p>
                   {unreviewed(f) && (
                     <p className="mt-0.5 text-xs font-medium text-accent" data-unreviewed>

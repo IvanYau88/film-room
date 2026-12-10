@@ -238,7 +238,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
 
   const aspect = embed ? "16 / 9" : `${run.width} / ${run.height}`;
   return (
-    <section aria-label="Follow player" className="glass glass-accent rounded-xl p-3">
+    <section aria-label="Follow player" className="panel panel-focus rounded-xl p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
           Follow player <span className="font-normal text-soft">{formatRange({ start: clip.startSec, end: clip.endSec })}</span>
