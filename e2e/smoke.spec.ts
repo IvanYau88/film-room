@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { fakeYouTube } from "./fake-youtube";
+import { fakePlayers, fakeYouTube } from "./fake-youtube";
 
 // The pages a coach uses, signed in as the development coach on the seeded film (e2e/seed.ts). Each page must
 // render with no console error (a hydration mismatch is one: it re-renders the page and drops the theme), keep
@@ -339,6 +339,7 @@ test("player page", async ({ page }) => {
 test("a copied clip link opens the player page on that clip", async ({ page, context }) => {
   const errors = watchErrors(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await fakeYouTube(page);
   await page.goto(`/players/${seed.playerSlug}`);
   const card = page.locator("[id^=clip-]", { hasText: "Face the thrower" });
   await card.getByRole("button", { name: "Copy link" }).click();
@@ -349,6 +350,8 @@ test("a copied clip link opens the player page on that clip", async ({ page, con
   await page.goto(link);
   await expect(page.getByText("Tap a clip to play it here.")).toHaveCount(0);
   await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  // Once the player is ready, the clip loads into it from its start (0:30).
+  await expect.poll(async () => (await fakePlayers(page)).find((p) => !p.muted)?.time ?? 0).toBeGreaterThanOrEqual(30);
   await checkPage(page, "player-clip-link");
   expect(errors).toEqual([]);
 });
@@ -933,6 +936,31 @@ test("dragging or clicking a placed mark never places the next one", async ({ pa
   await expect(marks).toHaveCount(1);
   await expect(hint).toHaveText(waiting!);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(errors).toEqual([]);
+});
+
+test("the magnifier shows the picked player on the paused frame", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const main = async () => (await fakePlayers(page)).find((p) => !p.muted);
+  await page.keyboard.press(" ");
+  await expect.poll(async () => (await main())?.time ?? 0).toBeGreaterThan(0.3);
+  await page.keyboard.press(" ");
+  await expect.poll(async () => (await main())?.state).toBe(2);
+  await page.getByRole("button", { name: /track \d+$/ }).first().click();
+  // The magnifier is a second, muted embed. YouTube starts playing a video seeked before it has played, so it has to
+  // end up paused, on the main video's frame.
+  await expect
+    .poll(async () => {
+      const players = await fakePlayers(page);
+      const video = players.find((p) => !p.muted);
+      const loupe = players.find((p) => p.muted);
+      return video && loupe ? { paused: loupe.state === 2, sameFrame: Math.abs(loupe.time - video.time) < 0.1 } : null;
+    })
+    .toEqual({ paused: true, sameFrame: true });
+  await checkPage(page, "magnifier");
   expect(errors).toEqual([]);
 });
 
