@@ -6,6 +6,7 @@ import { isOurs } from "@/lib/teams";
 import type { Player } from "@/lib/types";
 import { btn, btnPrimary, field } from "./ui";
 import { Fold } from "./fold";
+import { Key, useNamingKeys } from "./use-naming-keys";
 
 interface MomentTrack {
   trackId: number;
@@ -41,6 +42,7 @@ export function NameMoment({
   onFocus,
   onNamed,
   getTime,
+  keys = true,
 }: {
   filmId: string;
   roster: Player[];
@@ -54,6 +56,8 @@ export function NameMoment({
   onNamed: (count: number) => void;
   /** The video's current YouTube time, for naming everyone on the frame the coach is paused on. */
   getTime?: () => number;
+  /** Whether Enter and S answer this set (not while another naming question is open). */
+  keys?: boolean;
 }) {
   const [moment, setMoment] = useState<Moment | null>(null);
   const [choices, setChoices] = useState<Map<number, Choice>>(new Map());
@@ -150,6 +154,18 @@ export function NameMoment({
     if (seen.has(c)) twice.add(c);
     seen.add(c);
   }
+
+  function skipMoment() {
+    if (!moment) return;
+    const nextLater = [...later, ...moment.tracks.map((t) => t.trackId)];
+    setLater(nextLater);
+    void load(nextLater);
+  }
+
+  const open = moment !== null && moment.atSec !== null;
+  useNamingKeys(
+    keys && open && !busy ? { skip: skipMoment, ...(twice.size === 0 ? { yes: () => void confirm() } : {}) } : null,
+  );
 
   return (
     <Fold
@@ -256,11 +272,7 @@ export function NameMoment({
               type="button"
               className={btn}
               disabled={busy}
-              onClick={() => {
-                const nextLater = [...later, ...moment.tracks.map((t) => t.trackId)];
-                setLater(nextLater);
-                void load(nextLater);
-              }}
+              onClick={skipMoment}
             >
               Skip this moment
             </button>
@@ -268,6 +280,16 @@ export function NameMoment({
               Stop
             </button>
           </div>
+          {keys && (
+            <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-soft" aria-label="Keys">
+              <span className="whitespace-nowrap">
+                <Key>Enter</Key> confirm all
+              </span>
+              <span className="whitespace-nowrap">
+                <Key>S</Key> skip this moment
+              </span>
+            </p>
+          )}
         </div>
       )}
       {error && (

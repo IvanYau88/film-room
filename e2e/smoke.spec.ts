@@ -666,6 +666,48 @@ test("a slip of Not a player is undone in one click, or turned into the other te
   expect(errors).toEqual([]);
 });
 
+test("name a track with the keyboard only: S skips, Enter takes the first name", async ({ page }) => {
+  const errors = watchErrors(page);
+  // The queue as the panel will get it, and which people in it have a name to offer (a suggestion or a likely
+  // player): the ones before the first such person are skipped with S.
+  const { items } = (await (await page.request.get(`/api/films/${seed.filmId}/tracking/queue`)).json()) as {
+    items: { kind: string; trackId: number; suggestion: unknown }[];
+  };
+  const ids = items.slice(0, 40).map((i) => i.trackId);
+  const { byTrack } = (await (await page.request.get(`/api/films/${seed.filmId}/tracking/likely?tracks=${ids.join(",")}`)).json()) as {
+    byTrack: Record<string, string[]>;
+  };
+  const skips = items.findIndex((i) => i.kind === "name" && (i.suggestion || byTrack[i.trackId]?.length));
+  expect(skips, "the seeded film has someone to skip before a person with a name offered").toBeGreaterThan(0);
+
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Name players", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("region", { name: "Who is this?" });
+  const status = page.getByRole("status").filter({ hasText: "This sitting:" });
+  await expect(panel).toBeVisible();
+  await expect(status).toContainText("0 named");
+  await expect(page.getByLabel("Keys")).toContainText("skip");
+  await checkPage(page, "name-keys");
+
+  // S skips to the next person, and is not the review screen's "Mark start".
+  for (let k = 0; k < skips; k++) {
+    await expect(panel.getByRole("heading")).toContainText(`Track ${items[k]!.trackId},`);
+    await page.keyboard.press("s");
+  }
+  await expect(panel.getByRole("heading")).toContainText(`Track ${items[skips]!.trackId},`);
+  await expect(page.getByRole("button", { name: /^Mark end/ })).not.toHaveClass(/\bbtn-primary\b/);
+
+  // Enter names them with the first name offered.
+  await expect(panel.getByRole("group", { name: /Suggested names|Likely players/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("1 named");
+  expect(errors).toEqual([]);
+});
+
 test("the map shows everyone on a diagram of the field, in their team's colours", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

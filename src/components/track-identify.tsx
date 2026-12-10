@@ -7,6 +7,7 @@ import type { Clip, Player } from "@/lib/types";
 import type { SuggestionOption } from "@/tracking/labels";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnDanger, btnPrimary } from "./ui";
+import { useNamingKeys } from "./use-naming-keys";
 
 export type LabelScope = "track" | "from";
 
@@ -32,10 +33,14 @@ interface Props {
   /** Mark the whole track as the other team, or take the mark off. */
   onOpponent: (opponent: boolean) => void;
   onCancel: () => void;
+  /** "Not them" for the name proposed first (key N), when the panel offers it. */
+  onNotThem?: (playerId: string) => void;
+  /** Put the cursor in the roster filter on opening (with a mouse); off in "Name players", where keys answer. */
+  focusFilter?: boolean;
 }
 
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = false, box, atSec, roster, clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
+export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = false, box, atSec, roster, clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel, onNotThem, focusFilter = true }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -92,6 +97,13 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
     const k = quick.indexOf(playerId);
     return k < 0 ? null : <kbd className="ml-1 rounded border border-current/40 px-1 text-[10px] opacity-70">{k + 1}</kbd>;
   };
+  // Enter takes the first name offered (what the filter's Enter does with nothing typed), N turns it down.
+  const proposed = quick[0];
+  useNamingKeys(
+    busy || !proposed
+      ? null
+      : { yes: () => assign(proposed), ...(onNotThem ? { not: () => onNotThem(proposed) } : {}) },
+  );
   const assignRef = useRef<(id: string) => void>(() => {});
   const quickRef = useRef<string[]>([]);
   useEffect(() => {
@@ -121,8 +133,8 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   const shown = wanted ? ordered.filter((p) => p.name.toLowerCase().includes(wanted)) : ordered;
   // With a mouse and keyboard, typing a name right away is the quick way; on a phone it would only pop the keyboard.
   useEffect(() => {
-    if (window.matchMedia?.("(pointer: fine)").matches) filterRef.current?.focus();
-  }, []);
+    if (focusFilter && window.matchMedia?.("(pointer: fine)").matches) filterRef.current?.focus();
+  }, [focusFilter]);
   const startSwap = () => {
     setSwapping(true);
     setScope("from");
@@ -195,6 +207,15 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
               {keyHint(id)}
             </button>
           ))}
+        </div>
+      )}
+
+      {onNotThem && proposed && !current && (
+        <div className="mb-3">
+          <button type="button" className={btn} disabled={busy} onClick={() => onNotThem(proposed)}>
+            Not {names.get(proposed)}
+            <kbd className="ml-1 rounded border border-current/40 px-1 text-[10px] opacity-70">N</kbd>
+          </button>
         </div>
       )}
 
