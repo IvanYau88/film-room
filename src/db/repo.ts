@@ -465,14 +465,12 @@ export function createRepo(db: Db) {
     return rows.map((r) => toClip(r, byClip.get(r.id) ?? []));
   }
 
-  async function setClipPlayers(clipId: string, playerIds: string[]) {
-    await db.delete(clipPlayers).where(eq(clipPlayers.clipId, clipId));
-    if (playerIds.length) {
-      await db
-        .insert(clipPlayers)
-        .values([...new Set(playerIds)].map((playerId) => ({ clipId, playerId })))
-        .onConflictDoNothing();
-    }
+  /** Inside the clip's own transaction, so a failed save never leaves a clip without its players. */
+  async function setClipPlayers(tx: Tx, clipId: string, playerIds: string[]) {
+    await tx.delete(clipPlayers).where(eq(clipPlayers.clipId, clipId));
+    // A screen opened before a player was taken off the roster still sends them: they are left out.
+    const onRoster = await tx.select({ id: players.id }).from(players).where(inArray(players.id, playerIds));
+    if (onRoster.length) await tx.insert(clipPlayers).values(onRoster.map((p) => ({ clipId, playerId: p.id })));
   }
 
   const repo = {
@@ -601,34 +599,38 @@ export function createRepo(db: Db) {
     },
 
     async createClip(filmId: string, data: NewClip): Promise<Clip> {
-      const [row] = await db
-        .insert(clips)
-        .values({
-          filmId,
-          startSec: data.startSec,
-          endSec: data.endSec,
-          tag: data.tag,
-          note: data.note ?? "",
-          coachNote: data.coachNote ?? "",
-          status: data.status ?? "accepted",
-          source: data.source ?? "manual",
-          transcript: data.transcript ?? null,
-          unresolved: data.unresolved ?? [],
-        })
-        .returning();
-      await setClipPlayers(row!.id, data.playerIds ?? []);
-      return (await repo.getClip(row!.id))!;
+      const id = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(clips)
+          .values({
+            filmId,
+            startSec: data.startSec,
+            endSec: data.endSec,
+            tag: data.tag,
+            note: data.note ?? "",
+            coachNote: data.coachNote ?? "",
+            status: data.status ?? "accepted",
+            source: data.source ?? "manual",
+            transcript: data.transcript ?? null,
+            unresolved: data.unresolved ?? [],
+          })
+          .returning({ id: clips.id });
+        await setClipPlayers(tx, row!.id, data.playerIds ?? []);
+        return row!.id;
+      });
+      return (await repo.getClip(id))!;
     },
 
     async updateClip(id: string, patch: ClipPatch): Promise<Clip | null> {
       const { playerIds, ...fields } = patch;
-      const [row] = await db
-        .update(clips)
-        .set({ ...fields, updatedAt: new Date() })
-        .where(eq(clips.id, id))
-        .returning();
-      if (!row) return null;
-      if (playerIds) await setClipPlayers(id, playerIds);
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(clips)
+          .set({ ...fields, updatedAt: new Date() })
+          .where(eq(clips.id, id))
+          .returning({ id: clips.id });
+        if (row && playerIds) await setClipPlayers(tx, id, playerIds);
+      });
       return repo.getClip(id);
     },
 

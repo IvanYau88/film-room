@@ -236,6 +236,30 @@ describe("clips and per-player pages", () => {
     await repo.deleteFilm(film.id);
     expect(await repo.getClip(clip.id)).toBeNull();
   });
+
+  it("keeps a clip's players when a stale screen also sends one taken off the roster", async () => {
+    const film = await repo.createFilm({ title: "stale", youtubeId: "stalescreen", filmedOn: "2026-03-29" });
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    const gone = await repo.createPlayer("Gone Soon");
+    const clip = await repo.createClip(film.id, { startSec: 1, endSec: 5, tag: "coaching", playerIds: [joel.id, gone.id] });
+    await repo.deletePlayer(gone.id);
+
+    const saved = await repo.updateClip(clip.id, { note: "new", playerIds: [joel.id, gone.id] });
+    expect(saved).toMatchObject({ note: "new", playerIds: [joel.id] });
+    const made = await repo.createClip(film.id, { startSec: 6, endSec: 9, tag: "coaching", playerIds: [joel.id, gone.id] });
+    expect(made.playerIds).toEqual([joel.id]);
+  });
+
+  it("changes nothing on a clip when saving its players fails", async () => {
+    const film = await repo.createFilm({ title: "failed save", youtubeId: "failed_save", filmedOn: "2026-03-29" });
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    const clip = await repo.createClip(film.id, { startSec: 1, endSec: 5, tag: "coaching", note: "old", playerIds: [joel.id] });
+
+    await expect(repo.updateClip(clip.id, { note: "new", playerIds: ["not-a-player-id"] })).rejects.toThrow();
+    expect(await repo.getClip(clip.id)).toMatchObject({ note: "old", playerIds: [joel.id] });
+    await expect(repo.createClip(film.id, { startSec: 6, endSec: 9, tag: "coaching", playerIds: ["not-a-player-id"] })).rejects.toThrow();
+    expect(await repo.listFilmClips(film.id)).toHaveLength(1);
+  });
 });
 
 describe("strokes", () => {
