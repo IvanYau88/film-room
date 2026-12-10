@@ -238,10 +238,10 @@ test("who is in this film's clips, and who has none yet", async ({ page }) => {
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
   const box = page.getByRole("region", { name: "Players in this film" });
-  await expect(box.locator("[data-with-clips]")).toHaveText(/^Adusei 2$/);
+  await expect(box.locator("[data-with-clips]")).toHaveText(/^Adeola 2$/);
   await box.getByText(/^No clips yet: \d+ players$/).click();
   await expect(box.locator("[data-without-clips]")).toContainText(seed.numberedName);
-  await expect(box.locator("[data-without-clips]")).not.toContainText("Adusei");
+  await expect(box.locator("[data-without-clips]")).not.toContainText("Adeola");
   await checkPage(page, "review-film-players");
   expect(errors).toEqual([]);
 });

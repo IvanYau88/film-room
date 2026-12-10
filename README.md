@@ -284,7 +284,7 @@ It never turns on in production, where a missing `AUTH_SECRET` keeps everyone si
 
 1. The browser records the mic and gives it to the chosen speech provider (see [Speech-to-text](#speech-to-text)).
    Whisper cuts the audio into chunks of a few seconds and transcribes each in a Web Worker.
-   Deepgram gets a short-lived token from `/api/voice/token` and streams the audio, with roster names sent as keyterms so names like "Adusei" and "Sureyya" are heard correctly.
+   Deepgram gets a short-lived token from `/api/voice/token` and streams the audio, with roster names sent as keyterms so names like "Adeola" and "Selene" are heard correctly.
 2. While recording, the player's `currentTime` is sampled alongside the audio clock.
    Each transcribed word is placed on the **video clock** (`src/lib/video-clock.ts`), so pausing, rewinding and seeking while you talk do not break the timestamps.
    Both providers hand the voice hook the same thing: final words with video times, plus a signal when you pause.
@@ -294,7 +294,7 @@ It never turns on in production, where a missing `AUTH_SECRET` keeps everyone si
    | --- | --- |
    | `segment` | Splits the speech into voice commands and per-play thoughts. The LLM only picks word ranges, so times always come from the transcript. |
    | `applyCommands` | Runs `undo`, `make that clip longer` and `mark that for <name>` against the most recent clip, only while it is still pending. |
-   | `resolveNames` | Matches spoken names to the roster exactly. Close, ambiguous or unknown names are **not guessed**: they are attached to the clip and shown in the side list for you to pick, a close one (heard "Suraya", roster has Sureyya) with that player offered as one click. |
+   | `resolveNames` | Matches spoken names to the roster exactly. Close, ambiguous or unknown names are **not guessed**: they are attached to the clip and shown in the side list for you to pick, a close one (heard "Selin", roster has Selene) with that player offered as one click. |
    | `draftClips` | Start is backed up 6 seconds from where you began speaking, end is where you stopped, and the LLM chooses a tag and writes a one-line summary. |
    | `awaitReview` | Saves the drafts as `pending` clips and ends. Nothing counts until you accept it in the side list. |
 
@@ -373,7 +373,7 @@ With `TRACKER_HELPER_TOKEN` set, the Player tracking panel on the review screen 
 - A film has at most one active request.
   Requests are kept in `tracking_requests`, and when the helper last called the site (asking for work or reporting on it) in `tracking_helper`.
 - The helper's routes (`/api/tracker-helper/...`) take `Authorization: Bearer <TRACKER_HELPER_TOKEN>` (compared in constant time) or a helper key, and no session; neither opens anything else, and they answer 404 while tracking or the token is off.
-- **Helper keys** (Team page, Tracking helpers; `helper_keys`, `/api/team/helper-keys`): the coach makes one per machine (a laptop, a rented GPU box, Ivan's PC) without touching Vercel. The key (`frh_...`) is shown once with the command to start a helper; only its SHA-256 is stored, the list shows when each was last used, and Remove stops that helper at its next call. Keys work only while `TRACKER_HELPER_TOKEN` is set, since that token turns the helper on.
+- **Helper keys** (Team page, Tracking helpers; `helper_keys`, `/api/team/helper-keys`): the coach makes one per machine (a laptop, a rented GPU box, Ilan's PC) without touching Vercel. The key (`frh_...`) is shown once with the command to start a helper; only its SHA-256 is stored, the list shows when each was last used, and Remove stops that helper at its next call. Keys work only while `TRACKER_HELPER_TOKEN` is set, since that token turns the helper on.
   Every call about a request also carries a claim token, so a helper whose request was cancelled or taken over is told to stop (409).
 
 The folder upload below still works, with the helper or without it, except while a request for that film is active: the helper is delivering then, so the site refuses a browser upload until the request finishes or is cancelled.
@@ -417,9 +417,9 @@ A run from either source is used the same way:
 7. **Throws**, when the job ran with disc tracking (`--set disc.enabled=true`, tracker README "Disc tracking"): the disc shows as a yellow dot with a short trail, and the Throws panel lists each flight with the players at both ends.
    Where the tracker followed the disc back to the release it ranks the likely throwers (tracker README, "Who threw it"); the first is the thrower, the row offers the others ("Or was it track 12?") until the throw is drafted, and one click picks that track as the thrower. When the real thrower is not among them, **Thrown by** sets them from the roster (stored as `{ playerId }` in `thrower_picks`; such a throw credits no track with the disc for Cuts).
    The pick is kept with the run, never made by the tracker, and a throw without those candidates (an older result) works as before.
-   The receiver is the tracker's box nearest where it lost the disc, which in the catch is often a defender (right for 1 of 3 caught throws on the 11-9 practice), so each row also has "Caught by": a player from the roster, "Nobody (incomplete)", or back to the tracker's guess. It is kept with the run (`tracking_runs.receiver_picks`) and carried to a re-tagged copy of the same tracking; an incomplete throw drafts as "Throw by Josh, incomplete" once the thrower is named.
-   When the next throw starts within 8 s and its thrower is named, the row offers that player ("Ryan threw next, so probably caught it. Ryan?"): whoever throws next caught it, unless it was a turnover. One click sets it; nothing is set on its own.
-   "Name" pauses on the release so the coach can name the thrower and receiver. "Draft clips" creates a pending clip ("Josh to Ryan", a coaching point, from 2 s before the release to 1.5 s after the catch) for each throw whose two players are both named; throws with an unnamed end are left for the coach, never guessed.
+   The receiver is the tracker's box nearest where it lost the disc, which in the catch is often a defender (right for 1 of 3 caught throws on the 11-9 practice), so each row also has "Caught by": a player from the roster, "Nobody (incomplete)", or back to the tracker's guess. It is kept with the run (`tracking_runs.receiver_picks`) and carried to a re-tagged copy of the same tracking; an incomplete throw drafts as "Throw by Joel, incomplete" once the thrower is named.
+   When the next throw starts within 8 s and its thrower is named, the row offers that player ("Rory threw next, so probably caught it. Rory?"): whoever throws next caught it, unless it was a turnover. One click sets it; nothing is set on its own.
+   "Name" pauses on the release so the coach can name the thrower and receiver. "Draft clips" creates a pending clip ("Joel to Rory", a coaching point, from 2 s before the release to 1.5 s after the catch) for each throw whose two players are both named; throws with an unnamed end are left for the coach, never guessed.
    Each flight is drafted at most once per run, so dismissing a draft does not bring it back.
 
 Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player, `tracking_thumbs` with each track's picture strip, `track_rejections` with the coach's "Not them" answers; disc flights stay in the run's stored header). Importing again replaces the run; the coach's names move with it (below).

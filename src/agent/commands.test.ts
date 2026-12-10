@@ -15,9 +15,9 @@ describe("parseCommand", () => {
   });
 
   it("recognises mark that for <name>", () => {
-    expect(parseCommand("Mark that for Josh.")).toEqual({ type: "mark", names: ["Josh"] });
-    expect(parseCommand("mark that for Ryan and Owen")).toEqual({ type: "mark", names: ["Ryan", "Owen"] });
-    expect(parseCommand("tag this to Josh, Ryan & Kian")).toEqual({ type: "mark", names: ["Josh", "Ryan", "Kian"] });
+    expect(parseCommand("Mark that for Joel.")).toEqual({ type: "mark", names: ["Joel"] });
+    expect(parseCommand("mark that for Rory and Otis")).toEqual({ type: "mark", names: ["Rory", "Otis"] });
+    expect(parseCommand("tag this to Joel, Rory & Kofi")).toEqual({ type: "mark", names: ["Joel", "Rory", "Kofi"] });
   });
 
   it("keeps the spoken casing of names so unknown names read naturally", () => {
@@ -27,7 +27,7 @@ describe("parseCommand", () => {
   it("treats ordinary commentary as commentary", () => {
     expect(parseCommand("I would undo that throw and go to the open side")).toBeNull();
     expect(parseCommand("Mark that for the next drill we run on Tuesday")).toBeNull();
-    expect(parseCommand("Josh made that clip longer than it needed to be")).toBeNull();
+    expect(parseCommand("Joel made that clip longer than it needed to be")).toBeNull();
     expect(parseCommand("make that longer by a lot of seconds")).toBeNull();
     expect(parseCommand("")).toBeNull();
   });

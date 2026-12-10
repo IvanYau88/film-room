@@ -10,8 +10,8 @@ import { clipForPlayer, loadClipStrokes, loadPlayerPage, resolveSession, type Vi
 
 let handle: DbHandle;
 let repo: Repo;
-let josh: Player;
-let ryan: Player;
+let joel: Player;
+let rory: Player;
 let swingId: string;
 let draftId: string;
 let ryanOnlyId: string;
@@ -23,8 +23,8 @@ beforeAll(async () => {
   handle = await connectPglite();
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
-  josh = (await repo.getPlayerBySlug("josh"))!;
-  ryan = (await repo.getPlayerBySlug("ryan"))!;
+  joel = (await repo.getPlayerBySlug("joel"))!;
+  rory = (await repo.getPlayerBySlug("rory"))!;
 
   const film = await repo.createFilm({ title: "Regionals", youtubeId: "aaaaaaaaaaa", filmedOn: "2026-10-04" });
   const swing = await repo.createClip(film.id, {
@@ -33,15 +33,15 @@ beforeAll(async () => {
     tag: "negative",
     note: "Late on the swing",
     coachNote: "Talk to him about effort",
-    transcript: "josh late on the swing, talk to him about effort",
-    playerIds: [josh.id, ryan.id],
+    transcript: "joel late on the swing, talk to him about effort",
+    playerIds: [joel.id, rory.id],
   });
-  const ryanOnly = await repo.createClip(film.id, { startSec: 30, endSec: 40, tag: "positive", note: "Great D", playerIds: [ryan.id] });
-  const draft = await repo.createClip(film.id, { startSec: 50, endSec: 60, tag: "coaching", note: "Pending draft", playerIds: [josh.id], status: "pending" });
+  const ryanOnly = await repo.createClip(film.id, { startSec: 30, endSec: 40, tag: "positive", note: "Great D", playerIds: [rory.id] });
+  const draft = await repo.createClip(film.id, { startSec: 50, endSec: 60, tag: "coaching", note: "Pending draft", playerIds: [joel.id], status: "pending" });
   await repo.saveStroke(swing.id, { ...SWING_STROKE });
   await repo.saveStroke(draft.id, { ...SWING_STROKE, id: DRAFT_STROKE_ID });
   [swingId, draftId, ryanOnlyId] = [swing.id, draft.id, ryanOnly.id];
-  await repo.saveSummary(josh.id, { strengths: [], recurringIssues: [], coachingPoints: [] }, "test-model", await repo.listPlayerClips(josh.id));
+  await repo.saveSummary(joel.id, { strengths: [], recurringIssues: [], coachingPoints: [] }, "test-model", await repo.listPlayerClips(joel.id));
 }, 60_000);
 
 const SWING_STROKE: Stroke = {
@@ -67,8 +67,8 @@ describe("who is signed in", () => {
   it("lets coaches and linked players in, fresh on every request", async () => {
     const coach = await makeAccount(repo, "coach-a", "coach");
     expect(await resolve(coach)).toMatchObject({ viewer: { role: "coach", accountId: coach.id, username: "coach-a" }, waitingFor: null });
-    const player = await makeAccount(repo, "josh-a", "player", josh.id);
-    expect(await resolve(player)).toMatchObject({ viewer: { role: "player", player: { id: josh.id } }, waitingFor: null });
+    const player = await makeAccount(repo, "joel-a", "player", joel.id);
+    expect(await resolve(player)).toMatchObject({ viewer: { role: "player", player: { id: joel.id } }, waitingFor: null });
   });
 
   it("keeps an account off the team on the waiting page: before an invite, and before the coach links a name", async () => {
@@ -76,8 +76,8 @@ describe("who is signed in", () => {
     expect(await resolve(stranger)).toMatchObject({ account: { id: stranger.id }, viewer: null, waitingFor: "invite" });
     const joined = await makeAccount(repo, "new-a", "player");
     expect(await resolve(joined)).toMatchObject({ viewer: null, waitingFor: "roster" });
-    await repo.linkAccount(joined.id, ryan.id);
-    expect((await resolve(joined))?.viewer).toMatchObject({ role: "player", player: { id: ryan.id } });
+    await repo.linkAccount(joined.id, rory.id);
+    expect((await resolve(joined))?.viewer).toMatchObject({ role: "player", player: { id: rory.id } });
     await repo.linkAccount(joined.id, null);
     expect(await resolve(joined)).toMatchObject({ viewer: null, waitingFor: "roster" });
   });
@@ -103,34 +103,34 @@ describe("who is signed in", () => {
       viewer: { role: "coach", accountId: null, username: null },
       waitingFor: null,
     });
-    expect((await resolveSession({ kind: "dev-player", playerId: josh.id }, devConfig, repo))?.viewer).toMatchObject({ role: "player", player: { id: josh.id } });
+    expect((await resolveSession({ kind: "dev-player", playerId: joel.id }, devConfig, repo))?.viewer).toMatchObject({ role: "player", player: { id: joel.id } });
     expect(await resolveSession({ kind: "dev-coach" }, prodConfig, repo)).toBeNull();
-    expect(await resolveSession({ kind: "dev-player", playerId: josh.id }, prodConfig, repo)).toBeNull();
+    expect(await resolveSession({ kind: "dev-player", playerId: joel.id }, prodConfig, repo)).toBeNull();
   });
 });
 
 describe("player pages", () => {
-  const asJosh = (): Viewer => ({ role: "player", accountId: null, username: "josh", player: josh });
+  const asJosh = (): Viewer => ({ role: "player", accountId: null, username: "joel", player: joel });
   const coach: Viewer = { role: "coach", accountId: null, username: "coach" };
 
   it("are not found for another player", async () => {
-    expect(await loadPlayerPage(asJosh(), "ryan", repo)).toBeNull();
+    expect(await loadPlayerPage(asJosh(), "rory", repo)).toBeNull();
     expect(await loadPlayerPage(asJosh(), "nobody", repo)).toBeNull();
   });
 
   it("give a player their accepted clips without coach notes, transcripts or teammates", async () => {
-    const page = (await loadPlayerPage(asJosh(), "josh", repo))!;
+    const page = (await loadPlayerPage(asJosh(), "joel", repo))!;
     expect(page.coach).toBe(false);
-    expect(page.roster).toEqual([josh]);
+    expect(page.roster).toEqual([joel]);
     expect(page.summary).not.toBeNull();
     expect(page.clips).toHaveLength(1);
     const sent = JSON.stringify(page);
     expect(sent).toContain("Late on the swing");
     expect(sent).not.toContain("effort");
-    expect(sent).not.toContain(ryan.id);
-    expect(sent).not.toContain("ryan@example.com");
+    expect(sent).not.toContain(rory.id);
+    expect(sent).not.toContain("rory@example.com");
     expect(sent).not.toContain("Pending draft");
-    expect(page.clips[0]).toMatchObject({ coachNote: "", transcript: null, unresolved: [], playerIds: [josh.id] });
+    expect(page.clips[0]).toMatchObject({ coachNote: "", transcript: null, unresolved: [], playerIds: [joel.id] });
   });
 
   it("load a clip's drawings for a player only on an accepted clip they are in, and leave them off the page", async () => {
@@ -139,7 +139,7 @@ describe("player pages", () => {
     expect(await loadClipStrokes(asJosh(), ryanOnlyId, repo)).toBeNull();
     expect(await loadClipStrokes(asJosh(), "5a1b0c3e-0000-4000-8000-0000000000ff", repo)).toBeNull();
     expect(await loadClipStrokes(coach, draftId, repo)).toEqual([{ ...SWING_STROKE, id: DRAFT_STROKE_ID }]);
-    const page = JSON.stringify(await loadPlayerPage(asJosh(), "josh", repo));
+    const page = JSON.stringify(await loadPlayerPage(asJosh(), "joel", repo));
     expect(page).not.toContain(SWING_STROKE.id);
   });
 
@@ -150,21 +150,21 @@ describe("player pages", () => {
   });
 
   it("give the coach everything, coach notes included", async () => {
-    const page = (await loadPlayerPage(coach, "josh", repo))!;
+    const page = (await loadPlayerPage(coach, "joel", repo))!;
     expect(page.coach).toBe(true);
-    expect(page.clips[0]).toMatchObject({ coachNote: "Talk to him about effort", playerIds: expect.arrayContaining([josh.id, ryan.id]) });
+    expect(page.clips[0]).toMatchObject({ coachNote: "Talk to him about effort", playerIds: expect.arrayContaining([joel.id, rory.id]) });
     expect(page.roster.length).toBeGreaterThan(2);
-    expect(await loadPlayerPage(coach, "ryan", repo)).not.toBeNull();
+    expect(await loadPlayerPage(coach, "rory", repo)).not.toBeNull();
   });
 
   it("keep summary staleness from the real clips", async () => {
-    const page = (await loadPlayerPage(asJosh(), "josh", repo))!;
+    const page = (await loadPlayerPage(asJosh(), "joel", repo))!;
     expect(page.summary!.stale).toBe(false);
   });
 
   it("build the player's copy of a clip field by field", async () => {
-    const [clip] = await repo.listPlayerClips(josh.id);
+    const [clip] = await repo.listPlayerClips(joel.id);
     const withExtra = { ...clip!, secret: "x" } as typeof clip & { secret: string };
-    expect(clipForPlayer(withExtra, josh.id)).not.toHaveProperty("secret");
+    expect(clipForPlayer(withExtra, joel.id)).not.toHaveProperty("secret");
   });
 });

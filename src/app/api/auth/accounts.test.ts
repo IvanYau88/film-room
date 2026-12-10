@@ -214,20 +214,20 @@ describe("the coach's Team page", () => {
     const coachCookie = state.jar.get(SESSION_COOKIE)!;
     await signUpAs("joshie", { code });
     const joshie = cookieAccount()!;
-    const josh = (await repo.getPlayerBySlug("josh"))!;
+    const joel = (await repo.getPlayerBySlug("joel"))!;
     const film = await repo.createFilm({ title: "Finals", youtubeId: "bbbbbbbbbbb", filmedOn: "2026-10-05" });
-    const clip = await repo.createClip(film.id, { startSec: 1, endSec: 4, tag: "positive", playerIds: [josh.id] });
+    const clip = await repo.createClip(film.id, { startSec: 1, endSec: 4, tag: "positive", playerIds: [joel.id] });
     expect(await status(strokes(new Request("http://localhost/api/x"), ctx(clip.id)))).toBe(403);
 
     const playerCookie = state.jar.get(SESSION_COOKIE)!;
     state.jar.set(SESSION_COOKIE, coachCookie);
     const link = (id: string, playerId: string | null) =>
       account.PATCH(new Request("http://localhost/api/x", { method: "PATCH", body: JSON.stringify({ playerId }) }), ctx(id));
-    expect(await status(link(joshie, josh.id))).toBe(200);
+    expect(await status(link(joshie, joel.id))).toBe(200);
     await signUpAs("imposter", { code });
     const imposter = cookieAccount()!;
     state.jar.set(SESSION_COOKIE, coachCookie);
-    expect(await errorOf(link(imposter, josh.id))).toBe("That player is already linked to another account");
+    expect(await errorOf(link(imposter, joel.id))).toBe("That player is already linked to another account");
     expect(await errorOf(link(imposter, "0b5a3c1e-8a1b-4c55-9a51-0e5d6f0b1a2c"))).toBe("Player not found");
 
     state.jar.set(SESSION_COOKIE, playerCookie);
