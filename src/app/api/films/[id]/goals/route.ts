@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { coachOnly } from "@/auth/server";
+import { adminOnly, coachOnly } from "@/auth/server";
 import { getRepo } from "@/db";
 import { GOAL_SOURCES, GOAL_VERDICTS } from "@/lib/goals";
 import { filmTeams } from "@/lib/teams";
@@ -24,7 +24,7 @@ async function film(id: string) {
   return repo;
 }
 
-/** The goals the coach marked on the film, and the stretches they said held none (`src/lib/goals.ts`). */
+/** The goals an admin marked on the film, and the stretches they said held none (`src/lib/goals.ts`). */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
   await coachOnly();
   const { id } = await params;
@@ -32,9 +32,9 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   return NextResponse.json({ goals: await repo.listGoals(id) });
 });
 
-/** Mark a goal or "not a goal", or change one (with its id). */
+/** Mark a goal or "not a goal", or change one (with its id). Getting the film ready is an admin's work. */
 export const PUT = route(async (req: Request, { params }: Ctx) => {
-  await coachOnly();
+  await adminOnly();
   const { id } = await params;
   const goal = await parseBody(req, putSchema);
   const repo = await getRepo();
@@ -52,7 +52,7 @@ export const PUT = route(async (req: Request, { params }: Ctx) => {
 
 /** Take one back, ?id=... */
 export const DELETE = route(async (req: Request, { params }: Ctx) => {
-  await coachOnly();
+  await adminOnly();
   const { id } = await params;
   const goalId = new URL(req.url).searchParams.get("id") ?? "";
   const repo = await film(id);

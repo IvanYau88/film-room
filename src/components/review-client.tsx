@@ -899,7 +899,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     setNotice({
       text: admin
         ? "Paused on the release: click the thrower's and the receiver's boxes to name them."
-        : "Paused on the release: pick who threw it and who caught it in the Throws list.",
+        : "Paused on the release.",
     });
   };
 
@@ -1390,6 +1390,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             mapped={Boolean(field?.anchors.length)}
             nowSec={nowSec}
             busy={busy}
+            canMark={admin}
             onGo={(t) => playerRef.current?.pauseAt(t)}
             onSave={saveGoal}
             onDelete={(g) => void deleteGoal(g)}
@@ -1438,6 +1439,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           sections={sections}
           roster={rosterFor(roster, film).filter((p) => !ourTeamOnly(film) || isOurs(p))}
           teams={filmTeams(film)}
+          canMark={admin}
         />
         {tracking?.run && field && (
           <WorkloadPanel

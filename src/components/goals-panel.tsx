@@ -34,6 +34,8 @@ interface Props {
   /** The video's time now. */
   nowSec: number;
   busy: boolean;
+  /** An admin, who gets the film ready: finds and marks the goals. A coach reads them. */
+  canMark: boolean;
   onGo: (t: number) => void;
   onSave: (goal: GoalDraft) => Promise<boolean>;
   onDelete: (goal: FilmGoal) => void;
@@ -47,7 +49,7 @@ const NO_TEAM = "\u0000";
  * The film's goals: the stretches where the tracking says a point ended in a goal, for the coach to answer, and
  * the goals they marked. Nothing is a goal until the coach says so (`src/tracking/goals.ts`).
  */
-export function GoalsPanel({ filmId, roster, teams, sections, goals, throws, span, cuts, mapped, nowSec, busy, onGo, onSave, onDelete }: Props) {
+export function GoalsPanel({ filmId, roster, teams, sections, goals, throws, span, cuts, mapped, nowSec, busy, canMark, onGo, onSave, onDelete }: Props) {
   const [stretches, setStretches] = useState<GoalStretch[] | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,21 +111,27 @@ export function GoalsPanel({ filmId, roster, teams, sections, goals, throws, spa
         </h2>
       }
       actions={
-        <span className="flex flex-wrap gap-2">
-          <button type="button" className={btn} disabled={!mapped || progress !== null || busy} onClick={() => void find()}>
-            {stretches ? "Find goals again" : "Find goals"}
-          </button>
-          <button type="button" className={btn} disabled={busy} onClick={() => start(nowSec, "added")}>
-            Add a goal at {formatTime(nowSec)}
-          </button>
-        </span>
+        canMark && (
+          <span className="flex flex-wrap gap-2">
+            <button type="button" className={btn} disabled={!mapped || progress !== null || busy} onClick={() => void find()}>
+              {stretches ? "Find goals again" : "Find goals"}
+            </button>
+            <button type="button" className={btn} disabled={busy} onClick={() => start(nowSec, "added")}>
+              Add a goal at {formatTime(nowSec)}
+            </button>
+          </span>
+        )
       }
     >
-      <p className="mt-1 text-xs text-soft">
-        After a goal the scoring team pulls, so each pull points back at a goal. The tracker cannot tell a catch from a
-        drop, so nothing counts until you mark it: go to the stretch, pause on the catch, and press Goal here.
-        {!mapped && " Goals can be found once the field is mapped; until then, add them by hand."}
-      </p>
+      {canMark ? (
+        <p className="mt-1 text-xs text-soft">
+          After a goal the scoring team pulls, so each pull points back at a goal. The tracker cannot tell a catch from a
+          drop, so nothing counts until you mark it: go to the stretch, pause on the catch, and press Goal here.
+          {!mapped && " Goals can be found once the field is mapped; until then, add them by hand."}
+        </p>
+      ) : (
+        <p className="mt-1 text-xs text-soft">The goals in this film, with who scored and who threw it.</p>
+      )}
       {progress && <p className="mt-1 text-xs text-soft">{progress}</p>}
       {error && (
         <p className="mt-1 text-sm text-negative" role="alert">
@@ -221,12 +229,16 @@ export function GoalsPanel({ filmId, roster, teams, sections, goals, throws, spa
                   {game && goal.team !== null && <span className="text-soft"> · {teamName(goal.team)}</span>}
                 </span>
                 {game && scoreAfter.get(goal.id) && <span className="tnum text-xs text-soft">{scoreAfter.get(goal.id)!.join(" - ")}</span>}
-                <button type="button" className={`${btn} min-h-9 px-2.5`} disabled={busy} onClick={() => setDraft({ ...goal })}>
-                  Edit
-                </button>
-                <button type="button" className={`${btn} min-h-9 px-2.5`} disabled={busy} onClick={() => onDelete(goal)}>
-                  Remove
-                </button>
+                {canMark && (
+                  <>
+                    <button type="button" className={`${btn} min-h-9 px-2.5`} disabled={busy} onClick={() => setDraft({ ...goal })}>
+                      Edit
+                    </button>
+                    <button type="button" className={`${btn} min-h-9 px-2.5`} disabled={busy} onClick={() => onDelete(goal)}>
+                      Remove
+                    </button>
+                  </>
+                )}
               </li>
             ) : (
               <li key={`s${stretch!.from}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
@@ -262,7 +274,7 @@ export function GoalsPanel({ filmId, roster, teams, sections, goals, throws, spa
         </ul>
       ) : (
         <p className="mt-2 text-xs text-soft">
-          {stretches ? "No goals found, and none marked. Add one at the video's time." : "No goals marked yet."}
+          {!canMark ? "No goals marked in this film yet." : stretches ? "No goals found, and none marked. Add one at the video's time." : "No goals marked yet."}
         </p>
       )}
     </Fold>

@@ -7,7 +7,7 @@ import { createRepo, type Repo } from "@/db/repo";
 import { makeAccount, sessionToken } from "@/test/accounts";
 import { prepareRun } from "@/tracking/import";
 
-/** The throws route as the coach's browser calls it (access is covered by `src/app/access.test.ts`). */
+/** The throws route as the admin's browser calls it (access is covered by `src/app/access.test.ts`). */
 
 const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null }));
 
@@ -27,7 +27,7 @@ const SECRET = "test-secret-test-secret-test-secret-0123";
 const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
 let handle: DbHandle;
 let repo: Repo;
-let coach: Account;
+let admin: Account;
 let filmId: string;
 let runId: string;
 
@@ -77,7 +77,8 @@ beforeAll(async () => {
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
   state.repo = Promise.resolve(repo);
-  coach = await makeAccount(repo, "coach", "coach");
+  // Correcting throws is an admin's work (a coach only reads them and drafts their clips).
+  admin = await makeAccount(repo, "admin", "admin");
 }, 60_000);
 
 afterAll(async () => {
@@ -87,7 +88,7 @@ afterAll(async () => {
 beforeEach(() => {
   vi.stubEnv("AUTH_SECRET", SECRET);
   vi.stubEnv("TRACKING_ENABLED", "true");
-  state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
+  state.jar.set(SESSION_COOKIE, sessionToken(admin, SECRET));
   return () => vi.unstubAllEnvs();
 });
 
@@ -108,7 +109,7 @@ describe("throws route", () => {
     });
   });
 
-  it("keeps the coach's pick from the candidates, and clears it", async () => {
+  it("keeps the admin's pick from the candidates, and clears it", async () => {
     const picked = await listed(await pick(1, 12));
     expect(picked.throws[0]).toMatchObject({ thrower: { trackId: 12 }, throwerPicked: true });
     expect(picked.throws[1]).toMatchObject({ thrower: { trackId: 9 }, throwerPicked: false });
@@ -201,7 +202,7 @@ describe("receiver picks", () => {
 });
 
 describe("drafting throws", () => {
-  it("names the thrower the coach picked, not the tracker's first", async () => {
+  it("names the thrower the admin picked, not the tracker's first", async () => {
     ({ filmId, runId } = await newRun("drafting"));
     const joel = (await repo.getPlayerBySlug("joel"))!;
     const rory = (await repo.getPlayerBySlug("rory"))!;

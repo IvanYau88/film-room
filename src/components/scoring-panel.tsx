@@ -12,10 +12,12 @@ interface Props {
   roster: Player[];
   /** The teams playing, two or more for the score (`filmTeams`). */
   teams: string[];
+  /** An admin, who marks the goals in the Throws tab. */
+  canMark: boolean;
 }
 
 /** Goals and assists per player, and the score in a game, from the goals the coach marked (End zone drills left out). */
-export function ScoringPanel({ goals, sections, roster, teams }: Props) {
+export function ScoringPanel({ goals, sections, roster, teams, canMark }: Props) {
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const rows = scoringStats(goals, sections).filter((r) => names.has(r.playerId));
   const score = teams.length >= 2 ? (runningScore(goals, sections, teams).at(-1)?.score ?? teams.map(() => 0)) : null;
@@ -51,9 +53,11 @@ export function ScoringPanel({ goals, sections, roster, teams }: Props) {
           </tbody>
         </table>
       ) : (
-        <p className="mt-1 text-xs text-soft">No goals marked yet: mark them in the Throws tab.</p>
+        <p className="mt-1 text-xs text-soft">
+          {canMark ? "No goals marked yet: mark them in the Throws tab." : "Goals show here once an admin marks them."}
+        </p>
       )}
-      <p className="mt-1 text-xs text-soft">Only goals you marked count, and none from End zone drills.</p>
+      <p className="mt-1 text-xs text-soft">Only marked goals count, and none from End zone drills.</p>
     </Fold>
   );
 }
