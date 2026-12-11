@@ -119,6 +119,29 @@ test("review screen and every tab", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("an admin finds the goals, marks one, and it counts in Stats", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const goals = page.locator('[data-fold="goals"]');
+  await goals.getByRole("button", { name: "Find goals" }).click();
+  await expect(goals.getByRole("button", { name: "Find goals again" })).toBeVisible();
+  await expect(goals.getByRole("alert")).toHaveCount(0);
+  await goals.getByRole("button", { name: /^Add a goal at / }).click();
+  await goals.getByLabel("Scored by").selectOption({ label: "Adeola" });
+  await goals.getByRole("button", { name: "Mark goal" }).click();
+  await expect(goals.getByRole("listitem").filter({ hasText: "Adeola" })).toHaveCount(1);
+  await checkPage(page, "admin-goals");
+  await page.getByRole("tab", { name: /^Stats/ }).click();
+  await expect(page.locator('[data-fold="scoring"]').getByRole("row", { name: /Adeola\s*1\s*0/ })).toBeVisible();
+  await checkPage(page, "admin-scoring");
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  await goals.getByRole("listitem").filter({ hasText: "Adeola" }).getByRole("button", { name: "Remove" }).click();
+  await expect(goals.getByText("Adeola")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("review layout: panels beside the video, theater puts them below, the divider resizes", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
@@ -1277,23 +1300,13 @@ test("a coach sees the film, names, map, stats and throws, without the tracking'
   }
   await page.getByRole("tab", { name: /^Map/ }).click();
   await expect(page.locator("[data-field-map]").getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
-  // Goals: the app looks for them in the throws, the coach marks one, and it counts in Stats.
+  // Goals: a coach reads them; finding and marking them is getting the film ready, an admin's work.
   await page.getByRole("tab", { name: /^Throws/ }).click();
   const goals = page.locator('[data-fold="goals"]');
-  await goals.getByRole("button", { name: "Find goals" }).click();
-  await expect(goals.getByRole("button", { name: "Find goals again" })).toBeVisible();
-  await expect(goals.getByRole("alert")).toHaveCount(0);
-  await goals.getByRole("button", { name: /^Add a goal at / }).click();
-  await goals.getByLabel("Scored by").selectOption({ label: "Adeola" });
-  await goals.getByRole("button", { name: "Mark goal" }).click();
-  await expect(goals.getByRole("listitem").filter({ hasText: "Adeola" })).toHaveCount(1);
-  await checkPage(page, "coach-review-goals");
+  await expect(goals).toContainText("No goals marked in this film yet.");
+  await expect(goals.getByRole("button")).toHaveCount(0);
   await page.getByRole("tab", { name: /^Stats/ }).click();
-  await expect(page.locator('[data-fold="scoring"]').getByRole("row", { name: /Adeola\s*1\s*0/ })).toBeVisible();
-  await checkPage(page, "coach-review-scoring");
-  await page.getByRole("tab", { name: /^Throws/ }).click();
-  await goals.getByRole("listitem").filter({ hasText: "Adeola" }).getByRole("button", { name: "Remove" }).click();
-  await expect(goals.getByText("Adeola")).toHaveCount(0);
+  await expect(page.locator('[data-fold="scoring"]')).toContainText("Goals show here once an admin marks them.");
   // The Team page: the admins are marked, and a coach cannot reset or remove one.
   await page.goto("/players");
   const admin = page.getByRole("listitem").filter({ hasText: "Admin" });

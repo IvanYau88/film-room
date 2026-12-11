@@ -4,7 +4,7 @@ import { throwsOnField } from "@/tracking/field-map";
 import { loadFieldWindow, windowField } from "@/tracking/field-load";
 import { inPlayByFrame, onlyInPlay } from "@/tracking/in-play";
 import { anchorField } from "@/tracking/field";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
 
@@ -13,11 +13,11 @@ const MAX_WINDOW_SEC = 300;
 
 /**
  * The throws between ?from and ?to (YouTube seconds) on the field: where each started and was caught, and who
- * stood near where a long one landed. What the review screen needs to find the goals (`goals.ts`), without the
+ * stood near where a long one landed. What an admin needs to find the goals (`goals.ts`), without the
  * rest of the field numbers.
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const url = new URL(req.url);
   const from = Number(url.searchParams.get("from"));

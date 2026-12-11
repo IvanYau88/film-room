@@ -49,13 +49,14 @@ const COACH_TRACKING = new Set([
   "GET films/[id]/tracking/field",
   "GET films/[id]/tracking/field/map",
   "GET films/[id]/tracking/field/metrics",
-  "GET films/[id]/tracking/field/throws",
   "GET films/[id]/tracking/throws",
   "POST films/[id]/tracking/throws",
   "PUT films/[id]/tracking/throws",
 ]);
 const ADMIN_ROUTES = new Set(["team/accounts/[id]/admin", "team/helper-keys", "team/helper-keys/[id]", "auth/view"]);
-const adminOnly = (method: string, path: string) => ADMIN_ROUTES.has(path) || (path.includes("/tracking") && !COACH_TRACKING.has(`${method} ${path}`));
+/** Routes a coach reads but only an admin changes. */
+const ADMIN_WRITES = new Set(["PUT films/[id]/goals", "DELETE films/[id]/goals"]);
+const adminOnly = (method: string, path: string) => ADMIN_ROUTES.has(path) || ADMIN_WRITES.has(`${method} ${path}`) || (path.includes("/tracking") && !COACH_TRACKING.has(`${method} ${path}`));
 /** The tracking helper's routes: not session routes at all, opened by `TRACKER_HELPER_TOKEN` and nothing else. */
 const HELPER_PREFIX = "tracker-helper/";
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
@@ -221,7 +222,8 @@ describe("API routes", () => {
   it("let an admin looking at the coach's view do only what a coach does", async () => {
     signIn(coach);
     state.jar.set(VIEW_COOKIE, "coach");
-    for (const r of guarded().filter((x) => isTracking(x.path) || ADMIN_ROUTES.has(x.path))) {
+    const writes = [...ADMIN_WRITES].map((w) => w.split(" ")[1]);
+    for (const r of guarded().filter((x) => isTracking(x.path) || ADMIN_ROUTES.has(x.path) || writes.includes(x.path))) {
       const mod = await routeModules[r.file]!();
       for (const method of METHODS.filter((m) => m in mod)) {
         const res = await callRoute(r.file, method, r.params);
