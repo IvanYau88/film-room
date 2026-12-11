@@ -397,3 +397,33 @@ describe("practice sections", () => {
     expect(await repo.listDetectorChecks(film.id)).toEqual([]);
   });
 });
+
+describe("goals", () => {
+  it("keeps the coach's goals in film order, changes and removes them, and drops them with the film", async () => {
+    const film = await repo.createFilm({ title: "Goals", youtubeId: "dQw4w9WgXcQ", filmedOn: "2026-11-11" });
+    const scorer = await repo.createPlayer("Goal Scorer");
+    const thrower = await repo.createPlayer("Goal Thrower");
+    expect(await repo.listGoals(film.id)).toEqual([]);
+    await repo.saveGoal(film.id, { atSec: 501.8, verdict: "goal", source: "pull", scorerId: scorer.id, assistId: thrower.id, team: "us" });
+    const saved = await repo.saveGoal(film.id, { atSec: 240, verdict: "not_goal", source: "cut", scorerId: null, assistId: null, team: null });
+    expect(saved).not.toBe(false);
+    const [notGoal, goal] = saved as Exclude<typeof saved, false>;
+    expect([notGoal!.atSec, notGoal!.verdict, goal!.atSec, goal!.scorerId, goal!.team]).toEqual([240, "not_goal", 501.8, scorer.id, "us"]);
+    const changed = await repo.saveGoal(film.id, { ...goal!, atSec: 499.5, assistId: null });
+    expect((changed as Exclude<typeof changed, false>).map((g) => [g.atSec, g.assistId])).toEqual([[240, null], [499.5, null]]);
+    expect(await repo.saveGoal(film.id, { ...goal!, id: randomUUID() })).toBe(false);
+    expect(await repo.deleteGoal(film.id, notGoal!.id)).toBe(true);
+    expect(await repo.deleteGoal(film.id, notGoal!.id)).toBe(false);
+    await repo.deleteFilm(film.id);
+    expect(await repo.listGoals(film.id)).toEqual([]);
+  });
+
+  it("keeps a goal in the score when its scorer leaves the roster", async () => {
+    const film = await repo.createFilm({ title: "Goals roster", youtubeId: "dQw4w9WgXcQ", filmedOn: "2026-11-11" });
+    const scorer = await repo.createPlayer("Leaving Scorer");
+    await repo.saveGoal(film.id, { atSec: 10, verdict: "goal", source: "added", scorerId: scorer.id, assistId: null, team: "us" });
+    await repo.deletePlayer(scorer.id);
+    expect((await repo.listGoals(film.id)).map((g) => [g.verdict, g.scorerId])).toEqual([["goal", null]]);
+    await repo.deleteFilm(film.id);
+  });
+});
