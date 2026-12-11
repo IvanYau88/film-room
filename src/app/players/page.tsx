@@ -15,13 +15,13 @@ export default async function PlayersPage() {
   const coach = await coachPage("/players");
   const repo = await getRepo();
   const tracking = trackingConfig();
-  const helperOn = tracking.enabled && Boolean(tracking.helperToken);
+  const showKeys = coach.admin && tracking.enabled && Boolean(tracking.helperToken);
   const [allPlayers, mix, invite, accounts, helperKeys] = await Promise.all([
     repo.listPlayers(),
     repo.acceptedClipMix(),
     repo.getInviteCode(),
     repo.listTeamAccounts(),
-    helperOn ? repo.listHelperKeys() : Promise.resolve([]),
+    showKeys ? repo.listHelperKeys() : Promise.resolve([]),
   ]);
 
   // Other teams' players are for naming their film only (Edit roster, "Other teams").
@@ -45,7 +45,7 @@ export default async function PlayersPage() {
       </div>
       <TeamGrid players={players.map(({ id, name, slug }) => ({ id, name, slug }))} mix={mix} />
       <TeamAccess invite={invite} accounts={accounts} roster={players.map(({ id, name }) => ({ id, name }))} selfId={coach.accountId} admin={coach.admin} />
-      {helperOn && <HelperKeys initial={helperKeys} />}
+      {showKeys && <HelperKeys initial={helperKeys} />}
     </div>
   );
 }

@@ -42,7 +42,7 @@ const ACCOUNT_PAGES = new Set(["waiting", "account"]);
 const PLAYER_READS = new Set(["GET clips/[id]/strokes", "GET clips/[id]/follow"]);
 /**
  * What a coach who is not an admin uses of tracking: the names on the video, the map, the stats and the
- * throws. Every other tracking route, and choosing admins, is an admin's (403 for a coach).
+ * throws. Every other tracking route, the helper keys and choosing admins, is an admin's (403 for a coach).
  */
 const COACH_TRACKING = new Set([
   "GET films/[id]/tracking/frames",
@@ -53,7 +53,7 @@ const COACH_TRACKING = new Set([
   "POST films/[id]/tracking/throws",
   "PUT films/[id]/tracking/throws",
 ]);
-const ADMIN_ROUTES = new Set(["team/accounts/[id]/admin", "auth/view"]);
+const ADMIN_ROUTES = new Set(["team/accounts/[id]/admin", "team/helper-keys", "team/helper-keys/[id]", "auth/view"]);
 const adminOnly = (method: string, path: string) => ADMIN_ROUTES.has(path) || (path.includes("/tracking") && !COACH_TRACKING.has(`${method} ${path}`));
 /** The tracking helper's routes: not session routes at all, opened by `TRACKER_HELPER_TOKEN` and nothing else. */
 const HELPER_PREFIX = "tracker-helper/";
@@ -339,7 +339,7 @@ describe("the tracking helper's routes", () => {
     });
   });
 
-  it("let a helper key from the Team page through, until the coach removes it", async () => {
+  it("let a helper key from the Team page through, until an admin removes it", async () => {
     signIn(null);
     const key = newHelperKey();
     const [made] = (await repo.addHelperKey("Laptop", helperKeyHash(key))).slice(-1);

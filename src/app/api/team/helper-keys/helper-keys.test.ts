@@ -29,9 +29,9 @@ beforeAll(async () => {
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
   state.repo = Promise.resolve(repo);
-  const coach = await makeAccount(repo, "coach", "coach");
+  const admin = await makeAccount(repo, "admin", "admin");
   vi.stubEnv("AUTH_SECRET", SECRET);
-  state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
+  state.jar.set(SESSION_COOKIE, sessionToken(admin, SECRET));
 }, 60_000);
 
 afterAll(async () => {
