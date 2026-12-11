@@ -67,6 +67,8 @@ export interface FlightIn {
   points: readonly { t: number; xy: readonly [number, number] }[];
   receiver_track_id: number | null;
   thrower_track_id: number | null;
+  /** Where the tracker followed the disc back to the hand, when it did. */
+  release?: { t: number } | null;
 }
 
 /**
@@ -89,28 +91,75 @@ export function flightOnField(
   return out;
 }
 
+/** Throws at least this long get `nearLanding`: only these can be pulls (`goals.ts`). */
+export const LANDING_CHECK_M = 40;
+/** A player within this distance along the field of where a throw lands counts as near it. */
+export const LANDING_NEAR_M = 25;
+
+export interface ThrowOnField {
+  flightId: number;
+  /** Metres from where it left the hand to where it was caught, near enough. */
+  m: number;
+  /** The disc's first mapped point, field metres. */
+  from: Vec2;
+  /**
+   * Where it was caught: the feet of the player nearest where the tracker lost the disc, when that player is on
+   * the map then (the feet are on the ground, where the mapping is right), else the disc's last mapped point.
+   */
+  to: Vec2;
+  /**
+   * For a throw of LANDING_CHECK_M or more, the share of the people in play who stood within LANDING_NEAR_M
+   * (along the field) of where it lands when it was thrown; null for a shorter throw or with nobody mapped then.
+   * A pull goes to a team waiting at the far end, a long throw out of a pinned end zone to one or two runners.
+   */
+  nearLanding: number | null;
+}
+
 /**
- * How far each flight went on the field, metres from its first to its last mapped point (release to catch,
- * near enough). Only flights wholly inside the frames, so a throw split across two windows is measured once,
- * in the window that holds it.
+ * Each flight on the field: how far it went, where it started and was caught, and who stood near where it
+ * landed. Only flights wholly inside the frames, so a throw split across two windows is measured once, in the
+ * window that holds it. Pass only the people in play in `frames` (`onlyInPlay`): the sideline is not a team.
  */
-export function throwLengths(
+export function throwsOnField(
   flights: readonly FlightIn[],
   frames: readonly TrackingFrame[],
   mappings: readonly (FrameMapping | null)[],
   field: FieldSpec,
-): { flightId: number; m: number }[] {
+): ThrowOnField[] {
   const from = frames[0]?.t ?? Infinity;
   const to = frames.at(-1)?.t ?? -Infinity;
-  const out: { flightId: number; m: number }[] = [];
+  const out: ThrowOnField[] = [];
   for (const f of flights) {
     if (f.first_t < from || f.last_t > to) continue;
     const pts = flightOnField(f, frames, mappings, field);
     if (pts.length < 2) continue;
-    const [a, b] = [pts[0]!.at, pts.at(-1)!.at];
-    out.push({ flightId: f.flight_id, m: Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) * 10) / 10 });
+    const start = pts[0]!.at;
+    const end = receiverFeet(f, frames, mappings, field) ?? pts.at(-1)!.at;
+    const m = Math.round(Math.hypot(end[0] - start[0], end[1] - start[1]) * 10) / 10;
+    out.push({ flightId: f.flight_id, m, from: start, to: end, nearLanding: m >= LANDING_CHECK_M ? nearLanding(f, end, frames, mappings, field) : null });
   }
   return out;
+}
+
+function receiverFeet(f: FlightIn, frames: readonly TrackingFrame[], mappings: readonly (FrameMapping | null)[], field: FieldSpec): Vec2 | null {
+  if (f.receiver_track_id === null) return null;
+  const k = nearestMapped(frames, mappings, f.last_t);
+  const det = k >= 0 ? frames[k]!.dets.find((d) => d.track_id === f.receiver_track_id) : undefined;
+  if (!det) return null;
+  const h = mappings[k]!.homography;
+  const at = onMapPoint(h, feet(det.box), field, mirrors(h));
+  return at && onMap(field, at) ? at : null;
+}
+
+function nearLanding(f: FlightIn, landing: Vec2, frames: readonly TrackingFrame[], mappings: readonly (FrameMapping | null)[], field: FieldSpec): number | null {
+  const k = nearestMapped(frames, mappings, f.release?.t ?? f.first_t);
+  if (k < 0) return null;
+  const h = mappings[k]!.homography;
+  const xs = frames[k]!.dets.flatMap((d) => {
+    const at = onMapPoint(h, feet(d.box), field, mirrors(h));
+    return at && onMap(field, at) ? [at[0]] : [];
+  });
+  return xs.length ? xs.filter((x) => Math.abs(x - landing[0]) <= LANDING_NEAR_M).length / xs.length : null;
 }
 
 export interface MapInput {
