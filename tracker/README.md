@@ -172,6 +172,7 @@ FP16 is the default here too; it was checked against FP32 on ROCm, so compare on
 | `tracker retag RESULT [-o DIR] [--profile P] [--set K=V]` | Tag the people off the field again in a finished result (see [Off-field people](#off-field-people)): from its boxes only, CPU, no video, the tracks and boxes stay as they were. Writes over the folder unless `-o` names another. |
 | `tracker throws RESULT --video V [-o DIR] [--profile P] [--set disc.K=V]` | Find the disc flights and thrower candidates (see [Disc tracking](#disc-tracking-experimental)) in a result tracked without them, from the same video file and the result's own player boxes: CPU only, no detector, the tracks and boxes stay as they were. Writes over the folder unless `-o` names another. |
 | `tracker looks RESULT --video V [-o DIR]` | Add how each player looks (see [Appearance](#appearance)) to a result tracked without it, from the same video file: CPU only, no detector, the tracks and boxes stay as they were. Writes over the folder unless `-o` names another. |
+| `tracker masks RESULT --video V -o DIR [--model small] [--near] [--max-windows N]` | Re-check crossings and breaks with SAM 2 masks and rename track tails only where the masks are sure (see [Masks at crossings](#masks-at-crossings-experimental)). GPU, experimental; writes a new folder with `masks.json`. `--model color` is a dry run with a shirt-colour stand-in. |
 | `tracker quality RESULT` | Track-quality proxies for a result (see [Choosing defaults](#choosing-defaults)), plus disc flight counts when the job looked for the disc. |
 
 `doctor` prints, for example:
@@ -721,6 +722,26 @@ On the night clip at 7:58 this made one track of a player who had been two (15 t
 When one player passes in front of another the tracker can hand each ID to the other player, and a name given before the crossing carries on to the wrong person.
 After stitching, `crossings.py` finds every pair of tracks whose boxes overlapped (30% of the smaller box, 0.2 s or more) and came apart, and compares how each looked over the 3 s before and after (the appearance samples already taken, no second pass over the video). If each looks more like the other's earlier self (the swapped pairing at least 25% closer), both tracks are cut at the end of the crossing, and the app suggests names for the new pieces. Cutting is safe whichever way the truth goes; swapping the tails back is left to the coach (Swap here, and the app's Crossings list).
 `[postprocess] split_crossings = false` turns it off; the header's `stats.crossing_splits` counts the cuts. It needs `[appearance]`.
+
+### Masks at crossings (experimental)
+
+`tracker masks` (`masks.py`) follows Holmberg, "Selective Mask Propagation for Multi-Object Tracking" (arXiv 2606.13033): the box tracker is right most of the time, so a video segmentation model (SAM 2.1, Apache-2.0) runs only where identity is in doubt, and its answer is used only when it confidently contradicts the tracker. It runs on a finished result and its video, like `looks`, and writes a new folder.
+
+- **Windows.** BoT-SORT's matching costs are not kept, so doubt is read from the boxes: a track ending away from the frame edge with another starting within 3 s and 5 player heights (gap: a tracker break, or a cut from Crossings or Shirt switches above), and with `--near` also two tracks' box centres within 0.5 heights. Events sharing a track join into windows of at most 10 s, never across a scene cut.
+- **Masks.** Each window is cropped from the full-resolution frames around its players and scaled so a player is about 96 px tall (a 4K frame shrunk to SAM's 1024 px input leaves players a few pixels). SAM is seeded with each track's box at the last frame within 2 s before the window where the box overlaps no other, and followed to 1 s after it.
+- **Decision.** A seed is sure when, in each of the last 3 frames, one box holds at least half its mask, no other box more than 20%, and the mask's size is sane. A sure mask that ends on another track claims that track's boxes from where it settled there. Claims are applied only when every frame still has each id at most once: two continuing tracks swapped back, or a cut tail joined back to its head. Unsure, empty or clashing masks change nothing.
+- **Afterwards.** Appearance and thumbnails are read again for the changed result when it had them. `masks.json` lists every window, its seeds, where each mask landed and the outcome (`clean`, `swap`, `unsure`, `conflict`, `no-clear-seed`, `too-long`, `too-wide`).
+
+Setup on an NVIDIA machine: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-masks` (SAM 2.1 built against the CUDA torch, without its optional CUDA extension); checkpoints download into `models/sam2` on first use. Untested on ROCm. `scripts/masks-test.sh RESULT VIDEO NAMES.json` does the setup, a 20-window look, the whole film and `score-names` before and after in one go.
+
+```bash
+tracker masks out/practice --video practice.mp4 -o out/practice-masks --max-windows 50   # a quick look
+tracker score-names out/practice-masks out/practice naming.json                      # against the coach's names
+```
+
+What it can reach, from the coach's names on 10-21 (run1021, 915 tracks, 115 named; boxes only, no model run yet): of 99 places a named player moves to a new track, about 65 are across a scene cut and 14 more are gaps over 3 s, which masks cannot follow. That leaves 17 breaks within a shot under 3 s, and none of the named tracks holds two players (no swap inside a track). Gap windows reach 12 of the 17 with the head track seeded (6 with the first settings, 1.5 s and 3 heights), in 268 windows and about 11,000 model frames, against 12,110 tracked frames in the film. Near windows (`--near`) added 38,000 model frames and none of the 17.
+
+Measured once on 10-21 with SAM 2.1 small on an RTX 4090 (11 minutes): IDF1 0.828 to 0.856, but switches 30 to 37 and purity 1.000 to 0.990. Of the changes that touch named tracks, 8 joined the right player and 4 the wrong one, so it does not ship as is (`IMPOSSIBLE.md`). With a looks check (within 4.0) and new tracks joining from their first box, the 10-21 replay looked clean, but on 11-11, a film it was not shaped on, it joined 16 right and 15 wrong (IDF1 0.721 to 0.730, switches 341 to 349, purity 0.936 to 0.923): teammates' looks do not separate. Off the table until something tells teammates apart. A fix here moves at most about a sixth of the coach's re-naming on that film; cuts and long gaps are the rest.
 
 ### Shirt switches (games)
 
