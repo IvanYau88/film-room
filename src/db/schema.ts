@@ -19,7 +19,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
 import type { SectionKind } from "@/lib/sections";
-import type { GoalSource, GoalTeam, GoalVerdict } from "@/lib/goals";
+import type { GoalSource, GoalVerdict } from "@/lib/goals";
 import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
 import type { AnchorPoint, FieldId, Mat3, PitchSize, VenueMatch } from "@/tracking/field";
 import type { AnchorTrace } from "@/tracking/field-fit";
@@ -89,7 +89,8 @@ export const filmGoals = pgTable(
     // A player taken off the roster leaves the goal standing: it still counts in the score.
     scorerId: uuid("scorer_id").references(() => players.id, { onDelete: "set null" }),
     assistId: uuid("assist_id").references(() => players.id, { onDelete: "set null" }),
-    team: text("team").$type<GoalTeam>(),
+    /** The team that scored ("" for our own), on film with two teams; null in practice. */
+    team: text("team"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("film_goals_film_idx").on(t.filmId, t.atSec)],

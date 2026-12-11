@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { coachOnly } from "@/auth/server";
 import { getRepo } from "@/db";
-import { GOAL_SOURCES, GOAL_TEAMS, GOAL_VERDICTS } from "@/lib/goals";
+import { GOAL_SOURCES, GOAL_VERDICTS } from "@/lib/goals";
+import { filmTeams } from "@/lib/teams";
 import { HttpError, parseBody, route, type Ctx } from "../../../_lib";
 
 const putSchema = z
@@ -13,7 +14,7 @@ const putSchema = z
     source: z.enum(GOAL_SOURCES),
     scorerId: z.uuid().nullable().default(null),
     assistId: z.uuid().nullable().default(null),
-    team: z.enum(GOAL_TEAMS).nullable().default(null),
+    team: z.string().max(100).nullable().default(null),
   })
   .refine((g) => !g.scorerId || g.scorerId !== g.assistId, "A player cannot assist their own goal");
 
@@ -36,7 +37,11 @@ export const PUT = route(async (req: Request, { params }: Ctx) => {
   await coachOnly();
   const { id } = await params;
   const goal = await parseBody(req, putSchema);
-  const repo = await film(id);
+  const repo = await getRepo();
+  const found = await repo.getFilm(id);
+  if (!found) throw new HttpError(404, "Film not found");
+  const teams = filmTeams(found);
+  if (goal.team !== null && (teams.length < 2 || !teams.includes(goal.team))) throw new HttpError(400, "That team is not playing in this film");
   for (const playerId of [goal.scorerId, goal.assistId]) {
     if (playerId && !(await repo.getPlayer(playerId))) throw new HttpError(400, "That player is not on the roster");
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS } from "./field";
 import type { ThrowOnField } from "./field-map";
-import { caughtIn, goalStretches, pullFrom } from "./goals";
+import { caughtIn, goalStretches, goalWindows, openStretches, prefillGoal, pullFrom } from "./goals";
 import type { Throw } from "./throws";
 
 // USA Ultimate: 100.6 m back line to back line, end zones 18.3 m deep, so goal lines at 18.3 and 82.3.
@@ -123,5 +123,49 @@ describe("goal stretches", () => {
       [2, 120, 124, 76, 6, 0.5],
     ]);
     expect(goalStretches(throws, f, FIELDS.soccer, [])).toEqual([]);
+  });
+});
+
+describe("answered stretches", () => {
+  const stretch = { end: "B" as const, from: 100, to: 120, likely: null, why: "pull" as const };
+  it("drops a stretch the coach marked a goal or no goal in or near", () => {
+    expect(openStretches([stretch], [])).toEqual([stretch]);
+    expect(openStretches([stretch], [{ atSec: 110 }])).toEqual([]);
+    expect(openStretches([stretch], [{ atSec: 123 }])).toEqual([]);
+    expect(openStretches([stretch], [{ atSec: 130 }])).toEqual([stretch]);
+  });
+});
+
+describe("filling in a goal", () => {
+  const named = (flightId: number, endSec: number, thrower: string | null, receiver: string | null, incomplete = false): Throw => ({
+    ...thrown(flightId, endSec - 1, endSec, incomplete),
+    thrower: { trackId: null, playerId: thrower },
+    receiver: { trackId: null, playerId: receiver },
+  });
+
+  it("takes the scorer and the assist from the throw ending nearest the goal", () => {
+    const throws = [named(1, 100, "ana", "ben"), named(2, 106, "ben", "cy")];
+    expect(prefillGoal(throws, 106.5)).toEqual({ scorerId: "cy", assistId: "ben" });
+    expect(prefillGoal(throws, 103)).toEqual({ scorerId: null, assistId: null });
+  });
+
+  it("credits the throw before a bobble, not the scorer", () => {
+    const throws = [named(1, 100, "ana", "cy"), named(2, 101, "cy", "cy")];
+    expect(prefillGoal(throws, 101)).toEqual({ scorerId: "cy", assistId: "ana" });
+  });
+
+  it("skips a throw the coach marked incomplete", () => {
+    expect(prefillGoal([named(1, 100, "ana", null, true)], 100)).toEqual({ scorerId: null, assistId: null });
+  });
+});
+
+describe("windows to read", () => {
+  it("covers the film in overlapping windows no longer than the limit", () => {
+    expect(goalWindows(0, 700)).toEqual([
+      { start: 0, end: 300 },
+      { start: 285, end: 585 },
+      { start: 570, end: 700 },
+    ]);
+    expect(goalWindows(10, 200)).toEqual([{ start: 10, end: 200 }]);
   });
 });

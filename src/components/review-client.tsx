@@ -13,7 +13,7 @@ import { useCountedTitle } from "./use-counted-title";
 import { FilmPlayersSummary } from "./film-players";
 import { clipsCsv, csvFileName } from "@/lib/clips-csv";
 import { filmName } from "@/lib/film-title";
-import { isOurs, ourTeamOnly } from "@/lib/teams";
+import { filmTeams, isOurs, ourTeamOnly, rosterFor } from "@/lib/teams";
 import { clampSideWidth, minSideWidth, parseSideWidth, SIDE_DEFAULT, sideWidthFor } from "@/lib/side-width";
 import { loadOverlayFrames } from "./overlay-frames";
 import { completeMark, formatTime } from "@/lib/clip-range";
@@ -34,6 +34,8 @@ import { FieldOverlay, type AnchorDraft } from "./field-overlay";
 import { FieldPanel, type FieldInfo } from "./field-panel";
 import { TrackingOverlay } from "./tracking-overlay";
 import { ThrowsPanel } from "./throws-panel";
+import { GoalsPanel, type GoalDraft } from "./goals-panel";
+import { ScoringPanel } from "./scoring-panel";
 import { TrackingPanel, type TrackingState } from "./tracking-panel";
 import { useClipStrokes } from "@/hooks/use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
@@ -51,6 +53,7 @@ import { storedSetting, useStoredSetting } from "./stored-setting";
 import { CheckOverlay, DetectorTrainingPanel, draftResult, startCheck, type CheckDraft } from "./check-frame";
 import type { DetectorCheck } from "@/tracking/detector-checks";
 import type { Section } from "@/lib/sections";
+import type { FilmGoal } from "@/lib/goals";
 import { shotsOf } from "@/tracking/workload";
 import { shotIndexAt, shotStarts } from "@/tracking/shots";
 import type { LikelySwap } from "@/tracking/swaps";
@@ -89,6 +92,7 @@ interface Props {
 
 const NO_STROKES: Stroke[] = [];
 const NO_SECTIONS: Section[] = [];
+const NO_GOALS: FilmGoal[] = [];
 const NO_CHECKS: DetectorCheck[] = [];
 
 const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.localeCompare(b.createdAt);
@@ -158,6 +162,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   /** Practice sections of this film (`src/lib/sections.ts`), read once the screen opens. */
   const sectionsLoad = useApi<{ sections: Section[] }>(`/api/films/${film.id}/sections`);
   const sections = sectionsLoad.data?.sections ?? NO_SECTIONS;
+  /** Goals the coach marked (`src/lib/goals.ts`). */
+  const goalsLoad = useApi<{ goals: FilmGoal[] }>(`/api/films/${film.id}/goals`);
+  const goals = goalsLoad.data?.goals ?? NO_GOALS;
 
   // A line after an action; `actions` are quick fixes for it (Undo, "Other team instead").
   const [notice, setNotice] = useState<{
@@ -242,6 +249,17 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       setBusy(false);
     }
   }
+
+  const saveGoal = async (goal: GoalDraft): Promise<boolean> =>
+    (await run(async () => {
+      goalsLoad.set(await api<{ goals: FilmGoal[] }>(`/api/films/${film.id}/goals`, { method: "PUT", body: goal }));
+      return true;
+    })) ?? false;
+
+  const deleteGoal = (goal: FilmGoal) =>
+    run(async () => {
+      goalsLoad.set(await api<{ goals: FilmGoal[] }>(`/api/films/${film.id}/goals?id=${goal.id}`, { method: "DELETE" }));
+    });
 
   const saveSections = (next: Section[]) =>
     run(async () => {
@@ -1354,6 +1372,26 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         </div>
       )}
       <div hidden={tab !== "throws"} data-tab="throws" role="tabpanel" className="space-y-4">
+        {tracking?.run && (
+          <GoalsPanel
+            filmId={film.id}
+            roster={rosterFor(roster, film)}
+            teams={filmTeams(film)}
+            sections={sections}
+            goals={goals}
+            throws={throws?.throws ?? []}
+            span={[tracking.run.trackedSpan[0] + tracking.run.youtubeOffsetSec, tracking.run.trackedSpan[1] + tracking.run.youtubeOffsetSec]}
+            cuts={tracking.run.sceneCuts
+              .filter((c) => c > tracking.run!.trackedSpan[0] && c < tracking.run!.trackedSpan[1])
+              .map((c) => c + tracking.run!.youtubeOffsetSec)}
+            mapped={Boolean(field?.anchors.length)}
+            nowSec={nowSec}
+            busy={busy}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
+            onSave={saveGoal}
+            onDelete={(g) => void deleteGoal(g)}
+          />
+        )}
         {throws && throws.throws.length > 0 && (
           <ThrowsPanel
             throws={throws.throws}
@@ -1392,6 +1430,12 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         )}
       </div>
       <div hidden={tab !== "stats"} data-tab="stats" role="tabpanel" className="space-y-4">
+        <ScoringPanel
+          goals={goals}
+          sections={sections}
+          roster={rosterFor(roster, film).filter((p) => !ourTeamOnly(film) || isOurs(p))}
+          teams={filmTeams(film)}
+        />
         {tracking?.run && field && (
           <WorkloadPanel
             key={tracking.run.id}
