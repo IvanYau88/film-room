@@ -77,6 +77,9 @@ class TrackerSection(_Strict):
 class PostprocessSection(_Strict):
     stitch_max_gap_sec: float = Field(default=1.5, ge=0)
     stitch_max_dist_box_h: float = Field(default=1.5, ge=0)
+    # Join a track that starts on top of one ending at most this long after (one player boxed twice, then
+    # the old box lost; `postprocess.StitchParams.max_overlap_sec`). 0 turns it off.
+    stitch_max_overlap_sec: float = Field(default=0.4, ge=0)
     interpolate_max_gap_sec: float = Field(default=1.0, ge=0)
     min_track_sec: float = Field(default=1.0, ge=0)
     # Cut both tracks where two players crossed and each then looks like the other (`crossings.py`).
@@ -106,6 +109,15 @@ class CameraSection(_Strict):
     then listed in the result, boxes or not."""
 
     enabled: bool = True
+
+
+class OutlinesSection(_Strict):
+    """Each tracked player's outline (`outlines.py`), for the app's "Outlines" overlay: RF-DETR Seg on a crop
+    around every tracked box. It needs PyTorch on a GPU; on any other device it is skipped unless on_cpu."""
+
+    enabled: bool = True
+    variant: Literal["nano", "small", "medium", "large"] = "small"
+    on_cpu: bool = False
 
 
 class TeamsSection(_Strict):
@@ -138,6 +150,9 @@ class CrowdSection(_Strict):
     max_height_ratio: float = Field(default=0.6, gt=0, le=1)
     far_heights: float = Field(default=6.0, gt=0)
     far_max_height_ratio: float = Field(default=1.2, gt=0)
+    # A small track whose median distance from the core is under this many player heights is not tagged:
+    # in the middle of a stack a player is often half hidden, so their box is short (0 turns this off).
+    core_heights: float = Field(default=1.0, ge=0)
 
 
 class FieldSection(_Strict):
@@ -193,6 +208,16 @@ class DiscSection(_Strict):
     """
 
     enabled: bool = False
+    # Which finder proposes the disc: "motion" (newly bright blobs, `disc.py`), "net" (a network trained on
+    # `tracker disc-label` files with `tracker disc-train`, `disc_net.py`) or "both" (their candidates
+    # together). "net" and "both" need PyTorch and `net_model`; score them with `tracker disc-score`.
+    method: Literal["motion", "net", "both"] = "motion"
+    net_model: str | None = None
+    # Peak height that counts as a disc; unset uses the one the model chose on its held-back frames.
+    net_threshold: float | None = Field(default=None, gt=0, lt=1)
+    # Drop the network's candidates inside player boxes (grown by `box_margin`), as the motion finder does:
+    # white shoes and shirts. Off lets it find the disc leaving the hand, at the risk of more false ones.
+    net_skip_boxes: bool = True
     # How often the disc is looked for (capped at the video's frame rate), in its own pass over the video
     # when that is more often than players are tracked. 15 a second gave a short pass 4 or 5 sightings,
     # too few to keep (`min_points`); 30 doubles them. Each frame is compared with the one `compare_sec`
@@ -331,6 +356,7 @@ class FootageProfile(_Strict):
     field: FieldSection = FieldSection()
     camera: CameraSection = CameraSection()
     disc: DiscSection = DiscSection()
+    outlines: OutlinesSection = OutlinesSection()
 
     def player_px_at(self, frame_height: int) -> tuple[float, float]:
         """Expected player height range in pixels for a frame of this height."""

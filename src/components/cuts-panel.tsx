@@ -40,6 +40,14 @@ const TAIL_SEC = 1.5;
 /** The server reads at most this much at once (`.../tracking/cuts`). */
 const MAX_WINDOW_SEC = 300;
 
+/** A cut's timing grade in a few words, or null when it has none. */
+export function timingLabel(c: Pick<Cut, "timing">): string | null {
+  const t = c.timing;
+  if (!t) return null;
+  if (t.grade === "on-time") return "on time";
+  return `${t.grade === "late" ? "late" : "early"}: ${Math.abs(t.bestShiftSec).toFixed(1)} s ${t.grade === "late" ? "sooner" : "later"} was more open`;
+}
+
 /** What a cut did, in words: speed, distance and the room it made, in the coach's units. */
 export function cutSummary(c: Cut, units: Units = "us"): string {
   const parts = [formatSpeed(c.peakSpeedMs, units, 0, "km/h"), formatDistance(c.distanceM, units)];
@@ -47,6 +55,8 @@ export function cutSummary(c: Cut, units: Units = "us"): string {
     const gain = c.separationEndM - c.separationStartM;
     parts.push(`${gain >= 0 ? "got" : "lost"} ${formatDistance(Math.abs(gain), units, 1)} from the nearest defender`);
   }
+  const timing = c.timing === undefined ? null : timingLabel(c);
+  if (timing) parts.push(timing);
   return parts.join(", ");
 }
 
@@ -99,12 +109,13 @@ export function CutsPanel({ filmId, shot, names, onGo, onDraft }: Props) {
   const cuts = answer && !stale ? answer.cuts : [];
 
   return (
-    <details data-fold="cuts" className="glass rounded-xl p-3 text-sm">
+    <details data-fold="cuts" className="panel rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">Cuts</summary>
       <div className="mt-2 space-y-2">
         <p className="text-xs text-soft">
           A cut is a player without the disc bursting into a run ({units === "us" ? "4.4 yd/s²" : "4 m/s²"} or more, not braking). Found on the field map,
-          so the shot needs a field anchor. Some will be drills or chasing the disc: draft only the ones worth showing.
+          so the shot needs a field anchor. Some will be drills or chasing the disc: draft only the ones worth showing. Each is timed against the same
+          cut up to a second earlier or later: &quot;late&quot; means going sooner would have left them more open, &quot;early&quot; going later.
         </p>
         <button type="button" className={btn} disabled={busy || !shot} onClick={() => void find()}>
           {shot ? `Find cuts in this shot (${formatTime(shot.start)})` : "Play a shot to look for cuts"}

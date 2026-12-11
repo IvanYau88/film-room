@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import type { Player } from "@/lib/types";
 import type { NumberSummary } from "@/tracking/numbers";
@@ -32,20 +33,10 @@ const minutes = (sec: number) => (sec >= 60 ? `${(sec / 60).toFixed(1)} min` : `
  * read; the coach accepts them there. Shown only when the film's tracking has number reads.
  */
 export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
-  const [info, setInfo] = useState<NumbersInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(0);
+  const numbers = useApi<NumbersInfo>(`/api/films/${filmId}/tracking/numbers`, { version, failure: "Could not read the numbers", keep: true });
+  const info = numbers.data ?? null;
+  const error = numbers.error;
   const [note, setNote] = useState<string | null>(null);
-
-  useEffect(() => {
-    let stale = false;
-    api<NumbersInfo>(`/api/films/${filmId}/tracking/numbers`)
-      .then((r) => !stale && setInfo(r))
-      .catch((e: unknown) => !stale && setError(e instanceof Error ? e.message : "Could not read the numbers"));
-    return () => {
-      stale = true;
-    };
-  }, [filmId, version, loaded]);
 
   /** A number reads file (`scripts/number-votes.ts`): replaces the reads added to this film before. */
   async function loadReads(file: File) {
@@ -58,7 +49,7 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
         body: { votes, replace: true },
       });
       setNote(`Number reads added on ${tracks} ${tracks === 1 ? "track" : "tracks"}.`);
-      setLoaded((n) => n + 1);
+      numbers.reload();
     } catch (e) {
       setNote(e instanceof SyntaxError ? "That is not a number reads file." : e instanceof Error ? e.message : "Could not add the reads");
     }
@@ -87,7 +78,7 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
   if (!info) return null;
   if (!info.hasReads)
     return (
-      <details data-fold="numbers" className="glass rounded-xl p-3 text-sm">
+      <details data-fold="numbers" className="panel rounded-xl p-3 text-sm">
         <summary className="cursor-pointer font-semibold text-ink">Name by number</summary>
         <div className="mt-2 space-y-2">
           <p className="text-xs text-soft">No jersey numbers were read on this film yet.</p>
@@ -99,7 +90,7 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
   const total = info.players.reduce((s, p) => s + p.tracks, 0);
 
   return (
-    <details data-fold="numbers" className="glass rounded-xl p-3 text-sm" open={total > 0}>
+    <details data-fold="numbers" className="panel rounded-xl p-3 text-sm" open={total > 0}>
       <summary className="cursor-pointer font-semibold text-ink">
         Name by number{total > 0 && <span className="font-normal text-soft"> ({total} {total === 1 ? "track" : "tracks"})</span>}
       </summary>

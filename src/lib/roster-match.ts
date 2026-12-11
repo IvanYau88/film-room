@@ -47,7 +47,7 @@ function fuzzyDistance(spoken: string, name: string): number | null {
   return distance;
 }
 
-/** The whole mention, or any one of its words, can be the name ("Josh, number 4"). */
+/** The whole mention, or any one of its words, can be the name ("Joel, number 4"). */
 function mentionForms(mention: string): string[] {
   const whole = normalizeName(mention);
   const words = mention
@@ -89,7 +89,7 @@ export function matchName<P extends RosterEntry>(mention: string, roster: readon
 
 /**
  * Roster names spoken verbatim in free text. Exact only: fuzzy matching every
- * word would turn "bar" and "own" into Barr and Owen.
+ * word would turn "bar" into Bart.
  */
 export function findExactMentions<P extends RosterEntry>(text: string, roster: readonly P[]): P[] {
   const tokens = new Set(text.split(/\s+/).map(normalizeName).filter(Boolean));

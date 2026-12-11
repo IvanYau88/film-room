@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { loadFieldWindow, projectFieldLines, windowField } from "@/tracking/field-load";
-import { requireCoach } from "@/tracking/server";
+import { loadFieldWindow, projectFieldLines, projectLandmarks } from "@/tracking/field-load";
+import { requireAdmin } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { anchorField, checkAnchor } from "@/tracking/field";
 import { HttpError, isUuid, route, type Ctx } from "../../../../../_lib";
@@ -14,7 +14,7 @@ const NEAR_SEC = 0.5;
  * lines. With ?anchor=<id>, that anchor's own mapping (a proposed anchor, checked before accepting it).
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const url = new URL(req.url);
   const at = Number(url.searchParams.get("at"));
@@ -38,11 +38,17 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     if (best < 0 || Math.abs(f.t - t) < Math.abs(window.frames[best]!.t - t)) best = k;
   }
   const mapping = best >= 0 ? window.mappings[best] : null;
-  if (!mapping) return NextResponse.json({ mapped: false });
+  const anchor = mapping ? window.anchors.find((a) => a.id === mapping.anchorId) : undefined;
+  if (!mapping || !anchor) return NextResponse.json({ mapped: false });
+  const field = anchorField(anchor);
   return NextResponse.json({
     mapped: true,
     anchorId: mapping.anchorId,
     carrySec: mapping.carrySec,
-    lines: projectFieldLines(mapping, windowField(window)),
+    lines: projectFieldLines(mapping, field),
+    // Where each mark is by this mapping, to start an anchor here from it ("Adjust here").
+    marks: projectLandmarks(mapping, field),
+    field: anchor.field,
+    size: anchor.size ?? null,
   });
 });

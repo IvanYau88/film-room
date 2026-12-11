@@ -84,6 +84,8 @@ enabled = true
 max_height_ratio = 0.6
 far_heights = 6.0
 far_max_height_ratio = 1.2
+# A small track within 1 player height of the core (median) is spared: a half-hidden player in a stack.
+core_heights = 1.0
 
 [disc]
 # Experimental, off by default: the disc in flight, found from motion (tracker README, "Disc tracking").

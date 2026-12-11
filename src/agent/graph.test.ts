@@ -4,7 +4,7 @@ import { runAgentTurn, resolveMentions } from "./graph";
 import { MemoryClipStore, fakeLlm, words } from "./testing";
 import type { AgentInput } from "./types";
 
-const NAMES = ["Josh", "Ryan", "Owen", "Riley", "Sureyya"];
+const NAMES = ["Joel", "Rory", "Otis", "Remy", "Selene"];
 const roster = NAMES.map((name) => ({ id: name.toLowerCase(), name }));
 
 const input = (text: string, start = 100): AgentInput => ({
@@ -28,8 +28,8 @@ describe("voice agent graph", () => {
   it("drafts a pending clip from a comment: backed-up start, segment end, tag and summary", async () => {
     const store = new MemoryClipStore();
     const events = await runAgentTurn(
-      { llm: llmFor({ mentions: ["Ryan"] }), clips: store },
-      input("Ryan was late on the swing to the break side"),
+      { llm: llmFor({ mentions: ["Rory"] }), clips: store },
+      input("Rory was late on the swing to the break side"),
     );
 
     expect(events.map((e) => e.type)).toEqual(["drafted"]);
@@ -37,9 +37,9 @@ describe("voice agent graph", () => {
     expect(clip).toBeDefined();
     expect(clip!.startSec).toBe(100 - DRAFT_LEAD_SECONDS);
     expect(clip!.endSec).toBeCloseTo(109.9);
-    expect(clip!.playerIds).toEqual(["ryan"]);
+    expect(clip!.playerIds).toEqual(["rory"]);
     expect(clip!.draft).toMatchObject({ tag: "negative", note: "Late swing to the break side." });
-    expect(clip!.draft!.transcript).toContain("Ryan was late");
+    expect(clip!.draft!.transcript).toContain("Rory was late");
   });
 
   it("is not blocked by a failing LLM: segmentation and drafting fall back and say so", async () => {
@@ -52,16 +52,16 @@ describe("voice agent graph", () => {
         throw new Error("down");
       },
     });
-    const events = await runAgentTurn({ llm, clips: store }, input("Owen made a really smart cut there"));
+    const events = await runAgentTurn({ llm, clips: store }, input("Otis made a really smart cut there"));
     expect(events.filter((e) => e.type === "notice")).toHaveLength(2);
-    expect(store.clips[0]!.draft).toMatchObject({ tag: "coaching", note: "Owen made a really smart cut there" });
-    expect(store.clips[0]!.playerIds).toEqual(["owen"]);
+    expect(store.clips[0]!.draft).toMatchObject({ tag: "coaching", note: "Otis made a really smart cut there" });
+    expect(store.clips[0]!.playerIds).toEqual(["otis"]);
   });
 
   it("finds roster names spoken verbatim even when the segmenter missed them", async () => {
     const store = new MemoryClipStore();
-    await runAgentTurn({ llm: llmFor({ mentions: [] }), clips: store }, input("Josh and Owen both ran the same lane"));
-    expect(store.clips[0]!.playerIds.sort()).toEqual(["josh", "owen"]);
+    await runAgentTurn({ llm: llmFor({ mentions: [] }), clips: store }, input("Joel and Otis both ran the same lane"));
+    expect(store.clips[0]!.playerIds.sort()).toEqual(["joel", "otis"]);
   });
 
   it("does not guess unknown names: they are surfaced on the clip", async () => {
@@ -73,25 +73,32 @@ describe("voice agent graph", () => {
 
   it("does not guess between equally close names", async () => {
     const ambiguousRoster = [
-      { id: "josh", name: "Josh" },
-      { id: "joss", name: "Joss" },
+      { id: "joel", name: "Joel" },
+      { id: "joey", name: "Joey" },
     ];
     const store = new MemoryClipStore();
     await runAgentTurn(
-      { llm: llmFor({ mentions: ["Jos"] }), clips: store },
-      { ...input("Jos was open on the break the whole time"), roster: ambiguousRoster },
+      { llm: llmFor({ mentions: ["Joe"] }), clips: store },
+      { ...input("Joe was open on the break the whole time"), roster: ambiguousRoster },
     );
     const clip = store.clips[0]!;
     expect(clip.playerIds).toEqual([]);
-    expect(clip.unresolved[0]).toMatchObject({ mention: "Jos", reason: "ambiguous" });
-    expect(clip.unresolved[0]!.candidateIds.sort()).toEqual(["josh", "joss"]);
+    expect(clip.unresolved[0]).toMatchObject({ mention: "Joe", reason: "ambiguous" });
+    expect(clip.unresolved[0]!.candidateIds.sort()).toEqual(["joel", "joey"]);
   });
 
-  it("matches a clear misspelling but reports it as heard", () => {
-    const result = resolveMentions(["Suraya"], "Suraya got open", roster);
-    expect(result.playerIds).toEqual(["sureyya"]);
-    expect(result.fuzzy).toEqual([{ heard: "Suraya", playerId: "sureyya" }]);
-    expect(result.unresolved).toEqual([]);
+  it("offers a close name for the reviewer to confirm, never applies it", () => {
+    const result = resolveMentions(["Selin"], "Selin got open", roster);
+    expect(result.playerIds).toEqual([]);
+    expect(result.fuzzy).toEqual([{ heard: "Selin", playerId: "selene" }]);
+    expect(result.unresolved).toEqual([{ mention: "Selin", reason: "near", candidateIds: ["selene"] }]);
+  });
+
+  it("does not put a name that is not on the roster on the nearest player", () => {
+    // "Tory" is one letter from Rory, but may well be someone else.
+    const result = resolveMentions(["Tory"], "Tory cut deep", roster);
+    expect(result.playerIds).toEqual([]);
+    expect(result.unresolved).toEqual([{ mention: "Tory", reason: "near", candidateIds: ["rory"] }]);
   });
 
   describe("voice commands", () => {
@@ -114,6 +121,22 @@ describe("voice agent graph", () => {
       expect(store.clips).toHaveLength(1);
     });
 
+    it("undo never deletes an accepted clip", async () => {
+      const store = new MemoryClipStore();
+      store.seed("film1", { id: "voice1", voice: true, pending: false });
+      const events = await runAgentTurn({ llm: llmFor(), clips: store }, input("Undo that."));
+      expect(events).toEqual([{ type: "notice", message: expect.stringContaining("already accepted") }]);
+      expect(store.clips.map((c) => c.id)).toEqual(["voice1"]);
+    });
+
+    it("longer and mark leave an accepted clip alone", async () => {
+      const store = new MemoryClipStore();
+      store.seed("film1", { id: "c", startSec: 20, endSec: 30, playerIds: ["joel"], pending: false });
+      await runAgentTurn({ llm: llmFor(), clips: store }, input("Make that clip longer."));
+      await runAgentTurn({ llm: llmFor(), clips: store }, input("Mark that for Rory."));
+      expect(store.clips[0]).toMatchObject({ startSec: 20, endSec: 30, playerIds: ["joel"] });
+    });
+
     it("make that clip longer extends the latest clip within the film", async () => {
       const store = new MemoryClipStore();
       store.seed("film1", { id: "c", startSec: 20, endSec: 30 });
@@ -123,9 +146,9 @@ describe("voice agent graph", () => {
 
     it("mark that for <name> adds the player and surfaces unknown names", async () => {
       const store = new MemoryClipStore();
-      store.seed("film1", { id: "c", playerIds: ["josh"] });
-      await runAgentTurn({ llm: llmFor(), clips: store }, input("Mark that for Ryan and Dave."));
-      expect(store.clips[0]!.playerIds.sort()).toEqual(["josh", "ryan"]);
+      store.seed("film1", { id: "c", playerIds: ["joel"] });
+      await runAgentTurn({ llm: llmFor(), clips: store }, input("Mark that for Rory and Dave."));
+      expect(store.clips[0]!.playerIds.sort()).toEqual(["joel", "rory"]);
       expect(store.clips[0]!.unresolved).toEqual([{ mention: "Dave", reason: "unknown", candidateIds: [] }]);
     });
 
@@ -134,7 +157,7 @@ describe("voice agent graph", () => {
       store.seed("film1", { id: "c", startSec: 20, endSec: 30 });
       const events = await runAgentTurn(
         { llm: llmFor({ tag: "positive" }), clips: store },
-        input("Make that clip longer. Owen made a great cut there."),
+        input("Make that clip longer. Otis made a great cut there."),
       );
       expect(events.map((e) => e.type)).toEqual(["extended", "drafted"]);
       expect(store.clips).toHaveLength(2);

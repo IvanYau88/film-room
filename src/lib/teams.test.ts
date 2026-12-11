@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { filmTeams, isOurs, otherTeams, rosterFor, ourTeamOnly } from "./teams";
 
 const players = [
-  { id: "1", name: "Connor" },
-  { id: "2", name: "Connor", team: "Colorado" },
+  { id: "1", name: "Cormac" },
+  { id: "2", name: "Cormac", team: "Colorado" },
   { id: "3", name: "Tom", team: "Carleton" },
-  { id: "4", name: "Asher", team: "" },
+  { id: "4", name: "Aspen", team: "" },
 ];
 
 describe("teams", () => {

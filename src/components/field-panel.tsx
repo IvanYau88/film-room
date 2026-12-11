@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
-import type { FieldAnchor, FieldId, FieldSpec, Landmark, PitchFit } from "@/tracking/field";
+import type { AnchorPoint, FieldAnchor, FieldId, FieldSpec, Landmark, PitchFit, PitchSize } from "@/tracking/field";
 import { MIN_CIRCLE_CLICKS, MIN_LINE_CLICKS, type FeatureId } from "@/tracking/field-fit";
 import type { PlayerMetrics, TeamMetrics } from "@/tracking/field-metrics";
 import type { AnchorDraft } from "./field-overlay";
@@ -96,13 +96,58 @@ export function FieldPanel({
 
   const firstMark = (id: FieldId) => {
     const marks = info.fields.find((f) => f.id === id)?.landmarks ?? [];
-    return (marks[2] ?? marks[0])?.id ?? null;
+    // An anchor starts on the first landmark in the list; the coach can pick another before clicking.
+    return marks[0]?.id ?? null;
   };
 
   const start = () => {
     setError(null);
     setNotice(null);
     onDraft({ t: nowSec, field: fieldId, points: [], next: firstMark(fieldId), traces: [], tracing: null });
+  };
+
+  // Start an anchor on this frame with every mark where the lines put them now, to drag the ones that are off.
+  const adjustHere = async () => {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const at = Math.round(nowSec * 10) / 10;
+      const v = await api<{ mapped: boolean; marks?: AnchorPoint[]; field?: FieldId; size?: PitchSize | null }>(
+        `/api/films/${filmId}/tracking/field/view?at=${at}`,
+      );
+      if (!v.mapped || !v.marks || !v.field) {
+        setError("No field lines here to adjust: anchor this frame instead");
+        return;
+      }
+      onDraft({ t: nowSec, field: v.field, size: v.size ?? null, points: v.marks, next: null, traces: [], tracing: null });
+      setNotice(
+        v.marks.length < 4
+          ? `Only ${v.marks.length} field mark${v.marks.length === 1 ? " is" : "s are"} in the picture here; an anchor needs 4. Trace a line, or adjust where more marks show.`
+          : "Every mark in the picture is placed where the lines put it. Drag the ones that are off onto their spot, then save.",
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the field lines");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Reopen a saved anchor at its frame to move a mark; saving replaces it.
+  const edit = (a: FieldAnchor) => {
+    setError(null);
+    setNotice("Drag a mark to move it, then save: the anchor is replaced.");
+    onGo(a.t);
+    onDraft({
+      t: a.t,
+      field: a.field,
+      size: a.size ?? null,
+      points: a.points,
+      next: null,
+      traces: a.traces ?? [],
+      tracing: null,
+      replaces: a.id,
+    });
   };
 
   const typedSize = () => {
@@ -126,7 +171,8 @@ export function FieldPanel({
           field: draft.field,
           points: draft.points,
           traces: draft.traces.filter((tr) => tr.image.length > 0),
-          size: soccer ? typedSize() : null,
+          size: soccer ? (typedSize() ?? draft.size ?? null) : null,
+          ...(draft.replaces ? { replaces: draft.replaces } : {}),
         },
       });
       onAnchors(res.anchors);
@@ -307,7 +353,8 @@ export function FieldPanel({
               disabled={busy || (draft.points.length < 4 && !draft.traces.some((tr) => tr.image.length > 0))}
               onClick={save}
             >
-              Save anchor ({draft.points.length} marks{draft.traces.length > 0 ? `, ${draft.traces.length} lines` : ""})
+              {draft.replaces ? "Save changes" : "Save anchor"} ({draft.points.length} marks
+              {draft.traces.length > 0 ? `, ${draft.traces.length} lines` : ""})
             </button>
             <button
               type="button"
@@ -338,6 +385,17 @@ export function FieldPanel({
           <button type="button" className={btn} onClick={start}>
             Anchor this frame
           </button>
+          {anchors.length > 0 && (
+            <button
+              type="button"
+              className={btn}
+              disabled={busy}
+              onClick={adjustHere}
+              title="Start an anchor here with the marks where the lines put them now, and drag the ones that are off"
+            >
+              Adjust here
+            </button>
+          )}
         </div>
       )}
 
@@ -371,6 +429,11 @@ export function FieldPanel({
               >
                 Save as venue
               </a>
+              {a.points.length > 0 && (
+                <button type="button" className="text-xs text-soft underline" disabled={busy} onClick={() => edit(a)}>
+                  Edit
+                </button>
+              )}
               <button type="button" className="text-xs text-soft underline" disabled={busy} onClick={() => remove(a)}>
                 Remove
               </button>

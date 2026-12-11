@@ -5,7 +5,7 @@ import { clearSpans, proposeFix, type Span } from "@/tracking/conflict-fix";
 import { conflictKey, nameConflicts } from "@/tracking/conflicts";
 import { notToName } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 async function load(id: string) {
@@ -15,7 +15,7 @@ async function load(id: string) {
   const [tracks, labels] = await Promise.all([repo.getTrackEnds(run.id), repo.listTrackLabels(run.id)]);
   const hidden = new Set(notToName(run));
   const byId = new Map(tracks.map((t) => [t.trackId, t]));
-  const params = linkParamsFor(run.appearanceMethod);
+  const params = linkParamsFor(run.appearanceMethod, run.appearanceLinks);
   const conflicts = nameConflicts(labels, hidden).map((c) => ({ ...c, fix: proposeFix(c, byId, labels, hidden, params) }));
   return { repo, run, labels, conflicts, byId };
 }
@@ -25,7 +25,7 @@ async function load(id: string) {
  * with the box that looks more like the player (`proposeFix`; `sure` when the looks settle it).
  */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const { run, conflicts, byId } = await load(id);
   const offset = run.youtubeOffsetSec;
@@ -58,7 +58,7 @@ const bodySchema = z.union([
 
 /** Settle clashes: clear the name from the losing box over the clash only. Clashes already gone are skipped. */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, bodySchema);
   const { repo, run, labels, conflicts } = await load(id);

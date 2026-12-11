@@ -11,7 +11,7 @@ interface Props {
   drafted: number[];
   roster: Player[];
   busy: boolean;
-  /** Pause on the release so the coach can name the players (or watch the throw). */
+  /** Pause on the release, to see (and for an admin, name) who threw and caught it. */
   onGo: (t: Throw) => void;
   onPlay: (t: Throw) => void;
   onDraft: () => void;
@@ -19,23 +19,27 @@ interface Props {
   onPickThrower: (t: Throw, pick: number | { playerId: string } | null) => void;
   /** Set who caught it from the roster, "incomplete", or null to go back to the tracker's guess. */
   onPickReceiver: (t: Throw, receiver: { playerId: string } | "incomplete" | null) => void;
+  /** Whoever names players on the video (an admin): a coach picks the players from the lists only. */
+  canNameBoxes: boolean;
 }
 
 const STATUS_TEXT: Record<ThrowStatus, string> = {
   drafted: "Drafted",
   ready: "Ready to draft",
-  "needs-names": "Name the players",
+  "needs-names": "Pick the players",
   "no-players": "No players near the disc",
 };
 
 /** The disc flights the tracker found, and one button to draft clips for those between named players. */
-export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft, onPickThrower, onPickReceiver }: Props) {
+export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft, onPickThrower, onPickReceiver, canNameBoxes }: Props) {
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const done = new Set(drafted);
   const statuses = throws.map((t) => throwStatus(t, names, done));
   const ready = statuses.filter((s) => s === "ready").length;
-  const end = (e: Throw["thrower"]) => (e.playerId ? (names.get(e.playerId) ?? "Unknown") : e.trackId ? `track ${e.trackId}` : "?");
-  const candidate = (c: ThrowCandidate) => (c.playerId ? (names.get(c.playerId) ?? "Unknown") : `track ${c.trackId}`);
+  // A track number means something only to whoever can name that box on the video.
+  const unnamed = (trackId: number) => (canNameBoxes ? `track ${trackId}` : "unnamed player");
+  const end = (e: Throw["thrower"]) => (e.playerId ? (names.get(e.playerId) ?? "Unknown") : e.trackId ? unnamed(e.trackId) : "?");
+  const candidate = (c: ThrowCandidate) => (c.playerId ? (names.get(c.playerId) ?? "Unknown") : unnamed(c.trackId));
 
   return (
     <Fold
@@ -54,7 +58,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
     >
       <p className="mt-1 text-xs text-soft">
         Found from the disc&apos;s motion, so some are missed and a few are not throws. A clip is drafted only when both
-        players are named; open a throw and click a box to name someone. The tracker&apos;s best guess at the thrower comes
+        players are named: {canNameBoxes ? "open a throw and click a box to name someone" : "pick them from the lists"}. The tracker&apos;s best guess at the thrower comes
         first, with the other likely throwers offered next to it: pick one if it is them. The receiver is often wrong (the
         tracker loses the disc in the catch), so set it from the list when it is.
       </p>
@@ -63,7 +67,8 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
           <ul className="divide-y divide-line text-sm">
             {throws.map((t, i) => {
               const status = statuses[i]!;
-              const alternatives = status === "drafted" ? [] : throwerAlternatives(t);
+              // Picking an unnamed candidate helps only someone who can then name it.
+              const alternatives = status === "drafted" ? [] : throwerAlternatives(t).filter((c) => canNameBoxes || c.playerId);
               return (
                 <li key={t.flightId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
                   <button type="button" className="tnum font-mono text-accent underline" onClick={() => onPlay(t)} title="Play this throw">
@@ -77,10 +82,10 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                       {t.incomplete ? "incomplete" : end(t.receiver)}
                     </span>
                   </span>
-                  <span className={`text-xs ${status === "ready" ? "text-accent" : "text-soft"}`}>{STATUS_TEXT[status]}</span>
+                  <span className={`text-xs ${status === "ready" ? "text-accent" : "text-soft"}`}>{status === "needs-names" && canNameBoxes ? "Name the players" : STATUS_TEXT[status]}</span>
                   {status === "needs-names" && (
                     <button type="button" className={`${btn} min-h-9`} onClick={() => onGo(t)}>
-                      Name
+                      {canNameBoxes ? "Name" : "Show"}
                     </button>
                   )}
                   {status !== "drafted" && (

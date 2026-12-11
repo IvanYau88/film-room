@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { formatTime } from "@/lib/clip-range";
 
 interface Gap {
@@ -20,26 +20,11 @@ interface Coverage {
  * middle. Reloaded whenever the anchors change (`anchorsKey`).
  */
 export function FieldGaps({ filmId, anchorsKey, onGo }: { filmId: string; anchorsKey: string; onGo: (t: number) => void }) {
-  const [coverage, setCoverage] = useState<{ key: string; c: Coverage } | null>(null);
-  const [error, setError] = useState<{ key: string; message: string } | null>(null);
+  const gaps = useApi<Coverage>(`/api/films/${filmId}/tracking/field/gaps`, { version: anchorsKey, failure: "Could not find the gaps" });
   const [showAll, setShowAll] = useState(false);
 
-  useEffect(() => {
-    let stop = false;
-    api<Coverage>(`/api/films/${filmId}/tracking/field/gaps`)
-      .then((c) => {
-        if (!stop) setCoverage({ key: anchorsKey, c });
-      })
-      .catch((e: unknown) => {
-        if (!stop) setError({ key: anchorsKey, message: e instanceof Error ? e.message : "Could not find the gaps" });
-      });
-    return () => {
-      stop = true;
-    };
-  }, [filmId, anchorsKey]);
-
-  const loading = coverage?.key !== anchorsKey && error?.key !== anchorsKey;
-  const c = coverage?.c;
+  const loading = gaps.loading;
+  const c = gaps.data;
   const byLength = c ? [...c.gaps].sort((a, b) => b.end - b.start - (a.end - a.start)) : [];
   const shown = showAll ? byLength : byLength.slice(0, 6);
   const unmapped = byLength.reduce((s, g) => s + g.end - g.start, 0);
@@ -51,8 +36,8 @@ export function FieldGaps({ filmId, anchorsKey, onGo }: { filmId: string; anchor
         <span className="text-xs text-soft">
           {loading
             ? "Finding the stretches with no field lines..."
-            : error?.key === anchorsKey
-              ? error.message
+            : gaps.error
+              ? gaps.error
               : c && c.gaps.length === 0
                 ? `${Math.round(c.mappedShare * 100)}% of the film is mapped. No gaps of 5 s or more.`
                 : c

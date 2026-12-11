@@ -97,16 +97,16 @@ describe("words", () => {
       { text: " [BLANK_AUDIO]", start: 0, end: 1 },
       { text: " (music)", start: 1, end: 2 },
       { text: " ♪", start: 2, end: 3 },
-      { text: " Josh", start: 3, end: 3.4 },
+      { text: " Joel", start: 3, end: 3.4 },
     ];
-    expect(dropNonSpeech(words).map((w) => w.text)).toEqual([" Josh"]);
+    expect(dropNonSpeech(words).map((w) => w.text)).toEqual([" Joel"]);
   });
 
   it("spreads text evenly over the chunk when the model gives no word times", () => {
-    expect(spreadWords("nice cut Josh", 3)).toEqual([
+    expect(spreadWords("nice cut Joel", 3)).toEqual([
       { text: "nice", start: 0, end: 1 },
       { text: "cut", start: 1, end: 2 },
-      { text: "Josh", start: 2, end: 3 },
+      { text: "Joel", start: 2, end: 3 },
     ]);
     expect(spreadWords("  ", 3)).toEqual([]);
   });

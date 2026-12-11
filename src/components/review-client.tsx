@@ -1,9 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
-import { isOurs, ourTeamOnly } from "@/lib/teams";
+import { readyDrafts } from "@/lib/ready-drafts";
+import { filterClips, NO_FILTER, type ClipFilter } from "@/lib/clip-filter";
+import { SavedClipFilter } from "./saved-clip-filter";
+import { withPlayer } from "@/lib/bulk-players";
+import { BulkPlayersBar } from "./bulk-players";
+import { useCountedTitle } from "./use-counted-title";
+import { FilmPlayersSummary } from "./film-players";
+import { clipsCsv, csvFileName } from "@/lib/clips-csv";
+import { filmName } from "@/lib/film-title";
+import { filmTeams, isOurs, ourTeamOnly, rosterFor } from "@/lib/teams";
 import { clampSideWidth, minSideWidth, parseSideWidth, SIDE_DEFAULT, sideWidthFor } from "@/lib/side-width";
 import { loadOverlayFrames } from "./overlay-frames";
 import { completeMark, formatTime } from "@/lib/clip-range";
@@ -24,15 +34,18 @@ import { FieldOverlay, type AnchorDraft } from "./field-overlay";
 import { FieldPanel, type FieldInfo } from "./field-panel";
 import { TrackingOverlay } from "./tracking-overlay";
 import { ThrowsPanel } from "./throws-panel";
+import { GoalsPanel, type GoalDraft } from "./goals-panel";
+import { ScoringPanel } from "./scoring-panel";
 import { TrackingPanel, type TrackingState } from "./tracking-panel";
-import { useClipStrokes } from "./use-clip-strokes";
+import { useClipStrokes } from "@/hooks/use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
+import { FieldMap } from "./field-map";
 import { NamingProgressPanel } from "./naming-progress";
 import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
-import { AnchorZoom } from "./anchor-zoom";
+import { VideoZoom } from "./video-zoom";
 import { MainFollow } from "./main-follow";
 import { useFoldMemory } from "./fold";
 import { SideDivider } from "./side-divider";
@@ -40,6 +53,7 @@ import { storedSetting, useStoredSetting } from "./stored-setting";
 import { CheckOverlay, DetectorTrainingPanel, draftResult, startCheck, type CheckDraft } from "./check-frame";
 import type { DetectorCheck } from "@/tracking/detector-checks";
 import type { Section } from "@/lib/sections";
+import type { FilmGoal } from "@/lib/goals";
 import { shotsOf } from "@/tracking/workload";
 import { shotIndexAt, shotStarts } from "@/tracking/shots";
 import type { LikelySwap } from "@/tracking/swaps";
@@ -55,6 +69,8 @@ import type { QueueItem } from "@/tracking/queue";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnPrimary } from "./ui";
+import { SpeedControl, useSpeed } from "./speed-control";
+import { saveFile, textDataUrl } from "./save-file";
 import { MicButton, VoicePanel } from "./voice-panel";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 
@@ -67,9 +83,17 @@ interface Props {
   speech: SpeechConfig;
   /** Present only while tracking is enabled on the server; without it the screen works as before. */
   tracking?: TrackingState;
+  /**
+   * An admin also names players on the video, sets up the field and sees the tracker's own panels. A coach
+   * sees the names, the map, the stats and the throws that work gives them, and changes none of it.
+   */
+  admin: boolean;
 }
 
 const NO_STROKES: Stroke[] = [];
+const NO_SECTIONS: Section[] = [];
+const NO_GOALS: FilmGoal[] = [];
+const NO_CHECKS: DetectorCheck[] = [];
 
 const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.localeCompare(b.createdAt);
 
@@ -84,7 +108,7 @@ const tabSetting = storedSetting<ReviewTab | null>("film-room:review-tab", (raw)
 /** The width of the panel column beside the video (theater off, desktop). */
 const sideWidthSetting = storedSetting<number>("film-room:side-width", parseSideWidth, (w) => String(w));
 
-export function ReviewClient({ film: initialFilm, initialClips, roster, teams = [], speech, tracking: initialTracking }: Props) {
+export function ReviewClient({ film: initialFilm, initialClips, roster, teams = [], speech, tracking: initialTracking, admin }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const [film, setFilm] = useState(initialFilm);
   // Names just given, shown before the server's boxes come back (`TrackingOverlay`).
@@ -102,6 +126,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   // Theater off (the default): video and clips on the left, the other panels in a column on the right that the
   // coach can widen. Theater on: the video spans the window and everything is below it. Remembered per browser.
   const [theater] = useStoredSetting(theaterSetting, false);
+  const speed = useSpeed();
   const toggleTheater = useCallback(() => theaterSetting.set(!theaterSetting.get()), []);
   const [tabChoice, setTab] = useStoredSetting(tabSetting, null);
   const [storedSideWidth, setSideWidth] = useStoredSetting(sideWidthSetting, SIDE_DEFAULT);
@@ -135,7 +160,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [picked, setPicked] = useState<{ box: OverlayBox; atSec: number } | null>(null);
   const [labelVersion, setLabelVersion] = useState(0);
   /** Practice sections of this film (`src/lib/sections.ts`), read once the screen opens. */
-  const [sections, setSections] = useState<Section[]>([]);
+  const sectionsLoad = useApi<{ sections: Section[] }>(`/api/films/${film.id}/sections`);
+  const sections = sectionsLoad.data?.sections ?? NO_SECTIONS;
+  /** Goals the coach marked (`src/lib/goals.ts`). */
+  const goalsLoad = useApi<{ goals: FilmGoal[] }>(`/api/films/${film.id}/goals`);
+  const goals = goalsLoad.data?.goals ?? NO_GOALS;
 
   // A line after an action; `actions` are quick fixes for it (Undo, "Other team instead").
   const [notice, setNotice] = useState<{
@@ -153,7 +182,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [followClip, setFollowClip] = useState<Clip | null>(null);
   // The coach's copy of the original file, for follow-crop. Chosen per visit; it never leaves the device.
   const [reviewFile, setReviewFile] = useState<File | null>(null);
-  const [throwData, setThrowData] = useState<{ key: string; throws: Throw[]; drafted: number[] } | null>(null);
   const [durationSec, setDurationSec] = useState(film.durationSec ?? 0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [markStart, setMarkStart] = useState<number | null>(null);
@@ -202,7 +230,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   );
 
   const pending = useMemo(() => clips.filter((c) => c.status === "pending").sort(byStart), [clips]);
+  // "(2) Practice - Film Room" in the tab while drafts wait.
+  useCountedTitle(pending.length);
+  const ready = useMemo(() => readyDrafts(pending), [pending]);
   const accepted = useMemo(() => clips.filter((c) => c.status === "accepted").sort(byStart), [clips]);
+  // The saved list narrowed to one kind and/or player (the CSV still has every clip).
+  const [savedFilter, setSavedFilter] = useState<ClipFilter>(NO_FILTER);
+  const shownSaved = useMemo(() => filterClips(accepted, savedFilter), [accepted, savedFilter]);
 
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
     setBusy(true);
@@ -216,46 +250,36 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     }
   }
 
-  useEffect(() => {
-    let cancelled = false;
-    api<{ sections: Section[] }>(`/api/films/${film.id}/sections`)
-      .then((r) => !cancelled && setSections(r.sections))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [film.id]);
+  const saveGoal = async (goal: GoalDraft): Promise<boolean> =>
+    (await run(async () => {
+      goalsLoad.set(await api<{ goals: FilmGoal[] }>(`/api/films/${film.id}/goals`, { method: "PUT", body: goal }));
+      return true;
+    })) ?? false;
+
+  const deleteGoal = (goal: FilmGoal) =>
+    run(async () => {
+      goalsLoad.set(await api<{ goals: FilmGoal[] }>(`/api/films/${film.id}/goals?id=${goal.id}`, { method: "DELETE" }));
+    });
+
   const saveSections = (next: Section[]) =>
     run(async () => {
-      const r = await api<{ sections: Section[] }>(`/api/films/${film.id}/sections`, { method: "PUT", body: { sections: next } });
-      setSections(r.sections);
+      sectionsLoad.set(await api<{ sections: Section[] }>(`/api/films/${film.id}/sections`, { method: "PUT", body: { sections: next } }));
     });
 
   // Frames checked for training the person detector (`check-frame.tsx`), and the frame being checked.
-  const [checks, setChecks] = useState<DetectorCheck[]>([]);
-  const [checkDraft, setCheckDraft] = useState<CheckDraft | null>(null);
   const hasRun = Boolean(initialTracking?.run);
-  useEffect(() => {
-    if (!hasRun) return;
-    let cancelled = false;
-    api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks`)
-      .then((r) => !cancelled && setChecks(r.checks))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [film.id, hasRun]);
+  const checksLoad = useApi<{ checks: DetectorCheck[] }>(hasRun && admin ? `/api/films/${film.id}/tracking/checks` : null);
+  const checks = checksLoad.data?.checks ?? NO_CHECKS;
+  const [checkDraft, setCheckDraft] = useState<CheckDraft | null>(null);
   const saveCheck = () =>
     run(async () => {
       if (!checkDraft) return;
-      const r = await api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks`, { method: "PUT", body: draftResult(checkDraft) });
-      setChecks(r.checks);
+      checksLoad.set(await api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks`, { method: "PUT", body: draftResult(checkDraft) }));
       setCheckDraft(null);
     });
   const deleteCheck = (c: DetectorCheck) =>
     run(async () => {
-      const r = await api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks?id=${c.id}`, { method: "DELETE" });
-      setChecks(r.checks);
+      checksLoad.set(await api<{ checks: DetectorCheck[] }>(`/api/films/${film.id}/tracking/checks?id=${c.id}`, { method: "DELETE" }));
     });
 
   const replace = (clip: Clip) => setClips((cs) => cs.map((c) => (c.id === clip.id ? clip : c)));
@@ -282,11 +306,50 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
   const acceptClip = (clip: Clip) => saveClip(clip, { status: "accepted", unresolved: [] });
 
+  /** Accept every draft with no name left to settle, one request each; stops at the first that fails. */
+  const acceptReady = (ready: readonly Clip[]) =>
+    run(async () => {
+      for (const clip of ready) {
+        const { clip: updated } = await api<{ clip: Clip }>(`/api/clips/${clip.id}`, { method: "PATCH", body: { status: "accepted", unresolved: [] } });
+        replace(updated);
+      }
+    });
+
+  // Selecting saved clips to add or remove a player on all of them at once.
+  const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
+  const toggleSelected = (clip: Clip) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(clip.id)) next.delete(clip.id);
+      else next.add(clip.id);
+      return next;
+    });
+  const bulkPlayer = (playerId: string, add: boolean) =>
+    run(async () => {
+      for (const clip of clips.filter((c) => selected?.has(c.id))) {
+        const playerIds = withPlayer(clip.playerIds, playerId, add);
+        if (!playerIds) continue;
+        const { clip: updated } = await api<{ clip: Clip }>(`/api/clips/${clip.id}`, { method: "PATCH", body: { playerIds } });
+        replace(updated);
+      }
+    });
+
   const deleteClip = (clip: Clip) =>
     run(async () => {
       await api(`/api/clips/${clip.id}`, { method: "DELETE" });
       setClips((cs) => cs.filter((c) => c.id !== clip.id));
       setActiveId((id) => (id === clip.id ? null : id));
+    });
+
+  // A copy of a saved clip, opened in its editor, for a second lesson from the same play. Drawings stay on the original.
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const duplicateClip = (c: Clip) =>
+    run(async () => {
+      const { clip } = await api<{ clip: Clip }>(`/api/films/${film.id}/clips`, {
+        body: { startSec: c.startSec, endSec: c.endSec, tag: c.tag, note: c.note, coachNote: c.coachNote, status: "accepted", playerIds: c.playerIds },
+      });
+      setClips((cs) => [...cs, clip]);
+      setCopiedId(clip.id);
     });
 
   const createClip = (value: ClipFormValue) =>
@@ -408,6 +471,21 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   };
 
   const onNamedInBulk = useCallback(() => setLabelVersion((v) => v + 1), []);
+
+  // "Not them" to the name the panel offers first: remembered for the track, then the question is asked again
+  // with that name left out.
+  const notThem = (playerId: string) => {
+    if (!picked) return;
+    const { box } = picked;
+    void run(async () => {
+      await api(`/api/films/${film.id}/tracking/moment`, { method: "POST", body: { names: [], notThem: [{ trackId: box.trackId, playerId }] } });
+      setNotice({ text: `Not ${names.get(playerId) ?? "them"}: they will not be offered for this person again.` });
+      setLabelVersion((v) => v + 1);
+      const item = currentItem(queueRef.current);
+      if (item?.trackId === box.trackId) reviewItem(item);
+      else setPicked(null);
+    });
+  };
 
   const assignTrack = (playerId: string | null, scope: LabelScope, addToClip: boolean) => {
     if (!picked) return;
@@ -758,37 +836,26 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   // Throws depend on the run, its offset and the names given so far; a change of any refetches them.
   const coachRun = tracking?.run ?? null;
   const throwsKey = coachRun && coachRun.throwCount > 0 ? `${coachRun.id}:${coachRun.youtubeOffsetSec}:${labelVersion}` : null;
-  useEffect(() => {
-    if (!throwsKey) return;
-    let cancelled = false;
-    api<{ throws: Throw[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`)
-      .then((d) => !cancelled && setThrowData({ key: throwsKey, ...d }))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load throws"));
-    return () => {
-      cancelled = true;
-    };
-  }, [throwsKey, film.id]);
-  const throws = throwData && throwData.key === throwsKey ? throwData : null;
+  const throwsLoad = useApi<{ throws: Throw[]; drafted: number[] }>(throwsKey ? `/api/films/${film.id}/tracking/throws` : null, {
+    version: throwsKey ?? "",
+    failure: "Could not load throws",
+  });
+  const throws = throwsLoad.data ?? null;
 
   // Field mapping: anchors per run and offset (anchor times are on the YouTube clock).
   const fieldKey = coachRun ? `${coachRun.id}:${coachRun.youtubeOffsetSec}` : null;
-  const [fieldData, setFieldData] = useState<{ key: string; info: FieldInfo } | null>(null);
   const [anchorDraft, setAnchorDraft] = useState<AnchorDraft | null>(null);
   const [showFieldLines, setShowFieldLines] = useState(false);
   // A venue-matching proposal whose lines are shown on its frame, before it is accepted.
   const [fieldPreview, setFieldPreview] = useState<{ id: string; t: number } | null>(null);
   const [fieldVersion, setFieldVersion] = useState(0);
-  useEffect(() => {
-    if (!fieldKey) return;
-    let cancelled = false;
-    api<FieldInfo>(`/api/films/${film.id}/tracking/field`)
-      .then((info) => !cancelled && setFieldData({ key: fieldKey, info }))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load the field"));
-    return () => {
-      cancelled = true;
-    };
-  }, [fieldKey, film.id]);
-  const field = fieldData && fieldData.key === fieldKey ? fieldData.info : null;
+  const fieldLoad = useApi<FieldInfo>(fieldKey ? `/api/films/${film.id}/tracking/field` : null, {
+    version: fieldKey ?? "",
+    failure: "Could not load the field",
+  });
+  const field = fieldLoad.data ?? null;
+  // The banner shows an action's error, else a failed load's.
+  const shownError = error ?? throwsLoad.error ?? fieldLoad.error;
   const landmarkLabels = useMemo(
     () => {
       const f = field?.fields.find((x) => x.id === anchorDraft?.field);
@@ -817,6 +884,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     });
   };
 
+  const moveMark = (landmark: string, at: [number, number]) => {
+    setAnchorDraft((d) => (d ? { ...d, points: d.points.map((p) => (p.landmark === landmark ? { ...p, image: at } : p)) } : d));
+  };
+
   const goToThrow = (t: Throw) => {
     const player = playerRef.current;
     if (!player) return;
@@ -824,14 +895,18 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     // thrower still holds the disc.
     player.pauseAt(Math.max(0, (t.releaseSec ?? t.startSec) - 0.3));
     setShowTracking(true);
-    setNotice({ text: "Paused on the release: click the thrower's and the receiver's boxes to name them." });
+    setNotice({
+      text: admin
+        ? "Paused on the release: click the thrower's and the receiver's boxes to name them."
+        : "Paused on the release: pick who threw it and who caught it in the Throws list.",
+    });
   };
 
   const draftThrows = () =>
     run(async () => {
       const res = await api<{ clips: Clip[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`, { body: {} });
       setClips((cs) => [...cs, ...res.clips]);
-      setThrowData((d) => (d ? { ...d, drafted: res.drafted } : d));
+      if (throwsLoad.data) throwsLoad.set({ ...throwsLoad.data, drafted: res.drafted });
       setNotice({ text: res.clips.length ? `Drafted ${res.clips.length} throw clip${res.clips.length === 1 ? "" : "s"} for review.` : "No new throws to draft." });
     });
 
@@ -841,7 +916,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         method: "PUT",
         body: typeof pick === "object" && pick !== null ? { flightId: t.flightId, thrower: pick } : { flightId: t.flightId, trackId: pick },
       });
-      setThrowData((d) => (d ? { ...d, ...res } : d));
+      throwsLoad.set(res);
     });
 
   const pickReceiver = (t: Throw, receiver: { playerId: string } | "incomplete" | null) =>
@@ -850,7 +925,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         method: "PUT",
         body: { flightId: t.flightId, receiver },
       });
-      setThrowData((d) => (d ? { ...d, ...res } : d));
+      throwsLoad.set(res);
     });
 
   const markIn = useCallback(() => setMarkStart(getTime()), [getTime]);
@@ -936,7 +1011,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
   const tabList: TabInfo[] = [
     ...(theater ? [{ key: "clips" as const, label: "Clips", badge: pending.length ? `${pending.length} to review` : String(accepted.length) }] : []),
-    ...(tracking ? [{ key: "name" as const, label: "Name" }] : []),
+    ...(tracking && admin ? [{ key: "name" as const, label: "Name" }] : []),
     ...(tracking?.run ? [{
             key: "throws" as const,
             label: "Throws",
@@ -946,7 +1021,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               : undefined,
             badgeTitle: "Throws you have checked, of the ones the tracker found",
           }] : []),
-    ...(tracking?.run && field ? [{ key: "stats" as const, label: "Stats" }, { key: "field" as const, label: "Field" }] : []),
+    ...(tracking?.run && field ? [{ key: "map" as const, label: "Map" }, { key: "stats" as const, label: "Stats" }] : []),
+    ...(tracking?.run && field && admin ? [{ key: "field" as const, label: "Field" }] : []),
     { key: "practice" as const, label: "Practice" },
     ];
   // The tab the coach chose, while it is offered; else Clips beside a theater-sized video, else naming.
@@ -955,7 +1031,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   useFoldMemory(layoutRef);
 
   const composerPane = composer ? (
-    <section aria-label="New clip" className="glass glass-accent rounded-xl p-3">
+    <section aria-label="New clip" className="panel panel-focus rounded-xl p-3">
             <h2 className="mb-2 text-base font-semibold">New clip {rangeLabel(composer)}</h2>
             <ClipEditor
               initial={{ startSec: composer.start, endSec: composer.end, tag: "coaching", note: "", coachNote: "", playerIds: [] }}
@@ -978,9 +1054,22 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
 
         {pending.length > 0 && (
           <section aria-label="Drafts to review">
-            <h2 className="mb-2 text-base font-semibold">
-              Review drafts <span className="font-normal text-soft">({pending.length})</span>
-            </h2>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold">
+                Review drafts <span className="font-normal text-soft">({pending.length})</span>
+              </h2>
+              {ready.length >= 2 && (
+                <button
+                  type="button"
+                  className={btn}
+                  disabled={busy}
+                  onClick={() => void acceptReady(ready)}
+                  title="Accept every draft whose names are all settled; drafts with a name to check stay here"
+                >
+                  Accept {ready.length === pending.length ? "all" : `${ready.length} ready`}
+                </button>
+              )}
+            </div>
             <ul className="space-y-2">
               {pending.map((c) => (
                 <ClipCard
@@ -1001,31 +1090,64 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         )}
 
         <section aria-label="Saved clips">
-          <h2 className="mb-2 text-base font-semibold">
-            Clips <span className="font-normal text-soft">({accepted.length})</span>
-          </h2>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">
+              Clips{" "}
+              <span className="font-normal text-soft">
+                ({shownSaved.length === accepted.length ? accepted.length : `${shownSaved.length} of ${accepted.length}`})
+              </span>
+            </h2>
+            {accepted.length > 1 && !selected && (
+              <button
+                type="button"
+                className="ml-auto min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
+                onClick={() => setSelected(new Set())}
+              >
+                Select
+              </button>
+            )}
+            {accepted.length > 0 && (
+              <button
+                type="button"
+                className="min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
+                onClick={() => saveFile(csvFileName(filmName(film.title, film.filmedOn).display), textDataUrl(clipsCsv(accepted, roster, film.youtubeId), "text/csv"))}
+              >
+                Download CSV
+              </button>
+            )}
+          </div>
+          {selected && <BulkPlayersBar count={selected.size} roster={roster} busy={busy} onApply={bulkPlayer} onDone={() => setSelected(null)} />}
           {accepted.length === 0 ? (
             <p className="empty rounded-xl p-4 text-sm text-soft">
               No clips yet. Press S at the start of a play and E at the end, or turn on voice tagging and talk about what you see.
             </p>
           ) : (
-            <ul className="space-y-2">
-              {accepted.map((c) => (
-                <ClipCard
-                  key={c.id}
-                  clip={c}
-                  roster={roster}
-                  active={c.id === activeId}
-                  busy={busy}
-                  getTime={getTime}
-                  onPlay={playClip}
-                  onSave={saveClip}
-                  onDelete={deleteClip}
-                  onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
-                />
-              ))}
-            </ul>
+            <>
+              {accepted.length >= 2 && <SavedClipFilter clips={accepted} roster={roster} value={savedFilter} onChange={setSavedFilter} />}
+              {shownSaved.length === 0 && <p className="empty rounded-xl p-4 text-sm text-soft">No saved clips match. Clear the filter to see them all.</p>}
+              <ul className="space-y-2">
+                {shownSaved.map((c) => (
+                  <ClipCard
+                    key={c.id}
+                    clip={c}
+                    roster={roster}
+                    active={c.id === activeId}
+                    busy={busy}
+                    getTime={getTime}
+                    onPlay={playClip}
+                    onSave={saveClip}
+                    onDelete={deleteClip}
+                    onDuplicate={duplicateClip}
+                    editOnMount={c.id === copiedId}
+                    selected={selected?.has(c.id)}
+                    onToggleSelect={selected ? toggleSelected : undefined}
+                    onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
+                  />
+                ))}
+              </ul>
+            </>
           )}
+          <FilmPlayersSummary clips={clips} roster={roster} />
         </section>
     </>
   );
@@ -1104,6 +1226,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           onHide={hideTrack}
           onOpponent={markOpponent}
           onCancel={() => setPicked(null)}
+          onNotThem={notThem}
+          focusFilter={!queueItem}
         />
       )}
 
@@ -1128,121 +1252,146 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       <div hidden={tab !== "clips"} data-tab="clips" role="tabpanel" className="space-y-4">
         {theater && clipsPane}
       </div>
-      <div hidden={tab !== "name"} data-tab="name" role="tabpanel" className="space-y-4">
-        {tracking?.run && (
-          <NamePlayers
-            state={queue}
-            busy={queueBusy}
-            error={queueError}
-            onStart={startQueue}
-            onStop={() => putQueue(null)}
-            onMarkLikely={(ids) => void markLikelyOpponents(ids, true)}
-            undoCount={lastBatch?.length ?? 0}
-            onUndoLikely={() => lastBatch && void markLikelyOpponents(lastBatch, false)}
-          />
-        )}
+      {/* Not mounted for a coach: its panels load what only an admin may read, even while the tab is hidden. */}
+      {admin && (
+        <div hidden={tab !== "name"} data-tab="name" role="tabpanel" className="space-y-4">
+          {tracking?.run && (
+            <NamePlayers
+              state={queue}
+              busy={queueBusy}
+              error={queueError}
+              onStart={startQueue}
+              onStop={() => putQueue(null)}
+              onMarkLikely={(ids) => void markLikelyOpponents(ids, true)}
+              undoCount={lastBatch?.length ?? 0}
+              onUndoLikely={() => lastBatch && void markLikelyOpponents(lastBatch, false)}
+            />
+          )}
 
-        {tracking?.run && (
-          <GameSetup
-            filmId={film.id}
-            runId={tracking.run.id}
-            onOpponents={(ids) => {
-              setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: ids } } : t));
-              setLabelVersion((v) => v + 1);
-            }}
-            onHidden={(ids) => {
-              setPicked(null);
-              setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: ids } } : t));
-              setLabelVersion((v) => v + 1);
-            }}
-          />
-        )}
+          {tracking?.run && (
+            <GameSetup
+              filmId={film.id}
+              runId={tracking.run.id}
+              onOpponents={(ids) => {
+                setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: ids } } : t));
+                setLabelVersion((v) => v + 1);
+              }}
+              onHidden={(ids) => {
+                setPicked(null);
+                setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: ids } } : t));
+                setLabelVersion((v) => v + 1);
+              }}
+            />
+          )}
 
-        {tracking?.run && (
-          <NumbersPanel filmId={film.id} roster={roster} version={labelVersion} onFindAll={findAll} />
-        )}
+          {tracking?.run && (
+            <NumbersPanel filmId={film.id} roster={roster} version={labelVersion} onFindAll={findAll} />
+          )}
 
-        {tracking?.run && (
-          <NameMoment
-            filmId={film.id}
-            roster={roster}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-            onPreview={setMomentNames}
-            onFocus={setMomentFocus}
-            onNamed={() => setLabelVersion((v) => v + 1)}
-          />
-        )}
+          {tracking?.run && (
+            <NameMoment
+              filmId={film.id}
+              roster={roster}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+              onPreview={setMomentNames}
+              onFocus={setMomentFocus}
+              onNamed={() => setLabelVersion((v) => v + 1)}
+              getTime={getTime}
+              keys={!queueItem && !picked}
+            />
+          )}
 
-        {tracking?.run && (
-          <NamingProgressPanel
-            filmId={film.id}
-            roster={roster}
-            version={labelVersion}
-            sections={sections}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-          />
-        )}
+          {tracking?.run && (
+            <NamingProgressPanel
+              filmId={film.id}
+              roster={roster}
+              version={labelVersion}
+              sections={sections}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+            />
+          )}
 
-        {tracking?.run && (
-          <CrossingsPanel
-            filmId={film.id}
-            shot={currentShot}
-            names={names}
-            onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
-            onSwap={swapNames}
-            onNamesChanged={() => setLabelVersion((v) => v + 1)}
-            labelVersion={labelVersion}
-            onClearScope={clearNameScope}
-          />
-        )}
+          {tracking?.run && (
+            <CrossingsPanel
+              filmId={film.id}
+              shot={currentShot}
+              names={names}
+              onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
+              onSwap={swapNames}
+              onNamesChanged={() => setLabelVersion((v) => v + 1)}
+              labelVersion={labelVersion}
+              onClearScope={clearNameScope}
+            />
+          )}
 
-        {tracking && (
-          <TrackingPanel
-            filmId={film.id}
-            state={tracking}
-            show={showTracking}
-            onShow={setShowTracking}
-            showOffField={showOffField}
-            onShowOffField={setShowOffField}
-            onChange={(next) => {
-              setTracking(next);
-              // A "Track this film" request moving along changes neither the run nor its names.
-              if (next.run === tracking?.run) return;
-              setPicked(null);
-              setLabelVersion((v) => v + 1);
-            }}
-          />
-        )}
+          {tracking && (
+            <TrackingPanel
+              filmId={film.id}
+              state={tracking}
+              show={showTracking}
+              onShow={setShowTracking}
+              showOffField={showOffField}
+              onShowOffField={setShowOffField}
+              onChange={(next) => {
+                setTracking(next);
+                // A "Track this film" request moving along changes neither the run nor its names.
+                if (next.run === tracking?.run) return;
+                setPicked(null);
+                setLabelVersion((v) => v + 1);
+              }}
+            />
+          )}
 
-        {tracking?.run && (
-          <DetectorTrainingPanel
-            filmId={film.id}
-            checks={checks}
-            draft={checkDraft}
-            paused={!playing}
-            busy={busy}
-            onCheck={() =>
-              run(async () => {
-                const t = getTime();
-                const near = checks.find((c) => Math.abs(c.t - t) < 0.1);
-                // Unsure areas drawn on the nearest checked frame of this shot start this one too (often the
-                // same background people); a click takes one away.
-                const inShot = currentShot ? checks.filter((c) => c.t >= currentShot.start && c.t < currentShot.end && c !== near) : [];
-                const previous = inShot.sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
-                const draft = await startCheck(film.id, tracking.run!, t, near, near ? undefined : previous);
-                if (!draft) throw new Error("No tracking frame here to check");
-                playerRef.current?.pauseAt(draft.t);
-                setCheckDraft(draft);
-              })
-            }
-            onSave={() => void saveCheck()}
-            onCancel={() => setCheckDraft(null)}
-            onDelete={(c) => void deleteCheck(c)}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-          />
-        )}
-      </div>
+          {tracking?.run && (
+            <DetectorTrainingPanel
+              filmId={film.id}
+              checks={checks}
+              draft={checkDraft}
+              paused={!playing}
+              busy={busy}
+              onCheck={() =>
+                run(async () => {
+                  const t = getTime();
+                  const near = checks.find((c) => Math.abs(c.t - t) < 0.1);
+                  // Unsure areas drawn on the nearest checked frame of this shot start this one too (often the
+                  // same background people); a click takes one away.
+                  const inShot = currentShot ? checks.filter((c) => c.t >= currentShot.start && c.t < currentShot.end && c !== near) : [];
+                  const previous = inShot.sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+                  const draft = await startCheck(film.id, tracking.run!, t, near, near ? undefined : previous);
+                  if (!draft) throw new Error("No tracking frame here to check");
+                  playerRef.current?.pauseAt(draft.t);
+                  setCheckDraft(draft);
+                })
+              }
+              onSave={() => void saveCheck()}
+              onCancel={() => setCheckDraft(null)}
+              onDelete={(c) => void deleteCheck(c)}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+            />
+          )}
+        </div>
+      )}
       <div hidden={tab !== "throws"} data-tab="throws" role="tabpanel" className="space-y-4">
+        {tracking?.run && (
+          <GoalsPanel
+            filmId={film.id}
+            roster={rosterFor(roster, film)}
+            teams={filmTeams(film)}
+            sections={sections}
+            goals={goals}
+            throws={throws?.throws ?? []}
+            span={[tracking.run.trackedSpan[0] + tracking.run.youtubeOffsetSec, tracking.run.trackedSpan[1] + tracking.run.youtubeOffsetSec]}
+            cuts={tracking.run.sceneCuts
+              .filter((c) => c > tracking.run!.trackedSpan[0] && c < tracking.run!.trackedSpan[1])
+              .map((c) => c + tracking.run!.youtubeOffsetSec)}
+            mapped={Boolean(field?.anchors.length)}
+            nowSec={nowSec}
+            busy={busy}
+            onGo={(t) => playerRef.current?.pauseAt(t)}
+            onSave={saveGoal}
+            onDelete={(g) => void deleteGoal(g)}
+          />
+        )}
         {throws && throws.throws.length > 0 && (
           <ThrowsPanel
             throws={throws.throws}
@@ -1254,10 +1403,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             onPickReceiver={pickReceiver}
             onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
             onDraft={draftThrows}
+            canNameBoxes={admin}
           />
         )}
 
-        {tracking?.run && (
+        {tracking?.run && admin && (
           <CutsPanel
             filmId={film.id}
             shot={currentShot}
@@ -1267,7 +1417,25 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           />
         )}
       </div>
+      <div hidden={tab !== "map"} data-tab="map" role="tabpanel" className="space-y-4">
+        {/* Mounted only while open: it reads the player every animation frame. */}
+        {tracking?.run && field && tab === "map" && (
+          <FieldMap
+            filmId={film.id}
+            run={tracking.run}
+            roster={roster}
+            player={playerRef}
+            version={`${labelVersion}:${fieldVersion}`}
+          />
+        )}
+      </div>
       <div hidden={tab !== "stats"} data-tab="stats" role="tabpanel" className="space-y-4">
+        <ScoringPanel
+          goals={goals}
+          sections={sections}
+          roster={rosterFor(roster, film).filter((p) => !ourTeamOnly(film) || isOurs(p))}
+          teams={filmTeams(film)}
+        />
         {tracking?.run && field && (
           <WorkloadPanel
             key={tracking.run.id}
@@ -1279,41 +1447,44 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             sections={sections}
             throws={throws?.throws ?? []}
             ourTeamOnly={ourTeamOnly(film)}
+            admin={admin}
             onGo={(t) => playerRef.current?.pauseAt(t)}
           />
         )}
       </div>
-      <div hidden={tab !== "field"} data-tab="field" role="tabpanel" className="space-y-4">
-        {tracking?.run && field && (
-          <FieldPanel
-            filmId={film.id}
-            info={field}
-            roster={roster}
-            nowSec={nowSec}
-            range={activeClip ? { start: activeClip.startSec, end: activeClip.endSec } : null}
-            draft={anchorDraft}
-            showLines={showFieldLines}
-            onShowLines={setShowFieldLines}
-            onDraft={(d) => {
-              if (d && !anchorDraft) playerRef.current?.pauseAt(d.t);
-              setAnchorDraft(d);
-            }}
-            onAnchors={(anchors) => {
-              setFieldData((f) => (f && fieldKey ? { key: fieldKey, info: { ...f.info, anchors } } : f));
-              setFieldVersion((v) => v + 1);
-            }}
-            onGo={(t) => playerRef.current?.pauseAt(t)}
-            preview={fieldPreview?.id ?? null}
-            onPreview={(a) => {
-              setFieldPreview(a ? { id: a.id, t: a.t } : null);
-              if (a) {
-                playerRef.current?.pauseAt(a.t);
-                setShowFieldLines(true);
-              }
-            }}
-          />
-        )}
-      </div>
+      {admin && (
+        <div hidden={tab !== "field"} data-tab="field" role="tabpanel" className="space-y-4">
+          {tracking?.run && field && (
+            <FieldPanel
+              filmId={film.id}
+              info={field}
+              roster={roster}
+              nowSec={nowSec}
+              range={activeClip ? { start: activeClip.startSec, end: activeClip.endSec } : null}
+              draft={anchorDraft}
+              showLines={showFieldLines}
+              onShowLines={setShowFieldLines}
+              onDraft={(d) => {
+                if (d && !anchorDraft) playerRef.current?.pauseAt(d.t);
+                setAnchorDraft(d);
+              }}
+              onAnchors={(anchors) => {
+                if (fieldLoad.data) fieldLoad.set({ ...fieldLoad.data, anchors });
+                setFieldVersion((v) => v + 1);
+              }}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+              preview={fieldPreview?.id ?? null}
+              onPreview={(a) => {
+                setFieldPreview(a ? { id: a.id, t: a.t } : null);
+                if (a) {
+                  playerRef.current?.pauseAt(a.t);
+                  setShowFieldLines(true);
+                }
+              }}
+            />
+          )}
+        </div>
+      )}
       <div hidden={tab !== "practice"} data-tab="practice" role="tabpanel" className="space-y-4">
         <SectionsPanel
           sections={sections}
@@ -1383,10 +1554,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               ref={playerRef}
               videoId={film.youtubeId}
               stageRef={stageRef}
+              rate={speed}
               front={
-                // Placing a field anchor: zoom in on the marks (`AnchorZoom`); it takes over from following.
+                // Placing a field anchor: zoom in on the marks (`VideoZoom`); it takes over from following.
                 anchorDraft ? (
-                  <AnchorZoom getStage={getStage} />
+                  <VideoZoom key="anchor" getStage={getStage} hint="Scroll to zoom in on the marks" />
                 ) : followId && tracking?.run ? (
                   <MainFollow
                     filmId={film.id}
@@ -1396,6 +1568,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                     player={playerRef}
                     getStage={getStage}
                     version={labelVersion}
+                  />
+                ) : tracking?.run && showTracking && started && !drawing && !checkDraft ? (
+                  // Naming players: scroll over a player to zoom in on them.
+                  <VideoZoom
+                    key="naming"
+                    getStage={getStage}
+                    hint={playing ? null : "Scroll over a player to zoom in"}
                   />
                 ) : null
               }
@@ -1413,7 +1592,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   onChange={setCheckDraft}
                   onRestore={(ids) => {
                     restoreTracks(ids, false);
-                    setCheckDraft((d) => d && { ...d, tracker: d.tracker.map((x) => (x.why === "hidden" ? { ...x, why: undefined } : x)) });
+                    const back = new Set(ids);
+                    setCheckDraft(
+                      (d) =>
+                        d && {
+                          ...d,
+                          tracker: d.tracker.map((x) =>
+                            x.why === "hidden" && x.trackId != null && back.has(x.trackId) ? { ...x, why: undefined } : x,
+                          ),
+                        },
+                    );
                   }}
                   onShowNotInPlay={() => {
                     setShowOffField(true);
@@ -1421,7 +1609,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   }}
                 />
               )}
-              {tracking?.run && field && started && !drawing && !checkDraft && (
+              {admin && tracking?.run && field && started && !drawing && !checkDraft && (
                 <FieldOverlay
                   filmId={film.id}
                   run={tracking.run}
@@ -1434,6 +1622,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   draft={anchorDraft}
                   landmarkLabels={landmarkLabels}
                   onClick={placeMark}
+                  onMove={moveMark}
                 />
               )}
               {tracking?.run && showTracking && started && !drawing && !anchorDraft && !checkDraft && (
@@ -1450,11 +1639,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   spotlight={finding && shownTrack !== null ? { trackId: shownTrack, name: names.get(finding) ?? "Them" } : null}
                   version={labelVersion}
                   throws={throws?.throws ?? []}
-                  onSelect={onPickBox}
-                  onHideArea={hideArea}
+                  onSelect={admin ? onPickBox : undefined}
+                  onHideArea={admin ? hideArea : undefined}
                   pending={momentNames ? { untilVersion: Infinity, names: momentNames } : pendingNames}
-                  onPausedFrame={preloadLikely}
-                  videoId={film.youtubeId}
+                  onPausedFrame={admin ? preloadLikely : undefined}
+                  videoId={admin ? film.youtubeId : undefined}
                   focusTrack={momentFocus ?? queueItem?.trackId ?? null}
                 />
               )}
@@ -1516,6 +1705,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               Theater
               <kbd className="hidden rounded border border-line px-1 font-mono text-xs sm:inline">T</kbd>
             </button>
+            <SpeedControl />
             {tracking?.run && (
               // Follow a player on the main video; in a game, only our team is offered.
               <span className="flex items-center gap-1">
@@ -1596,9 +1786,9 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           />
         )}
 
-        {error && (
+        {shownError && (
           <p role="alert" className="rounded-lg bg-negative-bg p-2.5 text-sm text-negative">
-            {error}
+            {shownError}
           </p>
         )}
 

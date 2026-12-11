@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { formatTime } from "@/lib/clip-range";
 import { hiddenReasonText } from "@/tracking/hidden";
 import { api } from "@/lib/api";
@@ -8,6 +9,8 @@ import { isRequestActive, type HiddenTrack, type TrackingRequestState, type Trac
 import { TrackingRequest } from "./tracking-request";
 import { throwsMissing, trackingSummary } from "./tracking-summary";
 import { TrackingUpload } from "./tracking-upload";
+import { overlayShapeSetting, type OverlayShape } from "./overlay-shape";
+import { useStoredSetting } from "./stored-setting";
 import { btn, btnDanger, field } from "./ui";
 
 export interface TrackingState {
@@ -39,20 +42,18 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
   const [deliveredRunId, setDeliveredRunId] = useState<string | null>(null);
   const [carried, setCarried] = useState<TrackingRunInfo["carriedNames"] | null>(null);
 
+  const [shape, setShape] = useStoredSetting(overlayShapeSetting, "outlines");
   const [showHidden, setShowHidden] = useState(false);
-  const [hidden, setHidden] = useState<HiddenTrack[]>([]);
   const runId = state.run?.id;
   const hiddenCount = state.run?.hiddenTracks.length ?? 0;
-  useEffect(() => {
-    if (!showHidden || !runId) return;
-    let cancelled = false;
-    api<{ hidden: HiddenTrack[] }>(`/api/films/${filmId}/tracking/hidden`)
-      .then((res) => !cancelled && setHidden(res.hidden))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load hidden tracks"));
-    return () => {
-      cancelled = true;
-    };
-  }, [showHidden, runId, hiddenCount, filmId]);
+  // Read when the list is open, and again whenever a track is hidden or put back.
+  const hiddenList = useApi<{ hidden: HiddenTrack[] }>(showHidden && runId ? `/api/films/${filmId}/tracking/hidden` : null, {
+    version: `${runId}:${hiddenCount}`,
+    failure: "Could not load hidden tracks",
+    keep: true,
+  });
+  const hidden = hiddenList.data?.hidden ?? [];
+  const setHidden = (list: HiddenTrack[]) => hiddenList.set({ hidden: list });
 
   const suggested = hidden.filter((h) => h.reason !== "coach").length;
   const restoreAllSuggested = () =>
@@ -122,7 +123,7 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
     });
 
   return (
-    <details data-fold="player-tracking" className="glass rounded-xl p-3 text-sm" open={!state.run || requestActive || helperState.request?.status === "failed" || throwsMissing(helperState.request, state.run)}>
+    <details data-fold="player-tracking" className="panel rounded-xl p-3 text-sm" open={!state.run || requestActive || helperState.request?.status === "failed" || throwsMissing(helperState.request, state.run)}>
       <summary className="cursor-pointer font-semibold text-ink">
         Player tracking
         <span className="ml-2 font-normal text-soft">
@@ -130,9 +131,9 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
         </span>
       </summary>
       <div className="mt-3 space-y-3">
-        {error && (
+        {(error ?? hiddenList.error) && (
           <p role="alert" className="rounded-lg bg-negative-bg p-2 text-negative">
-            {error}
+            {error ?? hiddenList.error}
           </p>
         )}
 
@@ -209,6 +210,20 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={show} onChange={(e) => onShow(e.target.checked)} />
               Show tracked players when paused
+            </label>
+            <label
+              className="flex items-center gap-2"
+              title="Outlines follow each person's shape. Films tracked before outlines existed show boxes until they are tracked again."
+            >
+              Draw players as
+              <select
+                className={`${field} w-auto`}
+                value={shape}
+                onChange={(e) => setShape(e.target.value as OverlayShape)}
+              >
+                <option value="outlines">Outlines</option>
+                <option value="boxes">Boxes</option>
+              </select>
             </label>
             {onShowOffField && (
               <label className="flex items-center gap-2" title="Where the field is mapped, people off it (sideline, bench, the next line) are left off the video and out of the numbers">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 
 export interface PlayerHandle {
   getTime(): number;
@@ -31,6 +31,8 @@ interface Props {
    * on a frame by `pauseAt`): before that the embed shows YouTube's poster image, which nothing should be drawn on.
    */
   onTick?: (timeSec: number, playing: boolean, started: boolean) => void;
+  /** A clip started by `playClip` or `load` played to its end (not when the viewer seeked away from it). */
+  onClipEnd?: () => void;
   /** YouTube's own controls and keyboard shortcuts. Off in a follow view, which has its own play and pause. */
   controls?: boolean;
   /** No sound ever (a second embed showing a paused frame, like the magnifier). */
@@ -44,6 +46,8 @@ interface Props {
   stageRef?: Ref<HTMLDivElement>;
   /** Drawn over the video but outside the stage, so a zoom does not scale it (the follow label). */
   front?: ReactNode;
+  /** Playback speed (slow motion), applied whenever the video starts playing. */
+  rate?: number;
 }
 
 let apiPromise: Promise<void> | undefined;
@@ -74,7 +78,7 @@ function endHold(hold: { current: Hold | null }) {
 /** Beyond this many seconds past a clip's end the viewer has seeked on purpose; stop enforcing the stop. */
 const SEEK_AWAY_SECONDS = 1.5;
 
-export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, muted = false, children, stageRef, front }: Props) {
+export function YouTubePlayer({ videoId, ref, onReady, onTick, onClipEnd, controls = true, muted = false, children, stageRef, front, rate = 1 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YT.Player | null>(null);
   const readyRef = useRef(false);
@@ -85,10 +89,16 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
   // Set by `pauseAt` on a video neither playing nor paused: a seek on a video never started plays it (and shows no
   // frame until it does), so once it plays, pause and go back to this time.
   const pauseOnStartRef = useRef<number | null>(null);
-  const callbacks = useRef({ onReady, onTick });
+  const callbacks = useRef({ onReady, onTick, onClipEnd });
   useEffect(() => {
-    callbacks.current = { onReady, onTick };
+    callbacks.current = { onReady, onTick, onClipEnd };
   });
+  // Re-applied on every play: loading another video can put YouTube back to normal speed.
+  const rateRef = useRef(rate);
+  useEffect(() => {
+    rateRef.current = rate;
+    if (readyRef.current) playerRef.current?.setPlaybackRate?.(rate);
+  }, [rate]);
 
   const apply = (id: string, range?: { start: number; end: number }) => {
     endHold(holdRef);
@@ -157,10 +167,14 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
     },
   }));
 
+  // YouTube takes these only when it creates the player, which happens once; a new video goes through the handle.
+  const creationOptions = useEffectEvent(() => ({ controls, muted }));
+
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setInterval> | undefined;
     const host = hostRef.current;
+    const options = creationOptions();
 
     loadYouTubeApi().then(() => {
       if (cancelled || !host) return;
@@ -175,18 +189,22 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
           rel: 0,
           modestbranding: 1,
           origin: window.location.origin,
-          ...(controls ? {} : { controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3 }),
+          ...(options.controls ? {} : { controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3 }),
         },
         events: {
           onReady: () => {
             readyRef.current = true;
-            if (muted) playerRef.current?.mute();
+            if (options.muted) playerRef.current?.mute();
+            playerRef.current?.setPlaybackRate?.(rateRef.current);
             callbacks.current.onReady?.(playerRef.current?.getDuration() ?? 0);
             const pending = pendingRef.current;
             pendingRef.current = null;
             if (pending) apply(pending.videoId, pending.range);
           },
           onStateChange: (e) => {
+            if (e.data === YT.PlayerState.PLAYING && playerRef.current?.getPlaybackRate?.() !== rateRef.current) {
+              playerRef.current?.setPlaybackRate?.(rateRef.current);
+            }
             if (e.data === YT.PlayerState.CUED || e.data === YT.PlayerState.PLAYING) {
               const duration = playerRef.current?.getDuration() ?? 0;
               if (duration > 0) callbacks.current.onReady?.(duration);
@@ -221,6 +239,7 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
             player.pauseVideo();
             player.seekTo(clip.end, true);
             clipRef.current = null;
+            callbacks.current.onClipEnd?.();
           } else if (t > clip.end + SEEK_AWAY_SECONDS || t < clip.start - SEEK_AWAY_SECONDS) {
             clipRef.current = null;
           }
@@ -238,8 +257,6 @@ export function YouTubePlayer({ videoId, ref, onReady, onTick, controls = true, 
       readyRef.current = false;
       if (host) host.innerHTML = "";
     };
-    // The player is created once (so `controls` is read once); later video changes go through the handle.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

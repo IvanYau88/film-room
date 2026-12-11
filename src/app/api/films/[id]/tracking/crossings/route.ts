@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { findCrossings } from "@/tracking/crossings";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
@@ -13,7 +13,7 @@ const MAX_WINDOW_SEC = 300;
  * one of them named (`crossings.ts`), for the coach to check for a swapped name.
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const url = new URL(req.url);
   const from = Number(url.searchParams.get("from"));

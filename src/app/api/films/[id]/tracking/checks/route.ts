@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 const unit = z.number().min(0).max(1);
@@ -21,7 +21,7 @@ async function film(id: string) {
 
 /** The frames the coach checked for detector training (`detector-checks.ts`). */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await film(id);
   return NextResponse.json({ checks: await repo.listDetectorChecks(id) });
@@ -29,7 +29,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
 
 /** Save the check of one frame: every person in it boxed. */
 export const PUT = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, putSchema);
   const repo = await film(id);
@@ -38,10 +38,10 @@ export const PUT = route(async (req: Request, { params }: Ctx) => {
 
 /** Remove a check, ?id=... */
 export const DELETE = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const checkId = new URL(req.url).searchParams.get("id") ?? "";
   const repo = await film(id);
-  if (!(await repo.deleteDetectorCheck(id, checkId))) throw new HttpError(404, "No such check");
+  if (!z.uuid().safeParse(checkId).success || !(await repo.deleteDetectorCheck(id, checkId))) throw new HttpError(404, "No such check");
   return NextResponse.json({ checks: await repo.listDetectorChecks(id) });
 });

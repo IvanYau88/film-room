@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import { checkAnchor, FIELD_IDS, FIELDS, fieldSpec, LANDMARK_IDS, landmarks, measurePitch, PITCH_LIMITS, type PitchFit } from "@/tracking/field";
 import { FEATURE_IDS, features, fitAnchor } from "@/tracking/field-fit";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin, requireCoach } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
 
@@ -53,11 +53,13 @@ const anchorSchema = z.object({
       width: z.number().min(PITCH_LIMITS.width[0]).max(PITCH_LIMITS.width[1]),
     })
     .nullish(),
+  /** An anchor this one replaces (the coach moved one of its marks); kept if the new one is refused. */
+  replaces: z.string().uuid().optional(),
 });
 
 /** Anchor a frame: the field marks the coach clicked on it. Refused with the reason when they do not fit a field. */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, anchorSchema);
   const { repo, run } = await load(id);
@@ -69,14 +71,12 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
     // Traced paint: fit the mapping (and, on a soccer pitch, the size the clicks reach) and keep the fit.
     const fit = fitAnchor(body.field, body.points, traces, soccer ? (body.size ?? null) : null);
     if (fit.problem || !fit.homography) throw new HttpError(400, fit.problem ?? "These clicks do not fit a flat field");
-    const anchors = await repo.addFieldAnchor(run.id, {
-      t,
-      field: body.field,
-      points: body.points,
-      size: fit.pitch?.size ?? null,
-      traces,
-      homography: fit.homography,
-    });
+    const anchors = await repo.addFieldAnchor(
+      run.id,
+      { t, field: body.field, points: body.points, size: fit.pitch?.size ?? null, traces, homography: fit.homography },
+      body.replaces,
+    );
+    if (!anchors) throw new HttpError(404, "No such anchor");
     return NextResponse.json({ anchors: onYoutube(anchors, run.youtubeOffsetSec), maxErrorM: fit.maxErrorM, pitch: fit.pitch });
   }
 
@@ -89,7 +89,8 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const size = pitch?.size ?? null;
   const check = checkAnchor(fieldSpec(body.field, size), body.points);
   if (check.problem) throw new HttpError(400, check.problem);
-  const anchors = await repo.addFieldAnchor(run.id, { t, field: body.field, points: body.points, size });
+  const anchors = await repo.addFieldAnchor(run.id, { t, field: body.field, points: body.points, size }, body.replaces);
+  if (!anchors) throw new HttpError(404, "No such anchor");
   return NextResponse.json({
     anchors: onYoutube(anchors, run.youtubeOffsetSec),
     maxErrorM: check.maxErrorM,
@@ -99,7 +100,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
 
 /** Remove an anchor (?anchor=<id>). */
 export const DELETE = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const anchorId = new URL(req.url).searchParams.get("anchor") ?? "";
   const { repo, run } = await load(id);

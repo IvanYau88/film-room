@@ -3,6 +3,7 @@
 # wheels that uv.lock pins on Linux swapped for CUDA builds.
 #   tracker/scripts/cuda.sh setup        # once, and again after anything runs `uv sync`
 #   tracker/scripts/cuda.sh train-setup  # after setup, only to run `tracker finetune`
+#   tracker/scripts/cuda.sh setup-clip   # after setup, only for `tracker reid-train --backbone clip`
 #   tracker/scripts/cuda.sh setup-trt    # optional, after setup: TensorRT for --device tensorrt
 #   tracker/scripts/cuda.sh setup-masks  # optional, after setup: SAM 2 for `tracker masks`
 #   tracker/scripts/cuda.sh doctor       # any tracker command, run without re-syncing
@@ -42,6 +43,14 @@ if [[ "${1:-}" == "setup-masks" ]]; then
   SAM2_BUILD_CUDA=0 "$uv" pip install --no-build-isolation --no-deps "sam2==1.1.0"
   exec "$uv" run --no-sync python -c \
     'import sam2, torch; from sam2.build_sam import build_sam2_video_predictor; print("sam2 ok", "cuda", torch.cuda.is_available())'
+fi
+
+if [[ "${1:-}" == "setup-clip" ]]; then
+  # Optional, after `setup`: open_clip for `tracker reid-train --backbone clip` and its models (reid-clip).
+  # Not in uv.lock (like train-setup), so run it again after anything that runs `uv sync`. The CUDA torch from setup
+  # already meets its requirement, so it stays.
+  "$uv" pip install "open_clip_torch==4.2.2" "ftfy>=6.1" "regex" "huggingface_hub>=0.24" "timm>=1.0.15" "safetensors"
+  exec "$uv" run --no-sync python -c 'import open_clip, torch; print("open_clip", open_clip.__version__, "cuda", torch.cuda.is_available())'
 fi
 
 if [[ "${1:-}" == "setup" ]]; then

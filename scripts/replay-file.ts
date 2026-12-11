@@ -1,3 +1,4 @@
+import type { AppearanceLinks } from "../src/tracking/schema";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
@@ -23,8 +24,9 @@ const doc = JSON.parse(readFileSync(file, "utf8")) as {
   tracks: TrackEnds[];
   labels: TrackLabel[];
   appearanceMethod?: string | null;
+  appearanceLinks?: AppearanceLinks | null;
 };
-const base = linkParamsFor(doc.appearanceMethod);
+const base = linkParamsFor(doc.appearanceMethod, doc.appearanceLinks);
 const pick = (values.pick ?? "busiest") as ReplayPick;
 const variants: [string, LinkParams][] = [["current", base]];
 for (const v of values.variant ?? []) variants.push([v, { ...base, ...(JSON.parse(v) as Partial<LinkParams>) }]);

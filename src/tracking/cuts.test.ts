@@ -66,6 +66,21 @@ describe("detectCuts", () => {
     expect(cuts[0]!.separationStartM!).toBeLessThan(2);
     expect(cuts[0]!.separationEndM!).toBeGreaterThan(8);
   });
+
+  it("keeps a real cut intact across a single-frame bad-box glitch", () => {
+    const cutter = run();
+    // Inject a 1-frame 8m tracking glitch right in the middle of the cut.
+    const frames: TrackingFrame[] = cutter.map(({ t, p }, idx) => {
+      const pos: [number, number] = idx === 45 ? [p[0] + 8, p[1] + 8] : p;
+      return {
+        t,
+        dets: [{ track_id: 1, box: [pos[0] / 100 - 0.002, pos[1] / 100 - 0.01, 0.004, 0.01], conf: 0.9 }],
+      };
+    }) as unknown as TrackingFrame[];
+    const cuts = detectCuts({ frames, mappings: frames.map(() => mapping), field, teams: new Map([[1, "A"]]) });
+    expect(cuts).toHaveLength(1);
+    expect(cuts[0]!.distanceM).toBeGreaterThan(8);
+  });
 });
 
 describe("possessionFromFlights", () => {

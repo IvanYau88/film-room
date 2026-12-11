@@ -1,0 +1,43 @@
+{
+  "film": "1021",
+  "team": "",
+  "label": "Name everyone here: log-odds above 5, at most 4 names a set",
+  "date": "2026-12-07",
+  "board": {
+    "named": 29.958060377756397,
+    "clicksPerPoint": 18.88888888888889,
+    "wrong": 0,
+    "throws": 0,
+    "detail": {
+      "budget": 5,
+      "points": 9,
+      "scoredOn": "all names",
+      "onFieldTruthSec": "-",
+      "allNamesPct": 30,
+      "allWrongPct": 0,
+      "truthSec": 4837,
+      "rightSec": 1449,
+      "wrongSec": 0,
+      "clicksInBudget": 37,
+      "suggestClicks": 5,
+      "setClicks": 12,
+      "handClicks": 20,
+      "findClicks": 0,
+      "find": "off",
+      "votes": "no",
+      "setNumbers": "4",
+      "setPicks": "4",
+      "order": "set-first",
+      "hand": "gain",
+      "offField": 0,
+      "setsOffField": "on",
+      "opponents": "export 0",
+      "fullClicks": 170,
+      "fullWrongPct": 0.56,
+      "thrower": "0/0",
+      "receiver": "0/0",
+      "picked": "0/0",
+      "throwsCeilingPct": 0
+    }
+  }
+}

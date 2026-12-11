@@ -289,12 +289,15 @@ On the 10-26 practice that removed the limit's 54 extra tracks and no player.
 Everyone on the field is small and near the others; someone off it is small (far away), or sitting (a short box), or stands well away from the crowd.
 In each frame with at least `min_reference_tracks` people, the crowd's height is the median box height of everyone tracked in it, and its core is the median foot position, refined to the median of the 60% of people nearest it.
 For a track, `hr` is its median box height over the crowd's, and `d` its median distance from the core in crowd heights.
-It is tagged when `hr <= crowd.max_height_ratio` (0.6; small, or sitting down, with no distance condition), or `d >= crowd.far_heights` (6) and `hr <= crowd.far_max_height_ratio` (1.2; far from the play and not tall).
-With the defaults that is: `hr <= 0.6`, or `d >= 6` and `hr <= 1.2`, exactly the rule the investigation fitted and measured.
+It is tagged when `hr <= crowd.max_height_ratio` (0.6; small, or sitting down) and `d >= crowd.core_heights` (1), or `d >= crowd.far_heights` (6) and `hr <= crowd.far_max_height_ratio` (1.2; far from the play and not tall).
+With the defaults that is: `hr <= 0.6` and `d >= 1`, or `d >= 6` and `hr <= 1.2`.
+The investigation fitted and measured the rule without `core_heights` (as `core_heights = 0`).
+`core_heights` came from the night clip at 7:58: a player in the far stack, mostly behind the others, had a box 0.55 of the crowd's height at 0.08 player heights from the core, and was tagged.
+Nobody off the field stands within a player height of the middle of the play, but that has not been re-measured on the labelled 10-26 result: run `tracker retag` on it with `--set field.crowd.core_heights=0` and with the default to compare.
 It needs `min_judged_obs` judged frames.
 It sees the whole crowd, so someone seated on the bench is caught by their height whether or not the ground is dark.
 Its known mistakes: a standing spectator at the players' depth passes, and a player can be tagged.
-That is a player who stays apart from the crowd (the far edge of a spread, or the one who stays deep), or, since the first part has no distance condition, a player who looks small (on the far side of an oblique drone shot) or bends down for much of the track, even in the middle of the play.
+That is a player who stays apart from the crowd (the far edge of a spread, or the one who stays deep), or a player more than a player height from the core who looks small (on the far side of an oblique drone shot) or bends down for much of the track.
 The coach puts such a player back with one click on Restore under "Show hidden".
 
 For all the rules, others are only the tracks that were not tagged by the ground rule, so a bench person does not count as company; filled-in boxes are not judged; a frame with too few people to compare is not judged.
@@ -319,6 +322,7 @@ Results written before this version dropped the people the ground and stray rule
 | `crowd.max_height_ratio` | 0.6 | Tagged when the median height over the crowd's is at most this. |
 | `crowd.far_heights` | 6.0 | Tagged when the median distance from the crowd's core is at least this many crowd heights... |
 | `crowd.far_max_height_ratio` | 1.2 | ...and the height ratio is at most this. |
+| `crowd.core_heights` | 1.0 | A small track whose median distance from the core is under this many crowd heights is not tagged (a half-hidden player in a stack); 0 tags small tracks anywhere. |
 
 **Fixing a result that is already made: `tracker retag`.**
 The stray and crowd rules only read boxes, so a result tracked before they existed is tagged again from the result folder alone, in seconds, with no video and no graphics card:
@@ -407,7 +411,56 @@ tracker reid-train --film RESULT_DIR VIDEO NAMES.json [--film ...] -o reid.pt   
 tracker reid RESULT_DIR --video VIDEO --model reid.pt                            # about 5 min for a 28-minute film
 ```
 
-Then upload the result again: it is the same tracking, so the coach's names stay as they are. The app picks the link numbers for `reid-cnn` (`REID_LOOKS` in `src/tracking/links.ts`).
+Then upload the result again: it is the same tracking, so the coach's names stay as they are.
+
+**Retraining** (`tracker reid-train --holdout`, `--baseline`). Keep one named film out of training and pass it as `--holdout RESULT VIDEO NAMES`: the new model is scored there (`reid.evaluate`: each named track from the second shot on matched to the players named in earlier shots, right player first) and its own link numbers are fitted there and saved in the model file. `tracker reid` writes them into the result (`pipeline.appearance.links`), and the app uses them in place of `REID_LOOKS`/`REID_CLIP_LOOKS` (`linkParamsFor`): every retrain spreads distances differently, so numbers fitted on an earlier model would make its suggestions over- or under-sure. With `--baseline CURRENT.pt` too, the two are compared track by track on the held-out film: a model that gets clearly more tracks wrong that the current one got right than the other way round (one-sided sign test, p < 0.05, `GATE_P`) is not written to `-o` but beside it as `<name>.rejected.pt`, and the command exits 1. Comparing the two shares right first does not work: the same recipe trained with another seed moved it by 7 points on 10-21's 97 tracks. `tracker reid-eval --model M --result R --video V --names N` scores any model on a named film. Without `--holdout` the model carries no link numbers and the app falls back to the method's.
+
+The training recipe (`--recipe`, default `v1`, the one the models in use were trained with). `v2` leaves out crops a second person's box covers by more than a quarter (`MAX_OVERLAP`; 35 to 45% of named crops on 10-21, 11-11 and 11-02 overlapped someone by more than 10%) and repeats of a player standing still; learns a class per player per night, since looks are only ever compared within one film where clothes stay the same; draws each batch from one night, a few players with four crops each, so players named a lot do not dominate; adds a term pushing apart the closest teammates of that night; and trains on shifted, rescaled and partly blanked crops. Measured on the small network on a CPU, trained on 11-11 and scored on 10-21 (97 tracks, 2026-12-04), none of it beat `v1` beyond the noise between seeds:
+
+| Small network, train 11-11, score 10-21 | Right first |
+|---|---|
+| v1, seed 0 / seed 1 | 76% / 84% |
+| v2 (all of it) | 73% |
+| only the crop filtering | 79% |
+| only the augmentation | 76% |
+| only the one-night batches and teammate term | 78% |
+
+Leaving two-person crops out of a track's look moved the same models by -4 to +3 points, so `tracker reid` still averages all of a track's crops. The per-night classes need two or more training nights to mean anything (the 11-9 video on hand is not the file that was tracked). Worth trying again with CLIP and several named nights, scored with `--holdout` and the sign-test gate: `scripts/reid-compare/run_recipes.sh` trains each recipe with several seeds on a rented GPU, fetching everything from Google Drive links, and compares them track by track. `v3` is `v2` with a centroid term (each crop pulled to the mean of its player's other crops in the batch) in place of the teammate term, after [Sports Re-ID](https://arxiv.org/abs/2206.02373): on SoccerNet, one-game batches plus a centroid loss gained about 10 points of mAP on ViT-B/16 and lost on CNNs, and the triplet term added nothing.
+
+On CLIP (RTX 4090, 2026-12-05, `run_recipes.sh`, trained on the 7 other named films, scored on 10-21's 97 tracks), `v3` did clearly worse than `v1`:
+
+| CLIP, train 7 films, score 10-21 | Right first | Surest 90% |
+|---|---|---|
+| v1 seed 0 / seed 1 | 87.6% / 90.7% | 96.6% / 95.4% |
+| v3 seed 0 / seed 1 | 79.4% / 80.4% | 87.4% / 87.4% |
+
+Track by track (a track counted right when most seeds got it), `v3` lost 12 that `v1` got right and won 1 back. The one-game batches and the centroid term that gained on SoccerNet cost 9 points here; `v1` stays the default. Seeds moved CLIP by 3 points, against 7 on the small network.
+
+More training methods, `scripts/reid-compare/run_experiments.sh` (one rental, every film's crops cut once with `--cache`): the v3 parts one at a time on CLIP (`--recipe v1+night`, `v1+pk`, `v1+pk+centroid`, `v1+filter+occlude`); `--recipe pairs`, contrastive with no classifier, after CLIP-ReIdent; `--backbone clip-l`, CLIP ViT-L/14; and `--pseudo TEACHER.pt`, the training films' unnamed tracks a teacher model is sure of (`--pseudo-margin`) added as weak names. Also `--backbone siglip` (SigLIP ViT-B/16) and `--backbone dinov2` (DINOv2 ViT-B/14), other pretrained image towers through timm fine-tuned the same way (looks of method reid-clip; used as they come, SigLIP2 looks lost on the BBQ film, IMPOSSIBLE.md); and recipe part `attn` (`--recipe v1+attn`): after training, how to weigh a track's crops into its look is learned on the training films' named tracks (a weight from each crop's own look and how much another box covers it, starting from the plain mean; `fit_pool`), kept in the model (`pool`) and used by `tracker reid` and scoring; the held-out film is then scored both ways on the same network (`holdout_mean`, `pool_changed`).
+
+Measured (RTX 4090, 2026-12-07, `run_experiments.sh`, one seed each, trained on the 7 other named films, scored on 10-21's 97 tracks; each compared with `base` track by track, one-sided sign test):
+
+| Experiment | Right first | Surest 90% | Better / worse than base | p (better / worse) |
+|---|---|---|---|---|
+| base: CLIP, `v1` | 89.7% | 94.3% | – | – |
+| attn: `v1+attn` | 89.7% | 95.4% | 1 / 1 | 0.75 / 0.75 |
+| siglip: SigLIP, `v1` | 82.5% | 87.4% | 0 / 7 | 1.00 / 0.008 |
+| dinov2: DINOv2, `v1` | 90.7% | 92.0% | 2 / 1 | 0.50 / 0.88 |
+| night: `v1+night` | 84.5% | 89.7% | 1 / 6 | 0.99 / 0.062 |
+| pk: `v1+pk` | 91.8% | 95.4% | 2 / 0 | 0.25 / 1.00 |
+| centroid: `v1+pk+centroid` | 81.4% | 88.5% | 0 / 8 | 1.00 / 0.004 |
+| filteroccl: `v1+filter+occlude` | 87.6% | 92.0% | 0 / 2 | 1.00 / 0.25 |
+| pairs: `pairs` | 84.5% | 88.5% | 1 / 6 | 0.99 / 0.062 |
+| pseudo: `v1`, teacher base (2,174 pseudo tracks) | 88.7% | 95.4% | 1 / 2 | 0.88 / 0.50 |
+| large: CLIP ViT-L/14, `v1` | 88.7% | 93.1% | 0 / 1 | 1.00 / 0.50 |
+
+Nothing beat `v1` on CLIP beyond seed noise (about 3 points): `pk` came closest (2 tracks better, none worse, p 0.25), and `dinov2` about matched base. SigLIP and the centroid term were clearly worse (p < 0.01), the per-night classes and `pairs` likely so (p 0.06): the centroid term accounts for most of what `v3` lost. The learned pooling (`attn`) changed 2 tracks against the plain mean on the same network, one each way, so it buys nothing here. ViT-L took 5.5 minutes an epoch against about 1.5 for ViT-B and did no better. Cutting every film's crops took about 15 minutes once, each ViT-B experiment 15 to 25 minutes; all 11 cost $2.01 on a $0.39/h rental. The planned BBQ test of `base` and `pk` (looks written into the BBQ result, then the naming check) was not run: the rental was stopped before it, so neither has a naming-check number yet.
+
+Re-ranking the looks (k-reciprocal, Zhong et al. 2017, as in [CLIP-ReIdent](https://arxiv.org/abs/2303.11855)) or query expansion changed one track of 97 on 10-21 with the CLIP looks in use (87.6% to 88.7%), and nothing on the films the model trained on, so the app does not re-rank.
+
+**CLIP backbone (`reid-clip`, better, GPU).** `tracker reid-train --backbone clip` fine-tunes CLIP ViT-B/16 (OpenAI weights through open_clip, MIT) on the same crops instead of training the small network from nothing; `tracker reid` then writes looks with method `reid-clip`, which the app reads with its own link numbers (`REID_CLIP_LOOKS` in `src/tracking/links.ts`). It needs a GPU and open_clip: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-clip`. On a rented RTX 4090, training on seven films (108,348 crops) took 17 minutes and writing looks into a film one to four. The model file is 170 MB.
+
+Trained on the seven named films but 10-21 and scored on 10-21 (`scripts/reid-compare/run_clip.sh`, 2026-12-04, model a6cae25cee43): 88% of named tracks in later shots on the right player first, against 84% for the reid-cnn looks in use; 97% right on the 90% it is surest of, against 91%. The link numbers were fitted on 10-21 too (`scripts/reid-compare/fit_looks.py`), so a naming check on 10-21 now flatters them a little. The app picks the link numbers for `reid-cnn` (`REID_LOOKS` in `src/tracking/links.ts`).
 
 What it bought on the 11-11 practice, trained on its first 13 shots and 11-9 and tested on the 14 shots after:
 - Ranking players by look alone for a player's first track in a shot: right first 76% (63% for the colour look), in the top three 87% (79%).
@@ -422,6 +475,44 @@ What the training reads from the export besides the names: names confirmed in Ch
 ```bash
 npx tsx scripts/score-looks.ts NAMES.json   # right first, top three, mean rank, by look alone (leave one shot out)
 ```
+
+**Pretrained backbones (2026-12-04).** `scripts/reid-compare/` fine-tunes three networks on the same named crops (11-9 and 11-11 only, 40,112 crops, 21 players) and scores them on 10-21, which no model trained on: ranking players by look for a track in a later shot, against the players' looks from earlier shots (on a rented RTX 4090, about 12 minutes for all three).
+
+| Look | Trained on | First track of a player in a shot, right first (62) | Every named track, right first (97) | Right on the surest 75% / 90% |
+| --- | --- | --- | --- | --- |
+| Colour (`region-lab-lda`) | nothing | 79% | 74% | 89% / 78% |
+| `reid-cnn` in use (small network) | 7 films | 90% | 84% | 96% / 91% |
+| Small network | 2 films | 89% | 81% | 92% / 87% |
+| ResNet-50 (ImageNet) | 2 films | 90% | 85% | 96% / 89% |
+| CLIP ViT-B/16 (OpenAI) | 2 films | 94% | 91% | 99% / 93% |
+| Small network | 7 films | 90% | 84% | 93% / 89% |
+| CLIP ViT-B/16 (OpenAI) | 7 films (108,158 crops, 23 players) | 95% | 90% | 99% / 92% |
+
+CLIP fine-tuned on two films beats the model in use trained on seven, and training it on all seven named films (10-26 to 11-14 but 10-21, `run_all.sh`, about 25 minutes) holds it there: 90% right first on every named track against 84%, and 99% right on the three quarters it is surest of. More films did not move it further, so the gain is the pretrained backbone, not the data. The small network trained the same way lands on 84%, the number of the model in use, which checks the setup. Still one held-out film and 97 tracks (one track is about 1 point). CLIP's weights are MIT-licensed (open_clip). Rerun:
+
+```bash
+# on the GPU box, in one folder: the crops from earlier runs (crops-1109j.npz, crops-1111j.npz), 1021.webm, run1021/, names-1021.json
+tracker/.venv/bin/python scripts/reid-compare/dump_crops.py run1021 1021.webm names-1021.json crops-1021.npz
+python gpu_train2.py --train crops-1111j.npz crops-1109j.npz --test crops-1021.npz names-1021.json --color run1021/header.json --models small resnet50 clip
+python eval_all.py small resnet50 clip
+```
+
+## Person outlines
+
+With `[outlines]` on (the default), every tracked box also gets the player's outline, which the app draws
+instead of the box ("Draw players as" in Player tracking; Boxes is still there). `outlines.py` cuts a square
+crop around each box (1.35 times its height), runs RF-DETR Seg (`outlines.variant`, Apache-2.0 sizes only,
+weights `rf-detr-seg-<variant>.pt` beside the detector's) on the batch of crops, and keeps the mask that best
+fills the box. Crops show far-side players several times larger than whole tiles do, so their outlines follow
+arms and legs. The mask edge is smoothed, then resampled to 32 points evenly along it, clockwise from the
+top of the head, and stored on the box as base64 bytes relative to it (`outline` in tracking v1). The fixed
+count and start let the app morph each outline into the next frame's while the video plays, and draw it as
+a smooth curve.
+
+It needs PyTorch on a GPU (ROCm or CUDA). On ONNX devices (DirectML, TensorRT, OpenVINO) and the CPU it is
+skipped and the result has boxes only, unless `--set outlines.on_cpu=true` (slow: one model run per
+player per tracked frame). Interpolated boxes carry no outline; the app borrows the track's nearest one. Films
+tracked before this show boxes until they are tracked again.
 
 ## Devices and speed
 
@@ -619,6 +710,13 @@ Nothing beat the defaults, so they stay. Twelve seconds of one practice is a sma
 
 A hand-labelled test clip (for HOTA, IDF1 and ID-switch counts with `trackers eval`) is the next step for tuning beyond this.
 
+### One player boxed twice
+
+Mid-stride the detector sometimes draws two boxes on one player, a narrow one and a wide one, for a few frames.
+The tracker then keeps the old track on one box, starts a new track on the other, and the old one dies, so one player becomes two tracks.
+Stitching joins such a pair when the new track starts at most `postprocess.stitch_max_overlap_sec` (0.4 s, 0 turns it off) before the old one ends and, over the frames they share, the smaller box lies on average 80% inside the other (never under 60%), with the usual size and shirt checks and ambiguity rule.
+On the night clip at 7:58 this made one track of a player who had been two (15 tracks to 14, and never more than the 14 people on the field in a frame).
+
 ### Crossings
 
 When one player passes in front of another the tracker can hand each ID to the other player, and a name given before the crossing carries on to the wrong person.
@@ -812,6 +910,24 @@ tracker disc-score RESULT_DIR game-disc.json                          # how it d
 throws found (a run of in-the-air frames, found with 3 hits or half of its frames), recall (the share of in-the-air frames where a flight is within 1.2% of the frame height of the click, 13 px at 1080p), precision (the share of the flight positions reported on labelled frames that are right), and false flights per minute, with the times of the throws missed and the ids of the false flights.
 A label file belongs to one file (its SHA-256 is recorded) and scores only results tracked from it.
 A couple of minutes from each kind of footage (a night practice, a day game) is enough to compare settings; every change to the finder should be scored on them before and after.
+
+### A learned disc finder (`disc.method`)
+
+The motion finder above looks for a small bright thing that moved. It misses a disc against a white shirt, a bright sky or sunlit grass, and it finds the odd bright sock.
+`tracker disc-train` learns the disc from the same label files instead (`src/film_room_tracker/disc_net.py`, needs PyTorch: `scripts/uv.sh sync --extra ml`): a small U-Net in the style of TrackNet looks at three frames a thirtieth of a second apart (shrunk to 1080 lines) and draws a heat map of where the disc is in the middle one.
+Held discs are left out of its lesson (it should not learn that a disc in a hand is no disc, nor that it is one); every fifth 10-second stretch of the labels is kept back to check it, and the heat level that gives the best F1 on those frames is saved in the model.
+
+```bash
+tracker disc-train --film game-disc.json game.mp4 --film day-disc.json day.mp4 -o disc.pt   # a GPU makes this minutes, not hours
+tracker throws RESULT_DIR --video game.mp4 --set disc.method=both --set disc.net_model=disc.pt
+tracker disc-score RESULT_DIR test-disc.json   # labels it was not trained on
+```
+
+`disc.method` is `motion` (the default; the network is not used), `net` (the network alone; the motion finder is not run) or `both` (both, the motion finder's point kept where they agree).
+The network's points go through the same linking, release and thrower steps as the motion finder's; the motion finder's noise checks (tiny, faint points while the camera moves) do not apply to them.
+`disc.net_threshold` overrides the model's heat level, and `disc.net_skip_boxes = false` keeps points inside player boxes (they are dropped by default, as for the motion finder).
+The result records the model's id (`disc.params.net_model`, the first 12 hex digits of its SHA-256), so a score always says which model it was.
+A model is only as good as its labels: a few hundred in-the-air frames from each kind of footage is a start, and a model must be scored on labels it was not trained on before it becomes a profile's default.
 
 ## Development
 

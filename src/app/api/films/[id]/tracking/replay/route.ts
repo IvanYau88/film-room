@@ -3,7 +3,7 @@ import { getRepo } from "@/db";
 import { notToName } from "@/tracking/hidden";
 import { DEFAULT_LINKS, linkParamsFor, type LinkParams } from "@/tracking/links";
 import { replayNaming, type ReplayPick } from "@/tracking/replay";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
 export const maxDuration = 300;
@@ -16,7 +16,7 @@ const BUDGET_MS = 240_000;
  * `?pick=longest|busiest|reach`. Read-only, for tuning.
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const search = new URL(req.url).searchParams;
   const raw = search.get("variant");
@@ -42,7 +42,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     labels,
     run.sceneCuts,
     run.width / run.height,
-    { ...linkParamsFor(run.appearanceMethod), ...variant },
+    { ...linkParamsFor(run.appearanceMethod, run.appearanceLinks), ...variant },
     { hidden: new Set(notToName(run)), deadline: started + BUDGET_MS, pick },
   );
   return NextResponse.json({ ...result, variant, pick, seconds: (Date.now() - started) / 1000 });

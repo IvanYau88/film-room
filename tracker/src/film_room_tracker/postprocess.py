@@ -26,6 +26,8 @@ class Obs:
     interp: bool = False
     # Brightness of the ground around the feet (`field.py`); None when not measured or filled in.
     ground: float | None = None
+    # The player's outline (`outlines.py`, relative to `box`); None when not outlined or filled in.
+    outline: str | None = None
 
     @property
     def center(self) -> np.ndarray:
@@ -75,6 +77,13 @@ class StitchParams:
     velocity_window_sec: float = 0.5
     # Times where a new shot starts; nothing is joined across one.
     scene_cuts: tuple[float, ...] = ()
+    # A new track may start up to this long before the old one ends when, over the frames they share, the
+    # smaller box lies on average at least `min_overlap_inside` inside the other (and never under
+    # `min_overlap_inside_any`): the detector boxed one player twice (a narrow and a wide box mid-stride)
+    # and the old box then died. 0 joins only tracks with a gap.
+    max_overlap_sec: float = 0.0
+    min_overlap_inside: float = 0.8
+    min_overlap_inside_any: float = 0.6
 
 
 def _velocity(track: RawTrack, window: float) -> np.ndarray:
@@ -93,9 +102,47 @@ def _median_color(track: RawTrack, min_samples: int) -> np.ndarray | None:
     return np.median(np.stack(track.colors), axis=0)
 
 
+def _inside(box: np.ndarray, other: np.ndarray) -> float:
+    """Share of the smaller of two xyxy boxes that lies inside the other."""
+    w = min(box[2], other[2]) - max(box[0], other[0])
+    h = min(box[3], other[3]) - max(box[1], other[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    area = min(
+        (box[2] - box[0]) * (box[3] - box[1]),
+        (other[2] - other[0]) * (other[3] - other[1]),
+    )
+    return float(w * h / area) if area > 0 else 0.0
+
+
+def _overlap_cost(a: RawTrack, b: RawTrack, p: StitchParams) -> float | None:
+    """Cost of joining `b`, which starts while `a` is still tracked, onto `a`; None if someone else."""
+    if a.last_t - b.first_t > p.max_overlap_sec or b.last_t <= a.last_t or b.first_t <= a.first_t:
+        return None
+    a_at = {o.i: o for o in a.obs if o.t >= b.first_t and not o.interp}
+    shared = [(a_at[o.i], o) for o in b.obs if o.i in a_at and not o.interp]
+    if not shared:
+        return None
+    inside = []
+    for oa, ob in shared:
+        ha, hb = oa.height, ob.height
+        if ha <= 0 or hb <= 0 or max(ha, hb) / min(ha, hb) > p.max_size_ratio:
+            return None
+        inside.append(_inside(oa.box, ob.box))
+    mean = float(np.mean(inside))
+    if mean < p.min_overlap_inside or min(inside) < p.min_overlap_inside_any:
+        return None
+    ca, cb = _median_color(a, p.min_color_samples), _median_color(b, p.min_color_samples)
+    if ca is not None and cb is not None and float(np.linalg.norm(ca - cb)) > p.max_color_dist:
+        return None
+    return 1.0 - mean
+
+
 def _join_cost(a: RawTrack, b: RawTrack, p: StitchParams) -> float | None:
     gap = b.first_t - a.last_t
-    if not 0 < gap <= p.max_gap_sec:
+    if gap <= 0:
+        return _overlap_cost(a, b, p) if p.max_overlap_sec > 0 else None
+    if gap > p.max_gap_sec:
         return None
     if any(a.last_t < cut <= b.first_t for cut in p.scene_cuts):
         return None
@@ -126,10 +173,12 @@ def stitch(tracks: list[RawTrack], p: StitchParams) -> tuple[list[RawTrack], int
         costs: dict[tuple[int, int], float] = {}
         firsts = [tr.first_t for tr in tracks]  # sorted, because tracks is sorted by first_t
         for ai, a in enumerate(tracks):
-            # Only tracks starting within the gap window after `a` ends can continue it.
-            lo = bisect.bisect_right(firsts, a.last_t)
+            # Only tracks starting within the gap window after `a` ends (or just before it) can continue it.
+            lo = bisect.bisect_right(firsts, a.last_t - p.max_overlap_sec - 1e-9)
             hi = bisect.bisect_right(firsts, a.last_t + p.max_gap_sec)
             for bi in range(lo, hi):
+                if bi == ai:
+                    continue
                 c = _join_cost(a, tracks[bi], p)
                 if c is not None:
                     costs[(ai, bi)] = c
@@ -158,6 +207,9 @@ def stitch(tracks: list[RawTrack], p: StitchParams) -> tuple[list[RawTrack], int
                 merged_into[bi] = ai
         if merged_into:
             for bi, ai in merged_into.items():
+                # Where the two overlapped (one player boxed twice), the newer track's boxes win.
+                start = tracks[bi].first_t
+                tracks[ai].obs = [o for o in tracks[ai].obs if o.t < start]
                 tracks[ai].obs.extend(tracks[bi].obs)
                 tracks[ai].colors.extend(tracks[bi].colors)
                 tracks[ai].color_t.extend(tracks[bi].color_t)

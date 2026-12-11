@@ -65,6 +65,7 @@ class DiscCandidate:
     area: float  # source pixels
     luma: float
     camera_shift: float = 0.0  # how far the view moved since the previous processed frame, source pixels
+    source: str = "motion"  # "motion" (this file) or "net" (`disc_net.py`)
 
 
 @dataclass
@@ -431,20 +432,32 @@ def scan_video(
     end_sec: float | None,
     boxes: dict[int, np.ndarray],
     scene_cuts: list[float] | tuple[float, ...] = (),
+    net: Any = None,
 ) -> list[float]:
     """Look for the disc in every `stride`-th frame of the video, with the player boxes of the tracked
     frames around each (`boxes`: source frame index -> xyxy source pixels). Returns the frame times seen,
-    for `link_flights`. Used when the disc is looked for more often than players are tracked."""
+    for `link_flights`. Used when the disc is looked for more often than players are tracked. `net` is the
+    disc network's finder (`disc_net.NetFinder`) when the profile uses it; the motion finder is skipped when
+    the network alone is used."""
     indices = sorted(boxes)
     cuts = sorted(scene_cuts)
     seen: list[float] = []
     last_t: float | None = None
+    motion = finder.section.method != "net"
     for frame in video.iter_frames(path, stride=stride, start_sec=start_sec, end_sec=end_sec):
         if last_t is not None and any(last_t < c <= frame.t for c in cuts):
             finder.reset()
+            if net is not None:
+                net.reset()
         last_t = frame.t
-        finder.update(frame.rgb, frame.index, frame.t, boxes_between(boxes, indices, frame.index))
+        players = boxes_between(boxes, indices, frame.index)
+        if motion:
+            finder.update(frame.rgb, frame.index, frame.t, players)
+        if net is not None:
+            net.update(frame.rgb, frame.index, frame.t, players)
         seen.append(frame.t)
+    if net is not None:
+        net.finish()
     return seen
 
 
@@ -631,7 +644,11 @@ def link_flights(candidates: list[DiscCandidate], frame_times: list[float], p: L
     by_point = {(c.t, c.x, c.y): c for c in candidates}
 
     def looks_like_a_disc(points: list[DiscPoint]) -> bool:
-        cs = [by_point[(pt.t, pt.x, pt.y)] for pt in points]
+        # These checks are against the motion finder's own noise (specks, blurred grass); a flight the disc
+        # network (`disc_net.py`) saw for the most part is not held to them.
+        cs = [c for c in (by_point[(pt.t, pt.x, pt.y)] for pt in points) if c.source == "motion"]
+        if len(cs) * 2 < len(points):
+            return True
         area = float(np.median([c.area for c in cs]))
         if area < p.min_flight_area:  # specks: lights and reflections at the edge of a pan
             return False

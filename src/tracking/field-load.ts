@@ -1,5 +1,5 @@
 import type { Repo } from "@/db/repo";
-import { anchorField, apply, carryAnchors, DEFAULT_MAX_CARRY_SEC, FIELDS, fieldLines, invert, type FieldAnchor, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
+import { anchorField, apply, carryAnchors, DEFAULT_MAX_CARRY_SEC, FIELDS, fieldLines, invert, landmarks, type AnchorPoint, type FieldAnchor, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
 import { inPlayByFrame, offFieldTracks, trackInPlay } from "./in-play";
 import type { TrackingFrame } from "./schema";
 import type { TrackingRunInfo } from "./types";
@@ -125,6 +125,24 @@ export function projectFieldLines(mapping: FrameMapping, field: FieldSpec): [Vec
       if (prev && cur) out.push([round(prev), round(cur)]);
       prev = cur;
     }
+  }
+  return out;
+}
+
+/**
+ * Where the mapping puts each of the field's marks in the frame (normalized), for the marks in the picture:
+ * "Adjust here" starts an anchor with them placed, so the coach drags only the one that is off its cone.
+ */
+export function projectLandmarks(mapping: FrameMapping, field: FieldSpec): AnchorPoint[] {
+  const toImage = invert(mapping.homography);
+  const centre = apply(mapping.homography, [0.5, 0.5]);
+  if (!toImage || !centre) return [];
+  const front = Math.sign(toImage[6] * centre[0] + toImage[7] * centre[1] + toImage[8]);
+  const out: AnchorPoint[] = [];
+  for (const l of landmarks(field)) {
+    const w = toImage[6] * l.at[0] + toImage[7] * l.at[1] + toImage[8];
+    const p = w * front > 0 ? apply(toImage, l.at) : null;
+    if (p && p[0] >= 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1) out.push({ landmark: l.id, image: round(p) });
   }
   return out;
 }

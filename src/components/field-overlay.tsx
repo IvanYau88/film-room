@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { useApi } from "@/hooks/use-load";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
 import type { AnchorPoint, FieldId, Landmark, PitchSize, Vec2 } from "@/tracking/field";
@@ -23,6 +25,8 @@ export interface AnchorDraft {
   traces: AnchorTrace[];
   /** The line or curve the next click adds to, instead of a mark. */
   tracing: FeatureId | null;
+  /** The saved anchor this one replaces when saved (Edit on an anchor). */
+  replaces?: string;
 }
 
 interface View {
@@ -47,12 +51,28 @@ interface Props {
   draft: AnchorDraft | null;
   landmarkLabels: Map<string, string>;
   onClick: (at: Vec2) => void;
+  /** A placed mark dragged to a new spot. */
+  onMove: (landmark: Landmark["id"], at: Vec2) => void;
 }
 
 /** Field lines over the video, and the marks being clicked while anchoring a frame (coach-only). */
-export function FieldOverlay({ filmId, run, nowSec, paused, player, showLines, version, preview, draft, landmarkLabels, onClick }: Props) {
-  const [view, setView] = useState<{ key: string; view: View } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function FieldOverlay({
+  filmId,
+  run,
+  nowSec,
+  paused,
+  player,
+  showLines,
+  version,
+  preview,
+  draft,
+  landmarkLabels,
+  onClick,
+  onMove,
+}: Props) {
+  // The mark being dragged, where it is now (saved to the draft when let go).
+  const [dragging, setDragging] = useState<{ landmark: Landmark["id"]; at: Vec2 } | null>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   // One fetch per paused moment (to the tenth of a second).
   const at = Math.round(nowSec * 10) / 10;
   // A proposal's own lines only on its frame; anywhere else, the accepted anchors as usual.
@@ -60,24 +80,22 @@ export function FieldOverlay({ filmId, run, nowSec, paused, player, showLines, v
   const key = `${version}@${at}${only ? `#${only}` : ""}`;
   const want = paused && showLines && !draft;
 
-  useEffect(() => {
-    if (!want || view?.key === key) return;
-    const ctrl = new AbortController();
-    api<View>(`/api/films/${filmId}/tracking/field/view?at=${at}${only ? `&anchor=${only}` : ""}`, { signal: ctrl.signal })
-      .then((v) => {
-        setError(null);
-        setView({ key, view: v });
-      })
-      .catch((e: unknown) => {
-        if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : "Could not load the field");
-      });
-    return () => ctrl.abort();
-  }, [want, key, at, filmId, view?.key, only]);
+  const fieldView = useApi<View>(want ? `/api/films/${filmId}/tracking/field/view?at=${at}${only ? `&anchor=${only}` : ""}` : null, {
+    version: key,
+    failure: "Could not load the field",
+  });
+  const error = fieldView.error;
 
   if (!paused && showLines && !draft) return <LiveFieldLines filmId={filmId} run={run} nowSec={nowSec} player={player} version={version} />;
   if (!paused || (!showLines && !draft)) return null;
   const rect = contentRect(run.width, run.height);
-  const shown = !draft && view?.key === key ? view.view : null;
+  const shown = !draft ? (fieldView.data ?? null) : null;
+  const markAt = (p: { landmark: Landmark["id"]; image: Vec2 }) => (dragging?.landmark === p.landmark ? dragging.at : p.image);
+  // The hint takes the first corner with no mark in it, so it never covers a mark or its label.
+  const hintCorner =
+    HINT_CORNERS.find((c) => !draft?.points.some((p) => c.holds(markAt(p))))?.className ?? "left-2 top-2";
+  // With every mark placed and none waiting for a click, the panel says what to do; the picture stays clear.
+  const hintShown = !draft || draft.tracing !== null || draft.next !== null || draft.points.length === 0;
 
   const place = (e: React.MouseEvent<HTMLDivElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
@@ -86,16 +104,55 @@ export function FieldOverlay({ filmId, run, nowSec, paused, player, showLines, v
     if (x >= 0 && x <= 1 && y >= 0 && y <= 1) onClick([x, y]);
   };
 
+  // Where a pointer is on the frame, kept inside it (the box is measured with the zoom applied).
+  const onFrame = (e: React.PointerEvent): Vec2 | null => {
+    const box = frameRef.current?.getBoundingClientRect();
+    if (!box || box.width === 0 || box.height === 0) return null;
+    const clamp = (v: number) => Math.min(1, Math.max(0, v));
+    return [clamp((e.clientX - box.left) / box.width), clamp((e.clientY - box.top) / box.height)];
+  };
+
+  const grab = (landmark: Landmark["id"], at: Vec2) => (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return; // the right button pans the zoom
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging({ landmark, at });
+  };
+  const drag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!dragging) return;
+    const at = onFrame(e);
+    if (at) setDragging({ ...dragging, at });
+  };
+  const drop = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!dragging) return;
+    const at = onFrame(e) ?? dragging.at;
+    onMove(dragging.landmark, at);
+    setDragging(null);
+  };
+  // Arrow keys nudge a focused mark one pixel of the picture at a time (ten with Shift).
+  const nudge = (landmark: Landmark["id"], at: Vec2) => (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    const step: Record<string, Vec2> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const d = step[e.key];
+    if (!d) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const k = e.shiftKey ? 10 : 1;
+    const clamp = (v: number) => Math.min(1, Math.max(0, v));
+    onMove(landmark, [clamp(at[0] + (d[0] * k) / run.width), clamp(at[1] + (d[1] * k) / run.height)]);
+  };
+
   return (
     <div className={`absolute inset-0 ${draft ? "" : "pointer-events-none"}`} aria-label="Field">
-      {(error || (shown && !shown.mapped) || draft) && (
-        <p className="absolute left-2 top-2 z-10 rounded bg-black/70 px-2 py-1 text-xs text-white" role="status">
+      {(error || (shown && !shown.mapped) || draft) && hintShown && (
+        <p className={`pointer-events-none absolute ${hintCorner} z-10 rounded bg-black/70 px-2 py-1 text-xs text-white`} role="status">
           {draft
             ? draft.tracing
               ? `Click along: ${landmarkLabels.get(draft.tracing) ?? draft.tracing} (any points on it)`
               : draft.next
-                ? `Click: ${landmarkLabels.get(draft.next) ?? draft.next}`
-                : "Pick a field mark or a line in the panel, then click it on the video"
+                ? `Click: ${landmarkLabels.get(draft.next) ?? draft.next}${draft.points.length ? ", or drag a mark to move it" : ""}`
+                : draft.points.length
+                  ? "Drag a mark onto its spot, or pick a mark or a line in the panel"
+                  : "Pick a field mark or a line in the panel, then click it on the video"
             : (error ?? "No field mapping here: anchor this frame")}
         </p>
       )}
@@ -105,10 +162,12 @@ export function FieldOverlay({ filmId, run, nowSec, paused, player, showLines, v
         </p>
       )}
       <div
+        ref={frameRef}
         className={`absolute ${draft ? "cursor-crosshair" : ""}`}
         style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` }}
-        onClick={draft ? place : undefined}
       >
+        {/* The picture to click on, under the marks: a click or drag on a mark never reaches it. */}
+        {draft && <div className="absolute inset-0" onClick={place} aria-hidden />}
         {shown?.lines && (
           <svg className="absolute inset-0 size-full overflow-hidden" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
             {shown.lines.map(([a, b], k) => (
@@ -130,7 +189,7 @@ export function FieldOverlay({ filmId, run, nowSec, paused, player, showLines, v
             <span
               key={`${tr.feature}-${k}`}
               className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
-              style={{ left: `${p[0] * 100}%`, top: `${p[1] * 100}%` }}
+              style={{ left: `${p[0] * 100}%`, top: `${p[1] * 100}%`, scale: "var(--ui-scale, 1)" }}
             >
               <span className={`block size-2 rounded-full border border-black ${tr.feature === draft.tracing ? "bg-amber-300" : "bg-amber-500"}`} />
               {k === 0 && (
@@ -141,22 +200,51 @@ export function FieldOverlay({ filmId, run, nowSec, paused, player, showLines, v
             </span>
           )),
         )}
-        {draft?.points.map((p) => (
-          <span
-            key={p.landmark}
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
-            style={{ left: `${p.image[0] * 100}%`, top: `${p.image[1] * 100}%` }}
-          >
-            <span className="block size-3 rounded-full border-2 border-black bg-sky-400" />
-            <span className="absolute left-3 top-[-4px] whitespace-nowrap rounded bg-black/70 px-1 text-[11px] text-white">{p.landmark}</span>
-          </span>
-        ))}
+        {draft?.points.map((p) => {
+          const at = markAt(p);
+          const label = landmarkLabels.get(p.landmark) ?? p.landmark;
+          return (
+            <span
+              key={p.landmark}
+              className="absolute z-20 -translate-x-1/2 -translate-y-1/2"
+              style={{ left: `${at[0] * 100}%`, top: `${at[1] * 100}%`, scale: "var(--ui-scale, 1)" }}
+            >
+              <button
+                type="button"
+                aria-label={`Move ${label}`}
+                title="Drag to move this mark (arrow keys nudge it)"
+                data-mark={p.landmark}
+                className={`-m-2 block touch-none p-2 ${dragging?.landmark === p.landmark ? "cursor-grabbing" : "cursor-grab"}`}
+                onPointerDown={grab(p.landmark, p.image)}
+                onPointerMove={drag}
+                onPointerUp={drop}
+                onPointerCancel={() => setDragging(null)}
+                onKeyDown={nudge(p.landmark, p.image)}
+              >
+                <span className="block size-3 rounded-full border-2 border-black bg-sky-400" />
+              </button>
+              {/* Near the top edge the label goes below the mark, so the frame does not cut it off. */}
+              <span
+                className={`pointer-events-none absolute left-3 whitespace-nowrap rounded bg-black/70 px-1 text-[11px] text-white ${at[1] < 0.04 ? "top-2" : "top-[-4px]"}`}
+              >
+                {p.landmark}
+              </span>
+            </span>
+          );
+        })}
       </div>
     </div>
   );
 }
 
 /** Mappings are fetched in windows of this many seconds; the next one is fetched ahead while playing. */
+/** Where the anchoring hint may sit (bottom right holds the zoom buttons), and the part of the picture each covers. */
+const HINT_CORNERS: { className: string; holds: (at: Vec2) => boolean }[] = [
+  { className: "left-2 top-2", holds: ([x, y]) => x < 0.5 && y < 0.1 },
+  { className: "right-2 top-2", holds: ([x, y]) => x >= 0.5 && y < 0.1 },
+  { className: "bottom-2 left-2", holds: ([x, y]) => x < 0.5 && y > 0.9 },
+];
+
 const LIVE_WINDOW_SEC = 20;
 
 /**
@@ -202,15 +290,14 @@ function LiveFieldLines({
     }
   }, [filmId, start, version]);
 
-  useEffect(() => {
+  useAnimationFrameEffect(() => {
     const canvas = canvasRef.current;
     const host = hostRef.current;
     const ctx = canvas?.getContext("2d");
-    if (!canvas || !host || !ctx) return;
+    if (!canvas || !host || !ctx) return null;
     const clock = new PlaybackClock();
     const rect = contentRect(run.width, run.height);
     let size = { w: 0, h: 0, dpr: 1 };
-    let raf = 0;
     // The lines of the frame last drawn, so a frame's projection is worked out once.
     let drawn: { m: LiveMappings; k: number; lines: [Vec2, Vec2][] | null } | null = null;
     const resize = () => {
@@ -226,7 +313,6 @@ function LiveFieldLines({
     observer.observe(host);
 
     const tick = (ms: number) => {
-      raf = requestAnimationFrame(tick);
       const p = player.current;
       if (!p) return;
       clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
@@ -257,11 +343,7 @@ function LiveFieldLines({
       ctx.stroke();
       ctx.restore();
     };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-    };
+    return { frame: tick, stop: () => observer.disconnect() };
   }, [player, run.width, run.height, maxGapSec, version]);
 
   return (

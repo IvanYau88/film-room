@@ -6,6 +6,7 @@ import { isOurs } from "@/lib/teams";
 import type { Player } from "@/lib/types";
 import { btn, btnPrimary, field } from "./ui";
 import { Fold } from "./fold";
+import { Key, useNamingKeys } from "./use-naming-keys";
 
 interface MomentTrack {
   trackId: number;
@@ -40,6 +41,8 @@ export function NameMoment({
   onPreview,
   onFocus,
   onNamed,
+  getTime,
+  keys = true,
 }: {
   filmId: string;
   roster: Player[];
@@ -51,6 +54,10 @@ export function NameMoment({
   onFocus: (trackId: number | null) => void;
   /** Names were saved. */
   onNamed: (count: number) => void;
+  /** The video's current YouTube time, for naming everyone on the frame the coach is paused on. */
+  getTime?: () => number;
+  /** Whether Enter and S answer this set (not while another naming question is open). */
+  keys?: boolean;
 }) {
   const [moment, setMoment] = useState<Moment | null>(null);
   const [choices, setChoices] = useState<Map<number, Choice>>(new Map());
@@ -58,6 +65,8 @@ export function NameMoment({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(0);
+  // Whether the last look was the coach's own frame (so "nobody here" reads right).
+  const [ownFrame, setOwnFrame] = useState(false);
   const players = useMemo(() => roster.filter(isOurs).sort((a, b) => a.name.localeCompare(b.name)), [roster]);
   const nameOf = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
 
@@ -70,11 +79,15 @@ export function NameMoment({
     onPreview(shown);
   };
 
-  async function load(skip: number[]) {
+  async function load(skip: number[], atSec?: number) {
     setBusy(true);
     setError(null);
+    setOwnFrame(atSec !== undefined);
     try {
-      const m = await api<Moment>(`/api/films/${filmId}/tracking/moment${skip.length ? `?skip=${skip.join(",")}` : ""}`);
+      const q = new URLSearchParams();
+      if (skip.length) q.set("skip", skip.join(","));
+      if (atSec !== undefined) q.set("at", atSec.toFixed(2));
+      const m = await api<Moment>(`/api/films/${filmId}/tracking/moment${q.size ? `?${q}` : ""}`);
       const c = new Map<number, Choice>(m.tracks.map((t) => [t.trackId, t.playerId ?? "later"]));
       setMoment(m);
       setChoices(c);
@@ -142,6 +155,18 @@ export function NameMoment({
     seen.add(c);
   }
 
+  function skipMoment() {
+    if (!moment) return;
+    const nextLater = [...later, ...moment.tracks.map((t) => t.trackId)];
+    setLater(nextLater);
+    void load(nextLater);
+  }
+
+  const open = moment !== null && moment.atSec !== null;
+  useNamingKeys(
+    keys && open && !busy ? { skip: skipMoment, ...(twice.size === 0 ? { yes: () => void confirm() } : {}) } : null,
+  );
+
   return (
     <Fold
       id="name-everyone"
@@ -156,14 +181,31 @@ export function NameMoment({
             Pauses where the most players are unnamed and proposes a name for each by their jersey number and how they look, every player once.
             Fix any that are wrong, then confirm them all with one click.
           </p>
-          <button type="button" className={btnPrimary} disabled={busy} onClick={() => void load(later)}>
-            Name everyone here
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={btnPrimary} disabled={busy} onClick={() => void load(later)}>
+              Name everyone here
+            </button>
+            {getTime && (
+              <button
+                type="button"
+                className={btn}
+                disabled={busy}
+                onClick={() => void load(later, getTime())}
+                title="Use the frame you are paused on: a roll call, a lineup or a huddle where everyone is easy to tell apart"
+              >
+                On this frame
+              </button>
+            )}
+          </div>
         </div>
       )}
       {moment && moment.atSec === null && (
         <div className="mt-2 space-y-2">
-          <p className="text-positive">Nobody left to name here{later.length ? " (apart from the ones you left for later)" : ""}.</p>
+          {ownFrame ? (
+            <p className="text-soft">Nobody unnamed on this frame. Pause where people are on screen, or let it pick the busiest moment.</p>
+          ) : (
+            <p className="text-positive">Nobody left to name here{later.length ? " (apart from the ones you left for later)" : ""}.</p>
+          )}
           <button type="button" className={btn} onClick={stop}>
             Close
           </button>
@@ -230,11 +272,7 @@ export function NameMoment({
               type="button"
               className={btn}
               disabled={busy}
-              onClick={() => {
-                const nextLater = [...later, ...moment.tracks.map((t) => t.trackId)];
-                setLater(nextLater);
-                void load(nextLater);
-              }}
+              onClick={skipMoment}
             >
               Skip this moment
             </button>
@@ -242,6 +280,16 @@ export function NameMoment({
               Stop
             </button>
           </div>
+          {keys && (
+            <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-soft" aria-label="Keys">
+              <span className="whitespace-nowrap">
+                <Key>Enter</Key> confirm all
+              </span>
+              <span className="whitespace-nowrap">
+                <Key>S</Key> skip this moment
+              </span>
+            </p>
+          )}
         </div>
       )}
       {error && (

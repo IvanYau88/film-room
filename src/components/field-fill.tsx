@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffectEvent, useState } from "react";
+import { usePollEffect } from "@/hooks/use-poll";
 import { api } from "@/lib/api";
 import type { FieldAnchor } from "@/tracking/field";
 import { isRequestActive, type TrackingRequestState } from "@/tracking/types";
@@ -35,30 +36,23 @@ export function FieldFill({
     onAnchors(field.anchors);
   });
 
-  useEffect(() => {
-    let stop = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+  // Restarted when a new request is queued (its id changes); asks again while the helper works on it.
+  usePollEffect(() => {
     let wasActive = false;
-    const poll = async () => {
+    return async (isCurrent) => {
       try {
         const next = await api<TrackingRequestState>(url);
-        if (stop) return;
+        if (!isCurrent()) return null;
         setState(next);
         const nowActive = next.request ? isRequestActive(next.request.status) : false;
         // It just finished: the proposals are in the run now.
         if (wasActive && !nowActive && next.request?.status === "ready") await loadProposals();
         wasActive = nowActive;
-        if (nowActive) timer = setTimeout(() => void poll(), POLL_MS);
+        return nowActive ? POLL_MS : null;
       } catch {
-        if (!stop) timer = setTimeout(() => void poll(), POLL_MS * 2);
+        return POLL_MS * 2;
       }
     };
-    void poll();
-    return () => {
-      stop = true;
-      clearTimeout(timer);
-    };
-    // Restarted when a new request is queued (its id changes).
   }, [url, request?.id]);
 
   const send = async (method: "POST" | "DELETE") => {

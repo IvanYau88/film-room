@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { hashPassword, normalizeUsername, passwordProblem, temporaryPassword, usernameProblem, verifyAccountPassword, verifyPassword } from "./passwords";
+import { PASSWORD_COST, hashPassword, normalizeUsername, passwordProblem, temporaryPassword, usernameProblem, verifyAccountPassword, verifyPassword } from "./passwords";
 
 describe("password hashes", () => {
   it("verify the password they were made from, and nothing else", async () => {
-    const hash = await hashPassword("correct horse battery");
+    const hash = await hashPassword("correct horse battery", PASSWORD_COST);
     expect(hash).toMatch(/^\$scrypt\$ln=16,r=8,p=2\$[\w-]{22}\$[\w-]{43}$/);
     expect(await verifyPassword("correct horse battery", hash)).toBe(true);
     expect(await verifyPassword("correct horse batterY", hash)).toBe(false);
@@ -33,12 +33,12 @@ describe("password hashes", () => {
 
 describe("usernames and passwords", () => {
   it("compare usernames without case or surrounding space", () => {
-    expect(normalizeUsername("  Josh.B@Example.com ")).toBe("josh.b@example.com");
+    expect(normalizeUsername("  Joel.B@Example.com ")).toBe("joel.b@example.com");
   });
 
   it("allow plain names and emails, not spaces or odd characters", () => {
-    for (const ok of ["josh", "j_b-2", "josh@example.com", "a.b+c@d.io", "777"]) expect(usernameProblem(normalizeUsername(ok)), ok).toBeNull();
-    for (const bad of ["jo", "jo sh", "-josh", ".josh", "josh!", "jösh", "x".repeat(255)]) expect(usernameProblem(bad), bad).not.toBeNull();
+    for (const ok of ["joel", "j_b-2", "joel@example.com", "a.b+c@d.io", "777"]) expect(usernameProblem(normalizeUsername(ok)), ok).toBeNull();
+    for (const bad of ["jo", "jo sh", "-joel", ".joel", "joel!", "jösh", "x".repeat(255)]) expect(usernameProblem(bad), bad).not.toBeNull();
   });
 
   it("need at least 8 characters and at most 200", () => {

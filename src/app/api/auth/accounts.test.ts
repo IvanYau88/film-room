@@ -142,17 +142,19 @@ describe("signing in", () => {
     expect(cookieAccount()).toBeNull();
   });
 
-  it("stops checking passwords after 5 wrong ones for a username, even all at once", async () => {
+  it("stops checking a network's passwords after 5 wrong ones for a username, even all at once, and still lets the owner in", async () => {
     await signUpAs("target");
     browser();
+    const guesser = state.ip;
     const guesses = Array.from({ length: 12 }, (_, i) => `wrong password ${i}`);
     const statuses = await Promise.all(guesses.map((guess) => status(signIn(post({ username: "target", password: guess })))));
     expect(statuses.filter((s) => s === 400)).toHaveLength(5);
     expect(statuses.filter((s) => s === 429)).toHaveLength(7);
-    state.ip = "203.0.113.250";
     expect(await status(signIn(post({ username: "target", password: "a good password" })))).toBe(429);
-    await repo.rateLimitReset("wrong-password:username:target");
+    // The owner, on another network, is not locked out by the stranger's guesses.
+    state.ip = "203.0.113.250";
     expect(await status(signIn(post({ username: "target", password: "a good password" })))).toBe(200);
+    state.ip = guesser;
   });
 
   it("joins the team when signing in through an invite link", async () => {
@@ -185,7 +187,7 @@ describe("joining from the waiting page", () => {
     await signUpAs("typist");
     for (let i = 0; i < 5; i++) expect(await status(join(post({ code: "WRONGWRONGWR" })))).toBe(400);
     expect(await status(join(post({ code })))).toBe(429);
-    await repo.rateLimitReset("wrong-code:username:typist");
+    await repo.rateLimitReset(`wrong-code:username-ip:typist:${state.ip}`);
     expect(await join(post({ code })).then((r) => r.json())).toEqual({ role: "player" });
   });
 
@@ -212,20 +214,20 @@ describe("the coach's Team page", () => {
     const coachCookie = state.jar.get(SESSION_COOKIE)!;
     await signUpAs("joshie", { code });
     const joshie = cookieAccount()!;
-    const josh = (await repo.getPlayerBySlug("josh"))!;
+    const joel = (await repo.getPlayerBySlug("joel"))!;
     const film = await repo.createFilm({ title: "Finals", youtubeId: "bbbbbbbbbbb", filmedOn: "2026-10-05" });
-    const clip = await repo.createClip(film.id, { startSec: 1, endSec: 4, tag: "positive", playerIds: [josh.id] });
+    const clip = await repo.createClip(film.id, { startSec: 1, endSec: 4, tag: "positive", playerIds: [joel.id] });
     expect(await status(strokes(new Request("http://localhost/api/x"), ctx(clip.id)))).toBe(403);
 
     const playerCookie = state.jar.get(SESSION_COOKIE)!;
     state.jar.set(SESSION_COOKIE, coachCookie);
     const link = (id: string, playerId: string | null) =>
       account.PATCH(new Request("http://localhost/api/x", { method: "PATCH", body: JSON.stringify({ playerId }) }), ctx(id));
-    expect(await status(link(joshie, josh.id))).toBe(200);
+    expect(await status(link(joshie, joel.id))).toBe(200);
     await signUpAs("imposter", { code });
     const imposter = cookieAccount()!;
     state.jar.set(SESSION_COOKIE, coachCookie);
-    expect(await errorOf(link(imposter, josh.id))).toBe("That player is already linked to another account");
+    expect(await errorOf(link(imposter, joel.id))).toBe("That player is already linked to another account");
     expect(await errorOf(link(imposter, "0b5a3c1e-8a1b-4c55-9a51-0e5d6f0b1a2c"))).toBe("Player not found");
 
     state.jar.set(SESSION_COOKIE, playerCookie);

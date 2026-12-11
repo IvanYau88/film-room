@@ -1,0 +1,38 @@
+# The tracker's Python lint and tests (tracker/README.md). Reported on the run but not part of the deploy gate,
+# because they cannot block a web deploy, so they run only when tracker/ changes. To run them on any branch, use
+# Run workflow.
+name: Tracker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tracker/**"
+      - ".github/workflows/tracker.yml"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "tracker/**"
+      - ".github/workflows/tracker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tracker:
+    # A draft pull request is not checked until it is marked ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # --frozen installs from uv.lock as written. --locked would first re-check the lock against
+      # pyproject.toml, which downloads AMD's ROCm source package (Windows-only, not needed here) to read its
+      # metadata; that download fails from GitHub's runners and is what failed this job.
+      - name: Lint
+        run: |
+          tracker/scripts/uv.sh run --frozen ruff check
+          tracker/scripts/uv.sh run --frozen ruff format --check
+      - name: Test
+        run: tracker/scripts/uv.sh run --frozen pytest -q

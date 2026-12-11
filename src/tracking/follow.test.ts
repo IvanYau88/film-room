@@ -25,25 +25,25 @@ const frame = (t: number, boxes: Array<[string | null, Box]>): OverlayFrame => (
 
 describe("boxOnPath over pathOf", () => {
   const frames = [
-    frame(10, [["josh", [0.1, 0.5, 0.01, 0.04]], ["ryan", [0.8, 0.2, 0.01, 0.04]]]),
-    frame(10.2, [["josh", [0.2, 0.5, 0.01, 0.04]]]),
-    frame(12, [["josh", [0.6, 0.5, 0.01, 0.04]]]),
+    frame(10, [["joel", [0.1, 0.5, 0.01, 0.04]], ["rory", [0.8, 0.2, 0.01, 0.04]]]),
+    frame(10.2, [["joel", [0.2, 0.5, 0.01, 0.04]]]),
+    frame(12, [["joel", [0.6, 0.5, 0.01, 0.04]]]),
   ];
 
   it("interpolates between nearby frames", () => {
-    const b = boxOnPath(pathOf(frames, "josh"), 10.1)!;
+    const b = boxOnPath(pathOf(frames, "joel"), 10.1)!;
     expect(b[0]).toBeCloseTo(0.15);
   });
 
   it("holds the nearest box briefly but not across a long gap", () => {
-    expect(boxOnPath(pathOf(frames, "josh"), 10.4)![0]).toBeCloseTo(0.2);
-    expect(boxOnPath(pathOf(frames, "josh"), 11)).toBeNull();
-    expect(boxOnPath(pathOf(frames, "ryan"), 10.2)).toEqual([0.8, 0.2, 0.01, 0.04]);
-    expect(boxOnPath(pathOf(frames, "noah"), 10)).toBeNull();
+    expect(boxOnPath(pathOf(frames, "joel"), 10.4)![0]).toBeCloseTo(0.2);
+    expect(boxOnPath(pathOf(frames, "joel"), 11)).toBeNull();
+    expect(boxOnPath(pathOf(frames, "rory"), 10.2)).toEqual([0.8, 0.2, 0.01, 0.04]);
+    expect(boxOnPath(pathOf(frames, "nolan"), 10)).toBeNull();
   });
 
   it("lists labelled players, most seen first", () => {
-    expect(playersInFrames(frames)).toEqual(["josh", "ryan"]);
+    expect(playersInFrames(frames)).toEqual(["joel", "rory"]);
   });
 });
 
@@ -107,12 +107,12 @@ describe("boxOnPath", () => {
   });
 
   it("keeps only the player's own boxes from the frames, in time order", () => {
-    const frames = [frame(1.4, [["ryan", [0.5, 0.5, 0.01, 0.04]], ["josh", [0.3, 0.5, 0.01, 0.04]]]), frame(1, [["josh", [0.1, 0.5, 0.01, 0.04]]])];
-    expect(pathOf(frames, "josh")).toEqual([
+    const frames = [frame(1.4, [["rory", [0.5, 0.5, 0.01, 0.04]], ["joel", [0.3, 0.5, 0.01, 0.04]]]), frame(1, [["joel", [0.1, 0.5, 0.01, 0.04]]])];
+    expect(pathOf(frames, "joel")).toEqual([
       { t: 1, box: [0.1, 0.5, 0.01, 0.04] },
       { t: 1.4, box: [0.3, 0.5, 0.01, 0.04] },
     ]);
-    expect(boxOnPath(pathOf(frames, "josh"), 1.2)![0]).toBeCloseTo(0.2);
+    expect(boxOnPath(pathOf(frames, "joel"), 1.2)![0]).toBeCloseTo(0.2);
   });
 });
 
@@ -125,15 +125,15 @@ describe("playerPath", () => {
     { t: 30, dets: [det(3, [0.3, 0.3, 0.02, 0.04])] },
   ] as unknown as TrackingFrame[];
   const labels: TrackLabel[] = [
-    { id: "a", trackId: 1, playerId: "josh", startT: 0, endT: 10.5 },
-    { id: "b", trackId: 2, playerId: "ryan", startT: 0, endT: 60 },
-    // Josh's track broke and the coach named the new one.
-    { id: "c", trackId: 3, playerId: "josh", startT: 11, endT: 60 },
+    { id: "a", trackId: 1, playerId: "joel", startT: 0, endT: 10.5 },
+    { id: "b", trackId: 2, playerId: "rory", startT: 0, endT: 60 },
+    // Joel's track broke and the coach named the new one.
+    { id: "c", trackId: 3, playerId: "joel", startT: 11, endT: 60 },
   ];
   const run = { youtubeOffsetSec: 100, width: 1920, height: 1080 };
 
   it("sends only the player's own boxes, on the YouTube clock and inside the clip", () => {
-    const path = playerPath(frames, labels, "josh", run, { fromSec: 109.5, toSec: 112 });
+    const path = playerPath(frames, labels, "joel", run, { fromSec: 109.5, toSec: 112 });
     expect(path).toEqual([
       { t: 110, box: [0.12, 0.2, 0.02, 0.04] },
       { t: 111, box: [0.2, 0.25, 0.02, 0.04] },
@@ -143,16 +143,16 @@ describe("playerPath", () => {
 
   it("moves boxes into the 16:9 player box YouTube letterboxes the video in", () => {
     // A 4:3 video fills the middle three quarters of the player's width.
-    const [p] = playerPath(frames, labels, "josh", { ...run, width: 1440 }, { fromSec: 109, toSec: 109 });
+    const [p] = playerPath(frames, labels, "joel", { ...run, width: 1440 }, { fromSec: 109, toSec: 109 });
     expect(p!.box[0]).toBeCloseTo(0.125 + 0.1 * 0.75);
     expect(p!.box[2]).toBeCloseTo(0.02 * 0.75);
     expect(p!.box[1]).toBeCloseTo(0.2);
   });
 
   it("knows from the labels alone whether a player is named in a range", () => {
-    expect(labelledIn(labels, "josh", 10.6, 10.9)).toBe(false);
-    expect(labelledIn(labels, "josh", 10.4, 10.9)).toBe(true);
-    expect(labelledIn(labels, "noah", 0, 60)).toBe(false);
+    expect(labelledIn(labels, "joel", 10.6, 10.9)).toBe(false);
+    expect(labelledIn(labels, "joel", 10.4, 10.9)).toBe(true);
+    expect(labelledIn(labels, "nolan", 0, 60)).toBe(false);
   });
 });
 

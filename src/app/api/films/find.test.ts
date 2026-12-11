@@ -34,10 +34,10 @@ let repo: Repo;
 let coach: Account;
 let filmId: string;
 let runId: string;
-let josh: string;
+let joel: string;
 
 /**
- * The real run's first 10 s, with looks and a cut at 5.5 s: track 16 (0 to 5.3 s) is Josh; in the next
+ * The real run's first 10 s, with looks and a cut at 5.5 s: track 16 (0 to 5.3 s) is Joel; in the next
  * shot 21 (6.8 to 8.5 s) and 23 (8.7 to 9.7 s) look like him, and so does 22, on screen with 21; everyone
  * else looks nothing like him.
  */
@@ -53,16 +53,16 @@ async function newRun() {
   const data = gzipSync(JSON.stringify(chunk));
   const film = await repo.createFilm({ title: "find route", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
   const run = await repo.saveTrackingRun(film.id, await prepareRun({ header: async () => header, chunk: async () => data }));
-  await repo.setTrackLabel(run.id, 16, { startT: 0, endT: 5.272 }, josh);
+  await repo.setTrackLabel(run.id, 16, { startT: 0, endT: 5.272 }, joel);
   return { filmId: film.id, runId: run.id };
 }
 
 const get = async () => {
-  const res = await find.GET(new Request(`http://localhost/api/x?player=${josh}`), { params: Promise.resolve({ id: filmId }) });
+  const res = await find.GET(new Request(`http://localhost/api/x?player=${joel}`), { params: Promise.resolve({ id: filmId }) });
   return { status: res.status, body: (await res.json()) as FindList };
 };
 const answer = (accept: number[], reject: number[]) =>
-  find.POST(new Request("http://localhost/api/x", { method: "POST", body: JSON.stringify({ playerId: josh, accept, reject }) }), {
+  find.POST(new Request("http://localhost/api/x", { method: "POST", body: JSON.stringify({ playerId: joel, accept, reject }) }), {
     params: Promise.resolve({ id: filmId }),
   });
 const thumb = (trackId: string, run = runId) =>
@@ -73,8 +73,8 @@ beforeAll(async () => {
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
   state.repo = Promise.resolve(repo);
-  coach = await makeAccount(repo, "coach", "coach");
-  josh = (await repo.getPlayerBySlug("josh"))!.id;
+  coach = await makeAccount(repo, "coach", "admin");
+  joel = (await repo.getPlayerBySlug("joel"))!.id;
 }, 60_000);
 
 afterAll(async () => {
@@ -96,7 +96,7 @@ describe("find route", () => {
   it("lists the player's likely tracks, a lookalike on screen with a likelier one marked as such", async () => {
     const { status, body } = await get();
     expect(status).toBe(200);
-    expect(body).toMatchObject({ runId, playerId: josh, namedTracks: 1, noLook: false });
+    expect(body).toMatchObject({ runId, playerId: joel, namedTracks: 1, noLook: false });
     const rows = new Map(body.candidates.map((c) => [c.trackId, c]));
     expect([...rows.keys()].sort()).toEqual([21, 22, 23]);
     const [a, b] = [rows.get(21)!, rows.get(22)!];
@@ -110,8 +110,8 @@ describe("find route", () => {
     expect(body.namedTracks).toBe(2);
     expect(body.candidates.map((c) => c.trackId)).not.toContain(21);
     expect(body.candidates.map((c) => c.trackId)).not.toContain(23);
-    expect((await repo.listTrackLabels(runId)).filter((l) => l.playerId === josh).map((l) => l.trackId)).toEqual([16, 21]);
-    expect((await repo.listTrackRejections(runId)).get(josh)).toEqual(new Set([23]));
+    expect((await repo.listTrackLabels(runId)).filter((l) => l.playerId === joel).map((l) => l.trackId)).toEqual([16, 21]);
+    expect((await repo.listTrackRejections(runId)).get(joel)).toEqual(new Set([23]));
   });
 
   it("refuses two tracks on screen together, a track that is not in the run, and a track marked Not a player", async () => {
@@ -121,20 +121,20 @@ describe("find route", () => {
     await repo.setTrackHidden(runId, 23, true);
     expect((await answer([23], [])).status).toBe(404);
     expect((await get()).body.candidates.map((c) => c.trackId)).not.toContain(23);
-    expect((await repo.listTrackLabels(runId)).filter((l) => l.playerId === josh)).toHaveLength(1);
+    expect((await repo.listTrackLabels(runId)).filter((l) => l.playerId === joel)).toHaveLength(1);
   });
 
   it("refuses a track the coach has since named as someone else, and keeps that name", async () => {
-    const andy = (await repo.getPlayerBySlug("andy"))!.id;
-    await repo.setTrackLabel(runId, 21, { startT: 6.807, endT: 8.475 }, andy);
+    const amir = (await repo.getPlayerBySlug("amir"))!.id;
+    await repo.setTrackLabel(runId, 21, { startT: 6.807, endT: 8.475 }, amir);
     expect((await answer([21], [])).status).toBe(409);
     const labels = await repo.listTrackLabels(runId);
-    expect(labels.filter((l) => l.trackId === 21).map((l) => l.playerId)).toEqual([andy]);
+    expect(labels.filter((l) => l.trackId === 21).map((l) => l.playerId)).toEqual([amir]);
   });
 
   it("only clashes with the time the player's other names cover, not their tracks' whole span", async () => {
-    // Track 1 runs the whole 21 s, but is Josh only from between the shots until just after 21 starts.
-    await repo.setTrackLabel(runId, 1, { startT: 5.6, endT: 7 }, josh);
+    // Track 1 runs the whole 21 s, but is Joel only from between the shots until just after 21 starts.
+    await repo.setTrackLabel(runId, 1, { startT: 5.6, endT: 7 }, joel);
     expect((await answer([21], [])).status).toBe(409);
     expect((await answer([23], [])).status).toBe(200);
   });

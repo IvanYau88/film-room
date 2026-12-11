@@ -13,7 +13,7 @@ export const clipFields = {
   unresolved: z.array(
     z.object({
       mention: z.string().max(100),
-      reason: z.enum(["ambiguous", "unknown"]),
+      reason: z.enum(["ambiguous", "unknown", "near"]),
       candidateIds: z.array(z.uuid()),
     }),
   ),

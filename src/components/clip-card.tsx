@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useFlash } from "@/hooks/use-timeout";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player, UnresolvedMention } from "@/lib/types";
 import { ClipEditor, type ClipPatch } from "./clip-editor";
@@ -18,10 +19,21 @@ interface Props {
   onAccept?: (clip: Clip) => void;
   onSave?: (clip: Clip, patch: ClipPatch) => void;
   onDelete?: (clip: Clip) => void;
+  /** Copy the clip (same range, kind, players and notes) to change into a second lesson from the same play. */
+  onDuplicate?: (clip: Clip) => void;
+  /** Open with the editor showing (a copy just made). */
+  editOnMount?: boolean;
   /** Coach-only: play the clip zoomed in on a tracked player. */
   onFollow?: (clip: Clip) => void;
   /** The follow button's label: "Follow player" for the coach, "Follow me" on a player's own page. */
   followLabel?: string;
+  /** Selecting clips for a bulk change: a checkbox shows when this is given. */
+  selected?: boolean;
+  onToggleSelect?: (clip: Clip) => void;
+  /** Not played yet in this browser (player pages): marked "New". */
+  isNew?: boolean;
+  /** Copy a link that opens this clip (player pages); resolves to whether it worked. */
+  onCopyLink?: (clip: Clip) => Promise<boolean>;
 }
 
 function UnresolvedPrompt({
@@ -39,7 +51,11 @@ function UnresolvedPrompt({
   return (
     <div className="rounded-lg border border-coaching/40 bg-coaching-bg p-2.5 text-sm">
       <p className="font-medium">
-        {mention.reason === "ambiguous" ? `“${mention.mention}” could be more than one player.` : `“${mention.mention}” is not on the roster.`}{" "}
+        {mention.reason === "ambiguous"
+          ? `“${mention.mention}” could be more than one player.`
+          : mention.reason === "near"
+            ? `Heard “${mention.mention}”, which is close to ${candidates.map((p) => p.name).join(" or ")}.`
+            : `“${mention.mention}” is not on the roster.`}{" "}
         Who is it?
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -69,14 +85,15 @@ function UnresolvedPrompt({
   );
 }
 
-export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onFollow, followLabel = "Follow player" }: Props) {
-  const [editing, setEditing] = useState(false);
+export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onDuplicate, editOnMount = false, onFollow, followLabel = "Follow player", isNew, onCopyLink, selected = false, onToggleSelect }: Props) {
+  const [editing, setEditing] = useState(editOnMount);
+  const [copied, flashCopied] = useFlash<"yes" | "no">(2000);
   const pending = clip.status === "pending";
   const names = clip.playerIds.map((id) => roster.find((p) => p.id === id)?.name).filter(Boolean) as string[];
 
   if (editing && onSave) {
     return (
-      <li className="glass rounded-xl p-3">
+      <li className="panel rounded-xl p-3">
         <ClipEditor
           initial={clip}
           roster={roster}
@@ -94,11 +111,20 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
 
   return (
     <li
-      className={`glass rounded-xl border-l-4 p-3 ${TAG_STYLES[clip.tag].bar} ${
+      className={`panel rounded-xl border-l-4 p-3 ${TAG_STYLES[clip.tag].bar} ${
         active ? "border-accent ring-2 ring-accent/30" : "border-line"
       } ${pending ? "border-dashed" : ""}`}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        {onToggleSelect && (
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--color-accent)]"
+            checked={selected}
+            onChange={() => onToggleSelect(clip)}
+            aria-label={`Select clip ${formatRange({ start: clip.startSec, end: clip.endSec })}`}
+          />
+        )}
         <button
           type="button"
           onClick={() => onPlay(clip)}
@@ -109,6 +135,23 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           {formatRange({ start: clip.startSec, end: clip.endSec })}
         </button>
         <TagBadge tag={clip.tag} />
+        {isNew && (
+          <span data-new className="text-xs font-medium text-accent">
+            New
+          </span>
+        )}
+        {onCopyLink && (
+          <button
+            type="button"
+            className="ml-auto min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
+            onClick={() =>
+              void onCopyLink(clip).then((ok) => flashCopied(ok ? "yes" : "no"))
+            }
+            aria-live="polite"
+          >
+            {copied === "yes" ? "Link copied" : copied === "no" ? "Could not copy" : "Copy link"}
+          </button>
+        )}
         {pending && <span className="text-xs font-medium text-soft">{clip.source === "voice" ? "Drafted from your voice" : clip.source === "tracking" ? "Drafted from a tracked throw" : "Needs review"}</span>}
       </div>
 
@@ -163,6 +206,11 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           {onSave && (
             <button type="button" className={btn} disabled={busy} onClick={() => setEditing(true)}>
               Edit
+            </button>
+          )}
+          {onDuplicate && !pending && (
+            <button type="button" className={btn} disabled={busy} onClick={() => onDuplicate(clip)} title="Make a copy of this clip to tag differently">
+              Duplicate
             </button>
           )}
           {onFollow && (

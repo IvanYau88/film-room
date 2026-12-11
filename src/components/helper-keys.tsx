@@ -73,7 +73,7 @@ export function HelperKeys({ initial }: { initial: HelperKeyInfo[] }) {
       </div>
 
       {keys.length > 0 && (
-        <ul className="divide-y divide-line rounded-xl glass text-sm">
+        <ul className="divide-y divide-line rounded-xl panel text-sm">
           {keys.map((k) => (
             <li key={k.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
               <span className="font-medium">{k.name}</span>
@@ -103,7 +103,7 @@ export function HelperKeys({ initial }: { initial: HelperKeyInfo[] }) {
       </form>
 
       {made && (
-        <div className="space-y-2 rounded-xl glass p-3 text-sm" role="status">
+        <div className="space-y-2 rounded-xl panel p-3 text-sm" role="status">
           <p>
             Key for <span className="font-medium">{made.name}</span>. It is shown only now: copy it into the helper&rsquo;s
             terminal. In the tracker folder, run:

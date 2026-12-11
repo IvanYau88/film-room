@@ -13,8 +13,8 @@ const label = (trackId: number, playerId: string, startT: number, endT: number):
 
 describe("nameConflicts", () => {
   it("finds one player on two tracks at once, the track already going as the likely jumper", () => {
-    const out = nameConflicts([label(36, "connor", 30, 100.7), label(48, "connor", 48.3, 100.7), label(12, "connor", 0, 30.2)]);
-    expect(out).toEqual([{ playerId: "connor", older: 36, newer: 48, startT: 48.3, endT: 100.7 }]);
+    const out = nameConflicts([label(36, "cormac", 30, 100.7), label(48, "cormac", 48.3, 100.7), label(12, "cormac", 0, 30.2)]);
+    expect(out).toEqual([{ playerId: "cormac", older: 36, newer: 48, startT: 48.3, endT: 100.7 }]);
   });
 
   it("ignores hand-offs, other players, split labels of one track and hidden tracks", () => {
@@ -32,15 +32,15 @@ describe("nameConflicts", () => {
 
   it("reports two tracks once over all the stretches they share, earliest first", () => {
     const out = nameConflicts([
-      label(7, "owen", 10, 20),
-      label(7, "owen", 30, 40),
-      label(8, "owen", 15, 35),
-      label(9, "asher", 1, 5),
-      label(10, "asher", 2, 6),
+      label(7, "otis", 10, 20),
+      label(7, "otis", 30, 40),
+      label(8, "otis", 15, 35),
+      label(9, "aspen", 1, 5),
+      label(10, "aspen", 2, 6),
     ]);
     expect(out).toEqual([
-      { playerId: "asher", older: 9, newer: 10, startT: 2, endT: 5 },
-      { playerId: "owen", older: 7, newer: 8, startT: 15, endT: 35 },
+      { playerId: "aspen", older: 9, newer: 10, startT: 2, endT: 5 },
+      { playerId: "otis", older: 7, newer: 8, startT: 15, endT: 35 },
     ]);
   });
 });

@@ -1,10 +1,12 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { formatTime } from "@/lib/clip-range";
 import type { OddName } from "@/tracking/odd-names";
 import type { QueueItem } from "@/tracking/queue";
 import { btn, btnPrimary } from "./ui";
 import { Fold } from "./fold";
+import { Key, useNamingKeys } from "./use-naming-keys";
 
 /** Where "Name players" is in this sitting: the queue as last fetched, the item shown, and the answers so far. */
 export interface QueueState {
@@ -126,8 +128,27 @@ export function QueueCard({
 }) {
   const name = (id: string) => names.get(id) ?? "Unknown";
   const head = `${formatTime(item.startT)} · track ${item.trackId}`;
+  // S skips any item; on a check, Enter is "Looks right" and N is "Not <name>". A name's Enter, N and 1 to 3
+  // are the "Who is this?" panel's, which knows the names it offers.
+  useNamingKeys(
+    busy
+      ? null
+      : item.kind === "check"
+        ? { yes: () => onLooksRight(item.odd), not: () => onRename(item.odd, null), skip: onSkip }
+        : { skip: onSkip },
+  );
+  // Each new question takes the focus, so Enter answers it instead of pressing the button clicked last.
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    card.current?.focus({ preventScroll: true });
+  }, [item.trackId, item.kind]);
   return (
-    <div className="glass flex max-w-sm flex-col justify-between gap-2 rounded-xl border border-coaching/60 p-3 text-sm" aria-live="polite">
+    <div
+      ref={card}
+      tabIndex={-1}
+      className="panel flex max-w-sm flex-col justify-between gap-2 rounded-xl border border-coaching/60 p-3 text-sm outline-none"
+      aria-live="polite"
+    >
       {item.kind === "check" ? (
         <>
           <p>
@@ -181,6 +202,33 @@ export function QueueCard({
       <p className="text-xs text-soft">
         {item.kind === "check" ? "Someone else? Pick them in the names below." : "Not a player or the other team: the buttons below."}{" "}
         Each answer goes to the next.
+      </p>
+      <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-soft" aria-label="Keys">
+        {item.kind === "check" ? (
+          <>
+            <span className="whitespace-nowrap">
+              <Key>Enter</Key> looks right
+            </span>
+            <span className="whitespace-nowrap">
+              <Key>N</Key> not {name(item.odd.playerId)}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="whitespace-nowrap">
+              <Key>Enter</Key> top pick
+            </span>
+            <span className="whitespace-nowrap">
+              <Key>1</Key>-<Key>3</Key> choose
+            </span>
+            <span className="whitespace-nowrap">
+              <Key>N</Key> not them
+            </span>
+          </>
+        )}
+        <span className="whitespace-nowrap">
+          <Key>S</Key> skip
+        </span>
       </p>
     </div>
   );

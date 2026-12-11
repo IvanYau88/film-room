@@ -37,7 +37,7 @@ describe("auth config", () => {
 
 describe("return paths", () => {
   it("only returns to a path on this site", () => {
-    expect(safeNext("/players/josh")).toBe("/players/josh");
+    expect(safeNext("/players/joel")).toBe("/players/joel");
     const bad = [undefined, null, "", "https://evil.example", "//evil.example", "/\\evil.example", "/sign-in?next=/x"];
     const browserStripped = ["/\t/evil.example", "/\n/evil", "/\r/evil", "/ /evil", "/\u0000/evil", "/\x7f/evil"];
     for (const next of [...bad, ...browserStripped]) {

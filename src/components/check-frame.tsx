@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { loadOverlayFrames } from "./overlay-frames";
 import { formatTime } from "@/lib/clip-range";
 import { boxFromCorners, hiddenReasons, type CheckBox, type DetectorCheck, type HiddenReason } from "@/tracking/detector-checks";
@@ -213,6 +213,23 @@ export function CheckOverlay({
             onClick={(e) => onChange({ ...draft, tracker: draft.tracker.map((y, j) => (j === k ? clickBox(y, e.shiftKey) : y)) })}
           />
         ))}
+        {onRestore &&
+          draft.tracker.map((x, k) =>
+            // One hidden person back on the video as a player, right on their box (the note's button puts back all).
+            x.why === "hidden" && x.trackId != null && !x.removed && !x.unsure ? (
+              <button
+                key={`r${k}`}
+                type="button"
+                aria-label={`Restore as a player: track ${x.trackId}`}
+                title="Put this person back on the video as a player, so they can be named"
+                className="absolute z-10 -translate-y-full whitespace-nowrap rounded-[3px] bg-zinc-200 px-1.5 py-0.5 text-[11px] font-medium leading-none text-zinc-900 shadow hover:bg-white"
+                style={{ left: `${x.box[0] * 100}%`, top: `calc(${x.box[1] * 100}% - 2px)` }}
+                onClick={() => onRestore([x.trackId!])}
+              >
+                Restore
+              </button>
+            ) : null,
+          )}
         {draft.added.map((b, k) => (
           <button
             key={`a${k}`}
@@ -300,22 +317,17 @@ export function DetectorTrainingPanel({
   onDelete: (c: DetectorCheck) => void;
   onGo: (t: number) => void;
 }) {
-  const [suggested, setSuggested] = useState<{ t: number; signals: number }[]>([]);
   // Read again after each check, so a checked moment drops off the list.
-  useEffect(() => {
-    let cancelled = false;
-    api<{ frames: { t: number; signals: number }[] }>(`/api/films/${filmId}/tracking/checks/suggest`)
-      .then((r) => !cancelled && setSuggested(r.frames))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [filmId, checks.length]);
+  const suggestions = useApi<{ frames: { t: number; signals: number }[] }>(`/api/films/${filmId}/tracking/checks/suggest`, {
+    version: checks.length,
+    keep: true,
+  });
+  const suggested = suggestions.data?.frames ?? [];
   const added = checks.reduce((s, c) => s + c.added, 0);
   const removed = checks.reduce((s, c) => s + c.removed, 0);
   const people = draft ? draftResult(draft) : null;
   return (
-    <details data-fold="train-detector" className="glass rounded-xl p-3 text-sm">
+    <details data-fold="train-detector" className="panel rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">
         Train the detector{" "}
         <span className="font-normal text-soft">

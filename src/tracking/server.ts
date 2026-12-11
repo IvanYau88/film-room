@@ -8,22 +8,39 @@ export function trackingConfig(): TrackingConfig {
   return resolveTrackingConfig(process.env);
 }
 
+/** Tracking is on and a coach is signed in (404 / 401 / 404, see `requireCoach`); their viewer. */
+async function trackingCoach(): Promise<{ config: TrackingConfig; admin: boolean }> {
+  const config = trackingConfig();
+  if (!config.enabled) throw new HttpError(404, "Not found");
+  const signedIn = await getSignedIn();
+  if (!signedIn) throw new HttpError(401, "Sign in first");
+  const viewer = signedIn.viewer;
+  if (viewer?.role !== "coach") throw new HttpError(404, "Not found");
+  return { config, admin: viewer.admin };
+}
+
 /**
  * For tracking routes, before anything else: 404 while tracking is off, 401 when signed out, and 404 for
  * a player or an account not on the team too, so they do not learn tracking exists.
  */
 export async function requireCoach(): Promise<TrackingConfig> {
-  const config = trackingConfig();
-  if (!config.enabled) throw new HttpError(404, "Not found");
-  const signedIn = await getSignedIn();
-  if (!signedIn) throw new HttpError(401, "Sign in first");
-  if (signedIn.viewer?.role !== "coach") throw new HttpError(404, "Not found");
+  return (await trackingCoach()).config;
+}
+
+/**
+ * For the tracking's machinery (naming players on the video, field setup, the tracker's own panels): as
+ * `requireCoach`, and 403 for a coach who is not an admin. A coach reads the names and the map the admin's
+ * work gives them through `requireCoach` routes, and changes none of it.
+ */
+export async function requireAdmin(): Promise<TrackingConfig> {
+  const { config, admin } = await trackingCoach();
+  if (!admin) throw new HttpError(403, "Only an admin can do that");
   return config;
 }
 
 /**
  * For the tracking helper's routes (`/api/tracker-helper/...`), before anything else. The helper on the
- * coach's PC is not signed in: it sends `TRACKER_HELPER_TOKEN`, or a helper key the coach made on the Team
+ * coach's PC is not signed in: it sends `TRACKER_HELPER_TOKEN`, or a helper key an admin made on the Team
  * page, as a Bearer token, and that opens these routes and no others. A session cookie opens none of them. 404 while tracking or the helper is off
  * (so nothing says the helper exists), 401 for a missing or wrong token. Every call it makes, asking for
  * work or reporting on it, shows the coach it is running.
@@ -34,7 +51,7 @@ export async function requireHelper(req: Request): Promise<TrackingConfig & { he
   const authorization = req.headers.get("authorization");
   const repo = await getRepo();
   if (!helperTokenMatches(config.helperToken, authorization)) {
-    // Or a helper key the coach made on the Team page (only its hash is stored, so a lookup by hash).
+    // Or a helper key an admin made on the Team page (only its hash is stored, so a lookup by hash).
     const given = bearerToken(authorization);
     const keyed = given?.startsWith(HELPER_KEY_PREFIX) && (await repo.useHelperKey(helperKeyHash(given)));
     if (!keyed) throw new HttpError(401, "Missing or wrong helper token");

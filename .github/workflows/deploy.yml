@@ -1,5 +1,6 @@
 # Checks every pull request and push, and deploys main to Vercel production
-# once the checks pass, using a Vercel API token.
+# once the checks pass, using a Vercel API token. The slower, narrower checks live in their own workflows so they
+# only run when they can matter: e2e.yml (web changes) and tracker.yml (tracker/ changes).
 #
 # Why: on Vercel's Hobby plan, Git-triggered deployments are blocked unless the
 # commit author is the account owner, so a collaborator's merge never goes live.
@@ -13,7 +14,12 @@ name: Check and deploy
 on:
   push:
     branches: [main]
+    # A merge that only changes documentation is not worth a deploy.
+    paths-ignore: ["**.md", "docs/**"]
+  # Every pull request reports `check`, even one that only changes documentation: main's branch protection requires
+  # it, and a check that never reports would hold the pull request forever.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -30,6 +36,8 @@ jobs:
   # The gate: a push to main deploys only if these pass (AGENTS.md: all three
   # must stay clean). Pull requests run the same checks.
   check:
+    # A draft pull request is not checked until it is marked ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -77,54 +85,17 @@ jobs:
       - name: Test
         if: steps.prior.outputs.skip != 'true'
         run: npx vitest run
-
-  # End-to-end smoke run (playwright.config.ts, README "End-to-end check"): the real pages in Chromium against
-  # `next dev` on a seeded embedded database. Pull requests only: a merge to main is code that already passed.
-  e2e:
-    if: github.event_name != 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Cache node_modules
-        id: modules
-        uses: actions/cache@v4
-        with:
-          path: node_modules
-          key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
-      - if: steps.modules.outputs.cache-hit != 'true'
-        run: npm ci
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-      - name: Smoke run
-        run: npm run e2e
-      - name: Screenshots and report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: e2e
-          path: test-results/
-          retention-days: 14
-
-  # The tracker's Python lint and tests (tracker/README.md). Reported on the run
-  # but not part of the gate, because they cannot block a web deploy.
-  tracker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      # --frozen installs from uv.lock as written. --locked would first re-check the lock against
-      # pyproject.toml, which downloads AMD's ROCm source package (Windows-only, not needed here) to read its
-      # metadata; that download fails from GitHub's runners and is what failed this job.
-      - name: Lint
+      - name: Generated files are up to date
+        if: steps.prior.outputs.skip != 'true'
         run: |
-          tracker/scripts/uv.sh run --frozen ruff check
-          tracker/scripts/uv.sh run --frozen ruff format --check
-      - name: Test
-        run: tracker/scripts/uv.sh run --frozen pytest -q
+          npx drizzle-kit generate
+          npm run -s tracking:schema
+          changed=$(git status --porcelain -- drizzle tracker/src/film_room_tracker/schema)
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            echo "::error::Regenerate and commit: npm run db:generate (schema.ts) and npm run tracking:schema (src/tracking/schema.ts)."
+            exit 1
+          fi
 
   deploy:
     needs: check

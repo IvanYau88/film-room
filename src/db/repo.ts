@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, not, or, sql } from "drizzle-orm";
 import type { Account, AccountRole } from "@/auth/viewer";
+import type { FilmGoal } from "@/lib/goals";
 import type { Section } from "@/lib/sections";
+import { filmName } from "@/lib/film-title";
 import { uniqueSlug } from "@/lib/slug";
 import type {
   HelperKeyInfo,
   Clip,
   ClipSource,
   ClipStatus,
+  ClipMix,
   ClipTag,
   ClipWithFilm,
   Film,
@@ -23,7 +26,7 @@ import { carriedHidden, carryNames, sameTracking } from "@/tracking/carry";
 import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
 import { anchorField, checkAnchor, type FieldAnchor, type FieldId, type Mat3, type PitchSize, type VenueMatch } from "@/tracking/field";
-import type { TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
+import type { AppearanceLinks, TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
 import type { RunSummary, TrackingRequestKind } from "@/tracking/types";
 
@@ -57,6 +60,7 @@ import {
   clipStrokes,
   fieldAnchors,
   filmSections,
+  filmGoals,
   detectorChecks,
   films,
   playerSummaries,
@@ -97,6 +101,7 @@ const toAccount = (r: AccountRow): Account => ({
   username: r.username,
   role: r.role,
   playerId: r.playerId,
+  admin: r.admin,
   sessionVersion: r.sessionVersion,
 });
 
@@ -118,7 +123,7 @@ export function runSummary(tracks: TrackEnds[], header: Record<string, unknown>)
     if (t.lastT > last) last = t.lastT;
     if (t.offField) offField++;
   }
-  const pipeline = header.pipeline as { camera_motion?: unknown; appearance?: { method?: unknown } } | undefined;
+  const pipeline = header.pipeline as { camera_motion?: unknown; appearance?: { method?: unknown; links?: AppearanceLinks } } | undefined;
   return {
     trackedSpan: tracks.length ? [first, last] : [0, 0],
     trackCount: tracks.length,
@@ -127,6 +132,7 @@ export function runSummary(tracks: TrackEnds[], header: Record<string, unknown>)
     discTracked: header.disc !== undefined,
     cameraMotion: pipeline?.camera_motion !== undefined,
     appearanceMethod: (pipeline?.appearance?.method as string | undefined) ?? null,
+    appearanceLinks: pipeline?.appearance?.links ?? null,
   };
 }
 
@@ -235,6 +241,8 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
         hiddenTracks: carriedHidden(carry.hiddenTracks, carry.tracks, run.hiddenTracks),
         opponentTracks: carry.opponentTracks,
         nameChecks: carry.nameChecks,
+        // Number reads the coach added after import: the same tracking has the same track ids.
+        jerseyVotes: carry.jerseyVotes,
       }
     : {};
   const hidden = moved
@@ -242,6 +250,7 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
         hiddenTracks: [...new Set([...run.hiddenTracks, ...moved.hidden])].sort((a, b) => a - b),
         opponentTracks: [...new Set(moved.opponents)].sort((a, b) => a - b),
         nameChecks: moved.nameChecks,
+        jerseyVotes: moved.jerseyVotes,
       }
     : {};
   const summary = runSummary(fields.tracks, fields.header);
@@ -315,7 +324,9 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
   ]);
   const wasTagged = new Set(old.tracks.filter((t) => t.offField).map((t) => t.trackId));
   const coachHidden = old.hiddenTracks.filter((id) => !wasTagged.has(id));
-  if (!labels.length && !rejections.length && !coachHidden.length && !old.opponentTracks.length && !old.nameChecks.length) return null;
+  const votes = Object.entries(old.jerseyVotes ?? {});
+  if (!labels.length && !rejections.length && !coachHidden.length && !old.opponentTracks.length && !old.nameChecks.length && !votes.length)
+    return null;
   const chunks = await tx
     .select({ data: trackingChunks.data })
     .from(trackingChunks)
@@ -344,7 +355,15 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
     const to = out.trackMap.get(c.trackId);
     return to === undefined ? [] : [{ trackId: to, playerId: c.playerId }];
   });
-  return { labels: out.labels, rejections: moved, hidden, opponents, nameChecks, unmatched: out.unmatched.length };
+  // Number reads added after import follow the boxes too; old tracks that became one new track add up.
+  const jerseyVotes: Record<string, Record<string, number>> = {};
+  for (const [id, reads] of votes) {
+    const to = out.trackMap.get(Number(id));
+    if (to === undefined) continue;
+    const into = (jerseyVotes[String(to)] ??= {});
+    for (const [number, n] of Object.entries(reads)) into[number] = (into[number] ?? 0) + n;
+  }
+  return { labels: out.labels, rejections: moved, hidden, opponents, nameChecks, jerseyVotes, unmatched: out.unmatched.length };
 }
 
 /** Name (or clear) one track over a file-time range, inside the caller's transaction; overlapped labels give way. */
@@ -448,14 +467,12 @@ export function createRepo(db: Db) {
     return rows.map((r) => toClip(r, byClip.get(r.id) ?? []));
   }
 
-  async function setClipPlayers(clipId: string, playerIds: string[]) {
-    await db.delete(clipPlayers).where(eq(clipPlayers.clipId, clipId));
-    if (playerIds.length) {
-      await db
-        .insert(clipPlayers)
-        .values([...new Set(playerIds)].map((playerId) => ({ clipId, playerId })))
-        .onConflictDoNothing();
-    }
+  /** Inside the clip's own transaction, so a failed save never leaves a clip without its players. */
+  async function setClipPlayers(tx: Tx, clipId: string, playerIds: string[]) {
+    await tx.delete(clipPlayers).where(eq(clipPlayers.clipId, clipId));
+    // A screen opened before a player was taken off the roster still sends them: they are left out.
+    const onRoster = await tx.select({ id: players.id }).from(players).where(inArray(players.id, playerIds));
+    if (onRoster.length) await tx.insert(clipPlayers).values(onRoster.map((p) => ({ clipId, playerId: p.id })));
   }
 
   const repo = {
@@ -497,6 +514,29 @@ export function createRepo(db: Db) {
       return Object.fromEntries(rows.map((r) => [r.playerId, r.n]));
     },
 
+    /**
+     * Per player, their accepted clips by kind and the day of the latest film they have one in: the day the film
+     * shows (`filmName`), which a dated title like "11 9 practice" sets rather than the day it was added.
+     */
+    async acceptedClipMix(): Promise<Record<string, ClipMix>> {
+      const rows = await db
+        .select({ playerId: clipPlayers.playerId, tag: clips.tag, title: films.title, filmedOn: films.filmedOn, n: count() })
+        .from(clipPlayers)
+        .innerJoin(clips, eq(clips.id, clipPlayers.clipId))
+        .innerJoin(films, eq(films.id, clips.filmId))
+        .where(eq(clips.status, "accepted"))
+        .groupBy(clipPlayers.playerId, clips.tag, films.id, films.title, films.filmedOn);
+      const out: Record<string, ClipMix> = {};
+      for (const r of rows) {
+        const m = (out[r.playerId] ??= { total: 0, positive: 0, negative: 0, coaching: 0, lastFilmedOn: null });
+        m.total += r.n;
+        if (r.tag === "positive" || r.tag === "negative" || r.tag === "coaching") m[r.tag] += r.n;
+        const day = filmName(r.title, r.filmedOn).playedOn;
+        if (!m.lastFilmedOn || day > m.lastFilmedOn) m.lastFilmedOn = day;
+      }
+      return out;
+    },
+
     /** Add a player to our team, or to another team by name (an opponent the coach names on film). */
     async createPlayer(name: string, team = ""): Promise<Player> {
       const taken = new Set((await db.select({ slug: players.slug }).from(players)).map((r) => r.slug));
@@ -514,15 +554,15 @@ export function createRepo(db: Db) {
     },
 
     // ---- films ----
-    async listFilms(): Promise<Array<Film & { clipCount: number; createdAt: string }>> {
+    /** Every film, with its accepted clips and the drafts (pending clips) still waiting for the coach. */
+    async listFilms(): Promise<Array<Film & { clipCount: number; pendingCount: number; createdAt: string }>> {
       const counts = await db
-        .select({ filmId: clips.filmId, n: count() })
+        .select({ filmId: clips.filmId, status: clips.status, n: count() })
         .from(clips)
-        .where(eq(clips.status, "accepted"))
-        .groupBy(clips.filmId);
-      const byFilm = new Map(counts.map((c) => [c.filmId, c.n]));
+        .groupBy(clips.filmId, clips.status);
+      const n = (filmId: string, status: ClipStatus) => counts.find((c) => c.filmId === filmId && c.status === status)?.n ?? 0;
       const rows = await db.select().from(films).orderBy(desc(films.filmedOn), desc(films.createdAt));
-      return rows.map((r) => ({ ...toFilm(r), clipCount: byFilm.get(r.id) ?? 0, createdAt: r.createdAt.toISOString() }));
+      return rows.map((r) => ({ ...toFilm(r), clipCount: n(r.id, "accepted"), pendingCount: n(r.id, "pending"), createdAt: r.createdAt.toISOString() }));
     },
 
     async getFilm(id: string): Promise<Film | null> {
@@ -561,34 +601,38 @@ export function createRepo(db: Db) {
     },
 
     async createClip(filmId: string, data: NewClip): Promise<Clip> {
-      const [row] = await db
-        .insert(clips)
-        .values({
-          filmId,
-          startSec: data.startSec,
-          endSec: data.endSec,
-          tag: data.tag,
-          note: data.note ?? "",
-          coachNote: data.coachNote ?? "",
-          status: data.status ?? "accepted",
-          source: data.source ?? "manual",
-          transcript: data.transcript ?? null,
-          unresolved: data.unresolved ?? [],
-        })
-        .returning();
-      await setClipPlayers(row!.id, data.playerIds ?? []);
-      return (await repo.getClip(row!.id))!;
+      const id = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(clips)
+          .values({
+            filmId,
+            startSec: data.startSec,
+            endSec: data.endSec,
+            tag: data.tag,
+            note: data.note ?? "",
+            coachNote: data.coachNote ?? "",
+            status: data.status ?? "accepted",
+            source: data.source ?? "manual",
+            transcript: data.transcript ?? null,
+            unresolved: data.unresolved ?? [],
+          })
+          .returning({ id: clips.id });
+        await setClipPlayers(tx, row!.id, data.playerIds ?? []);
+        return row!.id;
+      });
+      return (await repo.getClip(id))!;
     },
 
     async updateClip(id: string, patch: ClipPatch): Promise<Clip | null> {
       const { playerIds, ...fields } = patch;
-      const [row] = await db
-        .update(clips)
-        .set({ ...fields, updatedAt: new Date() })
-        .where(eq(clips.id, id))
-        .returning();
-      if (!row) return null;
-      if (playerIds) await setClipPlayers(id, playerIds);
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(clips)
+          .set({ ...fields, updatedAt: new Date() })
+          .where(eq(clips.id, id))
+          .returning({ id: clips.id });
+        if (row && playerIds) await setClipPlayers(tx, id, playerIds);
+      });
       return repo.getClip(id);
     },
 
@@ -1308,6 +1352,35 @@ export function createRepo(db: Db) {
       return rows.map(({ startSec, endSec, kind }) => ({ startSec, endSec, kind }));
     },
 
+    async listGoals(filmId: string): Promise<FilmGoal[]> {
+      const rows = await db.select().from(filmGoals).where(eq(filmGoals.filmId, filmId)).orderBy(asc(filmGoals.atSec));
+      return rows.map(({ id, atSec, verdict, source, scorerId, assistId, team }) => ({ id, atSec, verdict, source, scorerId, assistId, team }));
+    },
+
+    /** Mark a goal (or a stretch that held none), or change one the coach marked before, by its id. */
+    async saveGoal(filmId: string, goal: Omit<FilmGoal, "id"> & { id?: string }): Promise<FilmGoal[] | false> {
+      const { id, ...values } = goal;
+      if (id) {
+        const changed = await db
+          .update(filmGoals)
+          .set(values)
+          .where(and(eq(filmGoals.filmId, filmId), eq(filmGoals.id, id)))
+          .returning({ id: filmGoals.id });
+        if (!changed.length) return false;
+      } else {
+        await db.insert(filmGoals).values({ filmId, ...values });
+      }
+      return repo.listGoals(filmId);
+    },
+
+    async deleteGoal(filmId: string, id: string): Promise<boolean> {
+      const gone = await db
+        .delete(filmGoals)
+        .where(and(eq(filmGoals.filmId, filmId), eq(filmGoals.id, id)))
+        .returning({ id: filmGoals.id });
+      return gone.length > 0;
+    },
+
     async listDetectorChecks(filmId: string): Promise<DetectorCheck[]> {
       const rows = await db.select().from(detectorChecks).where(eq(detectorChecks.filmId, filmId)).orderBy(asc(detectorChecks.t));
       return rows.map(({ id, t, boxes, unsure, added, removed }) => ({ id, t, boxes, unsure, added, removed }));
@@ -1376,9 +1449,23 @@ export function createRepo(db: Db) {
       return repo.listFieldAnchors(runId);
     },
 
-    async addFieldAnchor(runId: string, anchor: Omit<FieldAnchor, "id">): Promise<FieldAnchor[]> {
-      await db.insert(fieldAnchors).values({ runId, ...anchor });
-      return repo.listFieldAnchors(runId);
+    /**
+     * Add an anchor; with `replaces`, in place of that one (the coach moved a mark), in one transaction.
+     * False when `replaces` names no anchor of this run.
+     */
+    async addFieldAnchor(runId: string, anchor: Omit<FieldAnchor, "id">, replaces?: string): Promise<FieldAnchor[] | false> {
+      const done = await db.transaction(async (tx) => {
+        if (replaces) {
+          const gone = await tx
+            .delete(fieldAnchors)
+            .where(and(eq(fieldAnchors.runId, runId), eq(fieldAnchors.id, replaces)))
+            .returning({ id: fieldAnchors.id });
+          if (gone.length === 0) return false;
+        }
+        await tx.insert(fieldAnchors).values({ runId, ...anchor });
+        return true;
+      });
+      return done ? repo.listFieldAnchors(runId) : false;
     },
 
     /** Remove one anchor; false when the run has no such anchor. */
@@ -1465,7 +1552,15 @@ export function createRepo(db: Db) {
      */
     async joinTeam(accountId: string, role: AccountRole): Promise<Account | null> {
       if (role === "coach") {
-        await db.update(accounts).set({ role: "coach", playerId: null }).where(eq(accounts.id, accountId));
+        // The team's first coach is its admin, so a new team always has one; later coaches start as plain coaches.
+        await db.transaction(async (tx) => {
+          const [anyAdmin] = await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.admin, true)).limit(1);
+          const [me] = await tx.select({ admin: accounts.admin }).from(accounts).where(eq(accounts.id, accountId));
+          await tx
+            .update(accounts)
+            .set({ role: "coach", playerId: null, admin: (me?.admin ?? false) || !anyAdmin })
+            .where(eq(accounts.id, accountId));
+        });
       } else {
         await db.update(accounts).set({ role: "player" }).where(and(eq(accounts.id, accountId), isNull(accounts.role)));
       }
@@ -1484,6 +1579,7 @@ export function createRepo(db: Db) {
         id: a.id,
         username: a.username,
         role: a.role!,
+        admin: a.admin,
         player: a.playerId && playerName !== null ? { id: a.playerId, name: playerName } : null,
         createdAt: a.createdAt.toISOString(),
       }));
@@ -1511,10 +1607,34 @@ export function createRepo(db: Db) {
     async removeFromTeam(accountId: string): Promise<boolean> {
       const rows = await db
         .update(accounts)
-        .set({ role: null, playerId: null, sessionVersion: sql`${accounts.sessionVersion} + 1` })
+        .set({ role: null, playerId: null, admin: false, sessionVersion: sql`${accounts.sessionVersion} + 1` })
         .where(and(eq(accounts.id, accountId), isNotNull(accounts.role)))
         .returning({ id: accounts.id });
       return rows.length > 0;
+    },
+
+    /**
+     * Make a coach an admin, or an admin a plain coach. Null when there is no such coach, and when it would
+     * leave the team with no admin (the last one cannot stop being one).
+     */
+    async setAdmin(accountId: string, admin: boolean): Promise<Account | null> {
+      return db.transaction(async (tx) => {
+        if (!admin) {
+          const others = await tx
+            .select({ id: accounts.id })
+            .from(accounts)
+            .where(and(eq(accounts.admin, true), ne(accounts.id, accountId)))
+            .limit(1);
+          if (!others.length) return null;
+        }
+        const [row] = await tx
+          .update(accounts)
+          // No sign-out needed: the role is looked up on every request (`resolveSession`).
+          .set({ admin })
+          .where(and(eq(accounts.id, accountId), eq(accounts.role, "coach")))
+          .returning();
+        return row ? toAccount(row) : null;
+      });
     },
 
     async getInviteCode(): Promise<string | null> {

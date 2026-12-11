@@ -11,17 +11,24 @@ import { MIN_UNNAMED_SEC } from "./queue";
 import { solveMoment, type MomentNumbers, type MomentPick } from "./solver";
 
 /**
- * Proposals below this log-odds are not made. -1 was the fewest clicks on 8 named practices
- * (`replay-export.ts`); 0 is fewer on the 11-9 and 11-11 practices (727 clicks against 749, 211 wrong
- * proposals against 262) and on the BBQ game film (`naming-check.ts`: 45% named at 5 clicks a point against 39%).
+ * Proposals at or below this log-odds are not made. 0 was the fewest clicks on the 11-9 and 11-11 practices with
+ * the older looks; with the CLIP looks, 5 with at most `MOMENT_MAX_PICKS` a set names more of the main team at
+ * 5 clicks a point (`naming-check.ts`: 30.0% against 24.9% on 10-21, 31.5% against 29.7% over the 8 named
+ * practices, wrong names no higher): a set the coach confirms in one click is worth more than one that names
+ * more people but needs a "Not them" for each wrong one.
  */
-export const MOMENT_MIN_LOG_ODDS = 0;
+export const MOMENT_MIN_LOG_ODDS = 5;
+
+/** Most names one set proposes: the surest, then the longest tracks (`naming-check.ts`, with the threshold above). */
+export const MOMENT_MAX_PICKS = 4;
 
 /**
- * How sure a track saying a player's roster number makes the set of them, in log-odds (`naming-check.ts` on
- * the BBQ film: 4 and 2 gave the same names).
+ * How sure a track saying a player's roster number makes the set of them, in log-odds: just above
+ * `MOMENT_MIN_LOG_ODDS`, so a number read alone still names its player (`naming-check.ts` on the BBQ game film,
+ * with its number reads: 52.5% named at 5 clicks a point, against 42.8% with the 4 it was while the threshold
+ * was 0, and 52.0% before both changed; 6 gave 51.8%).
  */
-export const NUMBER_LOG_ODDS = 4;
+export const NUMBER_LOG_ODDS = 5.5;
 
 export interface MomentInput {
   /** The run's tracks the coach can name (hidden ones left out), with looks as the link model learned them. */
@@ -47,6 +54,13 @@ export interface MomentInput {
   to?: number;
   numbers?: MomentNumbers | null;
   minLogOdds?: number;
+  /** Most picks one set offers (the surest, longest first): `MOMENT_MAX_PICKS` when not given, null for all. */
+  maxPicks?: number | null;
+  /**
+   * The coach's own moment (file time), e.g. a roll call or a huddle they paused on, instead of the busiest one.
+   * Nobody to name there gives `at: null`, like an empty film.
+   */
+  atT?: number;
 }
 
 export interface MomentProposal {
@@ -78,11 +92,16 @@ export function proposeMoment(input: MomentInput): MomentProposal {
       (opponent.get(t.trackId) ?? 0) < VERY_LIKELY &&
       t.lastT - t.firstT >= MIN_UNNAMED_SEC,
   );
-  const at = busiestMoment(
-    open.map((t) => [t.firstT, t.lastT] as const),
-    -Infinity,
-    Infinity,
-  );
+  const at =
+    input.atT !== undefined
+      ? open.some((t) => t.firstT <= input.atT! && input.atT! <= t.lastT)
+        ? { t: input.atT }
+        : null
+      : busiestMoment(
+          open.map((t) => [t.firstT, t.lastT] as const),
+          -Infinity,
+          Infinity,
+        );
   if (!at) return { at: null, open, here: [], picks: [] };
   const here = open.filter((t) => t.firstT <= at.t && at.t <= t.lastT);
   const looks = new Map([...input.playerLooks].filter(([p]) => ourPlayers.has(p)));
@@ -92,5 +111,11 @@ export function proposeMoment(input: MomentInput): MomentProposal {
     minLogOdds: input.minLogOdds ?? MOMENT_MIN_LOG_ODDS,
     numbers: input.numbers,
   });
+  const maxPicks = input.maxPicks === undefined ? MOMENT_MAX_PICKS : input.maxPicks;
+  if (maxPicks !== null && picks.length > maxPicks) {
+    const len = new Map(here.map((o) => [o.trackId, o.lastT - o.firstT]));
+    picks.sort((a, b) => b.logOdds - a.logOdds || (len.get(b.trackId) ?? 0) - (len.get(a.trackId) ?? 0));
+    picks.length = maxPicks;
+  }
   return { at: at.t, open, here, picks };
 }

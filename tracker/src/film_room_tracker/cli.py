@@ -674,14 +674,58 @@ def cmd_reid_train(args: argparse.Namespace) -> int:
         )
         return 2
     films = [(Path(r), Path(v), Path(n)) for r, v, n in args.film]
+    holdout = (Path(args.holdout[0]), Path(args.holdout[1]), Path(args.holdout[2])) if args.holdout else None
+    if holdout is None:
+        log.warning(
+            "no --holdout: the model is not scored and carries no link numbers of its own, so the app weighs "
+            "its looks by the numbers of an earlier model"
+        )
     report = reid.train(
         films,
         Path(args.output),
-        epochs=args.epochs,
+        epochs=args.epochs or (10 if args.backbone == "small" else 12),
         confirmed_weight=args.confirmed_weight,
         on_epoch=lambda e, loss: log.info("epoch %d: loss %.3f", e + 1, loss),
+        backbone=args.backbone,
+        recipe=args.recipe,
+        seed=args.seed,
+        holdout=holdout,
+        baseline=Path(args.baseline) if args.baseline else None,
+        cache=Path(args.cache) if args.cache else None,
+        pseudo=Path(args.pseudo) if args.pseudo else None,
+        pseudo_margin=args.pseudo_margin,
     )
     print(json.dumps(report))
+    if "rejected" in report:
+        print(
+            f"Not saved as {args.output}: worse than {args.baseline} on the held-out film (kept as "
+            f"{report['rejected']}). Keep using {args.baseline}.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def cmd_reid_eval(args: argparse.Namespace) -> int:
+    from film_room_tracker import reid
+
+    try:
+        embedder, model_id = reid.load_embedder(Path(args.model))
+    except ImportError:
+        print(
+            "reid-eval needs PyTorch: set the tracker up with scripts/windows.sh or scripts/cuda.sh",
+            file=sys.stderr,
+        )
+        return 2
+    seen = json.loads((Path(args.result) / "header.json").read_text(encoding="utf-8"))["video"]["sha256"]
+    if seen in reid.trained_on(Path(args.model)):
+        log.warning("%s trained on this film: its score here says little about other films", args.model)
+    print(
+        json.dumps(
+            {"model": model_id}
+            | reid.evaluate(embedder, Path(args.result), Path(args.video), Path(args.names))
+        )
+    )
     return 0
 
 
@@ -770,6 +814,40 @@ def cmd_disc_score(args: argparse.Namespace) -> int:
         )
     report = score(labels, flights_from_header(header), args.tolerance)
     print(json.dumps(report.to_json()) if args.json else format_score(report))
+    return 0
+
+
+def cmd_disc_train(args: argparse.Namespace) -> int:
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        print(
+            "disc-train needs PyTorch: set the tracker up with scripts/windows.sh or scripts/cuda.sh",
+            file=sys.stderr,
+        )
+        return 2
+    from film_room_tracker import disc_net
+
+    pairs = [(Path(lab), Path(vid)) for lab, vid in args.film]
+    report = disc_net.train(
+        pairs,
+        Path(args.output),
+        epochs=args.epochs,
+        batch=args.batch,
+        per_flight=args.per_flight,
+        cache=Path(args.cache) if args.cache else None,
+        on_epoch=lambda e, loss, val: log.info(
+            "epoch %d: loss %.4f, held-back frames: %d found, %d missed, %d false at %.1f (F1 %.3f)",
+            e + 1,
+            loss,
+            val["hits"],
+            val["misses"],
+            val["false"],
+            val["threshold"],
+            val["f1"],
+        ),
+    )
+    print(json.dumps(report))
     return 0
 
 
@@ -1010,14 +1088,63 @@ def build_parser() -> argparse.ArgumentParser:
         help="a tracked film: result directory, its video file, and the app's naming export (JSON); repeat",
     )
     p.add_argument("-o", "--output", required=True, help="model file to write, e.g. reid.pt")
-    p.add_argument("--epochs", type=int, default=10)
+    p.add_argument(
+        "--backbone",
+        choices=["small", "clip", "clip-l", "siglip", "dinov2"],
+        default="small",
+        help="small: trained from nothing, CPU (reid-cnn); clip: CLIP ViT-B/16 fine-tuned, GPU and "
+        "scripts/cuda.sh setup-clip (reid-clip, better on a held-out film); clip-l: CLIP ViT-L/14; "
+        "siglip, dinov2: SigLIP ViT-B/16 or DINOv2 ViT-B/14 through timm, fine-tuned the same way",
+    )
+    p.add_argument("--epochs", type=int, help="default 10 (small) or 12 (clip)")
     p.add_argument(
         "--confirmed-weight",
         type=float,
         default=2.0,
         help="how much a name confirmed in Check names counts against an ordinary one (default 2)",
     )
+    p.add_argument(
+        "--recipe",
+        default="v1",
+        help="v1: the recipe of the models in use (default); v2: crops of two people left out, a class per "
+        "player per night, teammates pushed apart, balanced batches, occlusion (not better on 10-21 yet); "
+        "v3: v2 with a centroid term in place of pushing teammates apart (9 points worse on CLIP); pairs: "
+        "contrastive, no classifier; or a base plus parts, e.g. v1+night+pk (reid.PARTS)",
+    )
+    p.add_argument(
+        "--seed", type=int, default=0, help="random seed: compare recipes over several (default 0)"
+    )
+    p.add_argument("--cache", help="folder to keep each film's crops in, so later trainings skip the videos")
+    p.add_argument("--pseudo", help="teacher model: unnamed tracks it is sure of are added as weak names")
+    p.add_argument(
+        "--pseudo-margin",
+        type=float,
+        default=0.4,
+        help="how much nearer the teacher's look must be to one player than the next (default 0.4)",
+    )
+    p.add_argument(
+        "--holdout",
+        nargs=3,
+        metavar=("RESULT", "VIDEO", "NAMES"),
+        help="a named film left out of training: the model is scored there and its link numbers fitted "
+        "there and saved with it (strongly advised)",
+    )
+    p.add_argument(
+        "--baseline",
+        help="the model in use: with --holdout, a new model that does worse on the held-out film is not "
+        "written to --output (exit code 1)",
+    )
     p.set_defaults(func=cmd_reid_train)
+
+    p = sub.add_parser(
+        "reid-eval",
+        help="score a reid-train model on a named film: right player first, and its link numbers there",
+    )
+    p.add_argument("--model", required=True, help="model file from reid-train")
+    p.add_argument("--result", required=True, help="the film's result directory")
+    p.add_argument("--video", required=True, help="the film's video file")
+    p.add_argument("--names", required=True, help="the film's naming export (JSON)")
+    p.set_defaults(func=cmd_reid_eval)
 
     p = sub.add_parser(
         "reid",
@@ -1071,6 +1198,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--json", action="store_true", help="print the numbers as JSON")
     p.set_defaults(func=cmd_disc_score)
+
+    p = sub.add_parser(
+        "disc-train",
+        help="train the disc network on disc-label files (needs a GPU); use it with --set disc.method=net",
+    )
+    p.add_argument(
+        "--film",
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("LABELS", "VIDEO"),
+        help="a label file from `tracker disc-label` and the video it was made on; repeat",
+    )
+    p.add_argument("-o", "--output", required=True, help="model file to write, e.g. disc.pt")
+    p.add_argument("--epochs", type=int, default=30)
+    p.add_argument("--batch", type=int, default=16)
+    p.add_argument("--per-flight", type=int, default=2, help="training crops around each disc in flight")
+    p.add_argument("--cache", help="where to keep the training crops (default: next to the model)")
+    p.set_defaults(func=cmd_disc_train)
 
     p = sub.add_parser(
         "retag",

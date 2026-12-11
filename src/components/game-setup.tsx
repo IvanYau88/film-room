@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import type { ShirtGroup, ShirtGroupInfo } from "@/tracking/game-setup";
 import { btn } from "./ui";
@@ -23,25 +24,16 @@ const shade = ([r, g, b]: [number, number, number]) => (0.299 * r + 0.587 * g + 
  */
 export function GameSetup({ filmId, runId, onOpponents, onHidden }: Props) {
   const [units] = useUnits();
-  const [groups, setGroups] = useState<ShirtGroupInfo[] | null>(null);
-  const [marked, setMarked] = useState<ShirtGroup | null>(null);
+  // Read again for each new tracking run; a run with no shirt groups (or a failed read) shows none.
+  const setup = useApi<{ groups: ShirtGroupInfo[]; marked: ShirtGroup | null }>(`/api/films/${filmId}/tracking/opponents`, {
+    version: runId ?? "",
+    keep: true,
+  });
+  const groups = setup.data?.groups ?? (setup.error ? [] : null);
+  const marked = setup.data?.marked ?? null;
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let stale = false;
-    api<{ groups: ShirtGroupInfo[]; marked: ShirtGroup | null }>(`/api/films/${filmId}/tracking/opponents`)
-      .then((r) => {
-        if (stale) return;
-        setGroups(r.groups);
-        setMarked(r.marked);
-      })
-      .catch(() => !stale && setGroups([]));
-    return () => {
-      stale = true;
-    };
-  }, [filmId, runId]);
 
   const act = (work: () => Promise<string>) => {
     setBusy(true);
@@ -60,7 +52,7 @@ export function GameSetup({ filmId, runId, onOpponents, onHidden }: Props) {
         body: { shirt: g.label, opponent },
       });
       onOpponents(res.opponentTracks);
-      setMarked(opponent ? g.label : null);
+      if (setup.data) setup.set({ ...setup.data, marked: opponent ? g.label : null });
       const what = `${shade(g.color).toLowerCase()} shirts`;
       return opponent
         ? `Marked ${res.count} tracks in ${what} as the other team. Named players were left alone; any box marked by mistake offers "Not an opponent".`
@@ -80,7 +72,7 @@ export function GameSetup({ filmId, runId, onOpponents, onHidden }: Props) {
     });
 
   return (
-    <details data-fold="game-setup" className="glass rounded-xl p-3 text-sm">
+    <details data-fold="game-setup" className="panel rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">Game film: other team and sidelines</summary>
       <div className="mt-2 space-y-3">
         {groups && groups.length === 2 ? (

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import { conflictKey, type NameConflict } from "@/tracking/conflicts";
@@ -64,29 +65,21 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not clear the name"))
       .finally(() => setBusy(false));
   };
-  const [conflicts, setConflicts] = useState<Clash[] | null>(null);
+  // The clash count is always shown on the panel, so a name on two boxes is never missed.
+  const clashes = useApi<{ conflicts: Clash[] }>(`/api/films/${filmId}/tracking/conflicts`, { version: labelVersion, keep: true });
+  const conflicts = clashes.data?.conflicts ?? null;
   const [conflictNote, setConflictNote] = useState<string | null>(null);
   const loadConflicts = async () => {
     setBusy(true);
     setError(null);
     try {
-      setConflicts((await api<{ conflicts: Clash[] }>(`/api/films/${filmId}/tracking/conflicts`)).conflicts);
+      clashes.set(await api<{ conflicts: Clash[] }>(`/api/films/${filmId}/tracking/conflicts`));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not look for names on two boxes");
     } finally {
       setBusy(false);
     }
   };
-  // The clash count is always shown on the panel, so a name on two boxes is never missed.
-  useEffect(() => {
-    let stale = false;
-    api<{ conflicts: Clash[] }>(`/api/films/${filmId}/tracking/conflicts`)
-      .then((r) => !stale && setConflicts(r.conflicts))
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [filmId, labelVersion]);
   const sureCount = conflicts?.filter((c) => c.sure).length ?? 0;
   const boxFrom = (c: Clash, trackId: number) => (trackId === c.older ? c.olderFrom : c.newerFrom);
   // Settle clashes on the server (`.../tracking/conflicts` POST), then list what is left.
@@ -143,7 +136,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
   const rows = answer && answer.forShot === shot?.start ? answer.crossings.filter((c) => !done.has(key(c))) : [];
 
   return (
-    <details data-fold="crossings" className="glass rounded-xl p-3 text-sm">
+    <details data-fold="crossings" className="panel rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">
         Crossings
         {conflicts && conflicts.length > 0 && (
@@ -196,7 +189,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                         {c.sure ? "looks like" : "maybe"} the box from {formatTime(boxFrom(c, c.keeper))}
                       </span>
                     )}
-                    <span className="ml-auto flex gap-1.5">
+                    <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                       <button type="button" className={btn} onClick={() => onGo(c.startT + 0.3)} title="Pause where both boxes carry the name">
                         Check
                       </button>
@@ -255,7 +248,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                     <span className="font-medium">
                       {names.get(w.playerId) ?? "Unnamed player"}
                     </span>
-                    <span className="ml-auto flex gap-1.5">
+                    <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                       <button type="button" className={btn} onClick={() => onGo(w.startT + 0.5)}>
                         Check
                       </button>
@@ -306,7 +299,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                   {who(s.playerA, s.a)} × {who(s.playerB, s.b)}
                 </span>
                 <span className="text-xs text-soft">{Math.round((1 - s.ratio) * 100)}% sure</span>
-                <span className="ml-auto flex gap-1.5">
+                <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                   <button type="button" className={btn} onClick={() => onGo(s.checkT)} title="Pause just after they come apart">
                     Check
                   </button>
@@ -367,7 +360,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                 <span className="font-medium">
                   {who(c.playerA, c.a)} × {who(c.playerB, c.b)}
                 </span>
-                <span className="ml-auto flex gap-1.5">
+                <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                   <button type="button" className={btn} onClick={() => onGo(c.checkT)} title="Pause just after they come apart">
                     Check
                   </button>

@@ -255,6 +255,18 @@ def test_a_small_person_in_among_the_players_is_tagged_by_the_crowd_rule() -> No
     assert seated.off_field is not None and seated.off_field.reason == "crowd"
 
 
+def test_a_half_hidden_player_in_the_middle_of_the_stack_is_not_tagged() -> None:
+    # The night clip at 7:58: a player in the far stack, mostly behind the others, so their box is 0.55 of
+    # the crowd's height, standing right at the core. Before core_heights the small part tagged them.
+    middle = 200 + 70 * 3.5  # between the third and fourth players
+    hidden = at(50, middle, 500, 32, 40)
+    spared = replace(WITH_CROWD, crowd=replace(CROWD, core_heights=1.0))
+    assert kept_ids([*pack(), hidden], WITH_CROWD)[1] == {50}
+    assert kept_ids([*pack(), at(50, middle, 500, 32, 40)], spared)[1] == set()
+    # Someone as small 2.4 player heights from the core (seated beside the play) is still tagged.
+    assert kept_ids([*pack(), at(50, 300, 500, 28, 40)], spared)[1] == {50}
+
+
 def test_a_person_far_from_the_crowd_who_is_not_tall_is_tagged() -> None:
     # Eight player heights from the pack and 0.8 as tall: a walker on a path or on the next field.
     walker = at(50, 200 + 70 * 3 + 8 * 60, 500, 48, 40)
@@ -319,7 +331,12 @@ def test_the_crowd_settings_are_written_in_the_document() -> None:
     tracks = [*pack(), at(50, 300, 500, 28, 40)]
     tag_off_field(tracks, WITH_CROWD)
     doc = to_document(WITH_CROWD, (t.off_field for t in tracks))
-    assert doc["crowd"] == {"max_height_ratio": 0.6, "far_heights": 6.0, "far_max_height_ratio": 1.2}
+    assert doc["crowd"] == {
+        "max_height_ratio": 0.6,
+        "far_heights": 6.0,
+        "far_max_height_ratio": 1.2,
+        "core_heights": 0.0,
+    }
     assert doc["tagged"] == {"ground": 0, "stray": 0, "crowd": 1}
     result = json.loads((SCHEMA_FIXTURES / "valid" / "with-field-filter.json").read_text())
     result["pipeline"]["field_filter"] = doc

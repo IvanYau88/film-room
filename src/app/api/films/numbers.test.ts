@@ -36,7 +36,7 @@ let repo: Repo;
 let coach: Account;
 let filmId: string;
 let tommy: Player;
-let ryan: Player;
+let rory: Player;
 
 /** The real run's first 10 s. The tracker read #31 on tracks 16 (0 to 5 s) and 19 (6 s on), and #34 on 3. */
 async function newRun() {
@@ -69,7 +69,7 @@ beforeAll(async () => {
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
   state.repo = Promise.resolve(repo);
-  coach = await makeAccount(repo, "coach", "coach");
+  coach = await makeAccount(repo, "coach", "admin");
 }, 60_000);
 
 afterAll(async () => {
@@ -82,12 +82,12 @@ beforeEach(async () => {
   state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
   filmId = await newRun();
   tommy = await repo.createPlayer("Tommy");
-  ryan = await repo.createPlayer("Ryan N");
+  rory = await repo.createPlayer("Rory N");
   return async () => {
     vi.unstubAllEnvs();
     await repo.deleteFilm(filmId);
     await repo.deletePlayer(tommy.id);
-    await repo.deletePlayer(ryan.id);
+    await repo.deletePlayer(rory.id);
   };
 });
 
@@ -118,7 +118,7 @@ describe("numbers read on tracks", () => {
   it("come in with the tracking and list each numbered player's tracks", async () => {
     expect((await summary()).players).toEqual([]);
     await patchPlayer(tommy.id, { number: "31" });
-    await patchPlayer(ryan.id, { number: "34" });
+    await patchPlayer(rory.id, { number: "34" });
     const s = await summary();
     expect(s).toMatchObject({ hasReads: true, numbered: 2 });
     expect(s.players.map((p) => [p.number, p.tracks, p.ambiguous])).toEqual(
@@ -131,7 +131,7 @@ describe("numbers read on tracks", () => {
 
   it("are listed first in Find all, and a teammate's number keeps a track out", async () => {
     await patchPlayer(tommy.id, { number: "31" });
-    await patchPlayer(ryan.id, { number: "34" });
+    await patchPlayer(rory.id, { number: "34" });
     const list = await findList(tommy.id);
     const byNumber = list.candidates.filter((c) => c.via === "number");
     expect(byNumber.map((c) => c.trackId).sort((a, b) => a - b)).toEqual([16, 19]);
@@ -140,13 +140,13 @@ describe("numbers read on tracks", () => {
   });
 
   it("can be added after import in place of a track's own, and taken off again", async () => {
-    await patchPlayer(ryan.id, { number: "34" });
-    const ryans = async () => (await summary()).players.find((p) => p.playerId === ryan.id);
+    await patchPlayer(rory.id, { number: "34" });
+    const ryans = async () => (await summary()).players.find((p) => p.playerId === rory.id);
     const ryanNumberTracks = async () =>
-      (await findList(ryan.id)).candidates.filter((c) => c.via === "number").map((c) => c.trackId);
+      (await findList(rory.id)).candidates.filter((c) => c.via === "number").map((c) => c.trackId);
     expect(await ryans()).toMatchObject({ tracks: 1 });
 
-    // Read again as #16: track 3 no longer says Ryan's number.
+    // Read again as #16: track 3 no longer says Rory's number.
     expect((await putVotes({ votes: { "3": { "16": 4 } } })).status).toBe(200);
     expect(await ryans()).toBeUndefined();
     // {} takes the added reads off: the tracker's own come back.

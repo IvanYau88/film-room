@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { useLoad } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { filmName } from "@/lib/film-title";
+import { field } from "./ui";
 
 export interface FilmCard {
   id: string;
@@ -11,7 +13,41 @@ export interface FilmCard {
   youtubeId: string;
   filmedOn: string;
   clipCount: number;
+  /** Drafts (pending clips) waiting for the coach to accept or delete. */
+  pendingCount: number;
 }
+
+/** Show the search box from this many films. */
+export const SEARCH_FROM = 6;
+
+/** Whether a film matches what the coach typed: every word in its title or its shown date ("nov 9", "monday"). */
+export function filmMatches(f: { title: string; name: { playedOn: string } }, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const day = new Date(`${f.name.playedOn}T12:00:00Z`);
+  const text = [
+    f.title,
+    f.name.playedOn,
+    day.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }),
+    day.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }),
+  ]
+    .join(" ")
+    .toLowerCase()
+    .replace(/,/g, "");
+  return words.every((w) => text.includes(w));
+}
+
+/** No clips and no drafts: nobody has reviewed this film yet. */
+export function unreviewed(f: { clipCount: number; pendingCount: number }): boolean {
+  return f.clipCount === 0 && f.pendingCount === 0;
+}
+
+/** The same order with the unreviewed films moved to the front (a stable sort keeps the rest as they were). */
+export function unreviewedFirst<F extends { clipCount: number; pendingCount: number }>(films: F[]): F[] {
+  return [...films].sort((a, b) => Number(unreviewed(b)) - Number(unreviewed(a)));
+}
+
+const NO_SHARES: Record<string, number | null> = {};
 
 type Sort = "date" | "named";
 const SORT_KEY = "film-room:film-sort";
@@ -22,7 +58,29 @@ const SORT_KEY = "film-room:film-sort";
  */
 export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boolean }) {
   const [sort, setSort] = useState<Sort>("date");
-  const [named, setNamed] = useState<Record<string, number | null>>({});
+  // Each film's share named (null where it could not be read), read together so the list can sort by it.
+  const progress = useLoad(
+    tracking ? films.map((f) => f.id).join(",") : null,
+    async () =>
+      Object.fromEntries(
+        await Promise.all(
+          films.map(async (f) => {
+            try {
+              const p = await api<{ namedSec: number; trackedSec: number }>(`/api/films/${f.id}/tracking/progress`);
+              return [f.id, p.trackedSec > 0 ? p.namedSec / p.trackedSec : 0] as const;
+            } catch {
+              return [f.id, null] as const;
+            }
+          }),
+        ),
+      ),
+    { keep: true },
+  );
+  const named: Record<string, number | null> = progress.data ?? NO_SHARES;
+  const [query, setQuery] = useState("");
+  const [newFirst, setNewFirst] = useState(false);
+  const unreviewedCount = films.filter(unreviewed).length;
+  const toReview = films.reduce((sum, f) => sum + (f.pendingCount > 0 ? 1 : 0), 0);
 
   // The saved choice is read after the first render, which the server made with the default.
   useEffect(() => {
@@ -46,24 +104,13 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
     }
   };
 
-  useEffect(() => {
-    if (!tracking) return;
-    let live = true;
-    for (const f of films) {
-      api<{ namedSec: number; trackedSec: number }>(`/api/films/${f.id}/tracking/progress`)
-        .then((p) => live && setNamed((n) => ({ ...n, [f.id]: p.trackedSec > 0 ? p.namedSec / p.trackedSec : 0 })))
-        .catch(() => live && setNamed((n) => ({ ...n, [f.id]: null })));
-    }
-    return () => {
-      live = false;
-    };
-  }, [films, tracking]);
-
   const dated = useMemo(() => films.map((f) => ({ ...f, name: filmName(f.title, f.filmedOn) })), [films]);
   const shown = useMemo(() => {
-    if (sort === "date") return [...dated].sort((a, b) => b.name.playedOn.localeCompare(a.name.playedOn));
-    return [...dated].sort((a, b) => (named[b.id] ?? -1) - (named[a.id] ?? -1));
-  }, [dated, named, sort]);
+    const found = dated.filter((f) => filmMatches(f, query));
+    if (sort === "date") found.sort((a, b) => b.name.playedOn.localeCompare(a.name.playedOn));
+    else found.sort((a, b) => (named[b.id] ?? -1) - (named[a.id] ?? -1));
+    return newFirst ? unreviewedFirst(found) : found;
+  }, [dated, named, sort, query, newFirst]);
 
   const toggle = (s: Sort, label: string) => (
     <button
@@ -84,6 +131,16 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
         <h2 id="films-heading" className="text-lg font-semibold tracking-tight">
           Films
         </h2>
+        {unreviewedCount > 0 && films.length > 1 && (
+          <button
+            type="button"
+            aria-pressed={newFirst}
+            onClick={() => setNewFirst(!newFirst)}
+            className={`ml-auto rounded-lg border px-2.5 py-1 text-sm font-medium transition-colors ${newFirst ? "border-accent bg-accent text-accent-ink" : "border-line text-soft hover:text-ink"}`}
+          >
+            Not reviewed first ({unreviewedCount})
+          </button>
+        )}
         {tracking && (
           <div className="flex items-center gap-1 rounded-lg border border-line p-0.5" role="group" aria-label="Sort films by">
             {toggle("date", "Date")}
@@ -91,6 +148,26 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
           </div>
         )}
       </div>
+      {(toReview > 0 || films.length >= SEARCH_FROM) && (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          {films.length >= SEARCH_FROM && (
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search films by title or date"
+              aria-label="Search films"
+              className={`${field} min-w-0 flex-1`}
+            />
+          )}
+          {toReview > 0 && (
+            <p className="text-sm text-coaching" data-to-review>
+              {toReview} {toReview === 1 ? "film has" : "films have"} drafts to review
+            </p>
+          )}
+        </div>
+      )}
+      {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-soft">No films match “{query}”.</p>}
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {shown.map((f) => {
           const share = named[f.id];
@@ -99,9 +176,9 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
           const weekday = day.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
           return (
             <li key={f.id}>
-              <Link href={`/films/${f.id}`} className="glass glass-hover group flex items-stretch gap-4 rounded-xl p-4">
+              <Link href={`/films/${f.id}`} className="panel panel-link group flex h-full items-stretch gap-4 rounded-xl p-4">
                 <div className="flex w-14 shrink-0 flex-col items-center justify-center rounded-lg border border-line bg-surface-2 py-2 leading-none">
-                  <span className="text-xs font-medium uppercase tracking-wide text-soft">{month}</span>
+                  <span className="text-xs font-medium text-soft">{month}</span>
                   <span className="tnum mt-1 text-2xl font-semibold">{day.getUTCDate()}</span>
                 </div>
                 <div className="min-w-0 flex-1">
@@ -112,8 +189,20 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
                     {weekday}
                     {f.name.fromTitle ? "" : `, ${month} ${day.getUTCDate()}`}
                     {" · "}
-                    {f.clipCount} {f.clipCount === 1 ? "clip" : "clips"}
+                    <span className="whitespace-nowrap">
+                      {f.clipCount} {f.clipCount === 1 ? "clip" : "clips"}
+                    </span>
                   </p>
+                  {unreviewed(f) && (
+                    <p className="mt-0.5 text-xs font-medium text-accent" data-unreviewed>
+                      Not reviewed yet
+                    </p>
+                  )}
+                  {f.pendingCount > 0 && (
+                    <p className="mt-0.5 text-xs font-medium text-coaching" data-pending>
+                      {f.pendingCount} {f.pendingCount === 1 ? "draft" : "drafts"} to review
+                    </p>
+                  )}
                   {tracking && (
                     <div className="mt-2 flex items-center gap-2 text-xs text-soft" title="Share of tracked player time with a confirmed name">
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">

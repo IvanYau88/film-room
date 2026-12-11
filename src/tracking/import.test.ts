@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
 import { steadyStart, trailingVelocity } from "./links";
-import { prepareRun, readChunk, TrackingImportError, uploadSource, type TrackingSource } from "./import";
+import { prepareRun, readChunk, MAX_CHUNK_UNPACKED_BYTES, TrackingImportError, uploadSource, type TrackingSource } from "./import";
 import { TrackingSchemaError } from "./schema";
 import { resolveThrows, throwDraft } from "./throws";
 
@@ -176,6 +176,12 @@ describe("uploadSource", () => {
       "chunks/0001.json.gz holds chunk 0 instead",
     );
   });
+
+  it("refuses a chunk that unpacks to far more than any real one", async () => {
+    // 80 MB of zeros packs to about 80 KB: small enough to upload, too big to unpack.
+    const bomb = gzipSync(Buffer.alloc(MAX_CHUNK_UNPACKED_BYTES + 16 * 1024 * 1024));
+    await expect(prepareRun(uploadSource(header(1), async () => bomb))).rejects.toThrow("chunks/0000.json.gz unpacks to more than 64 MB");
+  });
 });
 
 describe("tracking storage", () => {
@@ -194,8 +200,8 @@ describe("tracking storage", () => {
 
   it("stores a run, reads frames back by time, and labels tracks over time ranges", async () => {
     const film = await repo.createFilm({ title: "10-26 practice", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
-    const josh = (await repo.getPlayerBySlug("josh"))!;
-    const ryan = (await repo.getPlayerBySlug("ryan"))!;
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    const rory = (await repo.getPlayerBySlug("rory"))!;
     expect(await repo.getTrackingRun(film.id)).toBeNull();
 
     const run = await repo.saveTrackingRun(film.id, await prepareRun(source()));
@@ -208,21 +214,21 @@ describe("tracking storage", () => {
     expect(await repo.trackingFrames(run.id, 20, 30)).toEqual([]);
 
     const trackId = frames[0]!.dets[0]!.track_id;
-    await repo.setTrackLabel(run.id, trackId, { startT: 0, endT: 10 }, josh.id);
-    const labels = await repo.setTrackLabel(run.id, trackId, { startT: 6, endT: 10 }, ryan.id);
+    await repo.setTrackLabel(run.id, trackId, { startT: 0, endT: 10 }, joel.id);
+    const labels = await repo.setTrackLabel(run.id, trackId, { startT: 6, endT: 10 }, rory.id);
     expect(labels.map((l) => [l.playerId, l.startT, l.endT])).toEqual([
-      [josh.id, 0, 6],
-      [ryan.id, 6, 10],
+      [joel.id, 0, 6],
+      [rory.id, 6, 10],
     ]);
     expect(await repo.setTrackLabel(run.id, trackId, { startT: 0, endT: 10 }, null)).toEqual([]);
 
     // Importing another tracking replaces the run; the name moves to the box in the same place (`carryNames`).
     // Deleting the film removes everything.
-    await repo.setTrackLabel(run.id, trackId, { startT: 0, endT: 10 }, josh.id);
+    await repo.setTrackLabel(run.id, trackId, { startT: 0, endT: 10 }, joel.id);
     const again = await repo.saveTrackingRun(film.id, await prepareRun(anotherJob()));
     expect(again.id).not.toBe(run.id);
     expect(again.carriedNames).toEqual({ carried: 1, unmatched: 0 });
-    expect((await repo.listTrackLabels(again.id)).map((l) => l.playerId)).toEqual([josh.id]);
+    expect((await repo.listTrackLabels(again.id)).map((l) => l.playerId)).toEqual([joel.id]);
     expect(await repo.listTrackLabels(run.id)).toEqual([]);
     await repo.deleteFilm(film.id);
     expect(await repo.getTrackingRun(film.id)).toBeNull();
@@ -337,22 +343,22 @@ describe("tracking storage", () => {
     expect(run.throwCount).toBe(1);
     expect(run.discTracked).toBe(true);
     await repo.setTrackingOffset(film.id, 899.13);
-    const josh = (await repo.getPlayerBySlug("josh"))!;
-    const ryan = (await repo.getPlayerBySlug("ryan"))!;
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    const rory = (await repo.getPlayerBySlug("rory"))!;
     const names = new Map((await repo.listPlayers()).map((p) => [p.id, p.name]));
 
     const throwsNow = async () => {
       const { flights } = await repo.getDiscFlights(run.id);
       return resolveThrows(flights, 899.13, await repo.listTrackLabels(run.id));
     };
-    await repo.setTrackLabel(run.id, 12, { startT: 0, endT: 45 }, josh.id);
+    await repo.setTrackLabel(run.id, 12, { startT: 0, endT: 45 }, joel.id);
     expect(throwDraft((await throwsNow())[0]!, names)).toBeNull();
-    await repo.setTrackLabel(run.id, 9, { startT: 0, endT: 45 }, ryan.id);
+    await repo.setTrackLabel(run.id, 9, { startT: 0, endT: 45 }, rory.id);
     const draft = throwDraft((await throwsNow())[0]!, names)!;
-    expect(draft).toMatchObject({ note: "Josh to Ryan", playerIds: [josh.id, ryan.id] });
+    expect(draft).toMatchObject({ note: "Joel to Rory", playerIds: [joel.id, rory.id] });
 
     const [clip] = await repo.draftThrows(film.id, run.id, [draft]);
-    expect(clip).toMatchObject({ status: "pending", source: "tracking", tag: "coaching", note: "Josh to Ryan" });
+    expect(clip).toMatchObject({ status: "pending", source: "tracking", tag: "coaching", note: "Joel to Rory" });
     expect(clip!.startSec).toBeCloseTo(903.063);
     // A dismissed draft is not drafted again.
     await repo.deleteClip(clip!.id);

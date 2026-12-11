@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useLoad } from "@/hooks/use-load";
 import { likelyFor, photosFor } from "./likely-cache";
 import { formatTime } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
 import type { SuggestionOption } from "@/tracking/labels";
 import type { OverlayBox } from "@/tracking/types";
 import { btn, btnDanger, btnPrimary } from "./ui";
+import { useNamingKeys } from "./use-naming-keys";
 
 export type LabelScope = "track" | "from";
 
@@ -32,10 +34,17 @@ interface Props {
   /** Mark the whole track as the other team, or take the mark off. */
   onOpponent: (opponent: boolean) => void;
   onCancel: () => void;
+  /** "Not them" for the name proposed first (key N), when the panel offers it. */
+  onNotThem?: (playerId: string) => void;
+  /** Put the cursor in the roster filter on opening (with a mouse); off in "Name players", where keys answer. */
+  focusFilter?: boolean;
 }
 
+const NO_PLAYERS: string[] = [];
+const NO_PHOTOS: Record<string, number> = {};
+
 /** "Who is this?": name a tracked box from the roster. */
-export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = false, box, atSec, roster, clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel }: Props) {
+export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = false, box, atSec, roster, clip, busy, onAssign, onFindAll, onHide, onOpponent, onCancel, onNotThem, focusFilter = true }: Props) {
   const [scope, setScope] = useState<LabelScope>("track");
   const [addToClip, setAddToClip] = useState(true);
   const names = new Map(roster.map((p) => [p.id, p.name]));
@@ -50,35 +59,20 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   });
   const [filter, setFilter] = useState("");
   // Unnamed with no sure name: the three likeliest players, to pick from in one click.
-  const [likely, setLikely] = useState<string[]>([]);
   const wantsLikely = !current && !box.opponent && options.length < 2;
-  useEffect(() => {
-    if (!wantsLikely) return;
-    let live = true;
-    likelyFor(filmId, likelyVersion, box.trackId)
-      .then((players) => live && setLikely(players))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [filmId, likelyVersion, box.trackId, wantsLikely]);
+  const likelyLoad = useLoad(wantsLikely ? `${filmId}:${likelyVersion}:${box.trackId}` : null, () =>
+    likelyFor(filmId, likelyVersion, box.trackId),
+  );
+  const likely = likelyLoad.data ?? NO_PLAYERS;
   const shortlisted = likely.filter((id) => names.has(id) && !options.some((o) => o.playerId === id));
   // A picture of each suggested player (their longest named track here), to compare with this one.
-  const [photos, setPhotos] = useState<Record<string, number>>({});
-  useEffect(() => {
-    if (!runId) return;
-    let live = true;
-    photosFor(filmId, likelyVersion)
-      .then((r) => live && r.runId === runId && setPhotos(r.photos))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [filmId, likelyVersion, runId]);
+  const photosLoad = useLoad(runId ? `${filmId}:${likelyVersion}:${runId}` : null, () => photosFor(filmId, likelyVersion));
+  const photoData = photosLoad.data;
+  const photos = photoData && photoData.runId === runId ? photoData.photos : NO_PHOTOS;
   const thumb = (trackId: number) => `/api/films/${filmId}/tracking/thumbs/${trackId}?run=${runId}`;
   const face = (playerId: string) =>
     runId && photos[playerId] !== undefined ? (
-      // eslint-disable-next-line @next/next/no-img-element
+      // eslint-disable-next-line @next/next/no-img-element -- a tiny JPEG from our own API; next/image would only re-encode it
       <img
         src={thumb(photos[playerId]!)}
         alt=""
@@ -90,8 +84,15 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   const quick = current ? [] : [...options.map((o) => o.playerId), ...shortlisted].slice(0, 3);
   const keyHint = (playerId: string) => {
     const k = quick.indexOf(playerId);
-    return k < 0 ? null : <kbd className="ml-1 rounded border border-current/40 px-1 text-[10px] opacity-70">{k + 1}</kbd>;
+    return k < 0 ? null : <kbd className="ml-1 rounded border border-current/40 px-1 text-[11px] opacity-70">{k + 1}</kbd>;
   };
+  // Enter takes the first name offered (what the filter's Enter does with nothing typed), N turns it down.
+  const proposed = quick[0];
+  useNamingKeys(
+    busy || !proposed
+      ? null
+      : { yes: () => assign(proposed), ...(onNotThem ? { not: () => onNotThem(proposed) } : {}) },
+  );
   const assignRef = useRef<(id: string) => void>(() => {});
   const quickRef = useRef<string[]>([]);
   useEffect(() => {
@@ -121,8 +122,8 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   const shown = wanted ? ordered.filter((p) => p.name.toLowerCase().includes(wanted)) : ordered;
   // With a mouse and keyboard, typing a name right away is the quick way; on a phone it would only pop the keyboard.
   useEffect(() => {
-    if (window.matchMedia?.("(pointer: fine)").matches) filterRef.current?.focus();
-  }, []);
+    if (focusFilter && window.matchMedia?.("(pointer: fine)").matches) filterRef.current?.focus();
+  }, [focusFilter]);
   const startSwap = () => {
     setSwapping(true);
     setScope("from");
@@ -130,7 +131,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   };
 
   return (
-    <section aria-label="Who is this?" className="glass glass-accent rounded-xl p-3">
+    <section aria-label="Who is this?" className="panel panel-focus rounded-xl p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
           {current ? `Track ${box.trackId}: ${current}` : box.opponent ? `Track ${box.trackId}: opponent` : "Who is this?"}{" "}
@@ -154,7 +155,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
 
       {runId && !livePicture && (
         <div className="mb-3">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {/* eslint-disable-next-line @next/next/no-img-element -- a tiny JPEG from our own API; next/image would only re-encode it */}
           <img
             src={thumb(box.trackId)}
             alt={`Track ${box.trackId} at three moments`}
@@ -195,6 +196,15 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
               {keyHint(id)}
             </button>
           ))}
+        </div>
+      )}
+
+      {onNotThem && proposed && !current && (
+        <div className="mb-3">
+          <button type="button" className={btn} disabled={busy} onClick={() => onNotThem(proposed)}>
+            Not {names.get(proposed)}
+            <kbd className="ml-1 rounded border border-current/40 px-1 text-[11px] opacity-70">N</kbd>
+          </button>
         </div>
       )}
 

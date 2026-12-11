@@ -5,9 +5,18 @@ import { useState } from "react";
 import { filmName } from "@/lib/film-title";
 import { api } from "@/lib/api";
 import type { Film } from "@/lib/types";
+import { storedSetting, useStoredSetting } from "./stored-setting";
 import { btnPrimary, field } from "./ui";
 
-export function AddFilmForm() {
+/** Whether a new film is sent to the tracking helper as soon as it is added, per browser. */
+const autoTrackSetting = storedSetting<boolean>(
+  "film-room:auto-track",
+  (raw) => raw === "1",
+  (on) => (on ? "1" : null),
+);
+
+/** `canTrack`: the tracking helper is set up, so a new film can be queued for tracking right away. */
+export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
   const router = useRouter();
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
@@ -15,6 +24,7 @@ export function AddFilmForm() {
   const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [autoTrack, setAutoTrack] = useStoredSetting(autoTrackSetting, false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -24,6 +34,10 @@ export function AddFilmForm() {
       const { film } = await api<{ film: Film }>("/api/films", {
         body: { url, title: title.trim() || undefined, filmedOn: date || filmName(title, localToday()).playedOn },
       });
+      if (canTrack && autoTrack) {
+        // The film is added either way; if queueing fails, the review screen still offers "Track this film".
+        await api(`/api/films/${film.id}/tracking/request`, { method: "POST", body: { includeThrows: false } }).catch(() => undefined);
+      }
       router.push(`/films/${film.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add that film");
@@ -32,7 +46,7 @@ export function AddFilmForm() {
   }
 
   return (
-    <form onSubmit={submit} className="glass rounded-2xl p-4 sm:p-5">
+    <form onSubmit={submit} className="panel rounded-2xl p-4 sm:p-5">
       <label htmlFor="film-url" className="block text-lg font-semibold tracking-tight">
         Paste a YouTube link to review a film
       </label>
@@ -59,6 +73,12 @@ export function AddFilmForm() {
           <input className={field} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Film date" />
         </div>
       </details>
+      {canTrack && (
+        <label className="mt-3 flex items-center gap-2 text-sm text-soft">
+          <input type="checkbox" checked={autoTrack} onChange={(e) => setAutoTrack(e.target.checked)} />
+          Track players as soon as a film is added
+        </label>
+      )}
       {error && (
         <p role="alert" className="mt-3 text-sm text-negative">
           {error}

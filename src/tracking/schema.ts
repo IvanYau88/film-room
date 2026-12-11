@@ -20,6 +20,7 @@ import { z } from "zod";
  *
  * - `jersey` (optional) on a track counts the jersey numbers read on its back; the app suggests the roster
  *   player wearing the number and never names on its own.
+ * - `outline` (optional) on a detected box is the person's shape, relative to the box (`pipeline.outlines`).
  * - `cam` (optional) on each frame is how the camera moved since the previous processed frame; with
  *   `pipeline.camera_motion` every processed frame is listed, so the motions chain (`field.ts`).
  *
@@ -44,6 +45,14 @@ export const detectionSchema = z.object({
   box: boxSchema,
   conf: unit.nullable().describe("Detector confidence; null for an interpolated box"),
   interp: z.literal(true).optional().describe("Present when the box was filled in across a short gap"),
+  outline: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+    .max(512)
+    .optional()
+    .describe(
+      "The person's outline (`pipeline.outlines`): base64 of x, y byte pairs, 0 to 255 across the box's width and height, clockwise from the top of the head",
+    ),
 });
 
 export const frameSchema = z.object({
@@ -72,12 +81,28 @@ export const APPEARANCE_VERSION = 1;
 /** Looks learned from the coach's names (`tracker reid`): unit vectors, compared by Euclidean distance too. */
 export const REID_METHOD = "reid-cnn";
 export const REID_VERSION = 1;
+/** The same looks from CLIP ViT-B/16 fine-tuned on the names (`tracker reid-train --backbone clip`). */
+export const REID_CLIP_METHOD = "reid-clip";
+export const REID_CLIP_VERSION = 1;
 /** Longest appearance vector accepted. */
 const MAX_APPEARANCE_DIMS = 64;
 /** Largest thumbnail strip accepted, in base64 characters (about 48 KB of JPEG). */
 export const MAX_THUMB_BASE64 = 65_536;
 
 const appearanceVector = z.array(z.number()).min(1).max(MAX_APPEARANCE_DIMS);
+
+/** A normal over log Euclidean distance between two unit looks. */
+const logDistanceNormal = z.object({ mean: z.number().min(-10).max(10), sd: z.number().positive().max(10) });
+
+/** How far apart looks of the same player and of two players on screen together lie, for one trained model. */
+export const appearanceLinksSchema = z.object({
+  look_same: logDistanceNormal.describe("A named track's first half against its second half"),
+  look_diff: logDistanceNormal.describe("Two named tracks of different players on screen together"),
+  end_look_max_distance: z.number().positive().max(100).describe("Where the two normals cross: a track end looking further than this from the track is someone else"),
+  same_pairs: positiveInt,
+  diff_pairs: positiveInt,
+});
+export type AppearanceLinks = z.infer<typeof appearanceLinksSchema>;
 
 export const trackAppearanceSchema = z.object({
   vector: appearanceVector.describe("How the player looks, as pipeline.appearance describes"),
@@ -208,6 +233,8 @@ export const pipelineSchema = z.object({
   postprocess: z.object({
     stitch_max_gap_sec: seconds,
     stitch_max_dist_box_h: z.number().min(0),
+    // Joining a track that starts on top of one ending (one player boxed twice); absent in older results.
+    stitch_max_overlap_sec: seconds.optional(),
     interpolate_max_gap_sec: seconds,
     min_track_sec: seconds,
   }),
@@ -236,6 +263,11 @@ export const pipelineSchema = z.object({
           max_height_ratio: unit.describe("Tagged when the track's median height over the crowd's is at most this (small, or sitting)"),
           far_heights: z.number().min(0).describe("Tagged when its median distance from the crowd's core is at least this many player heights..."),
           far_max_height_ratio: z.number().min(0).describe("...and its height ratio is at most this"),
+          core_heights: z
+            .number()
+            .min(0)
+            .optional()
+            .describe("A small track whose median distance from the core is under this many player heights is not tagged (a half-hidden player in a stack); absent before field filter version 4"),
         })
         .optional()
         .describe("Settings of the crowd rule, which tags small, sitting or far-off people; absent when it was off"),
@@ -272,7 +304,16 @@ export const pipelineSchema = z.object({
       sample_every_sec: z.number().positive(),
       min_samples: positiveInt,
       wall_sec: seconds.optional().describe("Time the run spent reading appearance"),
-      model: z.string().max(64).optional().describe(`"${REID_METHOD}": a short id of the trained model file`),
+      model: z
+        .string()
+        .max(64)
+        .optional()
+        .describe(`"${REID_METHOD}" or "${REID_CLIP_METHOD}": a short id of the trained model file`),
+      links: appearanceLinksSchema
+        .optional()
+        .describe(
+          "The model's own link numbers, fitted on a film it never trained on (`tracker reid-train --holdout`): used in place of the method's defaults, since every retrain spreads distances differently",
+        ),
     })
     .optional()
     .describe(
@@ -286,6 +327,18 @@ export const pipelineSchema = z.object({
     })
     .optional()
     .describe("Present when every processed frame is listed (boxes or not) and carries `cam`, for carrying a field mapping through a moving shot"),
+  outlines: z
+    .object({
+      model: z.string().min(1),
+      package_version: z.string().optional(),
+      license: z.string().optional(),
+      points: positiveInt.describe("Points in every outline"),
+      format: z.literal("box-relative-u8-b64"),
+      threshold: unit.optional(),
+      wall_sec: seconds,
+    })
+    .optional()
+    .describe("Present when detected boxes carry an `outline`"),
   process_fps: z.number().positive().describe("Rate actually processed; frame_stride 2 on 29.97 fps is 14.985"),
   frame_stride: positiveInt,
   window: z

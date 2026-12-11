@@ -262,7 +262,9 @@ describe("time sync", () => {
 describe("generated JSON Schemas", () => {
   it("match src/tracking/schema.ts (run `npm run tracking:schema` after changing it)", () => {
     for (const [name, contents] of Object.entries(trackingJsonSchemaFiles())) {
-      expect(readFileSync(new URL(name, SCHEMA_DIR), "utf8"), name).toBe(contents);
+      // A Windows checkout may have CRLF line endings (core.autocrlf); only the content must match.
+      const onDisk = readFileSync(new URL(name, SCHEMA_DIR), "utf8").replace(/\r\n/g, "\n");
+      expect(onDisk, name).toBe(contents);
     }
   });
 });

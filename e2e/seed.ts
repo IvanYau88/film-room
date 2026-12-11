@@ -2,6 +2,7 @@
 // film that exercises the review screen: the real 45 s tracking fixture, a named player, a player named on two
 // boxes at once, a field anchor, disc flights and a clip. Writes the ids the tests need to e2e/.seed.json. Run by playwright.config.ts before `next dev`.
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { connectPglite, migrateAndSeed } from "../src/db/connect";
 import { createRepo } from "../src/db/repo";
 import { prepareRun, type TrackingSource } from "../src/tracking/import";
@@ -9,6 +10,14 @@ import { prepareRun, type TrackingSource } from "../src/tracking/import";
 const dir = process.env.PGLITE_DIR;
 if (!dir || dir === ".data/pglite") throw new Error("Set PGLITE_DIR to the end-to-end database, not the dev one");
 rmSync(dir, { recursive: true, force: true });
+
+/** An oval person outline: 32 points around the box, clockwise from the top (`src/tracking/outline.ts`). */
+const OVAL = Buffer.from(
+  Array.from({ length: 32 }, (_, k) => {
+    const a = (k / 32) * 2 * Math.PI;
+    return [Math.round(127.5 + 127.5 * Math.sin(a)), Math.round(127.5 - 127.5 * Math.cos(a))];
+  }).flat(),
+).toString("base64");
 
 const FIXTURE = new URL("../tracker/tests/fixtures/schema/real-run/", import.meta.url);
 const source: TrackingSource = {
@@ -37,7 +46,12 @@ const source: TrackingSource = {
     };
     return header;
   },
-  chunk: async () => readFileSync(new URL("0000.json.gz", FIXTURE)),
+  // The fixture predates person outlines: every detected box gets an oval one, as the tracker would write it.
+  chunk: async () => {
+    const chunk = JSON.parse(gunzipSync(readFileSync(new URL("0000.json.gz", FIXTURE))).toString("utf8"));
+    for (const f of chunk.frames) for (const d of f.dets) if (!d.interp) d.outline = OVAL;
+    return gzipSync(JSON.stringify(chunk));
+  },
 };
 
 const handle = await connectPglite(dir);
@@ -55,6 +69,10 @@ try {
   const twice = players[1]!;
   await repo.setTrackLabel(run.id, a!.trackId, { startT: a!.firstT, endT: a!.lastT }, twice.id);
   await repo.setTrackLabel(run.id, b!.trackId, { startT: b!.firstT, endT: b!.lastT }, twice.id);
+  // A player whose track ends part way through, so the tracks starting just after are offered as them ("Name
+  // players" has a name to propose, which the keyboard test accepts with Enter).
+  const early = ends.filter((t) => t.lastT < 6).sort((x, y) => x.lastT - y.lastT)[0]!;
+  await repo.setTrackLabel(run.id, early.trackId, { startT: early.firstT, endT: early.lastT }, players[3]!.id);
   // A top-down mapping: the frame (0..1) onto the 100 x 37 m field.
   await repo.addFieldAnchor(run.id, { t: 2, field: "usau", points: [], homography: [100, 0, 0, 0, 37, 0, 0, 0, 1] });
   // A jersey number read on an unnamed track, for "Name by number".
@@ -62,9 +80,22 @@ try {
   await repo.setPlayerNumber(numbered.id, "7");
   await repo.setJerseyVotes(run.id, { "21": { "7": 4, "1": 1 } }, false);
   await repo.createClip(film.id, { startSec: 1, endSec: 6, tag: "positive", note: "Good cut", status: "accepted", playerIds: [named.id] });
+  // A second accepted clip, so the player page has something to "Play all" through.
+  await repo.createClip(film.id, { startSec: 30, endSec: 34, tag: "coaching", note: "Face the thrower", status: "accepted", playerIds: [named.id] });
+  // A voice draft with a name heard close to a roster name: offered, never applied ("near").
+  await repo.createClip(film.id, {
+    startSec: 20,
+    endSec: 26,
+    tag: "coaching",
+    note: "Late on the mark",
+    status: "pending",
+    source: "voice",
+    playerIds: [],
+    unresolved: [{ mention: `${named.name}y`, reason: "near", candidateIds: [named.id] }],
+  });
   await repo.addHelperKey("Laptop", "0".repeat(64));
   await repo.useHelperKey("0".repeat(64));
-  writeFileSync(new URL(".seed.json", import.meta.url), JSON.stringify({ filmId: film.id, playerId: named.id, playerSlug: named.slug, twiceName: twice.name, numberedName: numbered.name }));
+  writeFileSync(new URL(".seed.json", import.meta.url), JSON.stringify({ filmId: film.id, playerId: named.id, playerSlug: named.slug, twiceName: twice.name, numberedName: numbered.name, numberedId: numbered.id }));
   console.log(`e2e seed: film ${film.id}, ${run.trackCount} tracks`);
 } finally {
   await handle.close();

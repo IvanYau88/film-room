@@ -1,10 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
+import { useTimeout } from "@/hooks/use-timeout";
 import { loadOverlayFrames } from "./overlay-frames";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { boxesAt, contentRect, frameAt } from "@/tracking/overlay";
 import { Loupe } from "./loupe";
+import { overlayShapeSetting } from "./overlay-shape";
+import { useStoredSetting } from "./stored-setting";
+import { OutlineLayer } from "./outline-layer";
+import { fillOutlines, outlineIn, traceOutline, type Point } from "@/tracking/outline";
 import { discAt, type Throw } from "@/tracking/throws";
 import type { Area } from "@/tracking/area-hide";
 import type { OverlayBox, OverlayFrame, TrackingRunInfo } from "@/tracking/types";
@@ -30,7 +36,11 @@ interface Props {
   version: number;
   /** Disc flights, drawn as a dot with a short trail while the disc is in the air. */
   throws?: Throw[];
-  onSelect: (box: OverlayBox, t: number) => void;
+  /**
+   * Paused, a click on a box asks who it is (naming players, an admin's work). Without it the boxes only
+   * show the names, as a coach sees them: no guesses, nothing to click.
+   */
+  onSelect?: (box: OverlayBox, t: number) => void;
   /**
    * "Hide area": the unnamed people whose box centre is inside the area the coach dragged over (far background,
    * a crowd off the field), to mark them all "Not a player"; with the area (fractions of the picture) and the
@@ -65,8 +75,8 @@ export function boxesInArea(boxes: OverlayBox[], area: [number, number, number, 
 }
 
 /**
- * Tracked boxes over the video (coach-only). Paused, each box is a button: clicking one asks who it is.
- * Playing, the boxes and names follow the players on a canvas.
+ * Tracked boxes over the video (coach-only). Paused, for an admin naming players, each box is a button:
+ * clicking one asks who it is. Playing, the boxes and names follow the players on a canvas.
  */
 export function TrackingOverlay({
   filmId,
@@ -94,20 +104,21 @@ export function TrackingOverlay({
   // Hovering a box a moment magnifies that person (`Loupe`); the magnifier stays loaded while paused.
   const [hovered, setHovered] = useState<number | null>(null);
   const [loupeOn, setLoupeOn] = useState(false);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hoverOn = (trackId: number) => {
-    if (hoverTimer.current) clearTimeout(hoverTimer.current);
-    hoverTimer.current = setTimeout(() => {
+  const hoverDelay = useTimeout();
+  const hoverOn = (trackId: number) =>
+    hoverDelay.start(250, () => {
       setHovered(trackId);
       setLoupeOn(true);
-    }, 250);
-  };
+    });
   const hoverOff = () => {
-    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverDelay.cancel();
     setHovered(null);
   };
+  // Outlines (the coach's choice in the tracking panel) where the tracker made them, boxes otherwise.
+  const [shape] = useStoredSetting(overlayShapeSetting, "outlines");
+  const outlines = shape === "outlines";
   // Cached windows belong to one set of labels and one offset; a change starts a fresh cache.
-  const cacheKey = `${run.id}:${run.youtubeOffsetSec}:${version}:${fieldVersion}:${showOffField ? 1 : 0}`;
+  const cacheKey = `${run.id}:${run.youtubeOffsetSec}:${version}:${fieldVersion}:${showOffField ? 1 : 0}:${outlines ? 1 : 0}`;
   const [cache, setCache] = useState<{ key: string; windows: Map<number, OverlayFrame[]> }>({ key: "", windows: new Map() });
   const [error, setError] = useState<string | null>(null);
   const loading = useRef(new Set<string>());
@@ -127,8 +138,10 @@ export function TrackingOverlay({
       const id = `${cacheKey}@${start}`;
       if (windows?.has(start) || loading.current.has(id)) continue;
       loading.current.add(id);
-      loadOverlayFrames(`/api/films/${filmId}/tracking/frames?from=${start - 1}&to=${start + WINDOW_SEC + 1}`)
-        .then(({ frames: all }) => {
+      const shapes = outlines ? "&outlines=1" : "";
+      loadOverlayFrames(`/api/films/${filmId}/tracking/frames?from=${start - 1}&to=${start + WINDOW_SEC + 1}${shapes}`)
+        .then(({ frames: loaded }) => {
+          const all = outlines ? fillOutlines(loaded) : loaded;
           // People off the field at that moment are left off the video unless the coach asks for them.
           const frames = showOffField ? all : all.map((f) => ({ ...f, boxes: f.boxes.filter((b) => !b.offField) }));
           setError(null);
@@ -140,7 +153,7 @@ export function TrackingOverlay({
         .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load tracking"))
         .finally(() => loading.current.delete(id));
     }
-  }, [paused, live, windowStart, windows, filmId, cacheKey, showOffField]);
+  }, [paused, live, windowStart, windows, filmId, cacheKey, showOffField, outlines]);
 
   // The paused frame's boxes, for loading their "Likely" lists ahead (fresh boxes only, once per frame).
   const pausedFrame = paused && windows ? frameAt(windows.get(windowStart) ?? [], nowSec, 0.75 / run.processFps + 0.05) : null;
@@ -163,6 +176,7 @@ export function TrackingOverlay({
         maxGapSec={0.75 / run.processFps + 0.05}
         throws={throws}
         focusTrack={focusTrack}
+        outlines={outlines}
       />
     ) : null;
   }
@@ -189,6 +203,7 @@ export function TrackingOverlay({
           {error}
         </p>
       ) : (
+        onSelect &&
         frame &&
         frame.boxes.length > 0 &&
         selectedTrack === null && (
@@ -285,17 +300,31 @@ export function TrackingOverlay({
             )}
           </div>
         )}
+        {outlines && frame && (
+          <OutlineLayer
+            boxes={frame.boxes}
+            names={names}
+            selectedTrack={selectedTrack}
+            spotlightTrack={spotlight?.trackId ?? null}
+            focusTrack={focusTrack}
+          />
+        )}
         {frame?.boxes.map((b, _i, all) => {
           const [x, y, w, h] = b.box;
           const name = b.playerId ? names.get(b.playerId) : undefined;
           // A player on two boxes in this frame: one of the names is wrong (Crossings, "Same name on two boxes").
           const twice = !!b.playerId && all.some((o) => o !== b && o.playerId === b.playerId);
           const asked = !name && spotlight?.trackId === b.trackId ? spotlight.name : undefined;
-          const guess = asked ?? (!name && b.suggestion ? names.get(b.suggestion.playerId) : undefined);
+          // The tracker's guesses are for whoever names players; a coach sees only the names given.
+          const guess = asked ?? (onSelect && !name && b.suggestion ? names.get(b.suggestion.playerId) : undefined);
           const other = !asked && guess && b.suggestion?.alternative ? names.get(b.suggestion.alternative.playerId) : undefined;
           const selected = b.trackId === selectedTrack || asked !== undefined;
           const focused = b.trackId === focusTrack;
-          const tone = focused
+          // With an outline drawn, the box is only the click target (and the name tag's anchor).
+          const shaped = outlines && !!b.outline;
+          const tone = shaped
+            ? "border-transparent"
+            : focused
             ? "border-[3px] border-fuchsia-400 bg-fuchsia-400/15"
             : twice
             ? "border-negative bg-negative/15"
@@ -309,6 +338,33 @@ export function TrackingOverlay({
           const label = name ?? (guess ? (other ? `${guess} or ${other}?` : `${guess}?`) : null);
           // A box at the frame's edge (a player walking in or out) keeps its tag inside the picture.
           const tagAt = x + w / 2 > 0.9 ? "right-0" : x + w / 2 < 0.1 ? "left-0" : "left-1/2 -translate-x-1/2";
+          const tag = label && (
+            <span
+              className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${
+                focused ? "bg-fuchsia-400 text-black" : twice ? "bg-negative text-white" : name ? "bg-accent text-accent-ink" : "bg-coaching text-black"
+              }`}
+              // Zoomed in, the tag stays readable: the same size on screen, grown from the box's top edge.
+              style={{ scale: "var(--ui-scale, 1)", transformOrigin: tagAt === "right-0" ? "bottom right" : tagAt === "left-0" ? "bottom left" : "bottom center" }}
+            >
+              {label}
+            </span>
+          );
+          const place = {
+            left: `calc(${(x + w / 2) * 100}% - max(${(w / 2) * 100}%, 7px))`,
+            top: `calc(${(y + h / 2) * 100}% - max(${(h / 2) * 100}%, 10px))`,
+            width: `max(${w * 100}%, 14px)`,
+            height: `max(${h * 100}%, 20px)`,
+            zIndex: selected ? 3 : label ? 2 : 1,
+            // Zoomed in (`VideoZoom`, `MainFollow`), the border stays 2 px on screen.
+            borderWidth: "calc(2px * var(--ui-scale, 1))",
+          };
+          if (!onSelect) {
+            return (
+              <span key={b.trackId} className={`absolute rounded-[3px] border-2 ${tone} ${b.interp ? "opacity-60" : ""}`} style={place}>
+                {tag}
+              </span>
+            );
+          }
           return (
             <button
               key={b.trackId}
@@ -325,27 +381,15 @@ export function TrackingOverlay({
               aria-label={name ? `${name}, track ${b.trackId}` : b.opponent ? `Opponent, track ${b.trackId}` : `Unnamed player, track ${b.trackId}`}
               aria-pressed={selected}
               className={`pointer-events-auto absolute rounded-[3px] border-2 ${tone} ${
-                selected ? (asked ? "outline-2 outline-offset-2 outline-coaching" : "outline-2 outline-offset-2 outline-white") : ""
-              } ${b.interp ? "opacity-60" : ""} cursor-pointer transition-[outline] hover:outline-2 hover:outline-offset-1 hover:outline-white/70`}
+                selected && !shaped ? (asked ? "outline-2 outline-offset-2 outline-coaching" : "outline-2 outline-offset-2 outline-white") : ""
+              } ${b.interp ? "opacity-60" : ""} cursor-pointer transition-[outline] ${
+                shaped ? "" : "hover:outline-2 hover:outline-offset-1 hover:outline-white/70"
+              }`}
               // A minimum hit size, centred on the box, so far players stay clickable. Named and selected
               // boxes sit on top so their name tags are not hidden under a neighbour.
-              style={{
-                left: `calc(${(x + w / 2) * 100}% - max(${(w / 2) * 100}%, 7px))`,
-                top: `calc(${(y + h / 2) * 100}% - max(${(h / 2) * 100}%, 10px))`,
-                width: `max(${w * 100}%, 14px)`,
-                height: `max(${h * 100}%, 20px)`,
-                zIndex: selected ? 3 : label ? 2 : 1,
-              }}
+              style={place}
             >
-              {label && (
-                <span
-                  className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${
-                    focused ? "bg-fuchsia-400 text-black" : twice ? "bg-negative text-white" : name ? "bg-accent text-accent-ink" : "bg-coaching text-black"
-                  }`}
-                >
-                  {label}
-                </span>
-              )}
+              {tag}
             </button>
           );
         })}
@@ -374,6 +418,7 @@ function LiveBoxes({
   maxGapSec,
   throws,
   focusTrack = null,
+  outlines = false,
 }: {
   player: RefObject<PlayerHandle | null>;
   windows: Map<number, OverlayFrame[]>;
@@ -382,23 +427,24 @@ function LiveBoxes({
   maxGapSec: number;
   throws: Throw[];
   focusTrack?: number | null;
+  /** Draw each person's outline where it has one, instead of the box. */
+  outlines?: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ windows, names, throws, focusTrack });
+  const latest = useRef({ windows, names, throws, focusTrack, outlines });
   useEffect(() => {
-    latest.current = { windows, names, throws, focusTrack };
-  }, [windows, names, throws, focusTrack]);
+    latest.current = { windows, names, throws, focusTrack, outlines };
+  }, [windows, names, throws, focusTrack, outlines]);
 
-  useEffect(() => {
+  useAnimationFrameEffect(() => {
     const canvas = canvasRef.current;
     const host = hostRef.current;
-    if (!canvas || !host) return;
+    if (!canvas || !host) return null;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) return null;
     const clock = new PlaybackClock();
     let size = { w: 0, h: 0, dpr: 1 };
-    let raf = 0;
     const resize = () => {
       const r = host.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
@@ -411,7 +457,6 @@ function LiveBoxes({
     observer.observe(host);
 
     const tick = (ms: number) => {
-      raf = requestAnimationFrame(tick);
       const p = player.current;
       if (!p) return;
       clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
@@ -442,16 +487,35 @@ function LiveBoxes({
         ctx.strokeStyle = focused ? FOCUS : twice ? TWICE : name ? NAMED : guess ? GUESS : b.opponent ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.8)";
         ctx.lineWidth = focused ? 3 : 2;
         if (focused) ctx.setLineDash([]);
-        ctx.strokeRect(px, py, w * W, h * H);
+        // The tag sits above the head of an outline, or above the box.
+        let top = py;
+        let mid = px + (w * W) / 2;
+        const shape: Point[] | null =
+          latest.current.outlines && b.outline ? outlineIn(b.box, b.outline, b.outlineTo, b.outlineK) : null;
+        ctx.beginPath();
+        if (shape && traceOutline(ctx, shape, ([ox, oy]) => [X0 + ox * W, Y0 + oy * H])) {
+          ctx.lineJoin = "round";
+          const stroke = ctx.strokeStyle;
+          ctx.fillStyle = typeof stroke === "string" ? stroke : "#ffffff";
+          ctx.globalAlpha = (b.interp ? 0.6 : 1) * 0.15;
+          ctx.fill();
+          ctx.globalAlpha = b.interp ? 0.6 : 1;
+          ctx.stroke();
+          const head = shape[0]!;
+          top = Y0 + Math.min(...shape.map((p) => p[1])) * H;
+          mid = X0 + head[0] * W;
+        } else {
+          ctx.strokeRect(px, py, w * W, h * H);
+        }
         const label = name ?? (guess ? `${guess}?` : null);
         if (label) {
           const tw = ctx.measureText(label).width + 6;
-          const lx = Math.min(Math.max(px + (w * W) / 2 - tw / 2, 0), size.w - tw);
+          const lx = Math.min(Math.max(mid - tw / 2, 0), size.w - tw);
           ctx.setLineDash([]);
           ctx.fillStyle = focused ? FOCUS : twice ? TWICE : name ? NAMED : GUESS;
-          ctx.fillRect(lx, py - 16, tw, 15);
+          ctx.fillRect(lx, top - 16, tw, 15);
           ctx.fillStyle = "#0b1020";
-          ctx.fillText(label, lx + 3, py - 2);
+          ctx.fillText(label, lx + 3, top - 2);
         }
       }
       ctx.globalAlpha = 1;
@@ -469,11 +533,7 @@ function LiveBoxes({
         ctx.fill();
       }
     };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-    };
+    return { frame: tick, stop: () => observer.disconnect() };
   }, [player, rect.x, rect.y, rect.w, rect.h, maxGapSec]);
 
   return (

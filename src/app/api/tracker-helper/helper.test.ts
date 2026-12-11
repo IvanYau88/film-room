@@ -87,7 +87,7 @@ beforeAll(async () => {
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
   state.repo = Promise.resolve(repo);
-  const coach = await makeAccount(repo, "coach", "coach");
+  const coach = await makeAccount(repo, "coach", "admin");
   state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
 }, 60_000);
 

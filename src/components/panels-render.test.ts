@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { resolveThrows } from "@/tracking/throws";
 import { lineGrid, shotResult, type NamedMetrics } from "@/tracking/workload";
 import { ThrowsPanel } from "./throws-panel";
-import { CutsPanel, cutSummary } from "./cuts-panel";
+import { CutsPanel, cutSummary, timingLabel } from "./cuts-panel";
 import { SectionsPanel } from "./sections-panel";
 import { FindRow } from "./find-all";
 import { TrackIdentify } from "./track-identify";
@@ -31,17 +31,17 @@ describe("Lines", () => {
     const a = { n: 1, start: 0, end: 60 };
     const b = { n: 2, start: 80, end: 140 };
     const results = [
-      shotResult(a, [{ mappedShare: 1, seconds: 60, players: [metrics("josh", 210.4), metrics("ryan", 150)] }]),
-      shotResult(b, [{ mappedShare: 1, seconds: 60, players: [metrics("josh", 120)] }]),
+      shotResult(a, [{ mappedShare: 1, seconds: 60, players: [metrics("joel", 210.4), metrics("rory", 150)] }]),
+      shotResult(b, [{ mappedShare: 1, seconds: 60, players: [metrics("joel", 120)] }]),
     ];
     const html = renderToStaticMarkup(
-      createElement(LinesTable, { lines: lineGrid(results, new Set([1, 2])), names: new Map([["josh", "Josh"], ["ryan", "Ryan"]]), onGo: noop }),
+      createElement(LinesTable, { lines: lineGrid(results, new Set([1, 2])), names: new Map([["joel", "Joel"], ["rory", "Rory"]]), onGo: noop }),
     );
-    expect(html).toContain("Josh");
+    expect(html).toContain("Joel");
     // In yards by default (210.4 m is 230 yd, 120 m is 131 yd, 150 m is 164 yd).
     expect(html).toContain("(yd)");
-    expect(html).toMatch(/Josh<\/td><td[^>]*>230<\/td><td[^>]*>131<\/td><td[^>]*>2<\/td>/);
-    expect(html).toMatch(/Ryan<\/td><td[^>]*>164<\/td><td[^>]*>·<\/td><td[^>]*>1<\/td>/);
+    expect(html).toMatch(/Joel<\/td><td[^>]*>230<\/td><td[^>]*>131<\/td><td[^>]*>2<\/td>/);
+    expect(html).toMatch(/Rory<\/td><td[^>]*>164<\/td><td[^>]*>·<\/td><td[^>]*>1<\/td>/);
   });
 });
 
@@ -60,22 +60,23 @@ describe("Throws panel", () => {
     estimate: true as const,
   });
   const labels = [
-    { id: "a", trackId: 12, playerId: "josh", startT: 0, endT: 30 },
-    { id: "b", trackId: 9, playerId: "noah", startT: 0, endT: 30 },
-    { id: "c", trackId: 14, playerId: "ryan", startT: 0, endT: 30 },
+    { id: "a", trackId: 12, playerId: "joel", startT: 0, endT: 30 },
+    { id: "b", trackId: 9, playerId: "nolan", startT: 0, endT: 30 },
+    { id: "c", trackId: 14, playerId: "rory", startT: 0, endT: 30 },
   ];
   const roster = [
-    { id: "josh", slug: "josh", name: "Josh" },
-    { id: "noah", slug: "noah", name: "Noah" },
-    { id: "ryan", slug: "ryan", name: "Ryan" },
+    { id: "joel", slug: "joel", name: "Joel" },
+    { id: "nolan", slug: "nolan", name: "Nolan" },
+    { id: "rory", slug: "rory", name: "Rory" },
   ];
-  const render = (receiverPicks: Record<string, string | null> = {}) =>
+  const render = (receiverPicks: Record<string, string | null> = {}, named = labels, canNameBoxes = true) =>
     renderToStaticMarkup(
       createElement(ThrowsPanel, {
-        throws: resolveThrows([flight(1, 5.9, 7.3, 12, 9), flight(2, 10, 11, 14, 9)], 0, labels, {}, [], receiverPicks),
+        throws: resolveThrows([flight(1, 5.9, 7.3, 12, 9), flight(2, 10, 11, 14, 9)], 0, named, {}, [], receiverPicks),
         drafted: [],
         roster,
         busy: false,
+        canNameBoxes,
         onGo: noop,
         onPlay: noop,
         onDraft: noop,
@@ -86,24 +87,37 @@ describe("Throws panel", () => {
 
   it("offers the next thrower as the receiver, with the roster to choose from", () => {
     const html = render();
-    expect(html).toContain("Ryan threw next, so probably caught it.");
-    expect(html).toContain("Ryan?</button>");
+    expect(html).toContain("Rory threw next, so probably caught it.");
+    expect(html).toContain("Rory?</button>");
     expect(html).toContain("Nobody (incomplete)");
   });
 
   it("stops offering once the coach has set the receiver, and shows an incomplete throw", () => {
-    expect(render({ "1": "noah" })).not.toContain("threw next");
+    expect(render({ "1": "nolan" })).not.toContain("threw next");
     const html = render({ "1": null });
     expect(html).not.toContain("threw next");
     expect(html).toContain("incomplete</span>");
+  });
+
+  it("tells an admin to name the boxes, and a coach, who cannot, to pick from the lists", () => {
+    const admin = render({}, []);
+    expect(admin).toContain("Name the players");
+    expect(admin).toContain("track 12");
+    const coach = render({}, [], false);
+    expect(coach).not.toContain("Name the players");
+    expect(coach).not.toContain("click a box");
+    expect(coach).not.toMatch(/track \d/);
+    expect(coach).toContain("Pick the players");
+    expect(coach).toContain("pick them from the lists");
+    expect(coach).toContain("unnamed player");
   });
 });
 
 describe("naming panel and workload shots", () => {
   const roster = [
-    { id: "c", name: "Connor", slug: "connor" },
-    { id: "a", name: "Asher", slug: "asher" },
-    { id: "b", name: "barr", slug: "barr" },
+    { id: "c", name: "Cormac", slug: "cormac" },
+    { id: "a", name: "Aspen", slug: "aspen" },
+    { id: "b", name: "bart", slug: "bart" },
   ] as never[];
 
   it("lists the roster in alphabetical order, with a name filter and Swap here on a named track", () => {
@@ -124,8 +138,8 @@ describe("naming panel and workload shots", () => {
     );
     expect(html).toContain('aria-label="Filter the roster"');
     // Alphabetical whatever the roster's own order, ignoring case, so a name never moves between boxes.
-    expect(html.indexOf(">Asher<")).toBeLessThan(html.indexOf(">barr<"));
-    expect(html.indexOf(">barr<")).toBeLessThan(html.indexOf(">Connor<"));
+    expect(html.indexOf(">Aspen<")).toBeLessThan(html.indexOf(">bart<"));
+    expect(html.indexOf(">bart<")).toBeLessThan(html.indexOf(">Cormac<"));
     expect(html).toContain("Swap here");
     // A named track is ours: no Opponent button.
     expect(html).not.toContain(">Opponent<");
@@ -166,12 +180,30 @@ describe("naming panel and workload shots", () => {
         roster,
         anchored: true,
         anchorTimes: [10],
+        admin: true,
         onGo: noop,
       }),
     );
     expect(html).toContain("1 of 2 shots have field lines");
     expect(html.match(/>field mapped</g)).toHaveLength(1);
     expect(html.match(/>no field</g)).toHaveLength(1);
+  });
+
+  it("points only an admin to the Field tab", () => {
+    const html = (admin: boolean, anchored: boolean) =>
+      renderToStaticMarkup(
+        createElement(WorkloadPanel, {
+          filmId: "f",
+          shots: [{ n: 1, start: 0, end: 60 }],
+          roster,
+          anchored,
+          admin,
+          onGo: noop,
+        }),
+      );
+    expect(html(true, false)).toContain("Map the field first (Field tab)");
+    expect(html(false, false)).toContain("until an admin maps the field");
+    for (const anchored of [true, false]) expect(html(false, anchored)).not.toContain("Field tab");
   });
 });
 
@@ -184,7 +216,7 @@ describe("Find all rows", () => {
           filmId: "f",
           runId: "r",
           busy: false,
-          others: [{ id: "b", name: "Barr", slug: "barr" }] as never[],
+          others: [{ id: "b", name: "Bart", slug: "bart" }] as never[],
           onShow: noop,
           onAnswer: async () => {},
           onElse: noop,
@@ -193,7 +225,7 @@ describe("Find all rows", () => {
         }),
       );
     expect(row(true)).toContain("Someone else");
-    expect(row(true)).toContain(">Barr<");
+    expect(row(true)).toContain(">Bart<");
     expect(row(true)).toContain("Yes to here (3)");
     expect(row(false)).not.toContain("Yes to here");
   });
@@ -205,6 +237,13 @@ describe("cuts panel", () => {
     expect(cutSummary(c, "metric")).toBe("25 km/h, 12 m, got 5.3 m from the nearest defender");
     expect(cutSummary({ ...(c as object), separationEndM: null } as never, "metric")).toBe("25 km/h, 12 m");
     expect(cutSummary(c)).toBe("16 mph, 14 yd, got 5.8 yd from the nearest defender");
+  });
+  it("says whether a cut was on time, late or early", () => {
+    const timing = (grade: string, bestShiftSec: number) => ({ timing: { grade, bestShiftSec, score: -0.2, markerTrackId: 2 } }) as never;
+    expect(timingLabel({ timing: null })).toBeNull();
+    expect(timingLabel(timing("on-time", 0))).toBe("on time");
+    expect(timingLabel(timing("late", -0.4))).toBe("late: 0.4 s sooner was more open");
+    expect(timingLabel(timing("early", 0.6))).toBe("early: 0.6 s later was more open");
   });
 
   it("asks for a shot before looking", () => {
@@ -238,6 +277,7 @@ describe("practice sections", () => {
         roster: [],
         anchored: false,
         sections,
+        admin: true,
         onGo: noop,
       }),
     );

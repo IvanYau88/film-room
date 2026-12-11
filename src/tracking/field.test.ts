@@ -76,6 +76,16 @@ describe("checkAnchor", () => {
     expect(five.maxErrorM!).toBeLessThan(0.01);
   });
 
+  it("takes the centre mark, where a field has one", () => {
+    const half = checkAnchor(field, click(["A-goal-1", "A-goal-2", "A-brick", "mid-centre"]));
+    expect(half.problem).toBeNull();
+    expect(half.maxErrorM!).toBeLessThan(0.01);
+    // A mapping from one half of the field still places the far goal line.
+    close(apply(half.homography!, seen(FIELD_TO_IMAGE, [82, 10])), [82, 10], 1e-2);
+    expect(landmarkAt(field, "mid-centre")).toEqual([50, 18.5]);
+    expect(hasLandmark(FIELDS.soccer, "mid-centre")).toBe(false);
+  });
+
   it("explains what is wrong with unusable clicks", () => {
     expect(checkAnchor(field, click(CORNERS.slice(0, 3))).problem).toMatch(/at least 4/);
     expect(checkAnchor(field, click(["A-back-1", "A-goal-1", "B-goal-1", "B-back-1"])).problem).toMatch(/one line/);

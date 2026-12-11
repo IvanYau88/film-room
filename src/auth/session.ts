@@ -19,6 +19,7 @@ export const SESSION_DAYS = 90;
 const subjectSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("account"), accountId: z.uuid(), version: z.int().positive() }),
   /** Development sign-in only (see `AuthConfig.devSignIn`). */
+  z.object({ kind: z.literal("dev-admin") }),
   z.object({ kind: z.literal("dev-coach") }),
   z.object({ kind: z.literal("dev-player"), playerId: z.uuid() }),
 ]);

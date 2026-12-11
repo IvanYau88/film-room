@@ -1,6 +1,7 @@
 """reid.py without PyTorch: crops, the coach's names, and writing looks into a result with a fake network."""
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -203,3 +204,296 @@ def test_a_crossing_is_checked_when_each_track_looks_like_the_other_before() -> 
     assert reid.swap_checks(_frames_crossing(), samples(red, blue), spans) == []
     # A track that ends at the crossing is a break, not a swap.
     assert reid.swap_checks(_frames_crossing(), samples(blue, red), {**spans, 2: (0.0, 5.0)}) == []
+
+
+# ---- retraining: crops of two people, link numbers per model, the held-out gate ----
+
+
+def test_overlap_share_is_the_most_of_a_box_another_covers() -> None:
+    assert reid.overlap_share([0, 0, 1, 1], []) == 0.0
+    assert reid.overlap_share([0, 0, 1, 1], [[0.5, 0, 1, 1], [0.9, 0.9, 1, 1]]) == pytest.approx(0.5)
+    assert reid.overlap_share([0, 0, 1, 1], [[2, 2, 1, 1]]) == 0.0
+
+
+def test_link_numbers_cross_between_the_same_and_different_player_distances() -> None:
+    links = reid.fit_links([-1.0, -0.8, -0.9, -1.1], [0.2, 0.3, 0.1, 0.25, 0.15])
+    assert links["look_same"]["mean"] == pytest.approx(-0.95, abs=1e-3)
+    assert links["look_diff"]["mean"] == pytest.approx(0.2, abs=1e-3)
+    cross = math.log(links["end_look_max_distance"])
+    assert -0.95 < cross < 0.2
+    assert (links["same_pairs"], links["diff_pairs"]) == (4, 5)
+
+
+def _names_for(header: dict, path: Path) -> Path:
+    """Every track named, by its rank across the frame where it starts within its shot: p0 is leftmost."""
+    cuts = header.get("scene_cuts") or []
+    shot = lambda t: sum(1 for c in cuts if c <= t["first_t"])  # noqa: E731
+    labels = []
+    for s in {shot(t) for t in header["tracks"]}:
+        here = sorted((t for t in header["tracks"] if shot(t) == s), key=lambda t: t["first_t"])
+        for k, t in enumerate(here):
+            labels.append(
+                {"trackId": t["track_id"], "playerId": f"p{k}", "startT": t["first_t"], "endT": t["last_t"]}
+            )
+    path.write_text(json.dumps({"tracks": [], "hidden": [], "labels": labels}))
+    return path
+
+
+def test_evaluate_scores_named_tracks_from_earlier_shots_and_fits_link_numbers(
+    fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    from .conftest import DEFAULT_PLAYERS, write_synthetic_video
+
+    video = write_synthetic_video(
+        tmp_path / "cut.mp4", DEFAULT_PLAYERS, seconds=6.0, cut=(3.0, DEFAULT_PLAYERS)
+    )
+    out = tmp_path / "run"
+    header = run_pipeline(_spec(video, fake_profile, tmp_path), out).header
+    names = _names_for(header, tmp_path / "names.json")
+    scored = reid.evaluate(_mean_colour, out, video, names)
+    assert 0.0 <= scored["right_first"] <= 1.0
+    assert set(scored["right_at"]) == {"50", "75", "90"}
+    links = scored["links"]
+    assert links["same_pairs"] > 0 and links["diff_pairs"] > 0
+    assert links["end_look_max_distance"] > 0
+
+
+def test_embed_writes_the_models_own_link_numbers(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    out = tmp_path / "old"
+    run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), out)
+
+    def model(images: np.ndarray) -> np.ndarray:
+        return _mean_colour(images)
+
+    model.links = reid.fit_links([-1.0, -0.8, -0.9], [0.2, 0.3, 0.1])  # type: ignore[attr-defined]
+    header = reid.embed(out, synthetic_video, model, tmp_path / "new", model_id="abc123")
+    validate("header", header)
+    assert header["pipeline"]["appearance"]["links"]["same_pairs"] == 3
+    # A model without them writes none, and the app uses the method's own numbers.
+    plain = reid.embed(out, synthetic_video, _mean_colour, tmp_path / "plain")
+    assert "links" not in plain["pipeline"]["appearance"]
+
+
+@pytest.mark.ml
+@needs_torch
+def test_batch_hard_pushes_apart_the_closest_other_player() -> None:
+    torch = pytest.importorskip("torch")
+    emb = torch.tensor([[1.0, 0.0], [0.9, 0.1], [0.95, 0.05], [0.0, 1.0]])
+    labels = torch.tensor([0, 0, 1, 1])
+    assert float(reid._batch_hard(emb, labels, 0.3)) > 0
+    apart = torch.tensor([[1.0, 0.0], [0.99, 0.01], [0.0, 1.0], [0.01, 0.99]])
+    assert float(reid._batch_hard(apart, labels, 0.3)) == 0.0
+
+
+@pytest.mark.ml
+@needs_torch
+def test_retrain_saves_link_numbers_and_sets_aside_a_worse_model(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("torch")
+    from .conftest import DEFAULT_PLAYERS, write_synthetic_video
+
+    train_run = tmp_path / "train"
+    header = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), train_run).header
+    names = _names_for(header, tmp_path / "names-train.json")
+    held_video = write_synthetic_video(
+        tmp_path / "held.mp4", DEFAULT_PLAYERS, seconds=6.0, cut=(3.0, DEFAULT_PLAYERS)
+    )
+    held_run = tmp_path / "held"
+    held_header = run_pipeline(_spec(held_video, fake_profile, tmp_path / "m2"), held_run).header
+    held = (held_run, held_video, _names_for(held_header, tmp_path / "names-held.json"))
+
+    with pytest.raises(ValueError, match="held-out film is also a training film"):
+        reid.train(
+            [(train_run, synthetic_video, names)],
+            tmp_path / "x.pt",
+            holdout=(train_run, synthetic_video, names),
+        )
+
+    baseline = tmp_path / "current.pt"
+    reid.train([(train_run, synthetic_video, names)], baseline, epochs=1, batch=8, recipe="v1")
+    model = tmp_path / "new.pt"
+    report = reid.train(
+        [(train_run, synthetic_video, names)], model, epochs=1, batch=8, recipe="v2", holdout=held
+    )
+    assert report["recipe"] == "v2" and "holdout" in report
+    v3 = reid.train([(train_run, synthetic_video, names)], tmp_path / "v3.pt", epochs=1, batch=8, recipe="v3")
+    assert v3["recipe"] == "v3"
+    cache = tmp_path / "cache"
+    pairs = reid.train(
+        [(train_run, synthetic_video, names)],
+        tmp_path / "pairs.pt",
+        epochs=1,
+        batch=8,
+        recipe="pairs",
+        cache=cache,
+        pseudo=baseline,
+        holdout=held,
+    )
+    assert "pseudo_tracks" in pairs and len(list(cache.glob("*.npz"))) == 2
+    attn = reid.train(
+        [(train_run, synthetic_video, names)],
+        tmp_path / "attn.pt",
+        epochs=1,
+        batch=8,
+        recipe="v1+attn",
+        cache=cache,
+        holdout=held,
+    )
+    # Scored with the learned pooling and, on the same network, with the plain mean.
+    assert attn["pool_tracks"] > 0 and "holdout_mean" in attn and "pool_changed" in attn
+    embedder, _ = reid.load_embedder(model)
+    assert embedder.links["same_pairs"] > 0  # type: ignore[attr-defined]
+
+    # Clearly worse than the model in use, track by track on the held-out film (scored first, then the
+    # baseline): set aside. 12 tracks the baseline had right and the new one wrong, none the other way.
+    real = reid.score_samples
+    per = iter([{t: False for t in range(12)}, {t: True for t in range(12)}])
+    monkeypatch.setattr(reid, "score_samples", lambda *a, **k: real(*a, **k) | {"per_track": next(per)})
+    worse = tmp_path / "worse.pt"
+    report = reid.train(
+        [(train_run, synthetic_video, names)], worse, epochs=1, batch=8, holdout=held, baseline=baseline
+    )
+    assert "rejected" in report and not worse.exists() and (tmp_path / "worse.rejected.pt").exists()
+
+
+def test_the_gate_only_rejects_a_clear_loss() -> None:
+    assert reid.sign_test(0, 0) == 1.0
+    assert reid.sign_test(5, 3) > 0.3  # a few tracks either way: noise
+    assert reid.sign_test(12, 0) < 0.001
+    assert reid.sign_test(3, 12) > 0.9
+
+
+@pytest.mark.ml
+@needs_torch
+def test_centroid_term_is_zero_when_each_player_sits_on_one_point() -> None:
+    torch = pytest.importorskip("torch")
+    labels = torch.tensor([0, 0, 1, 1, -1])
+    tight = torch.tensor([[1.0, 0.0], [2.0, 0.0], [0.0, 1.0], [0.0, 3.0], [5.0, 5.0]])
+    assert float(reid._centroid(tight, labels)) == pytest.approx(0.0, abs=1e-6)
+    spread = torch.tensor([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0], [5.0, 5.0]])
+    assert float(reid._centroid(spread, labels)) > 1.0
+
+
+def test_recipes_are_a_base_and_parts() -> None:
+    assert reid.recipe_parts("v1") == frozenset()
+    assert reid.recipe_parts("v1+night+pk") == {"night", "pk"}
+    assert "supcon" in reid.recipe_parts("pairs")
+    with pytest.raises(ValueError, match="need"):
+        reid.recipe_parts("v1+centroid")
+    with pytest.raises(ValueError, match="use one of"):
+        reid.recipe_parts("v9")
+
+
+def test_film_crops_are_cut_once_and_reused(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    out = tmp_path / "run"
+    header = run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), out).header
+    names = _names_for(header, tmp_path / "names.json")
+    cache = tmp_path / "cache"
+    _, _, first = reid.film_samples(out, synthetic_video, names, cache)
+    assert first and len(list(cache.glob("*.npz"))) == 1
+    gone = tmp_path / "gone.mp4"  # the video is not read again
+    _, _, again = reid.film_samples(out, gone, names, cache)
+    assert [(x.track_id, x.t) for x in again] == [(x.track_id, x.t) for x in first]
+    assert np.array_equal(again[0].image, first[0].image)
+
+
+def test_pseudo_labels_take_only_sure_unnamed_tracks() -> None:
+    def sample(tid: int, colour: int) -> list[reid.Sample]:
+        img = np.full((reid.CROP_H, reid.CROP_W, 3), colour, np.uint8)
+        return [reid.Sample(tid, 0.5 * k + tid * 10, img) for k in range(4)]
+
+    def look(images: np.ndarray) -> np.ndarray:
+        out = np.zeros((len(images), reid.DIMS), np.float32)
+        v = images[:, 0, 0, 0].astype(np.float32) / 255
+        out[:, 0], out[:, 1] = v, 1 - v
+        return out
+
+    header = {"tracks": [{"track_id": t, "first_t": t * 10.0, "last_t": t * 10.0 + 2} for t in range(1, 6)]}
+    names = reid.Names(
+        {1: [(10.0, 12.0, "a")], 2: [(20.0, 22.0, "b")]},
+        rejected={5: frozenset({"a"})},
+    )
+    # 3 looks just like a, 4 is halfway (unsure), 5 looks like a but the coach said it is not a.
+    samples = sample(1, 255) + sample(2, 0) + sample(3, 250) + sample(4, 128) + sample(5, 255)
+    crops, n = reid.pseudo_crops(look, header, names, samples, margin=0.4)
+    assert n == 1 and set(crops.players) == {"a"} and len(crops) == 4
+    assert all(w == reid.PSEUDO_WEIGHT for w in crops.weights)
+
+
+@pytest.mark.ml
+@needs_torch
+def test_supcon_is_low_when_players_sit_apart() -> None:
+    torch = pytest.importorskip("torch")
+    labels = torch.tensor([0, 0, 1, 1])
+    apart = torch.tensor([[1.0, 0.0], [0.99, 0.01], [0.0, 1.0], [0.01, 0.99]])
+    mixed = torch.tensor([[1.0, 0.0], [0.0, 1.0], [0.99, 0.01], [0.01, 0.99]])
+    assert float(reid._supcon(apart, labels, 0.07)) < float(reid._supcon(mixed, labels, 0.07))
+
+
+@pytest.mark.ml
+@needs_torch
+@pytest.mark.parametrize("backbone", ["siglip", "dinov2"])
+def test_timm_backbones_embed_crops_and_load_back_from_a_model_file(backbone: str, tmp_path: Path) -> None:
+    """Built without downloading weights: 64-number looks come out, and a saved model loads as reid-clip."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("timm")
+    net = reid._pretrained_net(3, backbone, pretrained=False).eval()
+    images = np.random.default_rng(0).integers(0, 255, (2, reid.CROP_H, reid.CROP_W, 3), dtype=np.uint8)
+    with torch.no_grad():
+        emb = net.embed(reid._to_tensor(images))
+    assert tuple(emb.shape) == (2, reid.DIMS)
+    state = {
+        k: v.half() if v.is_floating_point() else v
+        for k, v in net.state_dict().items()
+        if not k.startswith("cls.")
+    }
+    path = tmp_path / "m.pt"
+    doc = {"method": reid.CLIP_METHOD, "version": reid.CLIP_VERSION, "backbone": backbone, "dims": reid.DIMS}
+    torch.save({**doc, "state": state}, path)
+    embedder, _ = reid.load_embedder(path)
+    looks = embedder(images)
+    assert looks.shape == (2, reid.DIMS)
+    assert np.allclose(np.linalg.norm(looks, axis=1), 1, atol=1e-3)
+
+
+def test_pooled_is_the_mean_without_a_pool_and_weighs_crops_with_one() -> None:
+    v = np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0]])
+    o = np.array([0.0, 0.0, 0.9])
+    assert np.allclose(reid.pooled(v, o, None), reid._unit(v.mean(0)))
+    # Covered crops weigh less with a negative overlap weight: the first crop counts for more.
+    assert reid.pooled(v, o, {"w": [0.0, 0.0], "overlap": -5.0})[0] > reid.pooled(v, o, None)[0]
+    # A strong weight on the first direction picks the first crop.
+    assert np.allclose(reid.pooled(v, o, {"w": [50.0, 0.0], "overlap": 0.0}), [1.0, 0.0], atol=1e-6)
+
+
+@pytest.mark.ml
+@needs_torch
+def test_fit_pool_learns_to_skip_crops_that_show_someone_else(tmp_path: Path) -> None:
+    """Tracks of two players whose crops are partly someone else, marked by a high overlap: the learned
+    pooling weighs those crops down, and the model file carries it."""
+    torch = pytest.importorskip("torch")
+    net = reid._net(2)
+    path = tmp_path / "m.pt"
+    state = {k: v for k, v in net.state_dict().items() if not k.startswith("cls.")}
+    torch.save({"method": reid.METHOD, "version": reid.VERSION, "dims": reid.DIMS, "state": state}, path)
+    rng = np.random.default_rng(0)
+    red = np.zeros((reid.CROP_H, reid.CROP_W, 3), np.uint8)
+    red[..., 0] = 220
+    blue = np.zeros_like(red)
+    blue[..., 2] = 220
+    sets = []
+    for k in range(40):
+        own, other = (red, blue) if k % 2 == 0 else (blue, red)
+        images = np.stack([own] * 5 + [other] * 3) + rng.integers(0, 20, (8, *red.shape), dtype=np.uint8)
+        overlaps = np.array([0.0] * 5 + [0.8] * 3, np.float32)
+        sets.append(("ann" if k % 2 == 0 else "bo", images, overlaps))
+    report = reid.fit_pool(path, sets)
+    assert report["pool_tracks"] == 40
+    assert report["pool_loss"][1] < report["pool_loss"][0]
+    embedder, _ = reid.load_embedder(path)
+    assert embedder.pool is not None and embedder.pool["overlap"] < 0

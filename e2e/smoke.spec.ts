@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { fakePlayers, fakeYouTube } from "./fake-youtube";
 
 // The pages a coach uses, signed in as the development coach on the seeded film (e2e/seed.ts). Each page must
 // render with no console error (a hydration mismatch is one: it re-renders the page and drops the theme), keep
@@ -7,9 +8,11 @@ import { expect, test, type Page } from "@playwright/test";
 
 const seed = JSON.parse(readFileSync(new URL(".seed.json", import.meta.url), "utf8")) as {
   filmId: string;
+  playerId: string;
   playerSlug: string;
   twiceName: string;
   numberedName: string;
+  numberedId: string;
 };
 
 // YouTube is not part of the app: the embed is blocked, so the run needs no network and never flakes on it.
@@ -28,8 +31,46 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
+/** Every page's requests still waiting for an answer, counted from the test's start (`beforeEach`). */
+const inFlight = new WeakMap<Page, Set<unknown>>();
+
+function countRequests(page: Page) {
+  const pending = new Set<unknown>();
+  inFlight.set(page, pending);
+  page.on("request", (r) => pending.add(r));
+  page.on("requestfinished", (r) => pending.delete(r));
+  page.on("requestfailed", (r) => pending.delete(r));
+}
+
+/**
+ * The page is loaded and no request has been open for half a second: Playwright's "networkidle", counted from
+ * the requests themselves. Its own also waits for every frame to report idle, and an empty frame added late
+ * (the magnifier's second player) sometimes never does on CI, so that wait never ended.
+ */
+async function networkQuiet(page: Page, quietMs = 500) {
+  await page.waitForLoadState("load");
+  const pending = inFlight.get(page)!;
+  await new Promise<void>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      clearTimeout(timer);
+      if (pending.size > 0) return;
+      timer = setTimeout(() => {
+        page.off("request", check);
+        page.off("requestfinished", check);
+        page.off("requestfailed", check);
+        resolve();
+      }, quietMs);
+    };
+    page.on("request", check);
+    page.on("requestfinished", check);
+    page.on("requestfailed", check);
+    check();
+  });
+}
+
 async function settle(page: Page) {
-  await page.waitForLoadState("networkidle");
+  await networkQuiet(page);
   await page.waitForTimeout(500);
 }
 
@@ -43,8 +84,9 @@ async function checkPage(page: Page, name: string) {
 }
 
 test.beforeEach(async ({ page, context }) => {
+  countRequests(page);
   await context.route(OFFSITE, (route) => route.abort());
-  const res = await page.request.post("/api/auth/dev", { data: { as: "coach" } });
+  const res = await page.request.post("/api/auth/dev", { data: { as: "admin" } });
   expect(res.ok()).toBe(true);
 });
 
@@ -54,6 +96,9 @@ test("film list", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Films" })).toBeVisible();
   // The title "11 9 practice" reads as a practice on Nov 9, not the day it was added.
   await expect(page.getByRole("link", { name: /Practice/ })).toContainText("9");
+  // The voice draft is still waiting: the card and the line above the list say so.
+  await expect(page.locator("[data-pending]")).toHaveText("1 draft to review");
+  await expect(page.locator("[data-to-review]")).toHaveText("1 film has drafts to review");
   await checkPage(page, "films");
   expect(errors).toEqual([]);
 });
@@ -195,6 +240,51 @@ test("review layout fills a wide window, with the video no taller than the windo
   expect(errors).toEqual([]);
 });
 
+test("download a film's clips as a spreadsheet", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const download = page.waitForEvent("download");
+  await page.getByRole("region", { name: "Saved clips" }).getByRole("button", { name: "Download CSV" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/ clips\.csv$/);
+  const csv = readFileSync(await file.path(), "utf8");
+  expect(csv).toContain("Start,End,Seconds,Kind,Players,Note,Coach note,Link");
+  expect(csv).toContain("Good cut");
+  expect(csv).toContain("Face the thrower");
+  expect(errors).toEqual([]);
+});
+
+test("narrow the saved clips to one kind or player", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const saved = page.getByRole("region", { name: "Saved clips" });
+  await saved.getByRole("group", { name: "Show saved clips" }).getByRole("button", { name: "Coaching point" }).click();
+  await expect(saved.getByRole("heading", { name: "Clips (1 of 2)" })).toBeVisible();
+  await expect(saved.getByText("Face the thrower")).toBeVisible();
+  await expect(saved.getByText("Good cut")).toHaveCount(0);
+  await checkPage(page, "review-saved-filter");
+  await saved.getByRole("button", { name: "Clear" }).click();
+  await expect(saved.getByText("Good cut")).toBeVisible();
+  await saved.getByRole("combobox", { name: "Saved clips with player" }).selectOption({ index: 1 });
+  await expect(saved.getByRole("heading", { name: "Clips (2)" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("who is in this film's clips, and who has none yet", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const box = page.getByRole("region", { name: "Players in this film" });
+  await expect(box.locator("[data-with-clips]")).toHaveText(/^Adeola 2$/);
+  await box.getByText(/^No clips yet: \d+ players$/).click();
+  await expect(box.locator("[data-without-clips]")).toContainText(seed.numberedName);
+  await expect(box.locator("[data-without-clips]")).not.toContainText("Adeola");
+  await checkPage(page, "review-film-players");
+  expect(errors).toEqual([]);
+});
+
 test("mark end is the highlighted step only after a start is marked", async ({ page }) => {
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
@@ -207,15 +297,171 @@ test("mark end is the highlighted step only after a start is marked", async ({ p
 test("team page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/players");
+  await expect(page.getByRole("heading", { name: "Tracking helpers" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
+  // Each card: clips, the latest film with one, and the mix of kinds (one positive, one coaching point).
+  const cards = page.getByRole("listitem");
+  const clipped = cards.filter({ hasText: "2 clips" });
+  await expect(clipped).toContainText("last Nov 9");
+  await expect(clipped.locator("[data-clip-mix]")).toHaveAttribute("aria-label", "1 positive, 0 negative, 1 coaching point");
   await checkPage(page, "team");
+  // Most clips puts them first; longest without puts them last, and the choice survives a reload.
+  const order = page.getByRole("group", { name: "Order players by" });
+  await order.getByRole("button", { name: "Most clips" }).click();
+  await expect(cards.first()).toContainText("2 clips");
+  await order.getByRole("button", { name: "Longest without" }).click();
+  await expect(cards.first()).toContainText("0 clips");
+  await page.reload();
+  await expect(order.getByRole("button", { name: "Longest without" })).toHaveAttribute("aria-pressed", "true");
+  // Every film's clips in one spreadsheet.
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download all clips (CSV)" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^team clips \d{4}-\d{2}-\d{2}\.csv$/);
+  const csv = readFileSync(await file.path(), "utf8");
+  expect(csv).toContain("Film,Date,Start,End,Seconds,Kind,Players,Note,Coach note,Link");
+  expect(csv).toContain("Good cut");
+  // Find a player: part of the name, any case, leaves only them.
+  const name = (await clipped.locator("span").first().textContent())!;
+  const find = page.getByRole("searchbox", { name: "Find a player" });
+  await find.fill(name.slice(0, 4).toLowerCase());
+  await expect(cards.filter({ hasText: name })).toHaveCount(1);
+  await expect(page.locator("a[href^='/players/']")).toHaveCount(1);
+  await checkPage(page, "team-search");
+  await find.fill("zzz");
+  await expect(page.getByText("No players match “zzz”.")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
 test("player page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/players/${seed.playerSlug}`);
+  // Nothing played in this browser yet: both clips are new.
+  await expect(page.locator("[data-new]")).toHaveCount(2);
+  await expect(page.locator("[data-new-count]")).toHaveText(/^2 new clips/);
+  await expect(page.locator("[data-watched]")).toHaveText("0 of 2 watched");
   await checkPage(page, "player");
+  // Only new keeps the clips that were new when it was turned on, even once one is played.
+  await page.getByRole("button", { name: "Only new" }).click();
+  await page.getByRole("button", { name: /^Play clip 0:01/ }).click();
+  await expect(page.locator("[data-watched]")).toHaveText("1 of 2 watched");
+  await expect(page.getByText("Good cut")).toBeVisible();
+  await page.getByRole("button", { name: "Only new" }).click();
+  // Play all goes through the clips in page order; Next moves on, Stop ends the run.
+  await page.getByRole("button", { name: "Play all (2)" }).click();
+  await expect(page.getByText(/^Clip 1 of 2: /)).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText(/^Clip 2 of 2: /)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+  // Both have been played now, and stay so after a reload.
+  await expect(page.locator("[data-new]")).toHaveCount(0);
+  await checkPage(page, "player-play-all");
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("button", { name: "Play all (2)" })).toBeVisible();
+  const loop = page.getByRole("button", { name: "Loop clip" });
+  await loop.click();
+  await expect(loop).toHaveAttribute("aria-pressed", "true");
+  await loop.click();
+  // The kind filter: coaching points only, then back to all.
+  const kinds = page.getByRole("group", { name: "Show clips" });
+  await kinds.getByRole("button", { name: /^Coaching point/ }).click();
+  await expect(page.getByText("Face the thrower")).toBeVisible();
+  await expect(page.getByText("Good cut")).toHaveCount(0);
+  await checkPage(page, "player-filter");
+  await kinds.getByRole("button", { name: /^All/ }).click();
+  await expect(page.getByText("Good cut")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Good cut")).toBeVisible();
+  await expect(page.locator("[data-new]")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a copied clip link opens the player page on that clip", async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await fakeYouTube(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  const card = page.locator("[id^=clip-]", { hasText: "Face the thrower" });
+  await card.getByRole("button", { name: "Copy link" }).click();
+  await expect(card.getByRole("button", { name: "Link copied" })).toBeVisible();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  const id = (await card.getAttribute("id"))!.slice("clip-".length);
+  expect(link).toBe(`${new URL(page.url()).origin}/players/${seed.playerSlug}?clip=${id}`);
+  await page.goto(link);
+  await expect(page.getByText("Tap a clip to play it here.")).toHaveCount(0);
+  await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  // Once the player is ready, the clip loads into it from its start (0:30).
+  await expect.poll(async () => (await fakePlayers(page)).find((p) => !p.muted)?.time ?? 0).toBeGreaterThanOrEqual(30);
+  await checkPage(page, "player-clip-link");
+  expect(errors).toEqual([]);
+});
+
+test("slow motion: the speed is remembered for the review screen too", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  const speed = page.getByRole("group", { name: "Speed" });
+  await expect(speed.getByRole("button", { name: "1×" })).toHaveAttribute("aria-pressed", "true");
+  await speed.getByRole("button", { name: "0.5×" }).click();
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await expect(page.getByRole("group", { name: "Speed" }).getByRole("button", { name: "0.5×" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("group", { name: "Speed" }).getByRole("button", { name: "1×" }).click();
+  expect(errors).toEqual([]);
+});
+
+test("on a phone: Next and Previous clip buttons, and swiping under the video", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/players/${seed.playerSlug}`);
+  const steps = page.getByRole("group", { name: "Clip by clip" });
+  await steps.getByRole("button", { name: "Next clip" }).click();
+  await expect(page.getByText(/ - 0:01/)).toBeVisible();
+  await checkPage(page, "player-phone");
+  // Swipe left under the video: the next clip.
+  await page.locator("[data-youtube-player]").evaluate((video) => {
+    const bar = video.parentElement!.parentElement!;
+    const touch = (x: number) => new Touch({ identifier: 1, target: bar, clientX: x, clientY: 600 });
+    bar.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [touch(300)], changedTouches: [touch(300)] }));
+    bar.dispatchEvent(new TouchEvent("touchend", { bubbles: true, touches: [], changedTouches: [touch(120)] }));
+  });
+  await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  await steps.getByRole("button", { name: "Previous clip" }).click();
+  await expect(page.getByText(/ - 0:01/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("print a player's clip sheet, grouped by kind", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  await page.getByRole("link", { name: "Print sheet" }).click();
+  await expect(page).toHaveURL(new RegExp(`/players/${seed.playerSlug}/print$`));
+  await expect(page.getByRole("region", { name: "Positive" })).toContainText("Good cut");
+  await expect(page.getByRole("region", { name: "Coaching point" })).toContainText("Face the thrower");
+  await expect(page.getByRole("button", { name: "Print" })).toBeVisible();
+  // On paper: no top bar, no buttons.
+  await page.emulateMedia({ media: "print" });
+  await expect(page.getByRole("button", { name: "Print" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeHidden();
+  await checkPage(page, "player-print");
+  await page.emulateMedia({ media: "screen" });
+  expect(errors).toEqual([]);
+});
+
+test("player page keys: N and P move through the clips", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  await expect(page.locator("[data-keys]")).toBeVisible();
+  // The keys work once the page has hydrated.
+  await settle(page);
+  await page.keyboard.press("n");
+  await expect(page.getByText(/ - 0:01/)).toBeVisible();
+  await page.keyboard.press("n");
+  await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  // Past the end stays on the last clip.
+  await page.keyboard.press("n");
+  await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  await page.keyboard.press("p");
+  await expect(page.getByText(/ - 0:01/)).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -232,6 +478,54 @@ test("theme switch survives a reload", async ({ page }) => {
 });
 
 // Before "Name everyone here": its set now names the track wearing #7 from the number read.
+// Before the other naming tests, which name most of the seeded film's people: this one needs people still to name.
+test("name a track with the keyboard only: S skips, Enter takes the first name", async ({ page }) => {
+  const errors = watchErrors(page);
+  // The queue as the panel will get it, and which people in it have a name to offer (a suggestion or a likely
+  // player): the ones before the first such person are skipped with S.
+  const { items } = (await (await page.request.get(`/api/films/${seed.filmId}/tracking/queue`)).json()) as {
+    items: { kind: string; trackId: number; suggestion: unknown }[];
+  };
+  const ids = items.slice(0, 40).map((i) => i.trackId);
+  const { byTrack } = (await (await page.request.get(`/api/films/${seed.filmId}/tracking/likely?tracks=${ids.join(",")}`)).json()) as {
+    byTrack: Record<string, string[]>;
+  };
+  const skips = items.findIndex((i) => i.kind === "name" && (i.suggestion || byTrack[i.trackId]?.length));
+  expect(skips, "the seeded film has someone to skip before a person with a name offered").toBeGreaterThan(0);
+
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Name players", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("region", { name: "Who is this?" });
+  const status = page.getByRole("status").filter({ hasText: "This sitting:" });
+  await expect(panel).toBeVisible();
+  await expect(status).toContainText("0 named");
+  await expect(page.getByLabel("Keys")).toContainText("skip");
+  await checkPage(page, "name-keys");
+
+  // S skips to the next person, and is not the review screen's "Mark start".
+  for (let k = 0; k < skips; k++) {
+    await expect(panel.getByRole("heading")).toContainText(`Track ${items[k]!.trackId},`);
+    await page.keyboard.press("s");
+  }
+  await expect(panel.getByRole("heading")).toContainText(`Track ${items[skips]!.trackId},`);
+  await expect(page.getByRole("button", { name: /^Mark end/ })).not.toHaveClass(/\bbtn-primary\b/);
+
+  // Enter names them with the first name offered.
+  await expect(panel.getByRole("group", { name: /Suggested names|Likely players/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("1 named");
+  expect(errors).toEqual([]);
+
+  // Take the name back, so the naming tests after this one start from the seeded film.
+  const named = items[skips]!.trackId;
+  const undo = await page.request.put(`/api/films/${seed.filmId}/tracking/labels`, { data: { trackId: named, playerId: null, scope: "track", atSec: 0 } });
+  expect(undo.ok()).toBe(true);
+});
+
 test("name by number: a player's number read on a track opens their Find all", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
@@ -261,6 +555,25 @@ test("name everyone here proposes a set and confirms it", async ({ page }) => {
   await first.selectOption(option!);
   await page.getByRole("button", { name: "Confirm all" }).click();
   await expect(page.getByText(/named this sitting/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("name everyone on the frame the coach chose (a roll call)", async ({ page }) => {
+  const errors = watchErrors(page);
+  // The busiest moment, then a frame of the coach's own a moment later: the set is proposed there.
+  const busiest = await (await page.request.get(`/api/films/${seed.filmId}/tracking/moment`)).json();
+  expect(busiest.atSec).not.toBeNull();
+  const mine = await (await page.request.get(`/api/films/${seed.filmId}/tracking/moment?at=${busiest.atSec + 0.5}`)).json();
+  expect(mine.atSec).toBeCloseTo(busiest.atSec + 0.5, 5);
+  expect(mine.tracks.length).toBeGreaterThan(0);
+  // Long after the film ends, nobody is on screen.
+  const empty = await (await page.request.get(`/api/films/${seed.filmId}/tracking/moment?at=99999`)).json();
+  expect(empty.atSec).toBeNull();
+  expect((await page.request.get(`/api/films/${seed.filmId}/tracking/moment?at=-1`)).status()).toBe(400);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  await expect(page.getByRole("button", { name: "On this frame" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -341,7 +654,7 @@ test("people off the field: the tracking says who is in play, and the coach can 
   expect(errors).toEqual([]);
 });
 
-test("checking a frame: people the video hides show as grey boxes, and can be put back", async ({ page }) => {
+test("checking a frame: people the video hides show as grey boxes, and can be put back one by one", async ({ page }) => {
   const errors = watchErrors(page);
   // Hide someone in the first frame, as "Not a player" does.
   const res = await page.request.get(`/api/films/${seed.filmId}/tracking/frames?from=0&to=0.5&all=1`);
@@ -363,9 +676,13 @@ test("checking a frame: people the video hides show as grey boxes, and can be pu
   const overlay = page.getByLabel("Checking this frame");
   await expect(overlay.getByRole("button", { name: /hidden on the video as not a player/ }).first()).toBeVisible();
   await checkPage(page, "check-frame-hidden");
-  await overlay.getByRole("button", { name: /back on the video/ }).click();
-  await expect(page.getByRole("status").filter({ hasText: /back on screen/i })).toBeVisible();
+  // Restore right on the box puts that one person back (the note's button puts back everyone hidden here).
+  const restore = overlay.getByRole("button", { name: `Restore as a player: track ${trackId}` });
+  await expect(overlay.getByRole("button", { name: /back on the video/ })).toBeVisible();
+  await restore.click();
+  await expect(page.getByRole("status").filter({ hasText: /back on screen as a player/i })).toBeVisible();
   await expect(overlay.getByRole("button", { name: /hidden on the video as not a player/ })).toHaveCount(0);
+  await expect(restore).toHaveCount(0);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(errors).toEqual([]);
 });
@@ -390,6 +707,34 @@ test("follow a player on the main video, and stop", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("players are drawn as their outlines, or as boxes when the coach picks boxes", async ({ page }) => {
+  const errors = watchErrors(page);
+  // Outlines are sent only when asked for: each box then carries its outline after the 8 numbers.
+  const res = await page.request.get(`/api/films/${seed.filmId}/tracking/frames?from=0&to=5&outlines=1`);
+  const packed = (await res.json()) as { frames: [number, (number | string)[][]][] };
+  expect(packed.frames.flatMap(([, b]) => b).some((b) => b.length === 9 && typeof b[8] === "string")).toBe(true);
+
+  // The overlay itself draws over the YouTube player, which never starts here (offsite is blocked): its
+  // outlines are covered by `outline-layer.test.ts`. The coach's choice lives in the Player tracking panel.
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const draw = page.getByRole("combobox", { name: "Draw players as" });
+  const panel = page.locator('details[data-fold="player-tracking"]');
+  await expect(async () => {
+    if (!(await panel.evaluate((d) => (d as HTMLDetailsElement).open))) await panel.locator("summary").first().click();
+    await expect(draw).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(draw).toHaveValue("outlines");
+  await checkPage(page, "draw-players-as");
+  await draw.selectOption("boxes");
+  // The choice is remembered.
+  await page.reload();
+  await settle(page);
+  await expect(page.getByRole("combobox", { name: "Draw players as" })).toHaveValue("boxes");
+  expect(errors).toEqual([]);
+});
+
 test("a slip of Not a player is undone in one click, or turned into the other team", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
@@ -409,6 +754,94 @@ test("a slip of Not a player is undone in one click, or turned into the other te
   await checkPage(page, "not-a-player-undo");
   await notice.getByRole("button", { name: "Other team instead" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Back on screen, marked as the other team." })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("the map shows everyone on a diagram of the field, in their team's colours", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Map/ }).click();
+  const map = page.locator("[data-field-map]");
+  await expect(map.getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
+  expect(await map.locator("[data-player]").count()).toBeGreaterThan(0);
+  // The disc is shown between throws too (the first throw starts half a second in).
+  await expect(map.locator("[data-disc]")).toHaveCount(1);
+  await expect(map).toContainText("Marking (within 5 m)");
+  await checkPage(page, "field-map");
+  // Clicking a dot follows that player (a ring, and their path once they have moved); clicking again stops.
+  await map.locator("[data-player]").first().click();
+  await expect(map.locator("[data-followed]")).toHaveCount(1);
+  await map.getByRole("button", { name: "+5 s" }).click();
+  await checkPage(page, "field-map-follow");
+  const download = page.waitForEvent("download");
+  await map.getByRole("button", { name: "Save image" }).click();
+  expect((await download).suggestedFilename()).toMatch(/^field-map-\d+m\d{2}s\.png$/);
+  await map.locator("[data-followed]").click();
+  await expect(map.locator("[data-followed]")).toHaveCount(0);
+  // Rotate turns the map a quarter turn (the field stands upright), and the film remembers it with the colours.
+  const svg = map.locator("svg[role=img]");
+  const aspect = async () => {
+    const [, , w, h] = ((await svg.getAttribute("viewBox")) ?? "").split(" ").map(Number);
+    return w! / h!;
+  };
+  expect(await aspect()).toBeGreaterThan(1);
+  await map.getByRole("button", { name: /Rotate 90/ }).click();
+  await expect.poll(aspect).toBeLessThan(1);
+  await map.getByText("Colours", { exact: true }).click();
+  await map.getByLabel("Disc colour").selectOption("yellow");
+  await expect(map.locator("[data-disc] circle")).toHaveAttribute("data-colour", "#facc15");
+  await checkPage(page, "field-map-colours");
+  await page.reload();
+  await settle(page);
+  await page.getByRole("tab", { name: /^Map/ }).click();
+  await expect(map.getByRole("button", { name: /Rotate 90/ })).toContainText("90°");
+  await expect(map.locator("[data-disc] circle")).toHaveAttribute("data-colour", "#facc15");
+  await checkPage(page, "field-map-rotated");
+  expect(errors).toEqual([]);
+});
+
+test("following a player on the map fades everyone else, and the map's parts switch on and off", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Map/ }).click();
+  const map = page.locator("[data-field-map]");
+  const dots = map.locator("[data-player]");
+  await expect(dots.first()).toBeVisible();
+  const total = await dots.count();
+  expect(total).toBeGreaterThan(1);
+  await expect(map.locator("[data-faded]")).toHaveCount(0);
+  await dots.first().click();
+  await expect(map.locator("[data-followed]")).toHaveCount(1);
+  await expect(map.locator("[data-faded]")).toHaveCount(total - 1);
+  await checkPage(page, "field-map-focus");
+  // Everyone else can be hidden instead, and the choice is kept.
+  await map.getByText("Show on the map", { exact: true }).click();
+  await map.getByLabel("Others while following").selectOption("hide");
+  await expect(dots).toHaveCount(1);
+  await map.locator("[data-followed]").click();
+  await expect(dots).toHaveCount(total);
+  // Switching parts off.
+  await map.getByRole("checkbox", { name: "Disc", exact: true }).uncheck();
+  await expect(map.locator("[data-disc]")).toHaveCount(0);
+  await map.getByRole("checkbox", { name: "Marking lines" }).uncheck();
+  await expect(map.locator("[data-mark-pair]")).toHaveCount(0);
+  await expect(map).not.toContainText("Marking (within 5 m)");
+  await map.getByRole("checkbox", { name: "Names" }).uncheck();
+  await expect(map.locator("[data-player] text")).toHaveCount(0);
+  await map.getByLabel("Dot size").selectOption("large");
+  await checkPage(page, "field-map-layers");
+  await page.reload();
+  await settle(page);
+  await page.getByRole("tab", { name: /^Map/ }).click();
+  await expect(dots.first()).toBeVisible();
+  await expect(map.locator("[data-disc]")).toHaveCount(0);
+  await map.getByText("Show on the map", { exact: true }).click();
+  await expect(map.getByLabel("Others while following")).toHaveValue("hide");
+  await map.getByRole("button", { name: "Show everything" }).click();
+  await expect(map.locator("[data-disc]")).toHaveCount(1);
+  await expect(map.getByLabel("Others while following")).toHaveValue("fade");
   expect(errors).toEqual([]);
 });
 
@@ -463,3 +896,482 @@ test("zoom in on the video while placing a field anchor, and back out", async ({
   expect(errors).toEqual([]);
 });
 
+test("adjust the field lines by dragging one mark, without placing the others again", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Field/ }).click();
+  const panel = page.locator('[data-tab="field"]');
+  const anchors = panel.getByRole("listitem");
+  const before = await anchors.count();
+
+  // "Adjust here" starts an anchor on this frame with every mark in the picture placed from the lines.
+  await page.getByRole("button", { name: "Adjust here" }).click();
+  const marks = page.getByRole("button", { name: /^Move / });
+  await expect(marks.first()).toBeVisible();
+  expect(await marks.count()).toBeGreaterThanOrEqual(4);
+  // The panel says what to do; nothing over the picture covers the marks along its edges.
+  await expect(page.locator("[data-youtube-player]").getByRole("status")).toHaveCount(0);
+
+  // Drag one mark: it follows the pointer and stays where it is let go; the others do not move.
+  const mark = page.getByRole("button", { name: "Move End A brick mark" });
+  const other = page.getByRole("button", { name: /^Move Centre of the field/ });
+  const otherAt = await other.boundingBox();
+  const from = (await mark.boundingBox())!;
+  const fx = from.x + from.width / 2;
+  const fy = from.y + from.height / 2;
+  await page.mouse.move(fx, fy);
+  await page.mouse.down();
+  await page.mouse.move(fx + 30, fy + 20, { steps: 5 });
+  await page.mouse.up();
+  const to = (await mark.boundingBox())!;
+  expect(to.x - from.x).toBeCloseTo(30, -1);
+  expect(to.y - from.y).toBeCloseTo(20, -1);
+  expect(await other.boundingBox()).toEqual(otherAt);
+  await checkPage(page, "anchor-drag");
+
+  // Saving keeps the other marks where the lines had them and adds the anchor; remove it again.
+  await panel.getByRole("button", { name: /^Save anchor/ }).click();
+  await expect(anchors).toHaveCount(before + 1);
+  await expect(marks).toHaveCount(0);
+  const added = anchors.filter({ hasText: "marks" }).first();
+  await added.getByRole("button", { name: "Remove" }).click();
+  await expect(anchors).toHaveCount(before);
+  expect(errors).toEqual([]);
+});
+
+test("dragging or clicking a placed mark never places the next one", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Field/ }).click();
+  await page.getByRole("button", { name: "Anchor this frame" }).click();
+  const hint = page.getByRole("status").filter({ hasText: /^Click: / });
+  const marks = page.getByRole("button", { name: /^Move / });
+
+  // Place the first mark once the picture takes clicks; the hint moves on to the second mark.
+  await expect(hint).toBeVisible();
+  const box = (await page.locator("[data-youtube-player]").boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.4);
+  await expect(marks).toHaveCount(1);
+  const waiting = await hint.textContent();
+
+  // Dragging the placed mark moves it, and the second mark still waits.
+  const from = (await marks.first().boundingBox())!;
+  const fx = from.x + from.width / 2;
+  const fy = from.y + from.height / 2;
+  await page.mouse.move(fx, fy);
+  await page.mouse.down();
+  await page.mouse.move(fx + 40, fy + 30, { steps: 5 });
+  await page.mouse.up();
+  await expect(marks).toHaveCount(1);
+  await expect(hint).toHaveText(waiting!);
+  const to = (await marks.first().boundingBox())!;
+  expect(to.x - from.x).toBeCloseTo(40, -1);
+
+  // A plain click on it places nothing either.
+  await marks.first().click();
+  await expect(marks).toHaveCount(1);
+  await expect(hint).toHaveText(waiting!);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(errors).toEqual([]);
+});
+
+test("the magnifier shows the picked player on the paused frame", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const main = async () => (await fakePlayers(page)).find((p) => !p.muted);
+  await page.keyboard.press(" ");
+  await expect.poll(async () => (await main())?.time ?? 0).toBeGreaterThan(0.3);
+  await page.keyboard.press(" ");
+  await expect.poll(async () => (await main())?.state).toBe(2);
+  await page.getByRole("button", { name: /track \d+$/ }).first().click();
+  // The magnifier is a second, muted embed. YouTube starts playing a video seeked before it has played, so it has to
+  // end up paused, on the main video's frame.
+  await expect
+    .poll(async () => {
+      const players = await fakePlayers(page);
+      const video = players.find((p) => !p.muted);
+      const loupe = players.find((p) => p.muted);
+      return video && loupe ? { paused: loupe.state === 2, sameFrame: Math.abs(loupe.time - video.time) < 0.1 } : null;
+    })
+    .toEqual({ paused: true, sameFrame: true });
+  await checkPage(page, "magnifier");
+  expect(errors).toEqual([]);
+});
+
+test("zoom in on a player with the scroll wheel while naming, and back out", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  // Start the video and pause it: the players' boxes are drawn on a started, paused video.
+  await page.keyboard.press(" ");
+  await page.waitForTimeout(600);
+  await page.keyboard.press(" ");
+  const player = page.locator("[data-youtube-player]").first();
+  const stage = player.locator("> div").first();
+  const box = page.getByRole("button", { name: /track \d+$/ }).first();
+  await expect(box).toBeVisible();
+  await expect(player.getByText("Scroll over a player to zoom in")).toBeVisible();
+  await expect(stage).not.toHaveAttribute("style", /scale/);
+
+  // The wheel over a player zooms in around them; the boxes zoom with the picture and stay clickable.
+  const at = (await box.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.wheel(0, -300);
+  await expect(stage).toHaveAttribute("style", /scale/);
+  await expect(player).toContainText(/\dx/);
+  const bigger = (await box.boundingBox())!;
+  expect(bigger.height).toBeGreaterThan(at.height);
+  await checkPage(page, "naming-zoom");
+  await box.click();
+  await expect(box).toHaveAttribute("aria-pressed", "true");
+
+  // Zoomed in, the wheel works anywhere on the picture, not only over a player.
+  const frame = (await player.boundingBox())!;
+  await page.mouse.move(frame.x + 12, frame.y + frame.height / 2);
+  await page.mouse.wheel(0, 300);
+  await page.mouse.wheel(0, 300);
+  await page.mouse.wheel(0, 300);
+  await expect(stage).not.toHaveAttribute("style", /scale/);
+
+  // At the whole picture the wheel is YouTube's again, so a tick past it scrolls the page: find the player again.
+  await box.scrollIntoViewIfNeeded();
+  const back = (await box.boundingBox())!;
+  await page.mouse.move(back.x + back.width / 2, back.y + back.height / 2);
+  await page.mouse.wheel(0, -300);
+  await expect(stage).toHaveAttribute("style", /scale/);
+  await page.getByRole("button", { name: "Whole picture" }).click();
+  await expect(stage).not.toHaveAttribute("style", /scale/);
+  expect(errors).toEqual([]);
+});
+
+// Last, since it adds clips to the film: two drafts with every name settled are accepted in one click, and the
+// voice draft with a name to check stays.
+test("accept every ready draft at once", async ({ page }) => {
+  const errors = watchErrors(page);
+  for (const [startSec, note] of [[40, "Nice huck"], [50, "Good mark"]] as const) {
+    const res = await page.request.post(`/api/films/${seed.filmId}/clips`, {
+      data: { startSec, endSec: startSec + 5, tag: "positive", note, status: "pending", playerIds: [seed.playerId] },
+    });
+    expect(res.ok()).toBe(true);
+  }
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const drafts = page.getByRole("region", { name: "Drafts to review" });
+  await expect(drafts.getByText("Nice huck")).toBeVisible();
+  await checkPage(page, "review-accept-ready");
+  await expect(page).toHaveTitle(/^\(3\) /);
+  await drafts.getByRole("button", { name: "Accept 2 ready" }).click();
+  await expect(page).toHaveTitle(/^\(1\) /);
+  const saved = page.getByRole("region", { name: "Saved clips" });
+  await expect(saved.getByText("Nice huck")).toBeVisible();
+  await expect(saved.getByText("Good mark")).toBeVisible();
+  await expect(drafts.getByText("Late on the mark")).toBeVisible();
+  await expect(drafts.getByRole("button", { name: /^Accept \d/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+// After the test above, which gives the player 4 clips: two more bring the search box in.
+test("search a player's clips by note", async ({ page }) => {
+  const errors = watchErrors(page);
+  for (const [startSec, note] of [[60, "Break mark huck"], [70, "Stack spacing"]] as const) {
+    const res = await page.request.post(`/api/films/${seed.filmId}/clips`, {
+      data: { startSec, endSec: startSec + 5, tag: "coaching", note, status: "accepted", playerIds: [seed.playerId] },
+    });
+    expect(res.ok()).toBe(true);
+  }
+  await page.goto(`/players/${seed.playerSlug}`);
+  const search = page.getByRole("searchbox", { name: "Search clips" });
+  await search.fill("huck");
+  await expect(page.getByText("Nice huck")).toBeVisible();
+  await expect(page.getByText("Break mark huck")).toBeVisible();
+  await expect(page.getByText("Good cut")).toHaveCount(0);
+  await checkPage(page, "player-search");
+  await search.fill("zzz");
+  await expect(page.getByText("No clips match “zzz”.")).toBeVisible();
+  await search.fill("");
+  await expect(page.getByText("Good cut")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("duplicate a clip and tag the copy differently", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const saved = page.getByRole("region", { name: "Saved clips" });
+  const before = await saved.getByRole("listitem").count();
+  await saved.getByRole("listitem").filter({ hasText: "Good cut" }).getByRole("button", { name: "Duplicate" }).click();
+  await expect(saved.getByRole("listitem")).toHaveCount(before + 1);
+  // The copy opens in its editor.
+  const note = saved.getByRole("textbox", { name: "Note", exact: true });
+  await expect(note).toHaveValue("Good cut");
+  await note.fill("Good cut, then clear out");
+  await saved.getByRole("button", { name: "Save" }).click();
+  await expect(saved.getByText("Good cut, then clear out")).toBeVisible();
+  await expect(saved.getByText("Good cut", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("nudge a clip's start and end a second at a time", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const card = page.getByRole("region", { name: "Saved clips" }).getByRole("listitem").filter({ hasText: "Face the thrower" });
+  await card.getByRole("button", { name: "Edit" }).click();
+  await card.getByRole("button", { name: "Start 1 second earlier" }).click();
+  await card.getByRole("button", { name: "End 1 second later" }).click();
+  await card.getByRole("button", { name: "End 1 second later" }).click();
+  await expect(card.getByRole("textbox", { name: "Start" })).toHaveValue("0:29");
+  await expect(card.getByRole("textbox", { name: "End" })).toHaveValue("0:36");
+  await checkPage(page, "review-nudge");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card.getByRole("button", { name: /^Play clip 0:29 - 0:36/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("add a player to several clips at once, and take them off again", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const saved = page.getByRole("region", { name: "Saved clips" });
+  await saved.getByRole("button", { name: "Select", exact: true }).click();
+  // Picked by note, and the first of each: earlier tests may have moved a clip or left a copy of one.
+  const pick = (note: string) => saved.getByRole("listitem").filter({ hasText: note }).first().getByRole("checkbox", { name: /^Select clip/ });
+  await pick("Good cut").check();
+  await pick("Face the thrower").check();
+  const bar = saved.getByRole("group", { name: "Selected clips" });
+  await expect(bar).toContainText("2 clips selected");
+  await bar.getByRole("combobox", { name: "Player for selected clips" }).selectOption({ label: seed.numberedName });
+  await bar.getByRole("button", { name: "Add to selected" }).click();
+  await expect(saved.getByRole("listitem").filter({ hasText: seed.numberedName })).toHaveCount(2);
+  await checkPage(page, "review-bulk-players");
+  await bar.getByRole("button", { name: "Remove from selected" }).click();
+  await expect(saved.getByRole("listitem").filter({ hasText: seed.numberedName })).toHaveCount(0);
+  await bar.getByRole("button", { name: "Done" }).click();
+  await expect(saved.getByRole("checkbox")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("the Team page flags a player whose clips are all corrections", async ({ page }) => {
+  const errors = watchErrors(page);
+  for (const startSec of [80, 90, 100]) {
+    const res = await page.request.post(`/api/films/${seed.filmId}/clips`, {
+      data: { startSec, endSec: startSec + 4, tag: "coaching", note: "Mark the break side", status: "accepted", playerIds: [seed.numberedId] },
+    });
+    expect(res.ok()).toBe(true);
+  }
+  await page.goto("/players");
+  const card = page.getByRole("listitem").filter({ hasText: seed.numberedName });
+  await expect(card.locator("[data-needs-positive]")).toHaveText("No positive clips yet");
+  // Only them: everyone else has a positive clip or too few clips.
+  await expect(page.locator("[data-needs-positive]")).toHaveCount(1);
+  await checkPage(page, "team-balance");
+  expect(errors).toEqual([]);
+});
+
+test("films nobody has reviewed yet are marked and can go first", async ({ page }) => {
+  const errors = watchErrors(page);
+  const res = await page.request.post("/api/films", { data: { url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ", title: "Scrimmage", filmedOn: "2026-10-01" } });
+  expect(res.ok()).toBe(true);
+  await page.goto("/");
+  const cards = page.getByRole("listitem");
+  await expect(cards.filter({ hasText: "Scrimmage" }).locator("[data-unreviewed]")).toHaveText("Not reviewed yet");
+  // Newest first puts the October film last; Not reviewed first brings it to the front.
+  await expect(cards.last()).toContainText("Scrimmage");
+  await page.getByRole("button", { name: "Not reviewed first (1)" }).click();
+  await expect(cards.first()).toContainText("Scrimmage");
+  await checkPage(page, "films-unreviewed");
+  expect(errors).toEqual([]);
+});
+
+test("on a phone the top bar fits: nothing overlaps", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/");
+  const boxes = await Promise.all(
+    [page.getByRole("link", { name: "Film Room" }), page.getByRole("link", { name: "Films" }), page.getByRole("link", { name: "Team" }), page.getByRole("button", { name: "Sign out" }), page.getByRole("button", { name: /theme/i })].map(
+      async (l) => (await l.first().boundingBox())!,
+    ),
+  );
+  for (let a = 0; a < boxes.length; a++) {
+    expect(boxes[a]!.x + boxes[a]!.width).toBeLessThanOrEqual(360);
+    for (let b = a + 1; b < boxes.length; b++) {
+      const [p, q] = [boxes[a]!, boxes[b]!];
+      const overlap = p.x < q.x + q.width - 1 && q.x < p.x + p.width - 1 && p.y < q.y + q.height - 1 && q.y < p.y + p.height - 1;
+      expect(overlap, `items ${a} and ${b} overlap`).toBe(false);
+    }
+  }
+  await expect(page.getByRole("group", { name: "Units" })).toBeHidden();
+  await checkPage(page, "header-phone");
+});
+
+test("a film added with tracking ticked is queued for the helper right away", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/");
+  await settle(page);
+  const auto = page.getByRole("checkbox", { name: "Track players as soon as a film is added" });
+  await auto.check();
+  await page.getByLabel("Paste a YouTube link to review a film").fill("https://www.youtube.com/watch?v=aqz-KE-bpKQ");
+  await page.getByText("Title and date (optional)").click();
+  await page.getByLabel("Film title").fill("Auto tracked scrimmage");
+  await page.getByRole("button", { name: "Start review" }).click();
+  await page.waitForURL(/\/films\/[0-9a-f-]{36}$/);
+  const filmId = page.url().split("/").pop()!;
+  const state = await (await page.request.get(`/api/films/${filmId}/tracking/request`)).json();
+  expect(state.request).not.toBeNull();
+  expect(state.request.includeThrows).toBe(false);
+  // The choice is remembered for the next film.
+  await page.goto("/");
+  await settle(page);
+  await expect(auto).toBeChecked();
+  await auto.uncheck();
+  expect(errors).toEqual([]);
+});
+
+/** Requests the server refused: a screen must not ask for what the one signed in may not have. */
+function watchRefused(page: Page): string[] {
+  const refused: string[] = [];
+  page.on("response", (r) => {
+    if (r.status() === 403) refused.push(`${r.request().method()} ${new URL(r.url()).pathname}`);
+  });
+  return refused;
+}
+
+test("a coach sees the film, names, map, stats and throws, without the tracking's setup", async ({ page }) => {
+  const errors = watchErrors(page);
+  const refused = watchRefused(page);
+  expect((await page.request.post("/api/auth/dev", { data: { as: "coach" } })).ok()).toBe(true);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Films" })).toBeVisible();
+  await expect(page.getByText("Track players as soon as a film is added")).toHaveCount(0);
+  await expect(page.getByText(/% named/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "View as coach" })).toHaveCount(0);
+  await checkPage(page, "coach-films");
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const tabs = (await page.getByRole("tab").allTextContents()).map((t) => t.trim().match(/^[A-Za-z]+/)?.[0]);
+  expect(tabs).not.toContain("Name");
+  expect(tabs).not.toContain("Field");
+  expect(tabs).toEqual(expect.arrayContaining(["Throws", "Map", "Stats"]));
+  // The names show on the paused video, with nothing to click to name anyone.
+  await expect(page.getByText("Click a player to name them")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Who is this\?/ })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Follow a player" })).toBeVisible();
+  await checkPage(page, "coach-review");
+  for (const name of ["Throws", "Map", "Stats"]) {
+    await page.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+    await checkPage(page, `coach-review-${name.toLowerCase()}`);
+  }
+  // Nothing points a coach at naming or field setup, which only an admin can do.
+  for (const name of ["Throws", "Stats"]) {
+    await page.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+    const panel = page.locator(`[data-tab="${name.toLowerCase()}"]`);
+    await expect(panel).toBeVisible();
+    await expect(panel).not.toContainText(/Name the players|click a box|track \d|Field tab|anchor/);
+    await expect(panel.locator('[title*="Field tab"]')).toHaveCount(0);
+  }
+  await page.getByRole("tab", { name: /^Map/ }).click();
+  await expect(page.locator("[data-field-map]").getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
+  // Goals: the app looks for them in the throws, the coach marks one, and it counts in Stats.
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const goals = page.locator('[data-fold="goals"]');
+  await goals.getByRole("button", { name: "Find goals" }).click();
+  await expect(goals.getByRole("button", { name: "Find goals again" })).toBeVisible();
+  await expect(goals.getByRole("alert")).toHaveCount(0);
+  await goals.getByRole("button", { name: /^Add a goal at / }).click();
+  await goals.getByLabel("Scored by").selectOption({ label: "Adeola" });
+  await goals.getByRole("button", { name: "Mark goal" }).click();
+  await expect(goals.getByRole("listitem").filter({ hasText: "Adeola" })).toHaveCount(1);
+  await checkPage(page, "coach-review-goals");
+  await page.getByRole("tab", { name: /^Stats/ }).click();
+  await expect(page.locator('[data-fold="scoring"]').getByRole("row", { name: /Adeola\s*1\s*0/ })).toBeVisible();
+  await checkPage(page, "coach-review-scoring");
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  await goals.getByRole("listitem").filter({ hasText: "Adeola" }).getByRole("button", { name: "Remove" }).click();
+  await expect(goals.getByText("Adeola")).toHaveCount(0);
+  // The Team page: the admins are marked, and a coach cannot reset or remove one.
+  await page.goto("/players");
+  const admin = page.getByRole("listitem").filter({ hasText: "Admin" });
+  await expect(page.getByRole("button", { name: "Make admin" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Tracking helpers" })).toHaveCount(0);
+  if ((await admin.count()) > 0) await expect(admin.getByRole("button", { name: "Reset password" })).toHaveCount(0);
+  await checkPage(page, "coach-team");
+  expect(refused).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("an admin sees the app as a coach does, and goes back", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await expect(page.getByRole("tab", { name: /^Name/ })).toBeVisible();
+  await page.getByRole("button", { name: "View as coach" }).click();
+  const banner = page.getByRole("status").filter({ hasText: "You are seeing Film Room as a coach sees it." });
+  await expect(banner).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Name/ })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: /^Map/ })).toBeVisible();
+  await checkPage(page, "admin-as-coach");
+  // It lasts across pages until the admin goes back.
+  await page.goto("/");
+  await expect(banner).toBeVisible();
+  await banner.getByRole("button", { name: "Back to admin view" }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "View as coach" })).toBeVisible();
+  await page.goto(`/films/${seed.filmId}`);
+  await expect(page.getByRole("tab", { name: /^Name/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("an admin sees a player's page as the player does, without marking anything watched", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  await page.getByRole("link", { name: "View as player" }).click();
+  await expect(page).toHaveURL((url) => url.pathname === `/players/${seed.playerSlug}` && url.search === "?view=player");
+  const banner = page.getByRole("status").filter({ hasText: /page as .* sees it\./ });
+  await expect(banner).toBeVisible();
+  await expect(page.getByText("Good cut", { exact: true })).toBeVisible();
+  // Other tests add clips to this player, so the count is read, not assumed.
+  const watched = page.locator("[data-watched]");
+  await expect(watched).toHaveText(/^0 of \d+ watched$/);
+  const before = await watched.textContent();
+  await checkPage(page, "admin-as-player");
+  await page.getByRole("button", { name: /^Play clip/ }).first().click();
+  // The clip is playing (the line under the video names it), and still nothing counts as watched.
+  await expect(page.getByText("Tap a clip to play it here.")).toHaveCount(0);
+  await expect(watched).toHaveText(before!);
+  await banner.getByRole("link", { name: "Back to your view" }).click();
+  await expect(page.getByRole("link", { name: "View as player" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("edit roster and account pages", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/roster");
+  await expect(page.getByRole("heading", { name: "Edit roster" })).toBeVisible();
+  await checkPage(page, "roster");
+  await page.goto("/account");
+  await expect(page.getByRole("heading", { name: "Your account" })).toBeVisible();
+  await expect(page.getByText("This is a development sign-in")).toBeVisible();
+  await checkPage(page, "account");
+  expect(errors).toEqual([]);
+});
+
+test("signed out: the sign-in page and an invite link that no longer works", async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await context.clearCookies();
+  await page.goto("/sign-in");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in as the admin" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in as a coach" })).toBeVisible();
+  await checkPage(page, "sign-in");
+  await page.goto("/join/not-a-current-code");
+  await expect(page.getByRole("heading", { name: "Join the team" })).toBeVisible();
+  await expect(page.getByText("This invite link is not working any more. Ask your coach for the current one.")).toBeVisible();
+  await checkPage(page, "join-old-link");
+  expect(errors).toEqual([]);
+});

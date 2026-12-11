@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { detectCuts, possessionFromFlights } from "@/tracking/cuts";
+import { throwsOnField } from "@/tracking/field-map";
 import { fieldMetrics } from "@/tracking/field-metrics";
 import { matchups, namer } from "@/tracking/matchups";
 import { loadFieldWindow, windowField } from "@/tracking/field-load";
@@ -63,7 +64,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     frameSize: { width: run.width, height: run.height },
   });
   const nameAt = namer(labels);
-  const cuts = new Map<string, number>();
+  const cuts = new Map<string, { n: number; graded: number; onTime: number }>();
   for (const c of detectCuts({
     frames: playing,
     mappings: window.mappings,
@@ -73,11 +74,17 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     possession: possessionFromFlights(disc.flights, disc.picks),
   })) {
     const playerId = nameAt(c.trackId, c.peakT);
-    if (playerId) cuts.set(playerId, (cuts.get(playerId) ?? 0) + 1);
+    if (!playerId) continue;
+    const count = cuts.get(playerId) ?? { n: 0, graded: 0, onTime: 0 };
+    count.n += 1;
+    if (c.timing) count.graded += 1;
+    if (c.timing?.grade === "on-time") count.onTime += 1;
+    cuts.set(playerId, count);
   }
   return NextResponse.json({
     matchups: matchups(metrics.samples, nameAt),
-    cuts: [...cuts].map(([playerId, n]) => ({ playerId, n })),
+    cuts: [...cuts].map(([playerId, count]) => ({ playerId, ...count })),
+    fieldThrows: throwsOnField(disc.flights, playing, window.mappings, field),
     field: field.id,
     ...metrics,
     players: metrics.players.map((p) => ({ ...p, playerId: namedOver(labels, p.trackId, fromT, toT) })),

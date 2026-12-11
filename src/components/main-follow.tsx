@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { PlaybackClock } from "@/lib/playback-clock";
-import { boxOnPath, cropTransform, EMBED_SCALE, FollowCamera, followPath, followStatus, type FollowStatus } from "@/tracking/follow";
+import { boxOnPath, cropTransform, EMBED_SCALE, FollowCamera, followPath, followStatus, stageUiScale, type FollowStatus } from "@/tracking/follow";
 import { contentRect } from "@/tracking/overlay";
 import type { OverlayFrame, TrackingRunInfo } from "@/tracking/types";
 import { loadOverlayFrames } from "./overlay-frames";
@@ -36,7 +37,7 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
   const [status, setStatus] = useState<FollowStatus | "loading" | "error">("loading");
   const key = `${filmId}:${run.id}:${run.youtubeOffsetSec}:${playerId}:${version}`;
 
-  useEffect(() => {
+  useAnimationFrameEffect(() => {
     const windows = new Map<number, OverlayFrame[]>();
     const loading = new Set<number>();
     const rect = contentRect(run.width, run.height);
@@ -47,7 +48,6 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
     let last = performance.now();
     let lastT = -Infinity;
     let lastStatusAt = 0;
-    let raf = 0;
     let stopped = false;
 
     const rebuild = () => {
@@ -77,7 +77,6 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
     }
 
     const tick = (ms: number) => {
-      raf = requestAnimationFrame(tick);
       const p = player.current;
       if (!p) return;
       const isPlaying = p.isPlaying();
@@ -93,27 +92,28 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
       // Paused, the camera still settles, so stepping frame by frame keeps the player in view.
       const crop = camera.update(box, Math.min((ms - last) / 1000, 0.1));
       last = ms;
-      if (el) el.style.transform = cropTransform(crop, 1 / EMBED_SCALE);
+      if (el) {
+        el.style.transform = cropTransform(crop, 1 / EMBED_SCALE);
+        el.style.setProperty("--ui-scale", String(stageUiScale(crop, 1 / EMBED_SCALE)));
+      }
       if (ms - lastStatusAt > 250) {
         lastStatusAt = ms;
         const loaded = windows.has(start);
         setStatus((s) => (loaded ? followStatus(frames, playerId, t) : s === "error" ? s : "loading"));
       }
     };
-    raf = requestAnimationFrame(tick);
-
-    return () => {
-      stopped = true;
-      cancelAnimationFrame(raf);
-      if (el) {
+    return {
+      frame: tick,
+      stop: () => {
+        stopped = true;
+        if (!el) return;
         el.style.transform = "";
         el.style.width = "";
         el.style.height = "";
-      }
+        el.style.removeProperty("--ui-scale");
+      },
     };
-    // `key` covers the film, run, player and names.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, filmId, playerId, player, getStage, run.width, run.height]);
 
   const text =
     status === "following"

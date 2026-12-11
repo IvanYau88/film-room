@@ -5,7 +5,7 @@ import type { Account } from "@/auth/viewer";
 import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
 import { createRepo, type Repo } from "@/db/repo";
 import { makeAccount, sessionToken } from "@/test/accounts";
-import type { FieldAnchor, Mat3 } from "@/tracking/field";
+import { FIELDS, landmarks, type AnchorPoint, type FieldAnchor, type Mat3 } from "@/tracking/field";
 import { loadFieldWindow } from "@/tracking/field-load";
 import { prepareRun } from "@/tracking/import";
 
@@ -28,6 +28,7 @@ const venueRoute = await import("./[id]/tracking/field/venue/route");
 const viewRoute = await import("./[id]/tracking/field/view/route");
 const gapsRoute = await import("./[id]/tracking/field/gaps/route");
 const mappingsRoute = await import("./[id]/tracking/field/mappings/route");
+const fieldRoute = await import("./[id]/tracking/field/route");
 
 const SECRET = "test-secret-test-secret-test-secret-0123";
 const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
@@ -53,7 +54,7 @@ beforeAll(async () => {
   await migrateAndSeed(handle);
   repo = createRepo(handle.db);
   state.repo = Promise.resolve(repo);
-  coach = await makeAccount(repo, "coach", "coach");
+  coach = await makeAccount(repo, "coach", "admin");
 }, 60_000);
 
 afterAll(async () => {
@@ -74,6 +75,48 @@ beforeEach(async () => {
     vi.unstubAllEnvs();
     await repo.deleteFilm(filmId);
   };
+});
+
+describe("adjusting an anchor", () => {
+  it("places every mark in the picture where the lines put them, and saving with one moved replaces the anchor", async () => {
+    const accepted = await anchorsOf(await proposalsRoute.POST(req("POST", doc([proposal(1)])), params()));
+    await proposalsRoute.PUT(req("PUT", { ids: [accepted[0]!.id], accept: true }), params());
+    const view = (await (await viewRoute.GET(req("GET", undefined, "?at=1"), params())).json()) as {
+      mapped: boolean;
+      marks: AnchorPoint[];
+      field: string;
+    };
+    expect(view.mapped).toBe(true);
+    expect(view.field).toBe("wfdf");
+    // Top down, filling the frame: a mark at (x, y) metres is at (x / 100, y / 37) in the picture.
+    expect(view.marks.length).toBeGreaterThanOrEqual(4);
+    const at = new Map(landmarks(FIELDS.wfdf).map((l) => [l.id, l.at]));
+    for (const m of view.marks) {
+      expect(m.image[0]).toBeCloseTo(at.get(m.landmark)![0] / 100, 3);
+      expect(m.image[1]).toBeCloseTo(at.get(m.landmark)![1] / 37, 3);
+    }
+
+    // The coach drags one mark a little and saves: the new anchor takes the old one's place.
+    const moved = view.marks.map((m, k) => (k === 0 ? { ...m, image: [m.image[0] + 0.002, m.image[1]] as [number, number] } : m));
+    const before = (await repo.listFieldAnchors((await repo.getTrackingRun(filmId))!.id)).filter((a) => !a.proposed);
+    const res = await fieldRoute.POST(req("POST", { t: 1, field: "wfdf", points: moved, replaces: before[0]!.id }), params());
+    expect(res.status).toBe(200);
+    const after = (await anchorsOf(res)).filter((a) => !a.proposed);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.id).not.toBe(before[0]!.id);
+    expect(after[0]!.points[0]!.image[0]).toBeCloseTo(moved[0]!.image[0], 6);
+
+    // Replacing an anchor that is not there adds nothing; a refused set of marks keeps the old one.
+    const missing = await fieldRoute.POST(
+      req("POST", { t: 1, field: "wfdf", points: moved, replaces: "00000000-0000-4000-8000-000000000000" }),
+      params(),
+    );
+    expect(missing.status).toBe(404);
+    const refused = await fieldRoute.POST(req("POST", { t: 1, field: "wfdf", points: moved.slice(0, 2), replaces: after[0]!.id }), params());
+    expect(refused.status).toBe(400);
+    const kept = (await repo.listFieldAnchors((await repo.getTrackingRun(filmId))!.id)).filter((a) => !a.proposed);
+    expect(kept.map((a) => a.id)).toEqual([after[0]!.id]);
+  });
 });
 
 describe("venue matching", () => {

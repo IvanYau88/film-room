@@ -182,7 +182,7 @@ export function VoicePanel({
       )}
 
       <p className="mt-3 text-xs text-soft">
-        Voice commands: &ldquo;undo&rdquo;, &ldquo;make that clip longer&rdquo;, &ldquo;mark that for Josh&rdquo;.
+        Voice commands: &ldquo;undo&rdquo;, &ldquo;make that clip longer&rdquo;, &ldquo;mark that for Joel&rdquo;.
       </p>
 
       <form
@@ -199,7 +199,7 @@ export function VoicePanel({
           className={field}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Or type it: Josh cut deep early, great timing."
+          placeholder="Or type it: Joel cut deep early, great timing."
           aria-label="Type a comment instead of speaking"
         />
         <button type="submit" className={btn} disabled={!text.trim() || processing > 0}>

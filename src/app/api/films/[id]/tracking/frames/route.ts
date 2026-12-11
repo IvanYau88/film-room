@@ -11,7 +11,7 @@ import { HttpError, route, type Ctx } from "../../../../_lib";
 /** Longest window one request may ask for, in seconds. */
 const MAX_WINDOW_SEC = 30;
 
-/** Tracked boxes between ?from and ?to (YouTube seconds), with labels and suggested names. */
+/** Tracked boxes between ?from and ?to (YouTube seconds), with labels and suggested names; ?outlines=1 adds each person's outline. */
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
@@ -43,7 +43,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     rejected,
     sceneCuts: run.sceneCuts,
     aspect: run.width / run.height,
-    params: linkParamsFor(run.appearanceMethod),
+    params: linkParamsFor(run.appearanceMethod, run.appearanceLinks),
   });
   // ?all=1 keeps people the coach or the tracker hid (bench, sideline): for checking frames, every person counts.
   const all = url.searchParams.get("all") === "1";
@@ -52,6 +52,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   return NextResponse.json(
     packOverlayFrames(
       buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden, run.opponentTracks, inPlay ?? undefined),
+      url.searchParams.get("outlines") === "1",
     ),
   );
 });

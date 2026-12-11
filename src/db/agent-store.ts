@@ -8,6 +8,7 @@ const toAgentClip = (c: Clip): AgentClip => ({
   endSec: c.endSec,
   playerIds: c.playerIds,
   unresolved: c.unresolved,
+  pending: c.status === "pending",
 });
 
 /** Backs the agent's clip port with the database. Drafts are stored as pending clips. */

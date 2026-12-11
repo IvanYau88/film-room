@@ -15,12 +15,12 @@ describe("splitSentences", () => {
 
 describe("extractCommands", () => {
   it("separates commands from commentary and keeps order", () => {
-    const ws = words("Josh made a great cut. Mark that for Ryan. Undo that. Ryan was late on the swing.");
+    const ws = words("Joel made a great cut. Mark that for Rory. Undo that. Rory was late on the swing.");
     const { commands, chunks } = extractCommands(ws);
-    expect(commands).toEqual([{ type: "mark", names: ["Ryan"] }, { type: "undo" }]);
+    expect(commands).toEqual([{ type: "mark", names: ["Rory"] }, { type: "undo" }]);
     expect(chunks.map((c) => c.map((w) => w.text).join(" "))).toEqual([
-      "Josh made a great cut.",
-      "Ryan was late on the swing.",
+      "Joel made a great cut.",
+      "Rory was late on the swing.",
     ]);
   });
 
@@ -32,22 +32,22 @@ describe("extractCommands", () => {
 });
 
 describe("segmentChunk", () => {
-  const chunk = words("Josh cut deep early then Ryan threw it late and Owen bailed him out", 100);
+  const chunk = words("Joel cut deep early then Rory threw it late and Otis bailed him out", 100);
 
   it("builds segments from word ranges and takes times from the transcript", async () => {
     const llm = fakeLlm({
       segmentation: () => ({
         thoughts: [
-          { startWord: 0, endWord: 3, mentions: ["Josh"] },
-          { startWord: 4, endWord: 12, mentions: ["Ryan", "Owen", "Ryan"] },
+          { startWord: 0, endWord: 3, mentions: ["Joel"] },
+          { startWord: 4, endWord: 12, mentions: ["Rory", "Otis", "Rory"] },
         ],
       }),
     });
     const { segments, usedFallback } = await segmentChunk(llm, chunk);
     expect(usedFallback).toBe(false);
     expect(segments).toHaveLength(2);
-    expect(segments[0]).toMatchObject({ text: "Josh cut deep early", start: 100, mentions: ["Josh"] });
-    expect(segments[1]).toMatchObject({ start: 104, mentions: ["Ryan", "Owen"] });
+    expect(segments[0]).toMatchObject({ text: "Joel cut deep early", start: 100, mentions: ["Joel"] });
+    expect(segments[1]).toMatchObject({ start: 104, mentions: ["Rory", "Otis"] });
     expect(segments[1]!.end).toBeCloseTo(112.9);
   });
 

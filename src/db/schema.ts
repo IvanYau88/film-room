@@ -19,6 +19,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
 import type { SectionKind } from "@/lib/sections";
+import type { GoalSource, GoalVerdict } from "@/lib/goals";
 import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
 import type { AnchorPoint, FieldId, Mat3, PitchSize, VenueMatch } from "@/tracking/field";
 import type { AnchorTrace } from "@/tracking/field-fit";
@@ -72,6 +73,27 @@ export const filmSections = pgTable(
     kind: text("kind").$type<SectionKind>().notNull(),
   },
   (t) => [index("film_sections_film_idx").on(t.filmId, t.startSec)],
+).enableRLS();
+
+/** Goals the coach marked on a film, and stretches they said held none, in YouTube seconds (`src/lib/goals.ts`). Coach-only. */
+export const filmGoals = pgTable(
+  "film_goals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    filmId: uuid("film_id")
+      .notNull()
+      .references(() => films.id, { onDelete: "cascade" }),
+    atSec: doublePrecision("at_sec").notNull(),
+    verdict: text("verdict").$type<GoalVerdict>().notNull(),
+    source: text("source").$type<GoalSource>().notNull(),
+    // A player taken off the roster leaves the goal standing: it still counts in the score.
+    scorerId: uuid("scorer_id").references(() => players.id, { onDelete: "set null" }),
+    assistId: uuid("assist_id").references(() => players.id, { onDelete: "set null" }),
+    /** The team that scored ("" for our own), on film with two teams; null in practice. */
+    team: text("team"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("film_goals_film_idx").on(t.filmId, t.atSec)],
 ).enableRLS();
 
 /**
@@ -447,6 +469,8 @@ export const accountRoleEnum = pgEnum("account_role", ["coach", "player"]);
  * - `role` null: not on the team yet (sees only the waiting page). A team invite makes it a player, the
  *   coach setup code a coach.
  * - A player sees their page once the coach links them to a roster player (`player_id`).
+ * - `admin`: a coach who also sees and runs the tracking (naming players on the video, field setup, the
+ *   tracker's own panels) and sets who else is an admin. Plain coaches see only the coaching.
  *
  * Coach-only: nothing a player sees reads this table except their own row.
  */
@@ -459,6 +483,7 @@ export const accounts = pgTable(
     passwordHash: text("password_hash").notNull(),
     /** Set by the coach's password reset: the account is asked to choose its own password. */
     role: accountRoleEnum("role"),
+    admin: boolean("admin").notNull().default(false),
     playerId: uuid("player_id")
       .unique()
       .references(() => players.id, { onDelete: "set null" }),
@@ -466,7 +491,10 @@ export const accounts = pgTable(
     sessionVersion: integer("session_version").notNull().default(1),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check("accounts_player_is_player", sql`${t.playerId} is null or ${t.role} = 'player'`)],
+  (t) => [
+    check("accounts_player_is_player", sql`${t.playerId} is null or ${t.role} = 'player'`),
+    check("accounts_admin_is_coach", sql`not ${t.admin} or ${t.role} = 'coach'`),
+  ],
 ).enableRLS();
 
 /**

@@ -94,13 +94,13 @@ describe("stroke routes", () => {
     expect((await get(clipId)).body!.strokes.map((s) => s.id)).toContain(id);
     expect((await get(randomUUID())).status).toBe(404);
 
-    const josh = (await repo.getPlayerBySlug("josh"))!;
-    const ryan = (await repo.getPlayerBySlug("ryan"))!;
-    const joshAccount = await makeAccount(repo, "josh", "player", josh.id);
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    const rory = (await repo.getPlayerBySlug("rory"))!;
+    const joshAccount = await makeAccount(repo, "joel", "player", joel.id);
     const film = await repo.createFilm({ title: "Semis", youtubeId: "ccccccccccc", filmedOn: "2026-10-03" });
-    const mine = await repo.createClip(film.id, { startSec: 1, endSec: 5, tag: "positive", playerIds: [josh.id] });
-    const draft = await repo.createClip(film.id, { startSec: 6, endSec: 9, tag: "coaching", playerIds: [josh.id], status: "pending" });
-    const theirs = await repo.createClip(film.id, { startSec: 10, endSec: 14, tag: "negative", playerIds: [ryan.id] });
+    const mine = await repo.createClip(film.id, { startSec: 1, endSec: 5, tag: "positive", playerIds: [joel.id] });
+    const draft = await repo.createClip(film.id, { startSec: 6, endSec: 9, tag: "coaching", playerIds: [joel.id], status: "pending" });
+    const theirs = await repo.createClip(film.id, { startSec: 10, endSec: 14, tag: "negative", playerIds: [rory.id] });
     for (const c of [mine, draft, theirs]) await put(c.id, randomUUID(), live);
 
     state.jar.set(SESSION_COOKIE, sessionToken(joshAccount, SECRET));

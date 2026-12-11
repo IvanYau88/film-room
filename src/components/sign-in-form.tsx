@@ -119,7 +119,7 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
     });
 
   return (
-    <div className="glass rounded-2xl p-4">
+    <div className="panel rounded-2xl p-4">
       <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1">
         {(["sign-in", "sign-up"] as const).map((m) => (
           <button
@@ -203,18 +203,23 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
 /** Local development without `AUTH_SECRET`: pick who to be. The server refuses this outside development. */
 export function DevSignIn({ next, players }: { next: string; players: Array<{ id: string; name: string }> }) {
   const { busy, error, run } = useSubmit();
-  const signIn = (body: { as: "coach" } | { as: "player"; playerId: string }) =>
+  const signIn = (body: { as: "admin" | "coach" } | { as: "player"; playerId: string }) =>
     run(async () => {
       await api("/api/auth/dev", { body });
       return go(next);
     });
 
   return (
-    <div className="glass space-y-4 rounded-2xl p-4">
+    <div className="panel space-y-4 rounded-2xl p-4">
       <p className="text-sm text-soft">Local development: AUTH_SECRET is not set, so you can also pick who to sign in as. This never appears in production.</p>
-      <button type="button" className={`${btnPrimary} w-full`} disabled={busy} onClick={() => void signIn({ as: "coach" })}>
-        Sign in as the coach
-      </button>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <button type="button" className={`${btnPrimary} w-full`} disabled={busy} onClick={() => void signIn({ as: "admin" })}>
+          Sign in as the admin
+        </button>
+        <button type="button" className={`${btn} w-full`} disabled={busy} onClick={() => void signIn({ as: "coach" })}>
+          Sign in as a coach
+        </button>
+      </div>
       <div>
         <p className="mb-2 text-sm font-medium">Or as a player</p>
         <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">

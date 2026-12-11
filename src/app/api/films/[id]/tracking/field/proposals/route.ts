@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
 import { FIELD_IDS, PITCH_LIMITS, type Mat3 } from "@/tracking/field";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../../_lib";
 
 /** Most proposals one upload may carry: a long game is a few dozen drone flights. */
@@ -47,7 +47,7 @@ const proposalsSchema = z.object({
  * matched stretch of the film, replacing any proposals not yet answered. Refused for another video.
  */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, proposalsSchema);
   const { repo, run } = await load(id);
@@ -77,7 +77,7 @@ const answerSchema = z.object({ ids: z.array(z.uuid()).min(1).max(MAX_PROPOSALS)
 
 /** Accept proposed anchors (they map the field from now on) or reject them (removed). */
 export const PUT = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const { ids, accept } = await parseBody(req, answerSchema);
   const { repo, run } = await load(id);

@@ -9,8 +9,7 @@ function subscribe(onChange: () => void) {
   // Another tab changing the theme changes this one too.
   const onStorage = (e: StorageEvent) => {
     if (e.key !== THEME_KEY || (e.newValue !== "light" && e.newValue !== "dark")) return;
-    paint(e.newValue);
-    onChange();
+    paint(e.newValue, onChange);
   };
   window.addEventListener(CHANGE, onChange);
   window.addEventListener("storage", onStorage);
@@ -23,27 +22,31 @@ function subscribe(onChange: () => void) {
 const current = (): Theme => (document.documentElement.dataset.theme === "dark" ? "dark" : "light");
 const onServer = (): Theme => "light";
 
-let fade: number | undefined;
-
-/** Puts the theme on the page; colours cross-fade for one transition (`.theme-switching`). */
-function paint(theme: Theme) {
-  const root = document.documentElement;
-  root.classList.add("theme-switching");
-  root.dataset.theme = theme;
-  // The layout's two media-scoped tags follow the system; a manual choice has to win in both.
-  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = THEME_COLOR[theme];
-  window.clearTimeout(fade);
-  fade = window.setTimeout(() => root.classList.remove("theme-switching"), 320);
+/**
+ * Puts the theme on the page, then calls `painted`. The browser cross-fades the old picture into the new one (a view
+ * transition), so no element's own transitions are touched; with reduced motion, or a browser without view
+ * transitions, the colours switch at once. The theme lands a frame later inside a view transition, which is why
+ * anything reading it waits for `painted`.
+ */
+function paint(theme: Theme, painted: () => void) {
+  const apply = () => {
+    document.documentElement.dataset.theme = theme;
+    // The layout's two media-scoped tags follow the system; a manual choice has to win in both.
+    for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = THEME_COLOR[theme];
+    painted();
+  };
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (typeof document.startViewTransition === "function" && !still) document.startViewTransition(apply);
+  else apply();
 }
 
 function choose(theme: Theme) {
-  paint(theme);
   try {
     localStorage.setItem(THEME_KEY, theme);
   } catch {
     // Private mode or blocked storage: the choice still holds for this page.
   }
-  window.dispatchEvent(new Event(CHANGE));
+  paint(theme, () => window.dispatchEvent(new Event(CHANGE)));
 }
 
 /** Light/dark switch for the header. The script in `layout.tsx` has already set the theme by the time this renders. */

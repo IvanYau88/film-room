@@ -8,6 +8,15 @@ export const TAG_LABELS: Record<ClipTag, string> = {
 };
 
 export type ClipStatus = "pending" | "accepted";
+
+/** A player's accepted clips by kind, and the date of the latest film they have one in (Team page). */
+export interface ClipMix {
+  total: number;
+  positive: number;
+  negative: number;
+  coaching: number;
+  lastFilmedOn: string | null;
+}
 export type ClipSource = "manual" | "voice" | "tracking";
 
 export interface Player {
@@ -34,6 +43,8 @@ export interface TeamAccount {
   id: string;
   username: string;
   role: "coach" | "player";
+  /** A coach who also runs the tracking (`accounts.admin`). */
+  admin: boolean;
   /** The roster player a player account is linked to; null until the coach links it. */
   player: { id: string; name: string } | null;
   createdAt: string;
@@ -52,8 +63,9 @@ export interface Film {
 /** A name the agent heard but would not guess; the reviewer picks the player. */
 export interface UnresolvedMention {
   mention: string;
-  reason: "ambiguous" | "unknown";
-  /** Roster ids worth offering first (empty for unknown names). */
+  /** "near": not on the roster as said, but close to one name (heard "Tory", roster has Rory); never applied unasked. */
+  reason: "ambiguous" | "unknown" | "near";
+  /** Roster ids worth offering first (empty for unknown names; the close name for "near"). */
   candidateIds: string[];
 }
 

@@ -26,7 +26,9 @@ from film_room_tracker import (
     crossings,
     detcache,
     disc,
+    disc_net,
     field_filter,
+    outlines,
     output,
     postprocess,
     release,
@@ -251,6 +253,21 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
     hooks.on_device(opened)
     hooks.on_gpu(opened.choice.is_gpu)
     detector = opened.detector
+    outliner: outlines.Outliner | None = None
+    if profile.outlines.enabled and not replay:
+        hooks.on_phase("preparing", "loading the outline model")
+        try:
+            outliner = outlines.open_outliner(
+                detector.info.name,
+                opened.choice.kind,
+                profile.outlines.variant,
+                Path(spec.models_dir),
+                profile.outlines.on_cpu,
+            )
+        except BaseException:
+            detector.close()
+            raise
+    outline_sec = 0.0
     gate = hooks.gate if opened.choice.is_gpu else None
     if not opened.choice.is_gpu and hooks.gate is not None:
         hooks.gate.close()
@@ -285,6 +302,14 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         disc_step = disc.disc_stride(info.fps, profile.disc)
         disc_pass = disc_finder is not None and disc_step < stride
         disc_boxes: dict[int, np.ndarray] = {}
+        # The disc network (`disc.method` "net" or "both"), fed the same frames as the motion finder.
+        disc_net_finder = (
+            disc_net.finder_for(
+                profile.disc, info.width, info.height, info.fps / (disc_step if disc_pass else stride), roi_px
+            )
+            if disc_finder is not None
+            else None
+        )
         motion = camera.MotionRecorder(info.width, info.height) if profile.camera.enabled else None
         cams: dict[int, tuple[float, list[float] | None]] = {}
         field_params = field_filter.params_of(profile.field) if profile.field.enabled else None
@@ -385,13 +410,18 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                     id_base = max(raw, default=0) + 1
                     if disc_finder is not None:
                         disc_finder.reset()
+                    if disc_net_finder is not None and not disc_pass:
+                        disc_net_finder.reset()
                 if motion is not None:
                     cams[frame.index] = (frame.t, motion.update(frame.rgb, item.cut))
                 if disc_pass:
                     disc_boxes[frame.index] = np.asarray(last_xyxy, dtype=np.float32).reshape(-1, 4)
                 elif disc_finder is not None:
                     # Between detections the players' last boxes stand in (they move a few px a frame).
-                    disc_finder.update(frame.rgb, frame.index, frame.t, last_xyxy)
+                    if profile.disc.method != "net":
+                        disc_finder.update(frame.rgb, frame.index, frame.t, last_xyxy)
+                    if disc_net_finder is not None:
+                        disc_net_finder.update(frame.rgb, frame.index, frame.t, last_xyxy)
                 processed.append((frame.index, frame.t))
                 if detect:
                     bgr = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR) if profile.tracker.cmc else None
@@ -400,6 +430,16 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                         ground.sample(ground.prepare(frame.rgb), xyxy) if ground is not None else None
                     )
                     rel_heights = appearance.relative_heights(xyxy) if looks_on else None
+                    shapes: list[str | None] = [None] * len(ids)
+                    if outliner is not None:
+                        tracked = [k for k, tid in enumerate(ids) if tid >= 0]
+                        if tracked:
+                            outline_t0 = time.perf_counter()
+                            for k, shape in zip(
+                                tracked, outliner.outline(frame.rgb, xyxy[tracked]), strict=True
+                            ):
+                                shapes[k] = shape
+                            outline_sec += time.perf_counter() - outline_t0
                     for k, (box, c, tid) in enumerate(zip(xyxy, conf, ids, strict=True)):
                         if tid < 0:
                             continue
@@ -412,6 +452,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                                 box=box.copy(),
                                 conf=float(c),
                                 ground=None if ground_luma is None else float(ground_luma[k]),
+                                outline=shapes[k],
                             )
                         )
                         if profile.teams.enabled and box[3] - box[1] >= MIN_COLOR_BOX_PX:
@@ -456,6 +497,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         )
     finally:
         detector.close()
+        if outliner is not None:
+            outliner.close()
         hooks.on_gpu(False)
 
     hooks.on_phase("finalizing", "cleaning up tracks and writing the result")
@@ -467,6 +510,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         postprocess.StitchParams(
             max_gap_sec=pp.stitch_max_gap_sec,
             max_dist_box_h=pp.stitch_max_dist_box_h,
+            max_overlap_sec=pp.stitch_max_overlap_sec,
             scene_cuts=tuple(scene_cuts),
         ),
     )
@@ -505,13 +549,25 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         if disc_pass:
             hooks.on_phase("finalizing", "looking for the disc in every frame")
             disc_times = disc.scan_video(
-                path, disc_finder, disc_step, spec.start_sec, spec.end_sec, disc_boxes, scene_cuts
+                path,
+                disc_finder,
+                disc_step,
+                spec.start_sec,
+                spec.end_sec,
+                disc_boxes,
+                scene_cuts,
+                net=disc_net_finder,
             )
             disc_fps = info.fps / disc_step
         else:
             disc_times, disc_fps = [t for _, t in processed], process_fps
+            if disc_net_finder is not None:
+                disc_net_finder.finish()
+        disc_candidates = disc_net.candidates_of(
+            profile.disc, disc_finder.candidates, disc_net_finder, info.height
+        )
         flights = disc.link_flights(
-            disc_finder.candidates, disc_times, disc_finder.link_params(disc_fps, tuple(scene_cuts))
+            disc_candidates, disc_times, disc_finder.link_params(disc_fps, tuple(scene_cuts))
         )
         found = len(flights)
         flights = disc.drop_riders(flights, on_field, profile.disc)
@@ -522,15 +578,16 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         disc.assign_owners(flights, on_field, profile.disc)
         disc_doc = disc.to_document(
             flights,
-            len(disc_finder.candidates),
-            disc_finder.header_params(round(disc_fps, 6)),
+            len(disc_candidates),
+            disc_finder.header_params(round(disc_fps, 6))
+            | (disc_net_finder.header_params() if disc_net_finder else {}),
             info.width,
             info.height,
         )
         log.info(
             "disc: %d candidates (%d noisy and %d repeated frames skipped), %d flights, "
             "%d followed back to a release",
-            len(disc_finder.candidates),
+            len(disc_candidates),
             disc_finder.noisy_frames,
             disc_finder.repeated_frames,
             len(flights),
@@ -632,6 +689,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             "postprocess": {
                 "stitch_max_gap_sec": pp.stitch_max_gap_sec,
                 "stitch_max_dist_box_h": pp.stitch_max_dist_box_h,
+                "stitch_max_overlap_sec": pp.stitch_max_overlap_sec,
                 "interpolate_max_gap_sec": pp.interpolate_max_gap_sec,
                 "min_track_sec": pp.min_track_sec,
             },
@@ -659,6 +717,9 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         header["pipeline"]["field_filter"] = field_doc
     if profile.camera.enabled:
         header["pipeline"]["camera_motion"] = camera.header_params()
+    if outliner is not None:
+        header["pipeline"]["outlines"] = {**outliner.header(), "wall_sec": round(outline_sec, 2)}
+        log.info("outlines: %.1fs", outline_sec)
     if disc_doc is not None:
         header["disc"] = disc_doc
     written = output.write_result(

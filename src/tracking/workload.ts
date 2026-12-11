@@ -1,3 +1,4 @@
+import type { ThrowOnField } from "./field-map";
 import type { PlayerMetrics, Team, TeamMetrics } from "./field-metrics";
 import { addMatchups, type Matchup } from "./matchups";
 import type { Throw } from "./throws";
@@ -70,6 +71,10 @@ export interface ShotResult {
   matchups: Matchup[];
   /** Cuts per named player in the shot. */
   cuts: Map<string, number>;
+  /** Of those, how many had a timing grade and how many were on time (`cut-timing.ts`). */
+  cutTiming: Map<string, { graded: number; onTime: number }>;
+  /** Each disc flight in the shot on the field, by flight id (`throwsOnField`). */
+  fieldThrows: Map<number, ThrowOnField>;
   /** Per team: spacing, space control and open space, averaged over the shot's mapped time. */
   teams: Record<Team, TeamMetrics>;
 }
@@ -80,7 +85,8 @@ export interface ShotPart {
   seconds: number;
   players: NamedMetrics[];
   matchups?: Matchup[];
-  cuts?: { playerId: string; n: number }[];
+  cuts?: { playerId: string; n: number; graded?: number; onTime?: number }[];
+  fieldThrows?: ThrowOnField[];
   teams?: Record<Team, TeamMetrics>;
 }
 
@@ -102,12 +108,21 @@ function weighted(parts: readonly ShotPart[], pick: (p: ShotPart) => number | nu
 export function shotResult(shot: Shot, parts: ShotPart[]): ShotResult {
   const players = new Map<string, ShotWork>();
   const cuts = new Map<string, number>();
+  const cutTiming = new Map<string, { graded: number; onTime: number }>();
+  const fieldThrows = new Map<number, ThrowOnField>();
   let mapped = 0;
   let seconds = 0;
   for (const part of parts) {
     mapped += part.mappedShare * part.seconds;
     seconds += part.seconds;
-    for (const c of part.cuts ?? []) cuts.set(c.playerId, (cuts.get(c.playerId) ?? 0) + c.n);
+    for (const c of part.cuts ?? []) {
+      cuts.set(c.playerId, (cuts.get(c.playerId) ?? 0) + c.n);
+      const t = cutTiming.get(c.playerId) ?? { graded: 0, onTime: 0 };
+      t.graded += c.graded ?? 0;
+      t.onTime += c.onTime ?? 0;
+      cutTiming.set(c.playerId, t);
+    }
+    for (const t of part.fieldThrows ?? []) if (!fieldThrows.has(t.flightId)) fieldThrows.set(t.flightId, t);
     for (const p of part.players) {
       if (!p.playerId) continue;
       const w = players.get(p.playerId) ?? { distanceM: 0, topSpeedMs: null, fastRuns: 0, mappedSec: 0 };
@@ -129,6 +144,8 @@ export function shotResult(shot: Shot, parts: ShotPart[]): ShotResult {
     players,
     matchups: addMatchups(parts.map((p) => p.matchups ?? [])),
     cuts,
+    cutTiming,
+    fieldThrows,
     teams: { A: team("A"), B: team("B") },
   };
 }
@@ -154,6 +171,9 @@ export interface PlayerWorkload {
   fastRuns: number;
   /** Cuts in the counted shots (`cuts.ts`). */
   cuts: number;
+  /** Of those, the ones with a timing grade, and the ones on time (`cut-timing.ts`). */
+  cutsGraded: number;
+  cutsOnTime: number;
 }
 
 /** Totals per named player over the shots the coach counts as points, most points then most distance first. */
@@ -163,9 +183,11 @@ export function workload(results: readonly ShotResult[], counted: ReadonlySet<nu
     if (!counted.has(r.shot.n)) continue;
     for (const [playerId, w] of r.players) {
       if (!played(w, r.shot)) continue;
-      const t = totals.get(playerId) ?? { playerId, points: 0, distanceM: 0, perPointM: 0, topSpeedMs: null, fastRuns: 0, cuts: 0 };
+      const t = totals.get(playerId) ?? { playerId, points: 0, distanceM: 0, perPointM: 0, topSpeedMs: null, fastRuns: 0, cuts: 0, cutsGraded: 0, cutsOnTime: 0 };
       t.points += 1;
       t.cuts += r.cuts.get(playerId) ?? 0;
+      t.cutsGraded += r.cutTiming?.get(playerId)?.graded ?? 0;
+      t.cutsOnTime += r.cutTiming?.get(playerId)?.onTime ?? 0;
       t.distanceM += w.distanceM;
       t.fastRuns += w.fastRuns;
       if (w.topSpeedMs !== null && (t.topSpeedMs === null || w.topSpeedMs > t.topSpeedMs)) t.topSpeedMs = w.topSpeedMs;
@@ -225,16 +247,38 @@ export interface ThrowStats {
   incomplete: number;
   /** Throws they caught. */
   caught: number;
+  /** Mean and longest field length of their completed throws that were on the field map, metres. */
+  meanCompletedM: number | null;
+  longestCompletedM: number | null;
+}
+
+/** Every throw on the field over the results, by flight id. */
+export function fieldThrowsOver(results: readonly ShotResult[]): Map<number, ThrowOnField> {
+  const out = new Map<number, ThrowOnField>();
+  for (const r of results) for (const [id, t] of r.fieldThrows) if (!out.has(id)) out.set(id, t);
+  return out;
+}
+
+/** Every measured throw length over the results, by flight id. */
+export function lengthsOver(results: readonly ShotResult[]): Map<number, number> {
+  return new Map([...fieldThrowsOver(results)].map(([id, t]) => [id, t.m]));
 }
 
 /**
  * Throws and catches per named player, over throws released in the counted shots. Receivers the coach did not
  * set are the tracker's guess, so `completed` and `caught` lean on the coach having checked them.
  */
-export function throwStats(throws: readonly Throw[], shots: readonly Shot[], counted: ReadonlySet<number>): Map<string, ThrowStats> {
+export function throwStats(
+  throws: readonly Throw[],
+  shots: readonly Shot[],
+  counted: ReadonlySet<number>,
+  lengths: ReadonlyMap<number, number> = new Map(),
+): Map<string, ThrowStats> {
   const inCounted = (t: number) => shots.some((s) => counted.has(s.n) && s.start <= t && t < s.end);
   const out = new Map<string, ThrowStats>();
-  const row = (playerId: string) => out.get(playerId) ?? { playerId, thrown: 0, completed: 0, incomplete: 0, caught: 0 };
+  const row = (playerId: string): ThrowStats =>
+    out.get(playerId) ?? { playerId, thrown: 0, completed: 0, incomplete: 0, caught: 0, meanCompletedM: null, longestCompletedM: null };
+  const measured = new Map<string, number[]>();
   for (const t of throws) {
     if (!inCounted(t.releaseSec ?? t.startSec)) continue;
     const thrower = t.thrower.playerId;
@@ -243,7 +287,11 @@ export function throwStats(throws: readonly Throw[], shots: readonly Shot[], cou
       const r = row(thrower);
       r.thrown += 1;
       if (t.incomplete) r.incomplete += 1;
-      else if (receiver && receiver !== thrower) r.completed += 1;
+      else if (receiver && receiver !== thrower) {
+        r.completed += 1;
+        const m = lengths.get(t.flightId);
+        if (m !== undefined) measured.set(thrower, [...(measured.get(thrower) ?? []), m]);
+      }
       out.set(thrower, r);
     }
     if (receiver && receiver !== thrower) {
@@ -251,6 +299,11 @@ export function throwStats(throws: readonly Throw[], shots: readonly Shot[], cou
       r.caught += 1;
       out.set(receiver, r);
     }
+  }
+  for (const [playerId, ms] of measured) {
+    const r = out.get(playerId)!;
+    r.meanCompletedM = ms.reduce((s, m) => s + m, 0) / ms.length;
+    r.longestCompletedM = Math.max(...ms);
   }
   return out;
 }

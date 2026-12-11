@@ -6,6 +6,8 @@ import type { Box, TrackEnds } from "./labels";
 import { trailingVelocity } from "./links";
 import {
   APPEARANCE_METHOD,
+  REID_CLIP_METHOD,
+  REID_CLIP_VERSION,
   REID_METHOD,
   REID_VERSION,
   APPEARANCE_VERSION,
@@ -51,6 +53,13 @@ export interface PreparedRun {
   thumbs: Array<{ trackId: number; data: Buffer }>;
 }
 
+/**
+ * Most a chunk may unpack to. Real chunks (10 s of boxes and thumbnails) unpack to under 1 MB; a part may be
+ * 4 MB packed, and gzip can pack a thousand to one, so without a cap one upload could unpack to gigabytes and
+ * take the server down.
+ */
+export const MAX_CHUNK_UNPACKED_BYTES = 64 * 1024 * 1024;
+
 export class TrackingImportError extends Error {
   name = "TrackingImportError";
 }
@@ -67,7 +76,8 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   const method = header.pipeline.appearance;
   const known =
     (method?.method === APPEARANCE_METHOD && method.version === APPEARANCE_VERSION) ||
-    (method?.method === REID_METHOD && method.version === REID_VERSION);
+    (method?.method === REID_METHOD && method.version === REID_VERSION) ||
+    (method?.method === REID_CLIP_METHOD && method.version === REID_CLIP_VERSION);
   const looks = new Map(known ? header.tracks.map((t) => [t.track_id, t.appearance ?? null]) : []);
   const offField = new Map(header.tracks.flatMap((t) => (t.off_field ? [[t.track_id, t.off_field.reason] as const] : [])));
   const jersey = new Map(header.tracks.flatMap((t) => (t.jersey ? [[t.track_id, t.jersey.votes] as const] : [])));
@@ -81,9 +91,17 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
     // Errors name the chunk's file, as the coach sees it in the job's result folder.
     const file = chunkFileName(item.index);
     const data = await source.chunk(item.index);
+    let unpacked: Buffer;
+    try {
+      unpacked = gunzipSync(data, { maxOutputLength: MAX_CHUNK_UNPACKED_BYTES });
+    } catch (error) {
+      if (error instanceof RangeError || (error as { code?: string }).code === "ERR_BUFFER_TOO_LARGE")
+        throw new TrackingImportError(`${file} unpacks to more than ${MAX_CHUNK_UNPACKED_BYTES / 1024 / 1024} MB`);
+      throw new TrackingImportError(`${file} is not gzipped JSON`);
+    }
     let raw: unknown;
     try {
-      raw = JSON.parse(gunzipSync(data).toString("utf8"));
+      raw = JSON.parse(unpacked.toString("utf8"));
     } catch {
       throw new TrackingImportError(`${file} is not gzipped JSON`);
     }

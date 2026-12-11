@@ -27,6 +27,7 @@
  * were fitted on unbroken tracks of the 45 s drone test clip, the look defaults on the 10-26 practice;
  * `LinkParams` holds every number.
  */
+import type { AppearanceLinks } from "./schema";
 import { apply, invert, mul, type Mat3 } from "./field";
 import { labelAt, type Box, type Suggestion, type SuggestionOption, type TrackEnds, type TrackLabel } from "./labels";
 
@@ -193,9 +194,40 @@ export const REID_LOOKS: Pick<LinkParams, "lookSame" | "lookDiff" | "endLookMaxD
   endLookMaxDistance: 1,
 };
 
-/** The link numbers for a run, by the appearance method its tracks were read with (`pipeline.appearance`). */
-export function linkParamsFor(appearanceMethod: string | null | undefined): LinkParams {
-  return appearanceMethod === "reid-cnn" ? { ...DEFAULT_LINKS, ...REID_LOOKS } : DEFAULT_LINKS;
+/**
+ * The same for looks from CLIP fine-tuned on the names (`reid-clip`, `tracker reid-train --backbone clip`), fitted
+ * the same way on the 10-21 practice, which the model never trained on (tracker/scripts/reid-compare/fit_looks.py):
+ * 115 track halves and 625 co-visible pairs, model a6cae25cee43 trained on the other seven named films. Same and
+ * different players lie further apart than with a reid-cnn model on the same film (2.7 pooled sds against 2.3).
+ */
+export const REID_CLIP_LOOKS: Pick<LinkParams, "lookSame" | "lookDiff" | "endLookMaxDistance"> = {
+  lookSame: { mean: -0.72, sd: 0.47 },
+  lookDiff: { mean: 0.27, sd: 0.2 },
+  endLookMaxDistance: 0.9,
+};
+
+/** Fewest pairs of each kind for a model's own link numbers to be trusted over the method's defaults. */
+export const MIN_LINK_PAIRS = 30;
+
+/**
+ * The link numbers for a run, by the appearance method its tracks were read with (`pipeline.appearance`). A
+ * trained model that carries its own numbers (`pipeline.appearance.links`, fitted on a film it never trained on)
+ * uses them: a retrain spreads distances differently, and the defaults below were fitted on one model.
+ */
+export function linkParamsFor(appearanceMethod: string | null | undefined, links?: AppearanceLinks | null): LinkParams {
+  const base =
+    appearanceMethod === "reid-cnn"
+      ? { ...DEFAULT_LINKS, ...REID_LOOKS }
+      : appearanceMethod === "reid-clip"
+        ? { ...DEFAULT_LINKS, ...REID_CLIP_LOOKS }
+        : DEFAULT_LINKS;
+  if (base === DEFAULT_LINKS || !links || links.same_pairs < MIN_LINK_PAIRS || links.diff_pairs < MIN_LINK_PAIRS) return base;
+  return {
+    ...base,
+    lookSame: { mean: links.look_same.mean, sd: links.look_same.sd },
+    lookDiff: { mean: links.look_diff.mean, sd: links.look_diff.sd },
+    endLookMaxDistance: links.end_look_max_distance,
+  };
 }
 
 /** Frame edges a box can touch. */
