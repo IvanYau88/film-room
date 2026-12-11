@@ -116,3 +116,46 @@ export function goalStretches(
   }
   return out.sort((a, b) => a.from - b.from);
 }
+
+/** A mark the coach made this close to a stretch answers it. */
+export const GOAL_MATCH_SEC = 4;
+
+/** The stretches the coach has not answered yet: no goal or "not a goal" marked in or near them. */
+export function openStretches(stretches: readonly GoalStretch[], marks: readonly { atSec: number }[]): GoalStretch[] {
+  return stretches.filter((s) => !marks.some((m) => m.atSec >= s.from - GOAL_MATCH_SEC && m.atSec <= s.to + GOAL_MATCH_SEC));
+}
+
+/** A throw ending this close to where the coach marks a goal is the scoring throw. */
+const SCORING_THROW_SEC = 2;
+
+/**
+ * Who scored and who threw it, from the named throw ending nearest `atSec`, for the coach to check. A bobble
+ * shows as a short throw from the catcher to themselves; the assist is then the throw before it.
+ */
+export function prefillGoal(throws: readonly Throw[], atSec: number): { scorerId: string | null; assistId: string | null } {
+  const sorted = [...throws].sort((a, b) => a.endSec - b.endSec);
+  let best = -1;
+  for (const [k, t] of sorted.entries()) {
+    if (Math.abs(t.endSec - atSec) > SCORING_THROW_SEC || t.incomplete) continue;
+    if (best < 0 || Math.abs(t.endSec - atSec) < Math.abs(sorted[best]!.endSec - atSec)) best = k;
+  }
+  if (best < 0) return { scorerId: null, assistId: null };
+  const t = sorted[best]!;
+  const scorerId = t.receiver.playerId;
+  let assistId = t.thrower.playerId;
+  if (scorerId && assistId === scorerId) {
+    const before = sorted.slice(0, best).reverse().find((o) => !o.incomplete && o.receiver.playerId === scorerId);
+    assistId = before?.thrower.playerId ?? null;
+  }
+  return { scorerId, assistId: assistId === scorerId ? null : assistId };
+}
+
+/** Windows of film (YouTube time) to read throws in, each within a route's limit, overlapping so no throw is cut. */
+export function goalWindows(from: number, to: number, size = 300, overlap = 15): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  for (let start = from; start < to; start += size - overlap) {
+    out.push({ start, end: Math.min(to, start + size) });
+    if (start + size >= to) break;
+  }
+  return out;
+}
