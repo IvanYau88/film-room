@@ -19,14 +19,17 @@ interface Props {
   onPickThrower: (t: Throw, pick: number | { playerId: string } | null) => void;
   /** Set who caught it from the roster, "incomplete", or null to go back to the tracker's guess. */
   onPickReceiver: (t: Throw, receiver: { playerId: string } | "incomplete" | null) => void;
-  /** Whoever names players on the video (an admin): a coach picks the players from the lists only. */
+  /**
+   * An admin, who gets the film ready: names players on the video and corrects who threw and caught each
+   * throw. A coach reads the throws and drafts their clips.
+   */
   canNameBoxes: boolean;
 }
 
 const STATUS_TEXT: Record<ThrowStatus, string> = {
   drafted: "Drafted",
   ready: "Ready to draft",
-  "needs-names": "Pick the players",
+  "needs-names": "Players not named yet",
   "no-players": "No players near the disc",
 };
 
@@ -58,9 +61,9 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
     >
       <p className="mt-1 text-xs text-soft">
         Found from the disc&apos;s motion, so some are missed and a few are not throws. A clip is drafted only when both
-        players are named: {canNameBoxes ? "open a throw and click a box to name someone" : "pick them from the lists"}. The tracker&apos;s best guess at the thrower comes
-        first, with the other likely throwers offered next to it: pick one if it is them. The receiver is often wrong (the
-        tracker loses the disc in the catch), so set it from the list when it is.
+        players are named.
+        {canNameBoxes &&
+          " Open a throw and click a box to name someone. The tracker's best guess at the thrower comes first, with the other likely throwers offered next to it: pick one if it is them. The receiver is often wrong (the tracker loses the disc in the catch), so set it from the list when it is."}
       </p>
       <div className="mt-2">
         <ResizableList id="throws" label="throws">
@@ -68,7 +71,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
             {throws.map((t, i) => {
               const status = statuses[i]!;
               // Picking an unnamed candidate helps only someone who can then name it.
-              const alternatives = status === "drafted" ? [] : throwerAlternatives(t).filter((c) => canNameBoxes || c.playerId);
+              const alternatives = status === "drafted" || !canNameBoxes ? [] : throwerAlternatives(t);
               return (
                 <li key={t.flightId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
                   <button type="button" className="tnum font-mono text-accent underline" onClick={() => onPlay(t)} title="Play this throw">
@@ -88,7 +91,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                       {canNameBoxes ? "Name" : "Show"}
                     </button>
                   )}
-                  {status !== "drafted" && (
+                  {status !== "drafted" && canNameBoxes && (
                     <label className="flex items-center gap-1 text-xs text-soft">
                       <span>Thrown by</span>
                       <select
@@ -107,7 +110,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                       </select>
                     </label>
                   )}
-                  {status !== "drafted" && (
+                  {status !== "drafted" && canNameBoxes && (
                     <label className="flex items-center gap-1 text-xs text-soft">
                       <span>Caught by</span>
                       <select
@@ -130,6 +133,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                     </label>
                   )}
                   {status !== "drafted" &&
+                    canNameBoxes &&
                     t.nextThrower &&
                     !t.receiverPicked &&
                     t.receiver.playerId !== t.nextThrower &&

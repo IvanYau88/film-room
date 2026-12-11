@@ -51,7 +51,6 @@ const COACH_TRACKING = new Set([
   "GET films/[id]/tracking/field/metrics",
   "GET films/[id]/tracking/throws",
   "POST films/[id]/tracking/throws",
-  "PUT films/[id]/tracking/throws",
 ]);
 const ADMIN_ROUTES = new Set(["team/accounts/[id]/admin", "team/helper-keys", "team/helper-keys/[id]", "auth/view"]);
 /** Routes a coach reads but only an admin changes. */

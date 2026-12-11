@@ -1300,6 +1300,12 @@ test("a coach sees the film, names, map, stats and throws, without the tracking'
   }
   await page.getByRole("tab", { name: /^Map/ }).click();
   await expect(page.locator("[data-field-map]").getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
+  // Correcting who threw and caught each throw is getting the film ready too: a coach reads the throws.
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const throwList = page.locator('[data-fold="throws"]');
+  await expect(throwList.getByRole("listitem").first()).toBeVisible();
+  await expect(throwList.getByRole("combobox")).toHaveCount(0);
+  await expect(throwList.getByRole("button", { name: /\?$/ })).toHaveCount(0);
   // Goals: a coach reads them; finding and marking them is getting the film ready, an admin's work.
   await page.getByRole("tab", { name: /^Throws/ }).click();
   const goals = page.locator('[data-fold="goals"]');

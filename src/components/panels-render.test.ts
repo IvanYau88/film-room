@@ -99,7 +99,7 @@ describe("Throws panel", () => {
     expect(html).toContain("incomplete</span>");
   });
 
-  it("tells an admin to name the boxes, and a coach, who cannot, to pick from the lists", () => {
+  it("tells an admin to name the boxes and offers the lists; a coach only reads the throws", () => {
     const admin = render({}, []);
     expect(admin).toContain("Name the players");
     expect(admin).toContain("track 12");
@@ -107,8 +107,9 @@ describe("Throws panel", () => {
     expect(coach).not.toContain("Name the players");
     expect(coach).not.toContain("click a box");
     expect(coach).not.toMatch(/track \d/);
-    expect(coach).toContain("Pick the players");
-    expect(coach).toContain("pick them from the lists");
+    expect(coach).toContain("Players not named yet");
+    expect(coach).not.toContain("Thrown by");
+    expect(coach).not.toContain("Caught by");
     expect(coach).toContain("unnamed player");
   });
 });

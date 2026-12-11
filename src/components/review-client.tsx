@@ -898,7 +898,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     setNotice({
       text: admin
         ? "Paused on the release: click the thrower's and the receiver's boxes to name them."
-        : "Paused on the release: pick who threw it and who caught it in the Throws list.",
+        : "Paused on the release.",
     });
   };
 
