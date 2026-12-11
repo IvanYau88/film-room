@@ -41,6 +41,7 @@ import { useClipStrokes } from "@/hooks/use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
 import { FieldMap } from "./field-map";
 import { NamingProgressPanel } from "./naming-progress";
+import { StatsSoFarPanel } from "./stats-so-far";
 import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
@@ -1310,6 +1311,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               onGo={(t) => playerRef.current?.pauseAt(t)}
             />
           )}
+
+          {tracking?.run && <StatsSoFarPanel filmId={film.id} roster={roster} version={labelVersion} />}
 
           {tracking?.run && (
             <CrossingsPanel
