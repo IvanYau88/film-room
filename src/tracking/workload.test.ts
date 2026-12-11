@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ThrowOnField } from "./field-map";
 import type { Throw, ThrowEnd } from "./throws";
 import {
   lengthsOver,
@@ -14,6 +15,8 @@ import {
   type NamedMetrics,
   type Shot,
 } from "./workload";
+
+const onField = (flightId: number, m: number): ThrowOnField => ({ flightId, m, from: [0, 0], to: [m, 0], nearLanding: null });
 
 const metrics = (playerId: string | null, distanceM: number, topSpeedMs: number | null, fastRuns: number, mappedSec: number): NamedMetrics => ({
   trackId: 1,
@@ -155,8 +158,8 @@ describe("player stats", () => {
   });
 
   it("keeps each flight's length once across shots", () => {
-    const r1 = shotResult(a, [{ mappedShare: 1, seconds: 60, players: [], throwLengths: [{ flightId: 1, m: 20 }] }]);
-    const r2 = shotResult(b, [{ mappedShare: 1, seconds: 60, players: [], throwLengths: [{ flightId: 1, m: 25 }, { flightId: 2, m: 30 }] }]);
+    const r1 = shotResult(a, [{ mappedShare: 1, seconds: 60, players: [], fieldThrows: [onField(1, 20)] }]);
+    const r2 = shotResult(b, [{ mappedShare: 1, seconds: 60, players: [], fieldThrows: [onField(1, 25), onField(2, 30)] }]);
     expect(lengthsOver([r1, r2])).toEqual(new Map([[1, 20], [2, 30]]));
   });
 });

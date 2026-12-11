@@ -19,6 +19,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
 import type { SectionKind } from "@/lib/sections";
+import type { GoalSource, GoalTeam, GoalVerdict } from "@/lib/goals";
 import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
 import type { AnchorPoint, FieldId, Mat3, PitchSize, VenueMatch } from "@/tracking/field";
 import type { AnchorTrace } from "@/tracking/field-fit";
@@ -72,6 +73,26 @@ export const filmSections = pgTable(
     kind: text("kind").$type<SectionKind>().notNull(),
   },
   (t) => [index("film_sections_film_idx").on(t.filmId, t.startSec)],
+).enableRLS();
+
+/** Goals the coach marked on a film, and stretches they said held none, in YouTube seconds (`src/lib/goals.ts`). Coach-only. */
+export const filmGoals = pgTable(
+  "film_goals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    filmId: uuid("film_id")
+      .notNull()
+      .references(() => films.id, { onDelete: "cascade" }),
+    atSec: doublePrecision("at_sec").notNull(),
+    verdict: text("verdict").$type<GoalVerdict>().notNull(),
+    source: text("source").$type<GoalSource>().notNull(),
+    // A player taken off the roster leaves the goal standing: it still counts in the score.
+    scorerId: uuid("scorer_id").references(() => players.id, { onDelete: "set null" }),
+    assistId: uuid("assist_id").references(() => players.id, { onDelete: "set null" }),
+    team: text("team").$type<GoalTeam>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("film_goals_film_idx").on(t.filmId, t.atSec)],
 ).enableRLS();
 
 /**

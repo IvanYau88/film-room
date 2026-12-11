@@ -79,7 +79,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
             players: m.players,
             matchups: m.matchups,
             cuts: m.cuts,
-            throwLengths: m.throwLengths,
+            fieldThrows: m.fieldThrows,
             teams: m.teams,
           });
         }

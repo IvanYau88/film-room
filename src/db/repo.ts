@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, not, or, sql } from "drizzle-orm";
 import type { Account, AccountRole } from "@/auth/viewer";
+import type { FilmGoal } from "@/lib/goals";
 import type { Section } from "@/lib/sections";
 import { filmName } from "@/lib/film-title";
 import { uniqueSlug } from "@/lib/slug";
@@ -59,6 +60,7 @@ import {
   clipStrokes,
   fieldAnchors,
   filmSections,
+  filmGoals,
   detectorChecks,
   films,
   playerSummaries,
@@ -1348,6 +1350,35 @@ export function createRepo(db: Db) {
     async listSections(filmId: string): Promise<Section[]> {
       const rows = await db.select().from(filmSections).where(eq(filmSections.filmId, filmId)).orderBy(asc(filmSections.startSec));
       return rows.map(({ startSec, endSec, kind }) => ({ startSec, endSec, kind }));
+    },
+
+    async listGoals(filmId: string): Promise<FilmGoal[]> {
+      const rows = await db.select().from(filmGoals).where(eq(filmGoals.filmId, filmId)).orderBy(asc(filmGoals.atSec));
+      return rows.map(({ id, atSec, verdict, source, scorerId, assistId, team }) => ({ id, atSec, verdict, source, scorerId, assistId, team }));
+    },
+
+    /** Mark a goal (or a stretch that held none), or change one the coach marked before, by its id. */
+    async saveGoal(filmId: string, goal: Omit<FilmGoal, "id"> & { id?: string }): Promise<FilmGoal[] | false> {
+      const { id, ...values } = goal;
+      if (id) {
+        const changed = await db
+          .update(filmGoals)
+          .set(values)
+          .where(and(eq(filmGoals.filmId, filmId), eq(filmGoals.id, id)))
+          .returning({ id: filmGoals.id });
+        if (!changed.length) return false;
+      } else {
+        await db.insert(filmGoals).values({ filmId, ...values });
+      }
+      return repo.listGoals(filmId);
+    },
+
+    async deleteGoal(filmId: string, id: string): Promise<boolean> {
+      const gone = await db
+        .delete(filmGoals)
+        .where(and(eq(filmGoals.filmId, filmId), eq(filmGoals.id, id)))
+        .returning({ id: filmGoals.id });
+      return gone.length > 0;
     },
 
     async listDetectorChecks(filmId: string): Promise<DetectorCheck[]> {

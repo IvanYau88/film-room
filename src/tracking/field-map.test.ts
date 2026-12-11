@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS, type FrameMapping } from "./field";
-import { buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, throwLengths, markPairs, mirrors, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
+import { buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, throwsOnField, markPairs, mirrors, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
 import type { TrackingFrame } from "./schema";
 
 const field = FIELDS.wfdf;
@@ -165,9 +165,9 @@ describe("following a player", () => {
   });
 });
 
-describe("throw lengths", () => {
+describe("throws on the field", () => {
   const frames = [0, 1, 2, 3, 4].map((t) => frame(t, []));
-  const flight = (id: number, from: number, to: number, x0: number, x1: number) => ({
+  const flight = (id: number, from: number, to: number, x0: number, x1: number, receiver: number | null = null) => ({
     flight_id: id,
     first_t: from,
     last_t: to,
@@ -176,17 +176,34 @@ describe("throw lengths", () => {
       { t: (from + to) / 2, xy: [(x0 + x1) / 2, 0.25] as const },
       { t: to, xy: [x1, 0.2] as const },
     ],
-    receiver_track_id: null,
+    receiver_track_id: receiver,
     thrower_track_id: null,
   });
 
   it("measures each flight on the field from its first point to its last", () => {
-    const out = throwLengths([flight(1, 1, 2, 0.1, 0.4)], frames, frames.map(() => mapping), field);
-    expect(out).toEqual([{ flightId: 1, m: 30 }]);
+    const out = throwsOnField([flight(1, 1, 2, 0.1, 0.4)], frames, frames.map(() => mapping), field);
+    expect(out).toEqual([{ flightId: 1, m: 30, from: [10, 20], to: [40, 20], nearLanding: null }]);
   });
 
   it("leaves out flights running past the frames, and moments with no mapping", () => {
-    expect(throwLengths([flight(1, 3, 6, 0.1, 0.4)], frames, frames.map(() => mapping), field)).toEqual([]);
-    expect(throwLengths([flight(1, 1, 2, 0.1, 0.4)], frames, frames.map(() => null), field)).toEqual([]);
+    expect(throwsOnField([flight(1, 3, 6, 0.1, 0.4)], frames, frames.map(() => mapping), field)).toEqual([]);
+    expect(throwsOnField([flight(1, 1, 2, 0.1, 0.4)], frames, frames.map(() => null), field)).toEqual([]);
+  });
+
+  it("takes the catch at the receiver's feet, which are on the ground, rather than the disc in the air", () => {
+    const withReceiver = [0, 1, 2, 3, 4].map((t) => frame(t, [[7, 42, 24]]));
+    const [out] = throwsOnField([flight(1, 1, 2, 0.1, 0.4, 7)], withReceiver, withReceiver.map(() => mapping), field);
+    expect(out!.to[0]).toBeCloseTo(42);
+    expect(out!.to[1]).toBeCloseTo(24);
+  });
+
+  it("counts who stands near where a long throw lands when it is thrown", () => {
+    // Four people near the thrower at 10 m, two waiting near 85 m: a third of them near the landing.
+    const people: [number, number, number][] = [[1, 8, 10], [2, 10, 20], [3, 12, 5], [4, 14, 30], [5, 80, 15], [6, 88, 25]];
+    const lined = [0, 1, 2, 3, 4].map((t) => frame(t, people));
+    const [long] = throwsOnField([flight(1, 1, 2, 0.1, 0.85)], lined, lined.map(() => mapping), field);
+    expect(long!.nearLanding).toBeCloseTo(2 / 6);
+    const [short] = throwsOnField([flight(2, 1, 2, 0.1, 0.3)], lined, lined.map(() => mapping), field);
+    expect(short!.nearLanding).toBeNull();
   });
 });
