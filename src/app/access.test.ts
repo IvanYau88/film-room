@@ -49,6 +49,7 @@ const COACH_TRACKING = new Set([
   "GET films/[id]/tracking/field",
   "GET films/[id]/tracking/field/map",
   "GET films/[id]/tracking/field/metrics",
+  "GET films/[id]/tracking/stats-so-far",
   "GET films/[id]/tracking/throws",
   "POST films/[id]/tracking/throws",
 ]);
@@ -540,5 +541,15 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
     const asJosh = { role: "player" as const, accountId: null, username: "joel", player: (await repo.getPlayer(joel.id))! };
     expect((await loadPlayerPage(asJosh, "joel", repo, { tracking: true }))!.followClipIds).toEqual([clipId]);
     expect((await loadPlayerPage(asJosh, "joel", repo))!.followClipIds).toEqual([]);
+  });
+
+  it("gives the coach a player's numbers from the names so far, and the player none", async () => {
+    const asCoach = { role: "coach" as const, admin: false, viewingAsCoach: false, accountId: null, username: "coach" };
+    const soFar = (await loadPlayerPage(asCoach, "joel", repo, { tracking: true }))!.soFar!;
+    expect(soFar).toHaveLength(1);
+    expect(soFar[0]!.clips).toBeGreaterThan(0);
+    expect(soFar[0]!.namedPct).toBeGreaterThan(0);
+    const asJoel = { role: "player" as const, accountId: null, username: "joel", player: (await repo.getPlayer(joel.id))! };
+    expect(JSON.stringify(await loadPlayerPage(asJoel, "joel", repo, { tracking: true }))).not.toContain("namedPct");
   });
 });

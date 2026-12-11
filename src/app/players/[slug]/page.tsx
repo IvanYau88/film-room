@@ -5,6 +5,7 @@ import { cache } from "react";
 import { getViewer, pageViewer } from "@/auth/server";
 import { loadPlayerPage } from "@/auth/viewer";
 import { PlayerClient } from "@/components/player-client";
+import { PlayerSoFar } from "@/components/stats-so-far";
 import { getRepo } from "@/db";
 import { trackingConfig } from "@/tracking/server";
 
@@ -82,6 +83,7 @@ export default async function PlayerPage({ params, searchParams }: Props) {
           )}
         </div>
       </div>
+      {page.soFar && <PlayerSoFar films={page.soFar} />}
       <PlayerClient player={page.player} clips={page.clips} roster={page.roster} summary={page.summary} coach={page.coach} followClipIds={page.followClipIds} openClipId={clipId} preview={page.preview} />
     </div>
   );
