@@ -1,3 +1,4 @@
+import type { ThrowOnField } from "./field-map";
 import type { PlayerMetrics, Team, TeamMetrics } from "./field-metrics";
 import { addMatchups, type Matchup } from "./matchups";
 import type { Throw } from "./throws";
@@ -72,8 +73,8 @@ export interface ShotResult {
   cuts: Map<string, number>;
   /** Of those, how many had a timing grade and how many were on time (`cut-timing.ts`). */
   cutTiming: Map<string, { graded: number; onTime: number }>;
-  /** How far each disc flight in the shot went on the field, metres, by flight id (`throwLengths`). */
-  throwLengths: Map<number, number>;
+  /** Each disc flight in the shot on the field, by flight id (`throwsOnField`). */
+  fieldThrows: Map<number, ThrowOnField>;
   /** Per team: spacing, space control and open space, averaged over the shot's mapped time. */
   teams: Record<Team, TeamMetrics>;
 }
@@ -85,7 +86,7 @@ export interface ShotPart {
   players: NamedMetrics[];
   matchups?: Matchup[];
   cuts?: { playerId: string; n: number; graded?: number; onTime?: number }[];
-  throwLengths?: { flightId: number; m: number }[];
+  fieldThrows?: ThrowOnField[];
   teams?: Record<Team, TeamMetrics>;
 }
 
@@ -108,7 +109,7 @@ export function shotResult(shot: Shot, parts: ShotPart[]): ShotResult {
   const players = new Map<string, ShotWork>();
   const cuts = new Map<string, number>();
   const cutTiming = new Map<string, { graded: number; onTime: number }>();
-  const lengths = new Map<number, number>();
+  const fieldThrows = new Map<number, ThrowOnField>();
   let mapped = 0;
   let seconds = 0;
   for (const part of parts) {
@@ -121,7 +122,7 @@ export function shotResult(shot: Shot, parts: ShotPart[]): ShotResult {
       t.onTime += c.onTime ?? 0;
       cutTiming.set(c.playerId, t);
     }
-    for (const l of part.throwLengths ?? []) if (!lengths.has(l.flightId)) lengths.set(l.flightId, l.m);
+    for (const t of part.fieldThrows ?? []) if (!fieldThrows.has(t.flightId)) fieldThrows.set(t.flightId, t);
     for (const p of part.players) {
       if (!p.playerId) continue;
       const w = players.get(p.playerId) ?? { distanceM: 0, topSpeedMs: null, fastRuns: 0, mappedSec: 0 };
@@ -144,7 +145,7 @@ export function shotResult(shot: Shot, parts: ShotPart[]): ShotResult {
     matchups: addMatchups(parts.map((p) => p.matchups ?? [])),
     cuts,
     cutTiming,
-    throwLengths: lengths,
+    fieldThrows,
     teams: { A: team("A"), B: team("B") },
   };
 }
@@ -251,11 +252,16 @@ export interface ThrowStats {
   longestCompletedM: number | null;
 }
 
+/** Every throw on the field over the results, by flight id. */
+export function fieldThrowsOver(results: readonly ShotResult[]): Map<number, ThrowOnField> {
+  const out = new Map<number, ThrowOnField>();
+  for (const r of results) for (const [id, t] of r.fieldThrows) if (!out.has(id)) out.set(id, t);
+  return out;
+}
+
 /** Every measured throw length over the results, by flight id. */
 export function lengthsOver(results: readonly ShotResult[]): Map<number, number> {
-  const out = new Map<number, number>();
-  for (const r of results) for (const [id, m] of r.throwLengths ?? []) if (!out.has(id)) out.set(id, m);
-  return out;
+  return new Map([...fieldThrowsOver(results)].map(([id, t]) => [id, t.m]));
 }
 
 /**

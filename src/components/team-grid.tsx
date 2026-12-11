@@ -74,7 +74,7 @@ export function TeamGrid({ players, mix }: { players: { id: string; name: string
           const n = m?.total ?? 0;
           return (
             <li key={p.id}>
-              <Link href={`/players/${p.slug}`} className="flex min-h-16 flex-col justify-center gap-1 glass glass-hover rounded-xl px-3.5 py-2.5">
+              <Link href={`/players/${p.slug}`} className="flex min-h-16 flex-col justify-center gap-1 panel panel-link rounded-xl px-3.5 py-2.5">
                 <span className="text-lg font-semibold tracking-tight">{p.name}</span>
                 <span className={`text-sm ${n ? "text-soft" : "text-soft/70"}`}>
                   {n} {n === 1 ? "clip" : "clips"}

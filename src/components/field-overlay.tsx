@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { useApi } from "@/hooks/use-load";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
 import type { AnchorPoint, FieldId, Landmark, PitchSize, Vec2 } from "@/tracking/field";
@@ -68,8 +70,6 @@ export function FieldOverlay({
   onClick,
   onMove,
 }: Props) {
-  const [view, setView] = useState<{ key: string; view: View } | null>(null);
-  const [error, setError] = useState<string | null>(null);
   // The mark being dragged, where it is now (saved to the draft when let go).
   const [dragging, setDragging] = useState<{ landmark: Landmark["id"]; at: Vec2 } | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -80,24 +80,16 @@ export function FieldOverlay({
   const key = `${version}@${at}${only ? `#${only}` : ""}`;
   const want = paused && showLines && !draft;
 
-  useEffect(() => {
-    if (!want || view?.key === key) return;
-    const ctrl = new AbortController();
-    api<View>(`/api/films/${filmId}/tracking/field/view?at=${at}${only ? `&anchor=${only}` : ""}`, { signal: ctrl.signal })
-      .then((v) => {
-        setError(null);
-        setView({ key, view: v });
-      })
-      .catch((e: unknown) => {
-        if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : "Could not load the field");
-      });
-    return () => ctrl.abort();
-  }, [want, key, at, filmId, view?.key, only]);
+  const fieldView = useApi<View>(want ? `/api/films/${filmId}/tracking/field/view?at=${at}${only ? `&anchor=${only}` : ""}` : null, {
+    version: key,
+    failure: "Could not load the field",
+  });
+  const error = fieldView.error;
 
   if (!paused && showLines && !draft) return <LiveFieldLines filmId={filmId} run={run} nowSec={nowSec} player={player} version={version} />;
   if (!paused || (!showLines && !draft)) return null;
   const rect = contentRect(run.width, run.height);
-  const shown = !draft && view?.key === key ? view.view : null;
+  const shown = !draft ? (fieldView.data ?? null) : null;
   const markAt = (p: { landmark: Landmark["id"]; image: Vec2 }) => (dragging?.landmark === p.landmark ? dragging.at : p.image);
   // The hint takes the first corner with no mark in it, so it never covers a mark or its label.
   const hintCorner =
@@ -298,15 +290,14 @@ function LiveFieldLines({
     }
   }, [filmId, start, version]);
 
-  useEffect(() => {
+  useAnimationFrameEffect(() => {
     const canvas = canvasRef.current;
     const host = hostRef.current;
     const ctx = canvas?.getContext("2d");
-    if (!canvas || !host || !ctx) return;
+    if (!canvas || !host || !ctx) return null;
     const clock = new PlaybackClock();
     const rect = contentRect(run.width, run.height);
     let size = { w: 0, h: 0, dpr: 1 };
-    let raf = 0;
     // The lines of the frame last drawn, so a frame's projection is worked out once.
     let drawn: { m: LiveMappings; k: number; lines: [Vec2, Vec2][] | null } | null = null;
     const resize = () => {
@@ -322,7 +313,6 @@ function LiveFieldLines({
     observer.observe(host);
 
     const tick = (ms: number) => {
-      raf = requestAnimationFrame(tick);
       const p = player.current;
       if (!p) return;
       clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
@@ -353,11 +343,7 @@ function LiveFieldLines({
       ctx.stroke();
       ctx.restore();
     };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-    };
+    return { frame: tick, stop: () => observer.disconnect() };
   }, [player, run.width, run.height, maxGapSec, version]);
 
   return (

@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { likelySwaps, swapChecksOf } from "@/tracking/swaps";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
 /** Likely swaps across the film (`swaps.ts`), surest first, in YouTube time. Empty until `tracker reid` ran. */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);

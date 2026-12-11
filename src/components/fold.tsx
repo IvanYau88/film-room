@@ -26,7 +26,7 @@ export function Fold({
   children: ReactNode;
 }) {
   return (
-    <details open data-fold={id} aria-label={label} className={`glass group/fold rounded-xl p-3 ${className}`}>
+    <details open data-fold={id} aria-label={label} className={`panel group/fold rounded-xl p-3 ${className}`}>
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
         <span className="flex min-w-0 items-baseline gap-2">
           <span aria-hidden className="inline-block w-3 shrink-0 text-[0.6875rem] text-soft transition-transform group-open/fold:rotate-90">

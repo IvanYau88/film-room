@@ -7,7 +7,7 @@ import { findNumbers, withJersey } from "@/tracking/numbers";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor, overlap } from "@/tracking/links";
 import { learnLooks } from "@/tracking/look-metric";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import type { FindList } from "@/tracking/types";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
 
@@ -64,7 +64,7 @@ const playerParam = (req: Request) => {
 
 /** "Find all of <name>": unnamed tracks across the film likely to be that player, most likely first. */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const player = playerParam(req);
   const repo = await getRepo();
@@ -79,7 +79,7 @@ const bodySchema = z.object({ playerId: z.uuid(), accept: trackIds, reject: trac
  * rejected ones, then answer the list again (naming more tracks can find more).
  */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, bodySchema);
   const repo = await getRepo();

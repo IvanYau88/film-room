@@ -14,7 +14,7 @@ export interface TabInfo {
 /** The row of tabs under the video: only the open tab's panels show, so each is one click away. */
 export function ReviewTabs({ tabs, tab, onTab, className = "" }: { tabs: TabInfo[]; tab: ReviewTab; onTab: (t: ReviewTab) => void; className?: string }) {
   return (
-    <div role="tablist" aria-label="Review panels" className={`flex gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)] ${className}`}>
+    <div role="tablist" aria-label="Review panels" className={`flex flex-wrap gap-x-1 shadow-[inset_0_-1px_0_var(--color-line)] ${className}`}>
       {tabs.map((t) => (
         <button
           key={t.key}

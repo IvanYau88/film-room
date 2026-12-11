@@ -78,7 +78,7 @@ describe("accounts", () => {
 
   it("are unique by username and never hand out the hash except for sign-in", async () => {
     const a = (await make("alice"))!;
-    expect(a).toEqual({ id: a.id, username: "alice", role: null, playerId: null, sessionVersion: 1 });
+    expect(a).toEqual({ id: a.id, username: "alice", role: null, playerId: null, admin: false, sessionVersion: 1 });
     expect(await make("alice")).toBeNull();
     expect(await repo.findAccountForSignIn("alice")).toEqual({ account: a, passwordHash: "hash" });
     expect(await repo.findAccountForSignIn("nobody")).toBeNull();
@@ -90,8 +90,28 @@ describe("accounts", () => {
     expect((await repo.joinTeam(b.id, "player"))?.role).toBe("player");
     const joel = (await repo.getPlayerBySlug("joel"))!;
     await repo.linkAccount(b.id, joel.id);
-    expect(await repo.joinTeam(b.id, "coach")).toMatchObject({ role: "coach", playerId: null });
+    // The team's first coach is its admin, so a new team always has one.
+    expect(await repo.joinTeam(b.id, "coach")).toMatchObject({ role: "coach", playerId: null, admin: true });
     expect((await repo.joinTeam(b.id, "player"))?.role).toBe("coach");
+  });
+
+  it("admins: later coaches join as plain coaches, an admin makes them admins, and the last admin stays one", async () => {
+    const g = (await make("gina"))!;
+    expect(await repo.joinTeam(g.id, "coach")).toMatchObject({ role: "coach", admin: false });
+    const bob = (await repo.findAccountForSignIn("bob"))!.account;
+    expect(await repo.setAdmin(bob.id, false)).toBeNull();
+    expect(await repo.setAdmin(g.id, true)).toMatchObject({ admin: true, sessionVersion: g.sessionVersion });
+    expect(await repo.setAdmin(bob.id, false)).toMatchObject({ admin: false });
+    expect(await repo.setAdmin(g.id, false)).toBeNull();
+    // Only a coach can be an admin, and taking an admin off the team ends it.
+    const h = (await make("hank", "player"))!;
+    expect(await repo.setAdmin(h.id, true)).toBeNull();
+    expect(await repo.setAdmin(bob.id, true)).toMatchObject({ admin: true });
+    expect(await repo.removeFromTeam(g.id)).toBe(true);
+    expect(await repo.getAccount(g.id)).toMatchObject({ role: null, admin: false });
+    expect((await repo.joinTeam(g.id, "coach"))?.admin).toBe(false);
+    await repo.removeFromTeam(g.id);
+    await repo.removeFromTeam(h.id);
   });
 
   it("link one account per roster player, only for player accounts, and unlink when the player is deleted", async () => {
@@ -216,6 +236,30 @@ describe("clips and per-player pages", () => {
     await repo.deleteFilm(film.id);
     expect(await repo.getClip(clip.id)).toBeNull();
   });
+
+  it("keeps a clip's players when a stale screen also sends one taken off the roster", async () => {
+    const film = await repo.createFilm({ title: "stale", youtubeId: "stalescreen", filmedOn: "2026-03-29" });
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    const gone = await repo.createPlayer("Gone Soon");
+    const clip = await repo.createClip(film.id, { startSec: 1, endSec: 5, tag: "coaching", playerIds: [joel.id, gone.id] });
+    await repo.deletePlayer(gone.id);
+
+    const saved = await repo.updateClip(clip.id, { note: "new", playerIds: [joel.id, gone.id] });
+    expect(saved).toMatchObject({ note: "new", playerIds: [joel.id] });
+    const made = await repo.createClip(film.id, { startSec: 6, endSec: 9, tag: "coaching", playerIds: [joel.id, gone.id] });
+    expect(made.playerIds).toEqual([joel.id]);
+  });
+
+  it("changes nothing on a clip when saving its players fails", async () => {
+    const film = await repo.createFilm({ title: "failed save", youtubeId: "failed_save", filmedOn: "2026-03-29" });
+    const joel = (await repo.getPlayerBySlug("joel"))!;
+    const clip = await repo.createClip(film.id, { startSec: 1, endSec: 5, tag: "coaching", note: "old", playerIds: [joel.id] });
+
+    await expect(repo.updateClip(clip.id, { note: "new", playerIds: ["not-a-player-id"] })).rejects.toThrow();
+    expect(await repo.getClip(clip.id)).toMatchObject({ note: "old", playerIds: [joel.id] });
+    await expect(repo.createClip(film.id, { startSec: 6, endSec: 9, tag: "coaching", playerIds: ["not-a-player-id"] })).rejects.toThrow();
+    expect(await repo.listFilmClips(film.id)).toHaveLength(1);
+  });
 });
 
 describe("strokes", () => {
@@ -252,7 +296,9 @@ describe("strokes", () => {
     expect(await repo.saveStroke(randomUUID(), stroke())).toBe("no-clip");
     expect(await repo.saveStroke(a.id, s)).toBe("saved");
     expect(await repo.saveStroke(b.id, s)).toBe("taken");
-    for (let i = 0; i < MAX_CLIP_STROKES; i++) await repo.saveStroke(b.id, stroke());
+    // Filled to the limit in one insert: a save per stroke is 300 transactions, past the time limit on a busy machine.
+    await handle.db.insert(clipStrokes).values(Array.from({ length: MAX_CLIP_STROKES - 1 }, () => ({ ...stroke(), clipId: b.id })));
+    expect(await repo.saveStroke(b.id, stroke())).toBe("saved");
     expect(await repo.saveStroke(b.id, stroke())).toBe("full");
     expect((await repo.listStrokes(b.id))).toHaveLength(MAX_CLIP_STROKES);
   });
@@ -349,5 +395,35 @@ describe("practice sections", () => {
     expect(await repo.deleteDetectorCheck(film.id, again[0]!.id)).toBe(false);
     await repo.deleteFilm(film.id);
     expect(await repo.listDetectorChecks(film.id)).toEqual([]);
+  });
+});
+
+describe("goals", () => {
+  it("keeps the coach's goals in film order, changes and removes them, and drops them with the film", async () => {
+    const film = await repo.createFilm({ title: "Goals", youtubeId: "dQw4w9WgXcQ", filmedOn: "2026-11-11" });
+    const scorer = await repo.createPlayer("Goal Scorer");
+    const thrower = await repo.createPlayer("Goal Thrower");
+    expect(await repo.listGoals(film.id)).toEqual([]);
+    await repo.saveGoal(film.id, { atSec: 501.8, verdict: "goal", source: "pull", scorerId: scorer.id, assistId: thrower.id, team: "us" });
+    const saved = await repo.saveGoal(film.id, { atSec: 240, verdict: "not_goal", source: "cut", scorerId: null, assistId: null, team: null });
+    expect(saved).not.toBe(false);
+    const [notGoal, goal] = saved as Exclude<typeof saved, false>;
+    expect([notGoal!.atSec, notGoal!.verdict, goal!.atSec, goal!.scorerId, goal!.team]).toEqual([240, "not_goal", 501.8, scorer.id, "us"]);
+    const changed = await repo.saveGoal(film.id, { ...goal!, atSec: 499.5, assistId: null });
+    expect((changed as Exclude<typeof changed, false>).map((g) => [g.atSec, g.assistId])).toEqual([[240, null], [499.5, null]]);
+    expect(await repo.saveGoal(film.id, { ...goal!, id: randomUUID() })).toBe(false);
+    expect(await repo.deleteGoal(film.id, notGoal!.id)).toBe(true);
+    expect(await repo.deleteGoal(film.id, notGoal!.id)).toBe(false);
+    await repo.deleteFilm(film.id);
+    expect(await repo.listGoals(film.id)).toEqual([]);
+  });
+
+  it("keeps a goal in the score when its scorer leaves the roster", async () => {
+    const film = await repo.createFilm({ title: "Goals roster", youtubeId: "dQw4w9WgXcQ", filmedOn: "2026-11-11" });
+    const scorer = await repo.createPlayer("Leaving Scorer");
+    await repo.saveGoal(film.id, { atSec: 10, verdict: "goal", source: "added", scorerId: scorer.id, assistId: null, team: "us" });
+    await repo.deletePlayer(scorer.id);
+    expect((await repo.listGoals(film.id)).map((g) => [g.verdict, g.scorerId])).toEqual([["goal", null]]);
+    await repo.deleteFilm(film.id);
   });
 });

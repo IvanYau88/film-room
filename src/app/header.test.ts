@@ -16,7 +16,7 @@ async function nameLink(state: SignedIn): Promise<string> {
   return match[0];
 }
 
-const account = { id: "a1", username: "sam", role: null, playerId: null, sessionVersion: 1 };
+const account = { id: "a1", username: "sam", role: null, playerId: null, admin: false, sessionVersion: 1 };
 
 describe("Header", () => {
   it("shows no divider before the name when there are no nav links (waiting)", async () => {
@@ -27,7 +27,7 @@ describe("Header", () => {
   it("divides the name from the coach's nav links", async () => {
     const link = await nameLink({
       account: { ...account, role: "coach" },
-      viewer: { role: "coach", accountId: "a1", username: "sam" },
+      viewer: { role: "coach", admin: false, viewingAsCoach: false, accountId: "a1", username: "sam" },
       waitingFor: null,
     });
     expect(link).toMatch(/\bborder-l\b/);

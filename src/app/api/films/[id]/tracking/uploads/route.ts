@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { isRequestActive } from "@/tracking/types";
 import { stageHeader } from "@/tracking/staging";
 import { HttpError, isUuid, route, type Ctx } from "../../../../_lib";
@@ -12,7 +12,7 @@ import { HttpError, isUuid, route, type Ctx } from "../../../../_lib";
  * browser upload is refused (409) rather than having the two replace each other's staged parts.
  */
 export const POST = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
   if (!isUuid(id) || !(await repo.getFilm(id))) throw new HttpError(404, "Film not found");

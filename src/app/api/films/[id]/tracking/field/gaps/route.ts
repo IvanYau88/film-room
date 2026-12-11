@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { carryAnchors } from "@/tracking/field";
 import { fieldGaps } from "@/tracking/field-gaps";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
 
 /**
@@ -11,7 +11,7 @@ import { HttpError, route, type Ctx } from "../../../../../_lib";
  * says when one waits inside it.
  */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);

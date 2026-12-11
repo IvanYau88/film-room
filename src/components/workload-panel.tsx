@@ -42,6 +42,8 @@ interface Props {
   throws?: Throw[];
   /** A game against another team: the player numbers are for our team only. */
   ourTeamOnly?: boolean;
+  /** An admin is told how to map the field and name players; a coach, who cannot, only what is missing. */
+  admin: boolean;
   onGo: (t: number) => void;
 }
 
@@ -50,7 +52,7 @@ interface Props {
  * Workload by point: each drone shot measured on the field map, and per named player the points played, distance,
  * top speed and fast runs over the shots the coach counts (drills and breaks unticked).
  */
-export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [], sections = [], throws = [], ourTeamOnly = false, onGo }: Props) {
+export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [], sections = [], throws = [], ourTeamOnly = false, admin, onGo }: Props) {
   const [units] = useUnits();
   const dist = (m: number | null) => (m === null ? "-" : formatDistance(m, units));
   const [results, setResults] = useState<ShotResult[]>([]);
@@ -77,7 +79,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
             players: m.players,
             matchups: m.matchups,
             cuts: m.cuts,
-            throwLengths: m.throwLengths,
+            fieldThrows: m.fieldThrows,
             teams: m.teams,
           });
         }
@@ -125,7 +127,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
       <p className="mt-1 text-xs text-soft">
         Each drone shot is usually a point. Untick drills and breaks. Numbers are for named players, on the field map only, and
         are estimates; a fast run is {formatSpeed(FAST_RUN_MS, units, 0, "km/h")} or more.
-        {!anchored && " Map the field first (Field tab)."}
+        {!anchored && (admin ? " Map the field first (Field tab)." : " There are no numbers until an admin maps the field.")}
         {anchored && anchorTimes.length > 0 && ` ${shots.filter((s) => anchorTimes.some((t) => t >= s.start && t < s.end)).length} of ${shots.length} shots have field lines.`}
       </p>
       {progress && <p className="mt-1 text-xs text-soft">{progress}</p>}
@@ -156,7 +158,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
                   field mapped
                 </span>
               ) : (
-                <span className="text-soft" title="No field lines in this shot yet: anchor a frame in it (Field tab)">
+                <span className="text-soft" title={admin ? "No field lines in this shot yet: anchor a frame in it (Field tab)" : "No field lines in this shot yet"}>
                   no field
                 </span>
               )}
@@ -167,8 +169,8 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
       </ul>
       {unmapped.length > 0 && (
         <p className="mt-1 text-xs text-soft">
-          Shot{unmapped.length === 1 ? "" : "s"} {unmapped.join(", ")} {unmapped.length === 1 ? "is" : "are"} mostly off the field map: anchor
-          the field there for its numbers.
+          Shot{unmapped.length === 1 ? "" : "s"} {unmapped.join(", ")} {unmapped.length === 1 ? "is" : "are"} mostly off the field map
+          {admin ? `: anchor the field there for ${unmapped.length === 1 ? "its" : "their"} numbers.` : ", so most numbers are missing there."}
         </p>
       )}
 
@@ -229,7 +231,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
       {lines.rows.length > 0 && lines.shots.length > 1 && <LinesTable lines={lines} names={names} onGo={onGo} />}
       {teamRows.length > 0 && <TeamsTable rows={teamRows} onGo={onGo} />}
       {results.length > 0 && rows.length === 0 && !progress && (
-        <p className="mt-2 text-xs text-soft">No named players on the field map in the counted shots yet. Name players first.</p>
+        <p className="mt-2 text-xs text-soft">No named players on the field map in the counted shots yet.{admin && " Name players first."}</p>
       )}
     </Fold>
   );

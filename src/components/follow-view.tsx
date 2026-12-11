@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useLoad } from "@/hooks/use-load";
+import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { loadOverlayFrames } from "./overlay-frames";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
@@ -49,9 +51,19 @@ async function loadFrames(filmId: string, from: number, to: number): Promise<Ove
  */
 export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickFile, throws = [], onClose }: Props) {
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
-  const [rawFrames, setFrames] = useState<OverlayFrame[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [playerId, setPlayerId] = useState<string | null>(null);
+  const framesLoad = useLoad(`${filmId}:${clip.startSec}:${clip.endSec}`, () => loadFrames(filmId, clip.startSec - 1, clip.endSec + 1), {
+    failure: "Could not load tracking",
+  });
+  const rawFrames = framesLoad.data ?? null;
+  const error = framesLoad.error;
+  // The coach's pick (undefined until they make one), else the clip's first player on screen, else anyone on screen.
+  const [picked, setPlayerId] = useState<string | null | undefined>(undefined);
+  const firstPlayer = useMemo(() => {
+    if (!rawFrames) return null;
+    const present = playersInFrames(rawFrames);
+    return clip.playerIds.find((id) => present.includes(id)) ?? present[0] ?? null;
+  }, [rawFrames, clip.playerIds]);
+  const playerId = picked !== undefined ? picked : firstPlayer;
   const [follow, setFollow] = useState(true);
   const [showBoxes, setShowBoxes] = useState(true);
   const [playing, setPlaying] = useState(false);
@@ -72,21 +84,6 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
       rawFrames && (embed ? rawFrames.map((f) => ({ ...f, boxes: f.boxes.map((b) => ({ ...b, box: intoPlayerBox(b.box, rect) })) })) : rawFrames),
     [rawFrames, embed, rect],
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    loadFrames(filmId, clip.startSec - 1, clip.endSec + 1)
-      .then((f) => {
-        if (cancelled) return;
-        setFrames(f);
-        const present = playersInFrames(f);
-        setPlayerId(clip.playerIds.find((id) => present.includes(id)) ?? present[0] ?? null);
-      })
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load tracking"));
-    return () => {
-      cancelled = true;
-    };
-  }, [filmId, clip.startSec, clip.endSec, clip.playerIds]);
 
   const path = useMemo(() => (frames && playerId ? pathOf(frames, playerId) : []), [frames, playerId]);
   const throwsRef = useRef(throws);
@@ -129,9 +126,8 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
   };
 
   // The render loop: read the clock, move the camera, draw the boxes.
-  useEffect(() => {
-    if (!frames) return;
-    let raf = 0;
+  useAnimationFrameEffect(() => {
+    if (!frames) return null;
     let lastNow = performance.now();
     const draw = (now: number) => {
       const dt = (now - lastNow) / 1000;
@@ -211,10 +207,8 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
           ctx.stroke();
         }
       }
-      raf = requestAnimationFrame(draw);
     };
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
+    return draw;
   }, [frames, run.youtubeOffsetSec, clip.endSec, camera, names, embed, embedClock, rect]);
 
   // Play the clip from YouTube as soon as the tracking is in (the player holds this until it is ready).
@@ -244,7 +238,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
 
   const aspect = embed ? "16 / 9" : `${run.width} / ${run.height}`;
   return (
-    <section aria-label="Follow player" className="glass glass-accent rounded-xl p-3">
+    <section aria-label="Follow player" className="panel panel-focus rounded-xl p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
           Follow player <span className="font-normal text-soft">{formatRange({ start: clip.startSec, end: clip.endSec })}</span>

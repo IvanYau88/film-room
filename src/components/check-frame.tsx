@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { loadOverlayFrames } from "./overlay-frames";
 import { formatTime } from "@/lib/clip-range";
 import { boxFromCorners, hiddenReasons, type CheckBox, type DetectorCheck, type HiddenReason } from "@/tracking/detector-checks";
@@ -317,22 +317,17 @@ export function DetectorTrainingPanel({
   onDelete: (c: DetectorCheck) => void;
   onGo: (t: number) => void;
 }) {
-  const [suggested, setSuggested] = useState<{ t: number; signals: number }[]>([]);
   // Read again after each check, so a checked moment drops off the list.
-  useEffect(() => {
-    let cancelled = false;
-    api<{ frames: { t: number; signals: number }[] }>(`/api/films/${filmId}/tracking/checks/suggest`)
-      .then((r) => !cancelled && setSuggested(r.frames))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [filmId, checks.length]);
+  const suggestions = useApi<{ frames: { t: number; signals: number }[] }>(`/api/films/${filmId}/tracking/checks/suggest`, {
+    version: checks.length,
+    keep: true,
+  });
+  const suggested = suggestions.data?.frames ?? [];
   const added = checks.reduce((s, c) => s + c.added, 0);
   const removed = checks.reduce((s, c) => s + c.removed, 0);
   const people = draft ? draftResult(draft) : null;
   return (
-    <details data-fold="train-detector" className="glass rounded-xl p-3 text-sm">
+    <details data-fold="train-detector" className="panel rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">
         Train the detector{" "}
         <span className="font-normal text-soft">

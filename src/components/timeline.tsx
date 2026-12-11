@@ -75,7 +75,7 @@ export function Timeline({ durationSec, nowSec, clips, activeId, markStart, onSe
         })}
         {markStart !== null && (
           <div aria-hidden className="absolute inset-y-0 w-0.5 bg-ink/60" style={{ left: pct(markStart) }}>
-            <span className="absolute -top-0 left-0.5 rounded-br bg-ink px-1 text-[10px] font-semibold text-chalk">In</span>
+            <span className="absolute -top-0 left-0.5 rounded-br bg-ink px-1 text-[11px] font-semibold text-chalk">In</span>
           </div>
         )}
         <div aria-hidden className="pointer-events-none absolute inset-y-0 w-0.5 bg-ink" style={{ left: pct(nowSec) }}>

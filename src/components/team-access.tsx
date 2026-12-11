@@ -20,8 +20,23 @@ function useOrigin(): string {
   );
 }
 
-/** Coach: the team invite link, and every account on the team. */
-export function TeamAccess({ invite, accounts, roster, selfId }: { invite: string | null; accounts: TeamAccount[]; roster: RosterName[]; selfId: string | null }) {
+/**
+ * Coach: the team invite link, and every account on the team. `admin`: the one looking is an admin, who
+ * also sets which coaches are admins and is the only one who can reset or remove an admin.
+ */
+export function TeamAccess({
+  invite,
+  accounts,
+  roster,
+  selfId,
+  admin,
+}: {
+  invite: string | null;
+  accounts: TeamAccount[];
+  roster: RosterName[];
+  selfId: string | null;
+  admin: boolean;
+}) {
   return (
     <section aria-labelledby="team-login-heading" className="mt-10 space-y-6">
       <div>
@@ -33,7 +48,7 @@ export function TeamAccess({ invite, accounts, roster, selfId }: { invite: strin
         </p>
       </div>
       <InvitePanel invite={invite} />
-      <AccountList accounts={accounts} roster={roster} selfId={selfId} />
+      <AccountList accounts={accounts} roster={roster} selfId={selfId} admin={admin} />
     </section>
   );
 }
@@ -71,7 +86,7 @@ function InvitePanel({ invite }: { invite: string | null }) {
   }
 
   return (
-    <div className="glass rounded-2xl p-4">
+    <div className="panel rounded-2xl p-4">
       <h3 className="font-medium">Invite link</h3>
       {invite ? (
         <>
@@ -118,15 +133,16 @@ function InvitePanel({ invite }: { invite: string | null }) {
   );
 }
 
-function AccountList({ accounts, roster, selfId }: { accounts: TeamAccount[]; roster: RosterName[]; selfId: string | null }) {
+function AccountList({ accounts, roster, selfId, admin }: { accounts: TeamAccount[]; roster: RosterName[]; selfId: string | null; admin: boolean }) {
   // Accounts still waiting for a name come first: they are the coach's to-do list.
   const sorted = [...accounts].sort((a, b) => Number(isUnlinked(b)) - Number(isUnlinked(a)));
   const linkedTo = new Map(accounts.filter((a) => a.player).map((a) => [a.player!.id, a.username]));
   const waiting = accounts.filter(isUnlinked).length;
   const players = accounts.filter((a) => a.role === "player").length;
+  const admins = accounts.filter((a) => a.admin).length;
 
   return (
-    <div className="glass rounded-2xl p-4">
+    <div className="panel rounded-2xl p-4">
       <h3 className="font-medium">Accounts</h3>
       <p className="mt-1 text-sm text-soft">
         {players === 0
@@ -138,7 +154,17 @@ function AccountList({ accounts, roster, selfId }: { accounts: TeamAccount[]; ro
       {accounts.length > 0 && (
         <ul className="mt-3 divide-y divide-line">
           {sorted.map((a) => (
-            <AccountRow key={a.id} account={a} roster={roster} linkedTo={linkedTo} self={a.id === selfId} />
+            <AccountRow
+              key={a.id}
+              account={a}
+              roster={roster}
+              linkedTo={linkedTo}
+              self={a.id === selfId}
+              // An admin sets who else is one; the last admin stays one, so the team always has one.
+              canSetAdmin={admin && a.role === "coach" && !(a.admin && admins <= 1)}
+              // Only an admin resets or removes an admin: a new password would make a coach one.
+              canManage={admin || !a.admin}
+            />
           ))}
         </ul>
       )}
@@ -148,7 +174,21 @@ function AccountList({ accounts, roster, selfId }: { accounts: TeamAccount[]; ro
 
 const isUnlinked = (a: TeamAccount) => a.role === "player" && !a.player;
 
-function AccountRow({ account, roster, linkedTo, self }: { account: TeamAccount; roster: RosterName[]; linkedTo: Map<string, string>; self: boolean }) {
+function AccountRow({
+  account,
+  roster,
+  linkedTo,
+  self,
+  canSetAdmin,
+  canManage,
+}: {
+  account: TeamAccount;
+  roster: RosterName[];
+  linkedTo: Map<string, string>;
+  self: boolean;
+  canSetAdmin: boolean;
+  canManage: boolean;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -181,6 +221,17 @@ function AccountRow({ account, roster, linkedTo, self }: { account: TeamAccount;
     });
   };
 
+  const setAdmin = (admin: boolean) => {
+    const what = admin
+      ? `Make ${account.username} an admin? They also name players on the video, set up the field and see the tracking, and can make other coaches admins.`
+      : `Make ${self ? "yourself" : account.username} a coach? ${self ? "You" : "They"} keep reviewing film and making clips, but no longer see the tracking's setup.`;
+    if (!confirm(what)) return;
+    void call(async () => {
+      await api(`/api/team/accounts/${account.id}/admin`, { method: "PUT", body: { admin } });
+      router.refresh();
+    });
+  };
+
   const remove = () => {
     const what = account.role === "coach" ? "They lose coach access" : "They no longer see their clips";
     if (!confirm(`Take ${account.username} off the team? ${what} and are signed out. Their roster name and clips stay.`)) return;
@@ -198,7 +249,7 @@ function AccountRow({ account, roster, linkedTo, self }: { account: TeamAccount;
             {account.username}
           </p>
           <p className="text-sm text-soft">
-            {account.role === "coach" ? "Coach" : account.player ? "Player" : <span className="font-medium text-coaching">Needs a roster name</span>}
+            {account.role === "coach" ? (account.admin ? "Admin" : "Coach") : account.player ? "Player" : <span className="font-medium text-coaching">Needs a roster name</span>}
             {self && " (you)"}
           </p>
         </div>
@@ -222,14 +273,23 @@ function AccountRow({ account, roster, linkedTo, self }: { account: TeamAccount;
             })}
           </select>
         )}
-        {!self && (
-          <div className="flex gap-2">
-            <button type="button" className={btn} disabled={busy} onClick={reset}>
-              Reset password
-            </button>
-            <button type="button" className={btnDanger} disabled={busy} onClick={remove} aria-label={`Take ${account.username} off the team`}>
-              Remove
-            </button>
+        {(canSetAdmin || (!self && canManage)) && (
+          <div className="flex flex-wrap gap-2">
+            {canSetAdmin && (
+              <button type="button" className={btn} disabled={busy} onClick={() => setAdmin(!account.admin)}>
+                {account.admin ? "Make coach" : "Make admin"}
+              </button>
+            )}
+            {!self && canManage && (
+              <>
+                <button type="button" className={btn} disabled={busy} onClick={reset}>
+                  Reset password
+                </button>
+                <button type="button" className={btnDanger} disabled={busy} onClick={remove} aria-label={`Take ${account.username} off the team`}>
+                  Remove
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>

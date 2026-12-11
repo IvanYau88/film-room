@@ -31,7 +31,7 @@ export function SectionsPanel({ sections, nowSec, durationSec, busy, onSave, onG
   };
 
   return (
-    <details data-fold="practice-sections" className="glass rounded-xl p-3 text-sm">
+    <details data-fold="practice-sections" className="panel rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">
         Practice sections{" "}
         <span className="font-normal text-soft">

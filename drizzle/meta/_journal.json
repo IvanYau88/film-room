@@ -197,6 +197,20 @@
       "when": 1796246261088,
       "tag": "0027_jersey_numbers",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796852149206,
+      "tag": "0028_account_admin",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797016286567,
+      "tag": "0029_film_goals",
+      "breakpoints": true
     }
   ]
 }

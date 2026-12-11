@@ -4,7 +4,7 @@ import type { SetupStep } from "@/lib/first-run";
 /** The Films page before the first film: the setup steps in order, with the ones already done ticked. */
 export function FirstRun({ steps }: { steps: SetupStep[] }) {
   return (
-    <ol className="glass space-y-3 rounded-2xl p-5" aria-label="Getting started">
+    <ol className="panel space-y-3 rounded-2xl p-5" aria-label="Getting started">
       {steps.map((s, k) => (
         <li key={s.key} className="flex gap-3" data-step={s.key} data-done={s.done || undefined}>
           <span

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { fakeYouTube } from "./fake-youtube";
+import { fakePlayers, fakeYouTube } from "./fake-youtube";
 
 // The pages a coach uses, signed in as the development coach on the seeded film (e2e/seed.ts). Each page must
 // render with no console error (a hydration mismatch is one: it re-renders the page and drops the theme), keep
@@ -31,8 +31,46 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
+/** Every page's requests still waiting for an answer, counted from the test's start (`beforeEach`). */
+const inFlight = new WeakMap<Page, Set<unknown>>();
+
+function countRequests(page: Page) {
+  const pending = new Set<unknown>();
+  inFlight.set(page, pending);
+  page.on("request", (r) => pending.add(r));
+  page.on("requestfinished", (r) => pending.delete(r));
+  page.on("requestfailed", (r) => pending.delete(r));
+}
+
+/**
+ * The page is loaded and no request has been open for half a second: Playwright's "networkidle", counted from
+ * the requests themselves. Its own also waits for every frame to report idle, and an empty frame added late
+ * (the magnifier's second player) sometimes never does on CI, so that wait never ended.
+ */
+async function networkQuiet(page: Page, quietMs = 500) {
+  await page.waitForLoadState("load");
+  const pending = inFlight.get(page)!;
+  await new Promise<void>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      clearTimeout(timer);
+      if (pending.size > 0) return;
+      timer = setTimeout(() => {
+        page.off("request", check);
+        page.off("requestfinished", check);
+        page.off("requestfailed", check);
+        resolve();
+      }, quietMs);
+    };
+    page.on("request", check);
+    page.on("requestfinished", check);
+    page.on("requestfailed", check);
+    check();
+  });
+}
+
 async function settle(page: Page) {
-  await page.waitForLoadState("networkidle");
+  await networkQuiet(page);
   await page.waitForTimeout(500);
 }
 
@@ -46,8 +84,9 @@ async function checkPage(page: Page, name: string) {
 }
 
 test.beforeEach(async ({ page, context }) => {
+  countRequests(page);
   await context.route(OFFSITE, (route) => route.abort());
-  const res = await page.request.post("/api/auth/dev", { data: { as: "coach" } });
+  const res = await page.request.post("/api/auth/dev", { data: { as: "admin" } });
   expect(res.ok()).toBe(true);
 });
 
@@ -258,6 +297,7 @@ test("mark end is the highlighted step only after a start is marked", async ({ p
 test("team page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/players");
+  await expect(page.getByRole("heading", { name: "Tracking helpers" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   // Each card: clips, the latest film with one, and the mix of kinds (one positive, one coaching point).
   const cards = page.getByRole("listitem");
@@ -339,6 +379,7 @@ test("player page", async ({ page }) => {
 test("a copied clip link opens the player page on that clip", async ({ page, context }) => {
   const errors = watchErrors(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await fakeYouTube(page);
   await page.goto(`/players/${seed.playerSlug}`);
   const card = page.locator("[id^=clip-]", { hasText: "Face the thrower" });
   await card.getByRole("button", { name: "Copy link" }).click();
@@ -349,6 +390,8 @@ test("a copied clip link opens the player page on that clip", async ({ page, con
   await page.goto(link);
   await expect(page.getByText("Tap a clip to play it here.")).toHaveCount(0);
   await expect(page.getByText(/ - 0:30/)).toBeVisible();
+  // Once the player is ready, the clip loads into it from its start (0:30).
+  await expect.poll(async () => (await fakePlayers(page)).find((p) => !p.muted)?.time ?? 0).toBeGreaterThanOrEqual(30);
   await checkPage(page, "player-clip-link");
   expect(errors).toEqual([]);
 });
@@ -978,6 +1021,31 @@ test("dragging or clicking a placed mark never places the next one", async ({ pa
   expect(errors).toEqual([]);
 });
 
+test("the magnifier shows the picked player on the paused frame", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const main = async () => (await fakePlayers(page)).find((p) => !p.muted);
+  await page.keyboard.press(" ");
+  await expect.poll(async () => (await main())?.time ?? 0).toBeGreaterThan(0.3);
+  await page.keyboard.press(" ");
+  await expect.poll(async () => (await main())?.state).toBe(2);
+  await page.getByRole("button", { name: /track \d+$/ }).first().click();
+  // The magnifier is a second, muted embed. YouTube starts playing a video seeked before it has played, so it has to
+  // end up paused, on the main video's frame.
+  await expect
+    .poll(async () => {
+      const players = await fakePlayers(page);
+      const video = players.find((p) => !p.muted);
+      const loupe = players.find((p) => p.muted);
+      return video && loupe ? { paused: loupe.state === 2, sameFrame: Math.abs(loupe.time - video.time) < 0.1 } : null;
+    })
+    .toEqual({ paused: true, sameFrame: true });
+  await checkPage(page, "magnifier");
+  expect(errors).toEqual([]);
+});
+
 test("zoom in on a player with the scroll wheel while naming, and back out", async ({ page }) => {
   const errors = watchErrors(page);
   await fakeYouTube(page);
@@ -1207,6 +1275,122 @@ test("a film added with tracking ticked is queued for the helper right away", as
   expect(errors).toEqual([]);
 });
 
+/** Requests the server refused: a screen must not ask for what the one signed in may not have. */
+function watchRefused(page: Page): string[] {
+  const refused: string[] = [];
+  page.on("response", (r) => {
+    if (r.status() === 403) refused.push(`${r.request().method()} ${new URL(r.url()).pathname}`);
+  });
+  return refused;
+}
+
+test("a coach sees the film, names, map, stats and throws, without the tracking's setup", async ({ page }) => {
+  const errors = watchErrors(page);
+  const refused = watchRefused(page);
+  expect((await page.request.post("/api/auth/dev", { data: { as: "coach" } })).ok()).toBe(true);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Films" })).toBeVisible();
+  await expect(page.getByText("Track players as soon as a film is added")).toHaveCount(0);
+  await expect(page.getByText(/% named/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "View as coach" })).toHaveCount(0);
+  await checkPage(page, "coach-films");
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const tabs = (await page.getByRole("tab").allTextContents()).map((t) => t.trim().match(/^[A-Za-z]+/)?.[0]);
+  expect(tabs).not.toContain("Name");
+  expect(tabs).not.toContain("Field");
+  expect(tabs).toEqual(expect.arrayContaining(["Throws", "Map", "Stats"]));
+  // The names show on the paused video, with nothing to click to name anyone.
+  await expect(page.getByText("Click a player to name them")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Who is this\?/ })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Follow a player" })).toBeVisible();
+  await checkPage(page, "coach-review");
+  for (const name of ["Throws", "Map", "Stats"]) {
+    await page.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+    await checkPage(page, `coach-review-${name.toLowerCase()}`);
+  }
+  // Nothing points a coach at naming or field setup, which only an admin can do.
+  for (const name of ["Throws", "Stats"]) {
+    await page.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+    const panel = page.locator(`[data-tab="${name.toLowerCase()}"]`);
+    await expect(panel).toBeVisible();
+    await expect(panel).not.toContainText(/Name the players|click a box|track \d|Field tab|anchor/);
+    await expect(panel.locator('[title*="Field tab"]')).toHaveCount(0);
+  }
+  await page.getByRole("tab", { name: /^Map/ }).click();
+  await expect(page.locator("[data-field-map]").getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
+  // Goals: the app looks for them in the throws, the coach marks one, and it counts in Stats.
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const goals = page.locator('[data-fold="goals"]');
+  await goals.getByRole("button", { name: "Find goals" }).click();
+  await expect(goals.getByRole("button", { name: "Find goals again" })).toBeVisible();
+  await expect(goals.getByRole("alert")).toHaveCount(0);
+  await goals.getByRole("button", { name: /^Add a goal at / }).click();
+  await goals.getByLabel("Scored by").selectOption({ label: "Adeola" });
+  await goals.getByRole("button", { name: "Mark goal" }).click();
+  await expect(goals.getByRole("listitem").filter({ hasText: "Adeola" })).toHaveCount(1);
+  await checkPage(page, "coach-review-goals");
+  await page.getByRole("tab", { name: /^Stats/ }).click();
+  await expect(page.locator('[data-fold="scoring"]').getByRole("row", { name: /Adeola\s*1\s*0/ })).toBeVisible();
+  await checkPage(page, "coach-review-scoring");
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  await goals.getByRole("listitem").filter({ hasText: "Adeola" }).getByRole("button", { name: "Remove" }).click();
+  await expect(goals.getByText("Adeola")).toHaveCount(0);
+  // The Team page: the admins are marked, and a coach cannot reset or remove one.
+  await page.goto("/players");
+  const admin = page.getByRole("listitem").filter({ hasText: "Admin" });
+  await expect(page.getByRole("button", { name: "Make admin" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Tracking helpers" })).toHaveCount(0);
+  if ((await admin.count()) > 0) await expect(admin.getByRole("button", { name: "Reset password" })).toHaveCount(0);
+  await checkPage(page, "coach-team");
+  expect(refused).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("an admin sees the app as a coach does, and goes back", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await expect(page.getByRole("tab", { name: /^Name/ })).toBeVisible();
+  await page.getByRole("button", { name: "View as coach" }).click();
+  const banner = page.getByRole("status").filter({ hasText: "You are seeing Film Room as a coach sees it." });
+  await expect(banner).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Name/ })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: /^Map/ })).toBeVisible();
+  await checkPage(page, "admin-as-coach");
+  // It lasts across pages until the admin goes back.
+  await page.goto("/");
+  await expect(banner).toBeVisible();
+  await banner.getByRole("button", { name: "Back to admin view" }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "View as coach" })).toBeVisible();
+  await page.goto(`/films/${seed.filmId}`);
+  await expect(page.getByRole("tab", { name: /^Name/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("an admin sees a player's page as the player does, without marking anything watched", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  await page.getByRole("link", { name: "View as player" }).click();
+  await expect(page).toHaveURL((url) => url.pathname === `/players/${seed.playerSlug}` && url.search === "?view=player");
+  const banner = page.getByRole("status").filter({ hasText: /page as .* sees it\./ });
+  await expect(banner).toBeVisible();
+  await expect(page.getByText("Good cut", { exact: true })).toBeVisible();
+  // Other tests add clips to this player, so the count is read, not assumed.
+  const watched = page.locator("[data-watched]");
+  await expect(watched).toHaveText(/^0 of \d+ watched$/);
+  const before = await watched.textContent();
+  await checkPage(page, "admin-as-player");
+  await page.getByRole("button", { name: /^Play clip/ }).first().click();
+  // The clip is playing (the line under the video names it), and still nothing counts as watched.
+  await expect(page.getByText("Tap a clip to play it here.")).toHaveCount(0);
+  await expect(watched).toHaveText(before!);
+  await banner.getByRole("link", { name: "Back to your view" }).click();
+  await expect(page.getByRole("link", { name: "View as player" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("edit roster and account pages", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/roster");
@@ -1224,7 +1408,8 @@ test("signed out: the sign-in page and an invite link that no longer works", asy
   await context.clearCookies();
   await page.goto("/sign-in");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign in as the coach" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in as the admin" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in as a coach" })).toBeVisible();
   await checkPage(page, "sign-in");
   await page.goto("/join/not-a-current-code");
   await expect(page.getByRole("heading", { name: "Join the team" })).toBeVisible();

@@ -14,7 +14,7 @@ const isFilmId = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
 /** The review screen: coach only. */
 export default async function FilmPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  await coachPage(`/films/${id}`);
+  const viewer = await coachPage(`/films/${id}`);
   if (!isFilmId(id)) notFound();
   const repo = await getRepo();
   // Tracking is off by default; with it off the page is exactly as before.
@@ -50,6 +50,7 @@ export default async function FilmPage({ params }: { params: Promise<{ id: strin
       teams={otherTeams(players)}
       speech={resolveSpeechConfig(process.env)}
       tracking={tracking}
+      admin={viewer.admin}
     />
   );
 }

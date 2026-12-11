@@ -11,7 +11,7 @@ import { ClipCard } from "./clip-card";
 import { FollowFrame } from "./follow-frame";
 import { StrokeLayer } from "./stroke-layer";
 import { SummaryPanel } from "./summary-panel";
-import { useClipStrokes } from "./use-clip-strokes";
+import { useClipStrokes } from "@/hooks/use-clip-strokes";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 import { btn, field } from "./ui";
 import { SpeedControl, useSpeed } from "./speed-control";
@@ -38,6 +38,8 @@ interface Props {
   followClipIds?: string[];
   /** A shared link's clip (`?clip=<id>`): played as the page opens, if it is one of this player's. */
   openClipId?: string | null;
+  /** An admin looking at the page as the player sees it: playing a clip marks nothing watched in this browser. */
+  preview?: boolean;
 }
 
 /** The link that opens a player's page on one clip. */
@@ -45,11 +47,13 @@ export function clipLink(origin: string, path: string, clipId: string): string {
   return `${origin}${path}?clip=${encodeURIComponent(clipId)}`;
 }
 
-export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [], openClipId = null }: Props) {
+export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [], openClipId = null, preview = false }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const speed = useSpeed();
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [nowPlaying, setNowPlaying] = useState<ClipWithFilm | null>(null);
+  // A shared link's clip is the page's clip from the first render; it loads into the player once that is ready.
+  const [linked] = useState(() => (openClipId ? (clips.find((c) => c.id === openClipId) ?? null) : null));
+  const [activeId, setActiveId] = useState<string | null>(linked?.id ?? null);
+  const [nowPlaying, setNowPlaying] = useState<ClipWithFilm | null>(linked);
   // Bumped on every play, so the clip's paused-frame drawings pause playback again.
   const [pass, setPass] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -62,7 +66,12 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   // Clips played in this browser; NOT_READ on the server and during hydration, so nothing is marked new there.
   const [watched, setWatched] = useStoredSetting(watchedClips, NOT_READ);
   const seen = useMemo(() => (watched === NOT_READ ? null : new Set(watched)), [watched]);
-  const markWatched = useCallback((id: string) => setWatched(addWatched(watchedClips.get(), id)), [setWatched]);
+  const markWatched = useCallback(
+    (id: string) => {
+      if (!preview) setWatched(addWatched(watchedClips.get(), id));
+    },
+    [setWatched, preview],
+  );
   const newCount = seen ? clips.filter((c) => !seen.has(c.id)).length : 0;
   // Which kind of clip the list shows (and Play all plays); null for all of them.
   const [only, setOnly] = useState<ClipTag | null>(null);
@@ -148,19 +157,13 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     else if (queueAt !== null) playAt(queueAt + 1);
   };
 
-  // A shared link opens on its clip, once.
+  // YouTube reports ready more than once; the linked clip plays on the first.
   const opened = useRef(false);
-  useEffect(() => {
-    if (opened.current || !openClipId) return;
-    const clip = clips.find((c) => c.id === openClipId);
-    if (!clip) return;
-    // After the first render, so the player and the list are on the page to load into and scroll to.
-    const t = setTimeout(() => {
-      opened.current = true;
-      play(clip);
-    }, 0);
-    return () => clearTimeout(t);
-  }, [openClipId, clips, play]);
+  const playerReady = () => {
+    if (opened.current || !linked) return;
+    opened.current = true;
+    play(linked);
+  };
 
   const copyLink = async (clip: { id: string }) => {
     try {
@@ -347,7 +350,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
         )}
         {/* Kept mounted while following, so going back to a normal clip does not rebuild the embed. */}
         <div className={following ? "hidden" : undefined}>
-          <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId} onClipEnd={clipEnded} rate={speed}>
+          <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId} onReady={playerReady} onClipEnd={clipEnded} rate={speed}>
             {/* The coach's drawings on the clip, replayed in time with it; read-only here. */}
             <StrokeLayer player={playerRef} strokes={(nowPlaying && strokes.get(nowPlaying.id)) || NO_STROKES} pass={pass} />
           </YouTubePlayer>

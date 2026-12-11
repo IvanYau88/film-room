@@ -44,7 +44,7 @@ export default async function JoinPage({ params }: Props) {
             You are signed in as <span className="font-medium text-ink">{signedIn.account?.username}</span>. Join to see your clips once your coach links you to
             your name.
           </p>
-          <div className="mt-5 glass rounded-2xl p-4">
+          <div className="mt-5 panel rounded-2xl p-4">
             <JoinTeamForm code={code} />
           </div>
         </>

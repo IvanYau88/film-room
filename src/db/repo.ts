@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, not, or, sql } from "drizzle-orm";
 import type { Account, AccountRole } from "@/auth/viewer";
+import type { FilmGoal } from "@/lib/goals";
 import type { Section } from "@/lib/sections";
 import { filmName } from "@/lib/film-title";
 import { uniqueSlug } from "@/lib/slug";
@@ -59,6 +60,7 @@ import {
   clipStrokes,
   fieldAnchors,
   filmSections,
+  filmGoals,
   detectorChecks,
   films,
   playerSummaries,
@@ -99,6 +101,7 @@ const toAccount = (r: AccountRow): Account => ({
   username: r.username,
   role: r.role,
   playerId: r.playerId,
+  admin: r.admin,
   sessionVersion: r.sessionVersion,
 });
 
@@ -464,14 +467,12 @@ export function createRepo(db: Db) {
     return rows.map((r) => toClip(r, byClip.get(r.id) ?? []));
   }
 
-  async function setClipPlayers(clipId: string, playerIds: string[]) {
-    await db.delete(clipPlayers).where(eq(clipPlayers.clipId, clipId));
-    if (playerIds.length) {
-      await db
-        .insert(clipPlayers)
-        .values([...new Set(playerIds)].map((playerId) => ({ clipId, playerId })))
-        .onConflictDoNothing();
-    }
+  /** Inside the clip's own transaction, so a failed save never leaves a clip without its players. */
+  async function setClipPlayers(tx: Tx, clipId: string, playerIds: string[]) {
+    await tx.delete(clipPlayers).where(eq(clipPlayers.clipId, clipId));
+    // A screen opened before a player was taken off the roster still sends them: they are left out.
+    const onRoster = await tx.select({ id: players.id }).from(players).where(inArray(players.id, playerIds));
+    if (onRoster.length) await tx.insert(clipPlayers).values(onRoster.map((p) => ({ clipId, playerId: p.id })));
   }
 
   const repo = {
@@ -600,34 +601,38 @@ export function createRepo(db: Db) {
     },
 
     async createClip(filmId: string, data: NewClip): Promise<Clip> {
-      const [row] = await db
-        .insert(clips)
-        .values({
-          filmId,
-          startSec: data.startSec,
-          endSec: data.endSec,
-          tag: data.tag,
-          note: data.note ?? "",
-          coachNote: data.coachNote ?? "",
-          status: data.status ?? "accepted",
-          source: data.source ?? "manual",
-          transcript: data.transcript ?? null,
-          unresolved: data.unresolved ?? [],
-        })
-        .returning();
-      await setClipPlayers(row!.id, data.playerIds ?? []);
-      return (await repo.getClip(row!.id))!;
+      const id = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(clips)
+          .values({
+            filmId,
+            startSec: data.startSec,
+            endSec: data.endSec,
+            tag: data.tag,
+            note: data.note ?? "",
+            coachNote: data.coachNote ?? "",
+            status: data.status ?? "accepted",
+            source: data.source ?? "manual",
+            transcript: data.transcript ?? null,
+            unresolved: data.unresolved ?? [],
+          })
+          .returning({ id: clips.id });
+        await setClipPlayers(tx, row!.id, data.playerIds ?? []);
+        return row!.id;
+      });
+      return (await repo.getClip(id))!;
     },
 
     async updateClip(id: string, patch: ClipPatch): Promise<Clip | null> {
       const { playerIds, ...fields } = patch;
-      const [row] = await db
-        .update(clips)
-        .set({ ...fields, updatedAt: new Date() })
-        .where(eq(clips.id, id))
-        .returning();
-      if (!row) return null;
-      if (playerIds) await setClipPlayers(id, playerIds);
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(clips)
+          .set({ ...fields, updatedAt: new Date() })
+          .where(eq(clips.id, id))
+          .returning({ id: clips.id });
+        if (row && playerIds) await setClipPlayers(tx, id, playerIds);
+      });
       return repo.getClip(id);
     },
 
@@ -1347,6 +1352,35 @@ export function createRepo(db: Db) {
       return rows.map(({ startSec, endSec, kind }) => ({ startSec, endSec, kind }));
     },
 
+    async listGoals(filmId: string): Promise<FilmGoal[]> {
+      const rows = await db.select().from(filmGoals).where(eq(filmGoals.filmId, filmId)).orderBy(asc(filmGoals.atSec));
+      return rows.map(({ id, atSec, verdict, source, scorerId, assistId, team }) => ({ id, atSec, verdict, source, scorerId, assistId, team }));
+    },
+
+    /** Mark a goal (or a stretch that held none), or change one the coach marked before, by its id. */
+    async saveGoal(filmId: string, goal: Omit<FilmGoal, "id"> & { id?: string }): Promise<FilmGoal[] | false> {
+      const { id, ...values } = goal;
+      if (id) {
+        const changed = await db
+          .update(filmGoals)
+          .set(values)
+          .where(and(eq(filmGoals.filmId, filmId), eq(filmGoals.id, id)))
+          .returning({ id: filmGoals.id });
+        if (!changed.length) return false;
+      } else {
+        await db.insert(filmGoals).values({ filmId, ...values });
+      }
+      return repo.listGoals(filmId);
+    },
+
+    async deleteGoal(filmId: string, id: string): Promise<boolean> {
+      const gone = await db
+        .delete(filmGoals)
+        .where(and(eq(filmGoals.filmId, filmId), eq(filmGoals.id, id)))
+        .returning({ id: filmGoals.id });
+      return gone.length > 0;
+    },
+
     async listDetectorChecks(filmId: string): Promise<DetectorCheck[]> {
       const rows = await db.select().from(detectorChecks).where(eq(detectorChecks.filmId, filmId)).orderBy(asc(detectorChecks.t));
       return rows.map(({ id, t, boxes, unsure, added, removed }) => ({ id, t, boxes, unsure, added, removed }));
@@ -1518,7 +1552,15 @@ export function createRepo(db: Db) {
      */
     async joinTeam(accountId: string, role: AccountRole): Promise<Account | null> {
       if (role === "coach") {
-        await db.update(accounts).set({ role: "coach", playerId: null }).where(eq(accounts.id, accountId));
+        // The team's first coach is its admin, so a new team always has one; later coaches start as plain coaches.
+        await db.transaction(async (tx) => {
+          const [anyAdmin] = await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.admin, true)).limit(1);
+          const [me] = await tx.select({ admin: accounts.admin }).from(accounts).where(eq(accounts.id, accountId));
+          await tx
+            .update(accounts)
+            .set({ role: "coach", playerId: null, admin: (me?.admin ?? false) || !anyAdmin })
+            .where(eq(accounts.id, accountId));
+        });
       } else {
         await db.update(accounts).set({ role: "player" }).where(and(eq(accounts.id, accountId), isNull(accounts.role)));
       }
@@ -1537,6 +1579,7 @@ export function createRepo(db: Db) {
         id: a.id,
         username: a.username,
         role: a.role!,
+        admin: a.admin,
         player: a.playerId && playerName !== null ? { id: a.playerId, name: playerName } : null,
         createdAt: a.createdAt.toISOString(),
       }));
@@ -1564,10 +1607,34 @@ export function createRepo(db: Db) {
     async removeFromTeam(accountId: string): Promise<boolean> {
       const rows = await db
         .update(accounts)
-        .set({ role: null, playerId: null, sessionVersion: sql`${accounts.sessionVersion} + 1` })
+        .set({ role: null, playerId: null, admin: false, sessionVersion: sql`${accounts.sessionVersion} + 1` })
         .where(and(eq(accounts.id, accountId), isNotNull(accounts.role)))
         .returning({ id: accounts.id });
       return rows.length > 0;
+    },
+
+    /**
+     * Make a coach an admin, or an admin a plain coach. Null when there is no such coach, and when it would
+     * leave the team with no admin (the last one cannot stop being one).
+     */
+    async setAdmin(accountId: string, admin: boolean): Promise<Account | null> {
+      return db.transaction(async (tx) => {
+        if (!admin) {
+          const others = await tx
+            .select({ id: accounts.id })
+            .from(accounts)
+            .where(and(eq(accounts.admin, true), ne(accounts.id, accountId)))
+            .limit(1);
+          if (!others.length) return null;
+        }
+        const [row] = await tx
+          .update(accounts)
+          // No sign-out needed: the role is looked up on every request (`resolveSession`).
+          .set({ admin })
+          .where(and(eq(accounts.id, accountId), eq(accounts.role, "coach")))
+          .returning();
+        return row ? toAccount(row) : null;
+      });
     },
 
     async getInviteCode(): Promise<string | null> {

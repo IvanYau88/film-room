@@ -1,5 +1,5 @@
 import { getRepo } from "@/db";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
 
 /**
@@ -7,7 +7,7 @@ import { HttpError, route, type Ctx } from "../../../../../_lib";
  * browser may keep a picture only as long as the run it came from.
  */
 export const GET = route(async (req: Request, { params }: Ctx<"id" | "trackId">) => {
-  await requireCoach();
+  await requireAdmin();
   const { id, trackId } = await params;
   const track = Number(trackId);
   if (!Number.isInteger(track) || track < 1) throw new HttpError(404, "No such track");

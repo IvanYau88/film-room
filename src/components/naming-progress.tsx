@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { useState } from "react";
+import { useApi } from "@/hooks/use-load";
 import { formatTime } from "@/lib/clip-range";
 import { SECTION_KINDS, SECTION_LABELS, sectionOver, type Section, type SectionKind } from "@/lib/sections";
 import type { Player } from "@/lib/types";
@@ -26,20 +26,13 @@ const minutes = (sec: number) => `${(sec / 60).toFixed(1)} min`;
  * and a button to the shot with the most left to name.
  */
 export function NamingProgressPanel({ filmId, roster, version, sections = [], onGo }: Props) {
-  const [data, setData] = useState<NamingProgress | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data, error } = useApi<NamingProgress>(`/api/films/${filmId}/tracking/progress`, {
+    version,
+    failure: "Could not read the naming progress",
+    keep: true,
+  });
   const [only_, setOnly] = useState<SectionKind | "all" | null>(null);
   const names = new Map(roster.map((p) => [p.id, p.name]));
-
-  useEffect(() => {
-    let cancelled = false;
-    api<NamingProgress>(`/api/films/${filmId}/tracking/progress`)
-      .then((d) => !cancelled && setData(d))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not read the naming progress"));
-    return () => {
-      cancelled = true;
-    };
-  }, [filmId, version]);
 
   if (error) {
     return (
@@ -56,7 +49,7 @@ export function NamingProgressPanel({ filmId, roster, version, sections = [], on
   const unnamed = roster.filter((p) => !data.players.some((x) => x.playerId === p.id));
 
   return (
-    <details data-fold="naming-progress" className="glass rounded-xl p-3 text-sm">
+    <details data-fold="naming-progress" className="panel rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-ink">
         Naming progress <span className="font-normal text-soft">({pct(data.namedSec, data.trackedSec)}% of tracked time named)</span>
       </summary>

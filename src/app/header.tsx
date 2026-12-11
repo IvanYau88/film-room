@@ -3,6 +3,7 @@ import { getSignedIn } from "@/auth/server";
 import { NavLink } from "@/components/nav-link";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UnitsToggle } from "@/components/units";
+import { CoachViewBanner, ViewAsCoach } from "@/components/view-switch";
 
 export async function Header() {
   const signedIn = await getSignedIn();
@@ -17,15 +18,16 @@ export async function Header() {
       : viewer
         ? [{ href: `/players/${viewer.player.slug}`, label: "My clips", match: ["/players"] }]
         : [];
+  const coach = viewer?.role === "coach" ? viewer : null;
   // The divider separates the name from the nav links, so it goes when there are none (/waiting).
   const nameClass = `hidden max-w-48 truncate text-sm text-soft sm:inline${links.length > 0 ? " ml-2 border-l border-line pl-3" : ""}`;
 
   return (
     // Sticks on desktop only: on phones the video is what sticks to the top (review and player pages).
-    <header className="glass-float z-30 lg:sticky lg:top-0 print:hidden">
+    <header className="float-bar z-30 lg:sticky lg:top-0 print:hidden">
       <div className="flex h-14 w-full items-center justify-between gap-2 px-4 sm:px-6">
         <Link href="/" aria-label="Film Room" className="flex shrink-0 items-center gap-2 text-lg font-semibold tracking-tight">
-          <span aria-hidden className="grid size-6 place-items-center rounded-full bg-accent text-accent-ink shadow-(--accent-glow)">
+          <span aria-hidden className="grid size-6 place-items-center rounded-full bg-accent text-accent-ink">
             <span className="size-2 rounded-full border-2 border-accent-ink" />
           </span>
           {/* The mark alone on the narrowest phones, so the nav and toggles fit beside it. */}
@@ -48,8 +50,9 @@ export async function Header() {
                   {viewer?.role === "player" ? viewer.player.name : account.username}
                 </Link>
               ) : (
-                <span className={nameClass}>{viewer?.role === "player" ? viewer.player.name : "Coach"}</span>
+                <span className={nameClass}>{viewer?.role === "player" ? viewer.player.name : coach?.admin ? "Admin" : "Coach"}</span>
               )}
+              {coach?.admin && <ViewAsCoach />}
               <form action="/api/auth/sign-out" method="post">
                 <button type="submit" className="nav-link whitespace-nowrap">
                   Sign out
@@ -64,6 +67,7 @@ export async function Header() {
           <ThemeToggle />
         </div>
       </div>
+      {coach?.viewingAsCoach && <CoachViewBanner />}
     </header>
   );
 }

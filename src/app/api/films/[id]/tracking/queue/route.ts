@@ -8,7 +8,7 @@ import { isOurs } from "@/lib/teams";
 import { opponentScores } from "@/tracking/opponent-guess";
 import { GAIN_SHORTLIST, namingGains } from "@/tracking/gain";
 import { namingQueue } from "@/tracking/queue";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin } from "@/tracking/server";
 import { cachedSuggestions } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
@@ -22,7 +22,7 @@ const ids = (v: string | null) => (v ? v.split(",").filter(Boolean).map(Number) 
  * continuations of the track just named first; ?skip=1,2 leaves out tracks skipped in this sitting.
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const url = new URL(req.url);
   const afterParam = url.searchParams.get("after");
