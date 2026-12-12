@@ -116,6 +116,7 @@ export function solveMoment(
     rejected = new Map(),
     minLogOdds = 0,
     numbers = null,
+    margin = null,
   }: {
     params?: LinkParams;
     solver?: SolverParams;
@@ -123,6 +124,11 @@ export function solveMoment(
     minLogOdds?: number;
     /** With numbers, a track saying a player's number is them (named yet or not), and not a teammate. */
     numbers?: MomentNumbers | null;
+    /**
+     * Instead of `minLogOdds` for a look: offer only the closest player, and only when the next closest is this
+     * many times farther away.
+     */
+    margin?: number | null;
   } = {},
 ): MomentPick[] {
   const players = [...new Set([...playerLooks.keys(), ...(numbers?.byPlayer.keys() ?? [])])];
@@ -153,8 +159,17 @@ export function solveMoment(
       return lookLogRatio(d, params) + team;
     }),
   );
+  const clear = (i: number, j: number) => {
+    if (margin === null) return true;
+    const t = tracks[i]!;
+    if (numbers && said.get(t.trackId)) return true;
+    const ds = players.map((p, k) => (odds[i]![k] === -Infinity ? null : lookDistance(t.look, playerLooks.get(p))));
+    const own = ds[j];
+    if (own === null || own === undefined) return false;
+    return ds.every((d, k) => k === j || d === null || d >= margin * own);
+  };
   const match = assign(
-    odds.map((row) => row.map((r) => (r > minLogOdds ? r - minLogOdds : -Infinity))),
+    odds.map((row, i) => row.map((r, j) => (margin !== null ? (r !== -Infinity && clear(i, j) ? Math.max(r, 0) + 1 : -Infinity) : r > minLogOdds ? r - minLogOdds : -Infinity))),
     players.length,
   );
   const out: MomentPick[] = [];

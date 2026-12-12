@@ -54,6 +54,8 @@ export interface MomentInput {
   to?: number;
   numbers?: MomentNumbers | null;
   minLogOdds?: number;
+  /** Offer a look only when the next player is this many times farther (`solveMoment`), in place of `minLogOdds`. */
+  margin?: number | null;
   /** Most picks one set offers (the surest, longest first): `MOMENT_MAX_PICKS` when not given, null for all. */
   maxPicks?: number | null;
   /**
@@ -110,6 +112,7 @@ export function proposeMoment(input: MomentInput): MomentProposal {
     rejected: input.rejected,
     minLogOdds: input.minLogOdds ?? MOMENT_MIN_LOG_ODDS,
     numbers: input.numbers,
+    margin: input.margin ?? null,
   });
   const maxPicks = input.maxPicks === undefined ? MOMENT_MAX_PICKS : input.maxPicks;
   if (maxPicks !== null && picks.length > maxPicks) {
