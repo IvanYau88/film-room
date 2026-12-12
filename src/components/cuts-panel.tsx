@@ -4,9 +4,9 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Cut } from "@/tracking/cuts";
-import { btn } from "./ui";
 import { formatDistance, formatSpeed, type Units } from "@/lib/units";
 import { useUnits } from "./units";
+import { Button } from "@/components/ui/button";
 
 export interface CutRow extends Cut {
   playerId: string | null;
@@ -110,52 +110,52 @@ export function CutsPanel({ filmId, shot, names, onGo, onDraft }: Props) {
 
   return (
     <details data-fold="cuts" className="panel rounded-xl p-3 text-sm">
-      <summary className="cursor-pointer font-semibold text-ink">Cuts</summary>
+      <summary className="cursor-pointer font-semibold text-foreground">Cuts</summary>
       <div className="mt-2 space-y-2">
-        <p className="text-xs text-soft">
+        <p className="text-xs text-muted-foreground">
           A cut is a player without the disc bursting into a run ({units === "us" ? "4.4 yd/s²" : "4 m/s²"} or more, not braking). Found on the field map,
           so the shot needs a field anchor. Some will be drills or chasing the disc: draft only the ones worth showing. Each is timed against the same
           cut up to a second earlier or later: &quot;late&quot; means going sooner would have left them more open, &quot;early&quot; going later.
         </p>
-        <button type="button" className={btn} disabled={busy || !shot} onClick={() => void find()}>
+        <Button variant="outline" type="button" disabled={busy || !shot} onClick={() => void find()}>
           {shot ? `Find cuts in this shot (${formatTime(shot.start)})` : "Play a shot to look for cuts"}
-        </button>
+        </Button>
         {error && (
           <p className="text-negative" role="alert">
             {error}
           </p>
         )}
         {answer && !stale && answer.mappedShare < 0.5 && (
-          <p className="text-soft">This shot is mostly not on the field map. Anchor it in the Field panel, then look again.</p>
+          <p className="text-muted-foreground">This shot is mostly not on the field map. Anchor it in the Field panel, then look again.</p>
         )}
         {answer && !stale && !answer.discTracked && (
-          <p className="text-xs text-soft">This tracking has no disc, so a run by whoever has the disc can show up as a cut.</p>
+          <p className="text-xs text-muted-foreground">This tracking has no disc, so a run by whoever has the disc can show up as a cut.</p>
         )}
-        {answer && !stale && answer.mappedShare >= 0.5 && cuts.length === 0 && <p className="text-soft">No cuts found in this shot.</p>}
+        {answer && !stale && answer.mappedShare >= 0.5 && cuts.length === 0 && <p className="text-muted-foreground">No cuts found in this shot.</p>}
         {cuts.length > 0 && (
           <ul className="space-y-1.5" aria-label="Cuts">
             {cuts.map((c) => {
               const key = `${c.trackId}:${c.startT}`;
               return (
-                <li key={key} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2">
-                  <button type="button" className="tnum font-mono text-accent underline" onClick={() => onGo(c.startT - LEAD_SEC)}>
+                <li key={key} className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2">
+                  <button type="button" className="tnum font-mono text-primary underline" onClick={() => onGo(c.startT - LEAD_SEC)}>
                     {formatTime(c.startT)}
                   </button>
                   <span className="font-medium">{c.playerId ? (names.get(c.playerId) ?? "Unknown") : `Unnamed (track ${c.trackId})`}</span>
-                  <span className="text-xs text-soft">{cutSummary(c, units)}</span>
+                  <span className="text-xs text-muted-foreground">{cutSummary(c, units)}</span>
                   <span className="ml-auto">
                     {drafted.has(key) ? (
-                      <span className="text-xs text-soft">Drafted</span>
+                      <span className="text-xs text-muted-foreground">Drafted</span>
                     ) : (
-                      <button
+                      <Button variant="outline"
                         type="button"
-                        className={btn}
+                       
                         disabled={busy || !c.playerId}
                         title={c.playerId ? "Draft a pending clip of this cut for the player" : "Name this track first"}
                         onClick={() => void draft(c)}
                       >
                         Draft clip
-                      </button>
+                      </Button>
                     )}
                   </span>
                 </li>

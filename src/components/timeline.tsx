@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { formatTime } from "@/lib/clip-range";
 import { assignLanes } from "@/lib/lanes";
 import type { Clip } from "@/lib/types";
-import { TAG_STYLES } from "./ui";
+import { TAG_STYLES } from "@/components/tags";
 
 interface Props {
   durationSec: number;
@@ -42,7 +42,7 @@ export function Timeline({ durationSec, nowSec, clips, activeId, markStart, onSe
         aria-valuemax={Math.round(durationSec)}
         aria-valuenow={Math.round(nowSec)}
         aria-valuetext={formatTime(nowSec)}
-        className="relative cursor-pointer touch-manipulation overflow-hidden rounded-lg bg-surface-2"
+        className="relative cursor-pointer touch-manipulation overflow-hidden rounded-lg bg-muted"
         style={{ height }}
         onClick={(e) => {
           const rect = trackRef.current!.getBoundingClientRect();
@@ -66,7 +66,7 @@ export function Timeline({ durationSec, nowSec, clips, activeId, markStart, onSe
                 e.stopPropagation();
                 onPlayClip(clip);
               }}
-              className={`absolute rounded-sm ${TAG_STYLES[clip.tag].fill} ${clip.id === activeId ? "ring-2 ring-ink" : ""} ${
+              className={`absolute rounded-sm ${TAG_STYLES[clip.tag].fill} ${clip.id === activeId ? "ring-2 ring-foreground" : ""} ${
                 clip.status === "pending" ? "opacity-60 [background-image:repeating-linear-gradient(135deg,transparent_0_3px,rgb(255_255_255/0.55)_3px_5px)]" : ""
               }`}
               style={{ left: `${left}%`, width: `${width}%`, top: 8 + lane * LANE_HEIGHT, height: LANE_HEIGHT - 3 }}
@@ -74,15 +74,15 @@ export function Timeline({ durationSec, nowSec, clips, activeId, markStart, onSe
           );
         })}
         {markStart !== null && (
-          <div aria-hidden className="absolute inset-y-0 w-0.5 bg-ink/60" style={{ left: pct(markStart) }}>
-            <span className="absolute -top-0 left-0.5 rounded-br bg-ink px-1 text-[11px] font-semibold text-chalk">In</span>
+          <div aria-hidden className="absolute inset-y-0 w-0.5 bg-foreground/60" style={{ left: pct(markStart) }}>
+            <span className="absolute -top-0 left-0.5 rounded-br bg-foreground px-1 text-[11px] font-semibold text-background">In</span>
           </div>
         )}
-        <div aria-hidden className="pointer-events-none absolute inset-y-0 w-0.5 bg-ink" style={{ left: pct(nowSec) }}>
-          <span className="absolute -top-0.5 -left-1 size-2.5 rounded-full bg-ink" />
+        <div aria-hidden className="pointer-events-none absolute inset-y-0 w-0.5 bg-foreground" style={{ left: pct(nowSec) }}>
+          <span className="absolute -top-0.5 -left-1 size-2.5 rounded-full bg-foreground" />
         </div>
       </div>
-      <div className="tnum mt-1 flex justify-between font-mono text-xs text-soft">
+      <div className="tnum mt-1 flex justify-between font-mono text-xs text-muted-foreground">
         <span>{formatTime(nowSec)}</span>
         <span>{formatTime(durationSec)}</span>
       </div>

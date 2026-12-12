@@ -3,7 +3,8 @@
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { FieldAnchor } from "@/tracking/field";
-import { btn } from "./ui";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 /**
  * Venue matching (README "Venue matching"): upload `tracker venue-match`'s proposals, then check each one's
@@ -60,10 +61,10 @@ export function VenueProposals({
   const sorted = [...proposals].sort((a, b) => a.t - b.t);
   const sure = proposals.filter((p) => (p.match?.alignment ?? 0) >= 0.5);
   return (
-    <div className="mt-3 border-t border-line pt-2 text-sm">
+    <div className="mt-3 border-t border-border pt-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">Proposed anchors</span>
-        <label className={`${btn} cursor-pointer`}>
+        <label className={cn(buttonVariants({ variant: "outline" }), "cursor-pointer")}>
           Upload proposals
           <input
             type="file"
@@ -79,39 +80,39 @@ export function VenueProposals({
         </label>
         {proposals.length > 0 && (
           <>
-            <button type="button" className={btn} disabled={busy || sure.length === 0} onClick={() => void answer(sure.map((p) => p.id), true)}>
+            <Button variant="outline" type="button" disabled={busy || sure.length === 0} onClick={() => void answer(sure.map((p) => p.id), true)}>
               Accept {sure.length} that line up well
-            </button>
-            <button type="button" className="text-xs text-soft underline" disabled={busy} onClick={() => void answer(proposals.map((p) => p.id), false)}>
+            </Button>
+            <button type="button" className="text-xs text-muted-foreground underline" disabled={busy} onClick={() => void answer(proposals.map((p) => p.id), false)}>
               Reject all
             </button>
           </>
         )}
       </div>
       {proposals.length === 0 ? (
-        <p className="mt-1 text-xs text-soft">
+        <p className="mt-1 text-xs text-muted-foreground">
           None yet. Fill in this film (above) sends them here; or upload a file from <code>tracker venue-match</code>. Each comes with its
           lines to check before it is used.
         </p>
       ) : (
-        <ul className="mt-2 max-h-48 divide-y divide-line overflow-y-auto">
+        <ul className="mt-2 max-h-48 divide-y divide-border overflow-y-auto">
           {sorted.map((p) => (
             <li key={p.id} className={`flex items-center gap-3 py-1.5 ${preview === p.id ? "bg-coaching/10" : ""}`}>
               <button
                 type="button"
-                className="tnum font-mono text-accent underline"
+                className="tnum font-mono text-primary underline"
                 onClick={() => onPreview(p)}
                 title="Go there and show this proposal's field lines"
               >
                 {formatTime(p.t)}
               </button>
-              <span className="text-soft">
+              <span className="text-muted-foreground">
                 {p.match?.venue}: lines {Math.round((p.match?.alignment ?? 0) * 100)}%, {p.match?.inliers} points
               </span>
               <button type="button" className="ml-auto text-xs text-positive underline" disabled={busy} onClick={() => void answer([p.id], true)}>
                 Accept
               </button>
-              <button type="button" className="text-xs text-soft underline" disabled={busy} onClick={() => void answer([p.id], false)}>
+              <button type="button" className="text-xs text-muted-foreground underline" disabled={busy} onClick={() => void answer([p.id], false)}>
                 Reject
               </button>
             </li>

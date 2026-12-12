@@ -8,7 +8,7 @@ import { conflictKey, type NameConflict } from "@/tracking/conflicts";
 import type { Crossing } from "@/tracking/crossings";
 import type { WrongShirt } from "@/tracking/shirts";
 import type { LikelySwap } from "@/tracking/swaps";
-import { btn } from "./ui";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   filmId: string;
@@ -137,7 +137,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
 
   return (
     <details data-fold="crossings" className="panel rounded-xl p-3 text-sm">
-      <summary className="cursor-pointer font-semibold text-ink">
+      <summary className="cursor-pointer font-semibold text-foreground">
         Crossings
         {conflicts && conflicts.length > 0 && (
           <span className="ml-2 text-xs font-medium text-negative">
@@ -146,61 +146,61 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
         )}
       </summary>
       <div className="mt-2 space-y-2">
-        <p className="text-xs text-soft">
+        <p className="text-xs text-muted-foreground">
           Where two players overlapped, names can swap. Check pauses once they are apart. Likely swaps: if the names are
           wrong after the crossing, Swap after; if they are wrong before it, Swap before.
         </p>
-        <button type="button" className={btn} disabled={busy} onClick={() => void loadConflicts()}>
+        <Button variant="outline" type="button" disabled={busy} onClick={() => void loadConflicts()}>
           Same name on two boxes
-        </button>
+        </Button>
         {conflictNote && (
           <p className="text-positive" role="status">
             {conflictNote}
           </p>
         )}
-        {conflicts && conflicts.length === 0 && <p className="text-soft">No player is named on two boxes at once.</p>}
+        {conflicts && conflicts.length === 0 && <p className="text-muted-foreground">No player is named on two boxes at once.</p>}
         {conflicts && conflicts.length > 0 && (
           <>
-            <p className="text-xs text-soft">
+            <p className="text-xs text-muted-foreground">
               A player can only be on one box. Usually a track jumped to someone else at a crossing and took the name
               along. &ldquo;Looks like&rdquo; is the box that matches how the player looks elsewhere in the film. Boxes
               are told apart by when they first appear; Check pauses where both carry the name. The other box loses
               the name only while both carry it.
             </p>
             {sureCount > 0 && (
-              <button
+              <Button variant="outline"
                 type="button"
-                className={btn}
+               
                 disabled={busy}
                 onClick={() => fixConflicts({ sure: true }, `Fixed ${sureCount} where the looks were clear.`)}
               >
                 Fix the {sureCount} clear {sureCount === 1 ? "one" : "ones"}
-              </button>
+              </Button>
             )}
             <ul className="space-y-1.5" aria-label="Same name on two boxes">
               {conflicts.map((c) => {
                 const name = names.get(c.playerId) ?? "Unknown";
                 return (
                   <li key={conflictKey(c)} className="flex flex-wrap items-center gap-2 rounded-lg border border-negative/60 p-2">
-                    <span className="tnum font-mono text-soft">{formatTime(c.startT)}</span>
+                    <span className="tnum font-mono text-muted-foreground">{formatTime(c.startT)}</span>
                     <span className="font-medium">{name} on two boxes</span>
                     {c.keeper !== null && (
-                      <span className="text-xs text-soft">
+                      <span className="text-xs text-muted-foreground">
                         {c.sure ? "looks like" : "maybe"} the box from {formatTime(boxFrom(c, c.keeper))}
                       </span>
                     )}
                     <span className="ml-auto flex flex-wrap justify-end gap-1.5">
-                      <button type="button" className={btn} onClick={() => onGo(c.startT + 0.3)} title="Pause where both boxes carry the name">
+                      <Button variant="outline" type="button" onClick={() => onGo(c.startT + 0.3)} title="Pause where both boxes carry the name">
                         Check
-                      </button>
+                      </Button>
                       {[c.older, c.newer].map((trackId) => {
                         const loser = trackId === c.older ? c.newer : c.older;
                         const from = formatTime(boxFrom(c, trackId));
                         return (
-                          <button
+                          <Button variant="outline"
                             key={trackId}
                             type="button"
-                            className={`${btn} whitespace-nowrap`}
+                            className="whitespace-nowrap"
                             disabled={busy}
                             title={`The box that appears at ${from} is ${name}: take the name off the other box while both carry it`}
                             onClick={() =>
@@ -211,7 +211,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                             }
                           >
                             Keep box from {from}
-                          </button>
+                          </Button>
                         );
                       })}
                     </span>
@@ -221,18 +221,18 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
             </ul>
           </>
         )}
-        <button type="button" className={btn} disabled={busy} onClick={() => void loadShirts()}>
+        <Button variant="outline" type="button" disabled={busy} onClick={() => void loadShirts()}>
           Names on the other team&rsquo;s shirt
-        </button>
+        </Button>
         {shirts && shirts.teamShirt === null && (
-          <p className="text-soft">
+          <p className="text-muted-foreground">
             Not enough names in one team shirt to check (this is for games in jerseys, with 10 or more named tracks).
           </p>
         )}
-        {shirts?.teamShirt && shirts.flagged.length === 0 && <p className="text-soft">Every name is on a {shirts.teamShirt === "A" ? "light" : "dark"} shirt.</p>}
+        {shirts?.teamShirt && shirts.flagged.length === 0 && <p className="text-muted-foreground">Every name is on a {shirts.teamShirt === "A" ? "light" : "dark"} shirt.</p>}
         {shirts?.teamShirt && shirts.flagged.length > 0 && (
           <>
-            <p className="text-xs text-soft">
+            <p className="text-xs text-muted-foreground">
               Your team&rsquo;s names are on {shirts.teamShirt === "A" ? "light" : "dark"} shirts; these are on the other
               colour. Usually a swap onto the other team, sometimes a shirt read wrong in shadow. Check, then clear the
               name if it is the other team.
@@ -242,32 +242,32 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                 const middle = !w.fromTrackStart && !w.toTrackEnd;
                 return (
                   <li key={shirtKey(w)} className="flex flex-wrap items-center gap-2 rounded-lg border border-negative/60 p-2">
-                    <span className="tnum font-mono text-soft">
+                    <span className="tnum font-mono text-muted-foreground">
                       {formatTime(w.startT)} to {formatTime(w.endT)}
                     </span>
                     <span className="font-medium">
                       {names.get(w.playerId) ?? "Unnamed player"}
                     </span>
                     <span className="ml-auto flex flex-wrap justify-end gap-1.5">
-                      <button type="button" className={btn} onClick={() => onGo(w.startT + 0.5)}>
+                      <Button variant="outline" type="button" onClick={() => onGo(w.startT + 0.5)}>
                         Check
-                      </button>
-                      <button
+                      </Button>
+                      <Button variant="outline"
                         type="button"
-                        className={btn}
+                       
                         disabled={busy || middle}
                         title={middle ? "Named only in the middle of the track: clear it on the box" : "Take the name off this stretch"}
                         onClick={() => clearShirt(w)}
                       >
                         Clear name
-                      </button>
-                      <button
+                      </Button>
+                      <Button variant="outline"
                         type="button"
-                        className={btn}
+                       
                         onClick={() => setShirts((s) => (s ? { ...s, flagged: s.flagged.filter((x) => shirtKey(x) !== shirtKey(w)) } : s))}
                       >
                         Looks right
-                      </button>
+                      </Button>
                     </span>
                   </li>
                 );
@@ -275,11 +275,11 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
             </ul>
           </>
         )}
-        <button type="button" className={btn} disabled={busy} onClick={() => void loadSwaps()}>
+        <Button variant="outline" type="button" disabled={busy} onClick={() => void loadSwaps()}>
           Likely swaps in the film
-        </button>
+        </Button>
         {swaps && !swaps.checked && (
-          <p className="text-soft">
+          <p className="text-muted-foreground">
             Not checked yet: run <code>tracker reid</code> on this film and upload the result again (tracker README,
             &ldquo;Looks learned from names&rdquo;).
           </p>
@@ -289,25 +289,25 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
             {swapped}
           </p>
         )}
-        {swaps?.checked && swapRows.length === 0 && <p className="text-soft">No likely swaps left.</p>}
+        {swaps?.checked && swapRows.length === 0 && <p className="text-muted-foreground">No likely swaps left.</p>}
         {swapRows.length > 0 && (
           <ul className="space-y-1.5" aria-label="Likely swaps">
             {swapRows.map((s) => (
               <li key={swapKey(s)} className="flex flex-wrap items-center gap-2 rounded-lg border border-coaching/60 p-2">
-                <span className="tnum font-mono text-soft">{formatTime(s.startT)}</span>
+                <span className="tnum font-mono text-muted-foreground">{formatTime(s.startT)}</span>
                 <span className="font-medium">
                   {who(s.playerA, s.a)} × {who(s.playerB, s.b)}
                 </span>
-                <span className="text-xs text-soft">{Math.round((1 - s.ratio) * 100)}% sure</span>
+                <span className="text-xs text-muted-foreground">{Math.round((1 - s.ratio) * 100)}% sure</span>
                 <span className="ml-auto flex flex-wrap justify-end gap-1.5">
-                  <button type="button" className={btn} onClick={() => onGo(s.checkT)} title="Pause just after they come apart">
+                  <Button variant="outline" type="button" onClick={() => onGo(s.checkT)} title="Pause just after they come apart">
                     Check
-                  </button>
+                  </Button>
                   {(["after", "before"] as const).map((side) => (
-                    <button
+                    <Button variant="outline"
                       key={side}
                       type="button"
-                      className={btn}
+                     
                       disabled={busy}
                       title={
                         side === "after"
@@ -331,42 +331,42 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                       }}
                     >
                       Swap {side}
-                    </button>
+                    </Button>
                   ))}
-                  <button type="button" className={btn} onClick={() => setSwapDone((d) => new Set(d).add(swapKey(s)))}>
+                  <Button variant="outline" type="button" onClick={() => setSwapDone((d) => new Set(d).add(swapKey(s)))}>
                     Looks right
-                  </button>
+                  </Button>
                 </span>
               </li>
             ))}
           </ul>
         )}
-        <button type="button" className={btn} disabled={busy || !shot} onClick={() => void find()}>
+        <Button variant="outline" type="button" disabled={busy || !shot} onClick={() => void find()}>
           {shot ? `Find crossings in this shot (${formatTime(shot.start)})` : "Play a shot to look for crossings"}
-        </button>
+        </Button>
         {error && (
           <p className="text-negative" role="alert">
             {error}
           </p>
         )}
         {answer && answer.forShot === shot?.start && rows.length === 0 && (
-          <p className="text-soft">{answer.crossings.length ? "All checked." : "No crossings of named players in this shot."}</p>
+          <p className="text-muted-foreground">{answer.crossings.length ? "All checked." : "No crossings of named players in this shot."}</p>
         )}
         {rows.length > 0 && (
           <ul className="space-y-1.5" aria-label="Crossings">
             {rows.map((c) => (
-              <li key={key(c)} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2">
-                <span className="tnum font-mono text-soft">{formatTime(c.startT)}</span>
+              <li key={key(c)} className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2">
+                <span className="tnum font-mono text-muted-foreground">{formatTime(c.startT)}</span>
                 <span className="font-medium">
                   {who(c.playerA, c.a)} × {who(c.playerB, c.b)}
                 </span>
                 <span className="ml-auto flex flex-wrap justify-end gap-1.5">
-                  <button type="button" className={btn} onClick={() => onGo(c.checkT)} title="Pause just after they come apart">
+                  <Button variant="outline" type="button" onClick={() => onGo(c.checkT)} title="Pause just after they come apart">
                     Check
-                  </button>
-                  <button type="button" className={btn} onClick={() => setDone((d) => new Set(d).add(key(c)))}>
+                  </Button>
+                  <Button variant="outline" type="button" onClick={() => setDone((d) => new Set(d).add(key(c)))}>
                     Looks right
-                  </button>
+                  </Button>
                 </span>
               </li>
             ))}

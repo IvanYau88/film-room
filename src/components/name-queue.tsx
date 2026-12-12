@@ -4,9 +4,9 @@ import { useEffect, useRef } from "react";
 import { formatTime } from "@/lib/clip-range";
 import type { OddName } from "@/tracking/odd-names";
 import type { QueueItem } from "@/tracking/queue";
-import { btn, btnPrimary } from "./ui";
 import { Fold } from "./fold";
 import { Key, useNamingKeys } from "./use-naming-keys";
+import { Button } from "@/components/ui/button";
 
 /** Where "Name players" is in this sitting: the queue as last fetched, the item shown, and the answers so far. */
 export interface QueueState {
@@ -56,42 +56,42 @@ export function NamePlayers({
 }) {
   const current = currentItem(state);
   return (
-    <Fold id="name-players" label="Name players" className="text-sm" title={<h3 className="font-semibold text-ink">Name players</h3>}>
+    <Fold id="name-players" label="Name players" className="text-sm" title={<h3 className="font-semibold text-foreground">Name players</h3>}>
       <div className="mt-2 space-y-2">
-        <p className="text-xs text-soft">
+        <p className="text-xs text-muted-foreground">
           One person at a time, paused and magnified: names that look wrong first, then the unnamed tracks that name the most
           film per click, with the ones that look like the other team last. After you name someone, the next piece of the same player comes straight after. Pick with keys 1 to
           3 or from the roster.
         </p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={state ? btn : btnPrimary} disabled={busy} onClick={onStart}>
+          <Button variant={state ? "outline" : "default"} type="button" disabled={busy} onClick={onStart}>
             {state ? "Start again" : "Name players"}
-          </button>
+          </Button>
           {state && (
-            <button type="button" className={btn} onClick={onStop}>
+            <Button variant="outline" type="button" onClick={onStop}>
               Stop
-            </button>
+            </Button>
           )}
         </div>
         {state && (
-          <p className="text-soft" role="status">
+          <p className="text-muted-foreground" role="status">
             This sitting: {state.named} named, {state.checked} checked. Left: {state.remaining} unnamed tracks,{" "}
             {minutes(state.remainingSec)}.
           </p>
         )}
         {state && state.likelyOpponents.trackIds.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-soft">
+            <span className="text-muted-foreground">
               Probably the other team (by looks and shirt colour): {state.likelyOpponents.trackIds.length} tracks,{" "}
               {minutes(state.likelyOpponents.seconds)}.
             </span>
-            <button type="button" className={btn} disabled={busy} onClick={() => onMarkLikely(state.likelyOpponents.trackIds)}>
+            <Button variant="outline" type="button" disabled={busy} onClick={() => onMarkLikely(state.likelyOpponents.trackIds)}>
               Mark them other team
-            </button>
+            </Button>
           </div>
         )}
         {undoCount > 0 && (
-          <button type="button" className="text-xs text-soft underline" disabled={busy} onClick={onUndoLikely}>
+          <button type="button" className="text-xs text-muted-foreground underline" disabled={busy} onClick={onUndoLikely}>
             Undo marking {undoCount} tracks as the other team
           </button>
         )}
@@ -152,26 +152,26 @@ export function QueueCard({
       {item.kind === "check" ? (
         <>
           <p>
-            <span className="text-soft">Check · {head}</span>
+            <span className="text-muted-foreground">Check · {head}</span>
             <br />
             <span className="font-medium">Named {name(item.odd.playerId)}</span>, looks more like{" "}
             <span className="font-medium">{name(item.odd.likePlayerId)}</span>
           </p>
           <div className="flex flex-wrap gap-1.5">
-            <button type="button" className={btnPrimary} disabled={busy} onClick={() => onLooksRight(item.odd)}>
+            <Button type="button" disabled={busy} onClick={() => onLooksRight(item.odd)}>
               Looks right
-            </button>
-            <button type="button" className={btn} disabled={busy} onClick={() => onRename(item.odd, item.odd.likePlayerId)}>
+            </Button>
+            <Button variant="outline" type="button" disabled={busy} onClick={() => onRename(item.odd, item.odd.likePlayerId)}>
               It&rsquo;s {name(item.odd.likePlayerId)}
-            </button>
-            <button type="button" className={btn} disabled={busy} onClick={() => onRename(item.odd, null)}>
+            </Button>
+            <Button variant="outline" type="button" disabled={busy} onClick={() => onRename(item.odd, null)}>
               Not {name(item.odd.playerId)}
-            </button>
+            </Button>
           </div>
         </>
       ) : (
         <p>
-          <span className="text-soft">
+          <span className="text-muted-foreground">
             {item.follows ? "Next piece" : "Who is this?"} · {head} · {Math.round(item.unnamedSec)} s
           </span>
           <br />
@@ -188,22 +188,22 @@ export function QueueCard({
       )}
       <div className="flex flex-wrap gap-1.5">
         {item.kind === "name" && item.likelyOpponent && (
-          <button type="button" className={btnPrimary} disabled={busy} onClick={onOpponent}>
+          <Button type="button" disabled={busy} onClick={onOpponent}>
             Other team
-          </button>
+          </Button>
         )}
-        <button type="button" className={btn} disabled={busy} onClick={onSkip}>
+        <Button variant="outline" type="button" disabled={busy} onClick={onSkip}>
           Skip
-        </button>
-        <button type="button" className={btn} disabled={busy} onClick={onShow}>
+        </Button>
+        <Button variant="outline" type="button" disabled={busy} onClick={onShow}>
           Show again
-        </button>
+        </Button>
       </div>
-      <p className="text-xs text-soft">
+      <p className="text-xs text-muted-foreground">
         {item.kind === "check" ? "Someone else? Pick them in the names below." : "Not a player or the other team: the buttons below."}{" "}
         Each answer goes to the next.
       </p>
-      <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-soft" aria-label="Keys">
+      <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Keys">
         {item.kind === "check" ? (
           <>
             <span className="whitespace-nowrap">

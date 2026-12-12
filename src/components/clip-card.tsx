@@ -5,7 +5,9 @@ import { useFlash } from "@/hooks/use-timeout";
 import { formatRange } from "@/lib/clip-range";
 import type { Clip, Player, UnresolvedMention } from "@/lib/types";
 import { ClipEditor, type ClipPatch } from "./clip-editor";
-import { btn, btnDanger, btnPrimary, PlayIcon, TAG_STYLES, TagBadge } from "./ui";
+import { PlayIcon, TAG_STYLES, TagBadge } from "@/components/tags";
+import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/input";
 
 interface Props {
   clip: Clip;
@@ -60,13 +62,13 @@ function UnresolvedPrompt({
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {candidates.map((p) => (
-          <button key={p.id} type="button" className={`${btn} min-h-9`} onClick={() => onPick(p.id)}>
+          <Button variant="outline" key={p.id} type="button" className="min-h-9" onClick={() => onPick(p.id)}>
             {p.name}
-          </button>
+          </Button>
         ))}
-        <select
+        <NativeSelect
           aria-label={`Pick the player for ${mention.mention}`}
-          className="min-h-9 field w-auto px-2 text-base sm:text-sm"
+          className="w-auto px-2"
           value=""
           onChange={(e) => e.target.value && onPick(e.target.value)}
         >
@@ -76,10 +78,10 @@ function UnresolvedPrompt({
               {p.name}
             </option>
           ))}
-        </select>
-        <button type="button" className={`${btn} min-h-9`} onClick={onIgnore}>
+        </NativeSelect>
+        <Button variant="outline" type="button" className="min-h-9" onClick={onIgnore}>
           Skip
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -112,14 +114,14 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
   return (
     <li
       className={`panel rounded-xl border-l-4 p-3 ${TAG_STYLES[clip.tag].bar} ${
-        active ? "border-accent ring-2 ring-accent/30" : "border-line"
+        active ? "border-primary ring-2 ring-primary/30" : "border-border"
       } ${pending ? "border-dashed" : ""}`}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         {onToggleSelect && (
           <input
             type="checkbox"
-            className="size-4 accent-[var(--color-accent)]"
+            className="size-4 accent-[var(--color-primary)]"
             checked={selected}
             onChange={() => onToggleSelect(clip)}
             aria-label={`Select clip ${formatRange({ start: clip.startSec, end: clip.endSec })}`}
@@ -128,7 +130,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
         <button
           type="button"
           onClick={() => onPlay(clip)}
-          className="tnum -ml-1 inline-flex min-h-9 items-center gap-2 rounded-lg px-2 font-mono text-sm font-medium hover:bg-surface-2"
+          className="tnum -ml-1 inline-flex min-h-9 items-center gap-2 rounded-lg px-2 font-mono text-sm font-medium hover:bg-muted"
           aria-label={`Play clip ${formatRange({ start: clip.startSec, end: clip.endSec })}`}
         >
           <PlayIcon />
@@ -136,14 +138,14 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
         </button>
         <TagBadge tag={clip.tag} />
         {isNew && (
-          <span data-new className="text-xs font-medium text-accent">
+          <span data-new className="text-xs font-medium text-primary">
             New
           </span>
         )}
         {onCopyLink && (
           <button
             type="button"
-            className="ml-auto min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
+            className="ml-auto min-h-9 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
             onClick={() =>
               void onCopyLink(clip).then((ok) => flashCopied(ok ? "yes" : "no"))
             }
@@ -152,25 +154,25 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
             {copied === "yes" ? "Link copied" : copied === "no" ? "Could not copy" : "Copy link"}
           </button>
         )}
-        {pending && <span className="text-xs font-medium text-soft">{clip.source === "voice" ? "Drafted from your voice" : clip.source === "tracking" ? "Drafted from a tracked throw" : "Needs review"}</span>}
+        {pending && <span className="text-xs font-medium text-muted-foreground">{clip.source === "voice" ? "Drafted from your voice" : clip.source === "tracking" ? "Drafted from a tracked throw" : "Needs review"}</span>}
       </div>
 
       {clip.note && <p className="mt-1.5 text-[15px] leading-snug">{clip.note}</p>}
       {clip.coachNote && (
-        <p className="mt-1.5 rounded-lg border border-dashed border-line bg-surface-2 px-2.5 py-1.5 text-sm leading-snug">
+        <p className="mt-1.5 rounded-lg border border-dashed border-border bg-muted px-2.5 py-1.5 text-sm leading-snug">
           <span className="font-semibold">Coach note: </span>
           {clip.coachNote}
         </p>
       )}
       {pending && clip.transcript && clip.transcript !== clip.note && (
-        <p className="mt-1 text-sm italic text-soft">You said: “{clip.transcript}”</p>
+        <p className="mt-1 text-sm italic text-muted-foreground">You said: “{clip.transcript}”</p>
       )}
 
       {!hidePlayers && (
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {names.length === 0 && clip.unresolved.length === 0 && <span className="text-sm text-soft">No players yet</span>}
+          {names.length === 0 && clip.unresolved.length === 0 && <span className="text-sm text-muted-foreground">No players yet</span>}
           {names.map((n) => (
-            <span key={n} className="rounded-full bg-surface-2 px-2.5 py-0.5 text-sm font-medium">
+            <span key={n} className="rounded-full bg-muted px-2.5 py-0.5 text-sm font-medium">
               {n}
             </span>
           ))}
@@ -199,29 +201,29 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
       {(onAccept || onSave || onDelete || onFollow) && (
         <div className="mt-3 flex flex-wrap gap-2">
           {pending && onAccept && (
-            <button type="button" className={btnPrimary} disabled={busy} onClick={() => onAccept(clip)}>
+            <Button type="button" disabled={busy} onClick={() => onAccept(clip)}>
               Accept
-            </button>
+            </Button>
           )}
           {onSave && (
-            <button type="button" className={btn} disabled={busy} onClick={() => setEditing(true)}>
+            <Button variant="outline" type="button" disabled={busy} onClick={() => setEditing(true)}>
               Edit
-            </button>
+            </Button>
           )}
           {onDuplicate && !pending && (
-            <button type="button" className={btn} disabled={busy} onClick={() => onDuplicate(clip)} title="Make a copy of this clip to tag differently">
+            <Button variant="outline" type="button" disabled={busy} onClick={() => onDuplicate(clip)} title="Make a copy of this clip to tag differently">
               Duplicate
-            </button>
+            </Button>
           )}
           {onFollow && (
-            <button type="button" className={btn} onClick={() => onFollow(clip)} title="Play this clip zoomed in on a tracked player">
+            <Button variant="outline" type="button" onClick={() => onFollow(clip)} title="Play this clip zoomed in on a tracked player">
               {followLabel}
-            </button>
+            </Button>
           )}
           {onDelete && (
-            <button type="button" className={btnDanger} disabled={busy} onClick={() => onDelete(clip)}>
+            <Button variant="destructive" type="button" disabled={busy} onClick={() => onDelete(clip)}>
               {pending ? "Dismiss" : "Delete"}
-            </button>
+            </Button>
           )}
         </div>
       )}

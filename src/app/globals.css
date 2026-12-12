@@ -1,48 +1,47 @@
 @import "tailwindcss";
 
 /*
- * Design tokens. Every colour, shadow and timing is a token here; components only use the semantic
- * names (`bg-surface`, `text-soft`, `.panel`, ...), so both themes come from this file.
- * The chrome stays near-neutral so the film, the field map and the coach's tags carry the colour;
- * the one accent marks the primary action and the selection.
- * The theme is `data-theme` on <html>, set before first paint by the script in `layout.tsx`
- * (`src/lib/theme.ts`) and changed by the header toggle.
+ * Design tokens, named as shadcn/ui names them (components.json), so its components drop in unchanged.
+ * Components only use the semantic names (`bg-card`, `text-muted-foreground`, `.panel`, ...), so both themes come from
+ * this file. The chrome is neutral zinc so the film, the field map and the coach's tags carry the colour; the one
+ * blue (`--primary`) marks the primary action, the selection and focus. Blue also stays clear of the three tag
+ * colours (green, red, amber), so a primary button never reads as a tag.
+ * The theme is `data-theme` on <html>, set before first paint by the script in `layout.tsx` (`src/lib/theme.ts`)
+ * and changed by the header toggle; `dark:` follows that attribute, not the system.
  */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 :root {
-  /* Shape, depth and motion: the same in both themes. */
-  --radius-control: 0.625rem;
-  --radius-panel: 1rem;
+  --radius: 0.625rem;
   --blur-float: 20px;
   --dur-fast: 140ms;
   --dur: 220ms;
   --dur-theme: 280ms;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Light: a cool off-white page, white panels, slate text, indigo-blue accent. */
-  --chalk: #f5f6f8;
-  --ink: #0f172a;
-  --ink-soft: #4b5565;
-  --line: rgb(15 23 42 / 0.1);
-  --field-border: #77839a;
+  /* Light: a faintly cool zinc page, white cards, zinc-900 text. */
+  --background: oklch(0.975 0.002 286);
+  --foreground: oklch(0.21 0.006 285.9);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.21 0.006 285.9);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.21 0.006 285.9);
+  --primary: oklch(0.5 0.2 264);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.955 0.002 286);
+  --secondary-foreground: oklch(0.21 0.006 285.9);
+  --muted: oklch(0.955 0.002 286);
+  --muted-foreground: oklch(0.47 0.015 286);
+  --accent: oklch(0.955 0.002 286);
+  --accent-foreground: oklch(0.21 0.006 285.9);
+  --destructive: oklch(0.53 0.2 27);
+  --border: oklch(0.91 0.004 286.3);
+  --input: oklch(0.84 0.006 286.3);
+  --ring: oklch(0.5 0.2 264);
+  /* The sticky bars over scrolling content: translucent, blurred. */
+  --float: oklch(1 0 0 / 0.85);
 
-  --panel: #ffffff;
-  --float: rgb(255 255 255 / 0.88);
-  --highlight: rgb(255 255 255 / 0.9);
-  --shadow-panel: 0 1px 2px rgb(15 23 42 / 0.05);
-  --shadow-float: 0 8px 24px rgb(15 23 42 / 0.08);
-  --shadow-control: 0 1px 2px rgb(15 23 42 / 0.06);
-
-  --surface: #ffffff;
-  --surface-2: rgb(15 23 42 / 0.05);
-  --surface-hover: #f3f4f7;
-  --field: #ffffff;
-
-  --accent: #3552d4;
-  --accent-hover: #2b45bd;
-  --accent-ink: #ffffff;
-  --accent-soft: rgb(53 82 212 / 0.1);
-  --nav-active: rgb(53 82 212 / 0.1);
-
+  /* The coach's three tags. */
   --positive: #13703a;
   --negative: #b93227;
   --negative-ink: #ffffff;
@@ -50,34 +49,29 @@
   --positive-bg: rgb(22 163 74 / 0.13);
   --negative-bg: rgb(220 38 38 / 0.1);
   --coaching-bg: rgb(217 139 8 / 0.15);
-  --focus: #2457d6;
 }
 
-/* Dark: near-neutral graphite with a faint cool cast, raised by surface steps and hairlines, light blue accent. */
+/* Dark: zinc-950 page, cards one step up, hairline borders, a lighter blue. */
 :root[data-theme="dark"] {
-  --chalk: #0f1013;
-  --ink: #ececef;
-  --ink-soft: #a2a5ae;
-  --line: rgb(236 236 239 / 0.09);
-  --field-border: #5f636d;
-
-  --panel: #17181c;
-  --float: rgb(19 20 24 / 0.86);
-  --highlight: rgb(255 255 255 / 0.06);
-  --shadow-panel: none;
-  --shadow-float: 0 12px 32px rgb(0 0 0 / 0.5);
-  --shadow-control: none;
-
-  --surface: rgb(255 255 255 / 0.05);
-  --surface-2: rgb(255 255 255 / 0.08);
-  --surface-hover: rgb(255 255 255 / 0.1);
-  --field: #121316;
-
-  --accent: #86a2ff;
-  --accent-hover: #9db4ff;
-  --accent-ink: #0a1126;
-  --accent-soft: rgb(134 162 255 / 0.14);
-  --nav-active: rgb(134 162 255 / 0.14);
+  --background: oklch(0.145 0.004 285.8);
+  --foreground: oklch(0.975 0 0);
+  --card: oklch(0.185 0.005 285.8);
+  --card-foreground: oklch(0.975 0 0);
+  --popover: oklch(0.21 0.006 285.9);
+  --popover-foreground: oklch(0.975 0 0);
+  --primary: oklch(0.74 0.13 264);
+  --primary-foreground: oklch(0.2 0.06 264);
+  --secondary: oklch(0.27 0.006 286);
+  --secondary-foreground: oklch(0.975 0 0);
+  --muted: oklch(0.25 0.006 286);
+  --muted-foreground: oklch(0.72 0.014 286);
+  --accent: oklch(0.27 0.006 286);
+  --accent-foreground: oklch(0.975 0 0);
+  --destructive: oklch(0.72 0.17 22);
+  --border: oklch(1 0 0 / 0.1);
+  --input: oklch(1 0 0 / 0.16);
+  --ring: oklch(0.74 0.13 264);
+  --float: oklch(0.165 0.005 285.8 / 0.85);
 
   --positive: #62d394;
   --negative: #ff8a7d;
@@ -86,19 +80,34 @@
   --positive-bg: rgb(74 222 128 / 0.13);
   --negative-bg: rgb(248 113 113 / 0.14);
   --coaching-bg: rgb(245 180 70 / 0.14);
-  --focus: #9db8ff;
 }
 
 @theme inline {
-  --color-chalk: var(--chalk);
-  --color-surface: var(--surface);
-  --color-surface-2: var(--surface-2);
-  --color-ink: var(--ink);
-  --color-soft: var(--ink-soft);
-  --color-line: var(--line);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
-  --color-accent-ink: var(--accent-ink);
-  --color-accent-soft: var(--accent-soft);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
   --color-positive: var(--positive);
   --color-negative: var(--negative);
   --color-negative-ink: var(--negative-ink);
@@ -106,26 +115,63 @@
   --color-positive-bg: var(--positive-bg);
   --color-negative-bg: var(--negative-bg);
   --color-coaching-bg: var(--coaching-bg);
+
   --font-sans: var(--font-geist-sans), system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }
 
-html {
-  color-scheme: light;
-  -webkit-text-size-adjust: 100%;
-  background: var(--chalk);
-}
+@layer base {
+  * {
+    border-color: var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
 
-html[data-theme="dark"] {
-  color-scheme: dark;
-}
+  html {
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+    background: var(--background);
+  }
 
-body {
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-feature-settings: "ss01", "cv11";
-  line-height: 1.5;
-  min-height: 100dvh;
+  html[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  body {
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: "ss01", "cv11";
+    line-height: 1.5;
+    min-height: 100dvh;
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 18%, transparent);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* Buttons and inputs draw their own focus ring (a soft 3px halo), so the outline would double it. */
+  [data-slot]:focus-visible {
+    outline: none;
+  }
+
+  /* A select's open list is drawn by the browser on its own sheet, which stays white in the dark theme and would
+     leave light text on it: give the options the theme's colours. */
+  select option,
+  select optgroup {
+    background-color: var(--popover);
+    color: var(--popover-foreground);
+  }
 }
 
 /* Paper (the clip sheet): white page, black ink, whatever the theme. */
@@ -137,45 +183,34 @@ body {
   }
 }
 
-h1,
-h2,
-h3 {
-  letter-spacing: -0.017em;
-  text-wrap: balance;
-}
-
-::selection {
-  background: var(--accent-soft);
-}
-
-:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
 .tnum {
   font-variant-numeric: tabular-nums;
 }
 
 @layer components {
-  /* Raised container: cards, panels, forms. A surface step and a hairline, no blur. */
+  /* Raised container: cards, panels, forms. The shadcn card: a surface step, a hairline, a faint shadow. */
   .panel {
-    background: var(--panel);
-    border: 1px solid var(--line);
-    box-shadow: var(--shadow-panel);
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  }
+  :root[data-theme="dark"] .panel {
+    box-shadow: none;
   }
 
   /* Floating layer: the navigation bar, which sticks over scrolling content, so it blurs what passes under it. */
   .float-bar {
     background: var(--float);
-    box-shadow: inset 0 -1px 0 var(--line);
-    -webkit-backdrop-filter: blur(var(--blur-float));
-    backdrop-filter: blur(var(--blur-float));
+    box-shadow: inset 0 -1px 0 var(--border);
+    -webkit-backdrop-filter: blur(var(--blur-float)) saturate(1.4);
+    backdrop-filter: blur(var(--blur-float)) saturate(1.4);
   }
 
   /* The panel that is the current focus of the screen (new clip, follow view, who-is-this). */
   .panel-focus {
-    border-color: var(--accent);
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 18%, transparent);
   }
 
   /* Cards that are links: the surface and edge brighten, nothing moves. */
@@ -185,15 +220,15 @@ h3 {
       border-color var(--dur-fast) var(--ease);
   }
   .panel-link:hover {
-    background: color-mix(in srgb, var(--ink) 4%, var(--panel));
-    border-color: var(--field-border);
+    background: color-mix(in oklab, var(--foreground) 3%, var(--card));
+    border-color: var(--input);
   }
 
   /* Placeholder for "nothing here yet". */
   .empty {
-    border: 1px dashed var(--field-border);
-    background: var(--surface-2);
-    color: var(--ink-soft);
+    border: 1px dashed var(--input);
+    background: color-mix(in oklab, var(--muted) 60%, transparent);
+    color: var(--muted-foreground);
   }
 
   /* The video and its controls stick to the top on phones; on desktop they sit in the page. */
@@ -201,7 +236,7 @@ h3 {
     background: var(--float);
     -webkit-backdrop-filter: blur(var(--blur-float));
     backdrop-filter: blur(var(--blur-float));
-    box-shadow: 0 1px 0 var(--line);
+    box-shadow: 0 1px 0 var(--border);
   }
   @media (min-width: 64rem) {
     .sticky-bar {
@@ -212,120 +247,26 @@ h3 {
     }
   }
 
-  .btn,
-  .btn-primary,
-  .btn-danger {
-    display: inline-flex;
-    min-height: 2.5rem;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    border-radius: var(--radius-control);
-    padding-inline: 0.875rem;
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-    font-weight: 500;
-    transition:
-      background-color var(--dur-fast) var(--ease),
-      border-color var(--dur-fast) var(--ease),
-      box-shadow var(--dur-fast) var(--ease),
-      transform var(--dur-fast) var(--ease);
-  }
-  .btn:active:not(:disabled),
-  .btn-primary:active:not(:disabled),
-  .btn-danger:active:not(:disabled) {
-    transform: scale(0.975);
-  }
-  .btn:disabled,
-  .btn-primary:disabled,
-  .btn-danger:disabled {
-    cursor: not-allowed;
-    opacity: 0.5;
-  }
-  .btn,
-  .btn-danger {
-    border: 1px solid var(--line);
-    background: var(--surface);
-    color: var(--ink);
-    box-shadow:
-      inset 0 1px 0 var(--highlight),
-      var(--shadow-control);
-  }
-  .btn:hover:not(:disabled) {
-    background: var(--surface-hover);
-    border-color: var(--field-border);
-  }
-  .btn-danger {
-    color: var(--negative);
-  }
-  .btn-danger:hover:not(:disabled) {
-    background: var(--negative-bg);
-    border-color: var(--negative);
-  }
-  .btn-primary {
-    border: 1px solid transparent;
-    background: var(--accent);
-    color: var(--accent-ink);
-    font-weight: 600;
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2);
-  }
-  .btn-primary:hover:not(:disabled) {
-    background: var(--accent-hover);
-  }
-
-  /* Inputs are opaque with a real border, so typed text is always readable. */
-  .field {
-    min-height: 2.5rem;
-    width: 100%;
-    border-radius: var(--radius-control);
-    border: 1px solid var(--field-border);
-    background: var(--field);
-    padding-inline: 0.75rem;
-    color: var(--ink);
-    transition:
-      border-color var(--dur-fast) var(--ease),
-      box-shadow var(--dur-fast) var(--ease);
-  }
-  .field::placeholder {
-    color: var(--ink-soft);
-    opacity: 1;
-  }
-  .field:hover:not(:disabled) {
-    border-color: var(--ink-soft);
-  }
-  .field:focus-visible {
-    outline: none;
-    border-color: var(--focus);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 30%, transparent);
-  }
-  .field:disabled {
-    opacity: 0.5;
-  }
-  /* A select's open list is drawn by the browser on its own sheet, which stays white in the dark theme
-     and would leave light text on it: give the options the theme's colours. */
-  select option,
-  select optgroup {
-    background-color: color-mix(in srgb, var(--ink) 6%, var(--chalk));
-    color: var(--ink);
-  }
-
+  /* Header links and the header's quiet buttons: shadcn's ghost button. */
   .nav-link {
-    border-radius: var(--radius-control);
-    padding: 0.5rem 0.75rem;
+    display: inline-flex;
+    align-items: center;
+    border-radius: calc(var(--radius) - 2px);
+    padding: 0.4375rem 0.75rem;
     font-size: 0.875rem;
     font-weight: 500;
-    color: var(--ink-soft);
+    color: var(--muted-foreground);
     transition:
       background-color var(--dur-fast) var(--ease),
       color var(--dur-fast) var(--ease);
   }
   .nav-link:hover {
-    background: var(--surface-2);
-    color: var(--ink);
+    background: var(--accent);
+    color: var(--accent-foreground);
   }
   .nav-link[aria-current="page"] {
-    background: var(--nav-active);
-    color: var(--accent);
+    background: var(--secondary);
+    color: var(--foreground);
   }
 
   /* The toggle shows the theme you are in: sun in light, moon in dark. */
@@ -337,9 +278,34 @@ h3 {
     display: block;
   }
 
+  /* Every disclosure gets the same chevron as the review panels (`Fold`), instead of the browser's triangle.
+     Summaries that draw their own marker hide the browser's with `list-none`. */
+  details > summary:not(.list-none) {
+    list-style: none;
+    cursor: pointer;
+  }
+  details > summary:not(.list-none)::-webkit-details-marker {
+    display: none;
+  }
+  details > summary:not(.list-none)::before {
+    content: "";
+    display: inline-block;
+    width: 1rem;
+    height: 1rem;
+    margin-right: 0.25rem;
+    vertical-align: -0.1875rem;
+    background: var(--muted-foreground);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    transition: transform var(--dur-fast) var(--ease);
+  }
+  details[open] > summary:not(.list-none)::before {
+    transform: rotate(90deg);
+  }
+
   /* Loading placeholder: a slow sheen instead of a hard pulse. */
   .skeleton {
-    background: linear-gradient(100deg, var(--surface-2) 30%, var(--surface-hover) 50%, var(--surface-2) 70%);
+    background: linear-gradient(100deg, var(--muted) 30%, var(--accent) 50%, var(--muted) 70%);
     background-size: 220% 100%;
     animation: sheen 1.6s linear infinite;
   }
@@ -369,11 +335,11 @@ h3 {
 /* No backdrop-filter: the floating bars go opaque, so nothing shows through unblurred. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .float-bar {
-    background: var(--panel);
+    background: var(--card);
   }
   @media (max-width: 63.99rem) {
     .sticky-bar {
-      background: var(--panel);
+      background: var(--card);
     }
   }
 }

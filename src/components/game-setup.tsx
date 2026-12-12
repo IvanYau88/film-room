@@ -4,9 +4,9 @@ import { useState } from "react";
 import { useApi } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import type { ShirtGroup, ShirtGroupInfo } from "@/tracking/game-setup";
-import { btn } from "./ui";
 import { formatDistance } from "@/lib/units";
 import { useUnits } from "./units";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   filmId: string;
@@ -73,52 +73,52 @@ export function GameSetup({ filmId, runId, onOpponents, onHidden }: Props) {
 
   return (
     <details data-fold="game-setup" className="panel rounded-xl p-3 text-sm">
-      <summary className="cursor-pointer font-semibold text-ink">Game film: other team and sidelines</summary>
+      <summary className="cursor-pointer font-semibold text-foreground">Game film: other team and sidelines</summary>
       <div className="mt-2 space-y-3">
         {groups && groups.length === 2 ? (
           <div className="space-y-1.5">
-            <p className="text-xs text-soft">
+            <p className="text-xs text-muted-foreground">
               The tracker split shirts into two colours. Mark the other team&rsquo;s colour: their boxes are drawn faint
               and never offered a name. Unsure boxes and named players are left alone.
             </p>
             <div className="flex flex-wrap gap-2">
               {groups.map((g) => (
-                <span key={g.label} className="flex items-center gap-2 rounded-lg border border-line p-1.5">
+                <span key={g.label} className="flex items-center gap-2 rounded-lg border border-border p-1.5">
                   <span
                     aria-hidden
-                    className="inline-block h-5 w-5 rounded border border-line"
+                    className="inline-block h-5 w-5 rounded border border-border"
                     style={{ backgroundColor: `rgb(${g.color.join(",")})` }}
                   />
                   <span>
-                    {shade(g.color)} shirts <span className="text-soft">({g.tracks} tracks)</span>
-                    {marked === g.label && <span className="ml-1 font-medium text-accent">the other team</span>}
+                    {shade(g.color)} shirts <span className="text-muted-foreground">({g.tracks} tracks)</span>
+                    {marked === g.label && <span className="ml-1 font-medium text-primary">the other team</span>}
                   </span>
                   {marked === g.label ? (
-                    <button type="button" className={btn} disabled={busy} onClick={() => markShirt(g, false)}>
+                    <Button variant="outline" type="button" disabled={busy} onClick={() => markShirt(g, false)}>
                       Undo
-                    </button>
+                    </Button>
                   ) : (
-                    <button type="button" className={btn} disabled={busy || marked !== null} onClick={() => markShirt(g, true)}>
+                    <Button variant="outline" type="button" disabled={busy || marked !== null} onClick={() => markShirt(g, true)}>
                       Other team
-                    </button>
+                    </Button>
                   )}
                 </span>
               ))}
             </div>
           </div>
         ) : (
-          groups && <p className="text-xs text-soft">This tracking has no shirt colours to go by.</p>
+          groups && <p className="text-xs text-muted-foreground">This tracking has no shirt colours to go by.</p>
         )}
         <div className="space-y-1.5">
-          <p className="text-xs text-soft">
+          <p className="text-xs text-muted-foreground">
             Sidelines: with the field mapped (Field panel), hide everyone whose feet stay more than {formatDistance(3, units)} outside the field
             lines, over the whole film. Goes by where people stand, so a player standing still on the field is never caught.
           </p>
-          <button type="button" className={btn} disabled={busy} onClick={hideOffField}>
+          <Button variant="outline" type="button" disabled={busy} onClick={hideOffField}>
             Hide everyone off the field
-          </button>
+          </Button>
         </div>
-        {note && <p className="text-xs text-soft" role="status">{note}</p>}
+        {note && <p className="text-xs text-muted-foreground" role="status">{note}</p>}
         {error && <p className="text-xs text-negative" role="alert">{error}</p>}
       </div>
     </details>

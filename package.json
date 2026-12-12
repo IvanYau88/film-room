@@ -28,12 +28,17 @@
     "@huggingface/transformers": "^4.3.1",
     "@langchain/core": "^1.2.18",
     "@langchain/langgraph": "^1.5.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
     "geist": "^1.8.1",
+    "lucide-react": "^1.90.0",
     "next": "^16.4.6",
     "pg": "^8.23.1",
+    "radix-ui": "^1.8.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {

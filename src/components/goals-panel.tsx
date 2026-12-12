@@ -12,7 +12,8 @@ import type { ThrowOnField } from "@/tracking/field-map";
 import { GOAL_MATCH_SEC, goalStretches, goalWindows, openStretches, prefillGoal, type GoalStretch } from "@/tracking/goals";
 import type { Throw } from "@/tracking/throws";
 import { Fold } from "./fold";
-import { btn, btnPrimary, field as fieldClass } from "./ui";
+import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/input";
 
 /** A goal being marked or changed. */
 export type GoalDraft = Omit<FilmGoal, "id"> & { id?: string };
@@ -107,32 +108,32 @@ export function GoalsPanel({ filmId, roster, teams, sections, goals, throws, spa
       label="Goals"
       title={
         <h2 className="text-base font-semibold">
-          Goals <span className="font-normal text-soft">({marked.length})</span>
+          Goals <span className="font-normal text-muted-foreground">({marked.length})</span>
         </h2>
       }
       actions={
         canMark && (
           <span className="flex flex-wrap gap-2">
-            <button type="button" className={btn} disabled={!mapped || progress !== null || busy} onClick={() => void find()}>
+            <Button variant="outline" type="button" disabled={!mapped || progress !== null || busy} onClick={() => void find()}>
               {stretches ? "Find goals again" : "Find goals"}
-            </button>
-            <button type="button" className={btn} disabled={busy} onClick={() => start(nowSec, "added")}>
+            </Button>
+            <Button variant="outline" type="button" disabled={busy} onClick={() => start(nowSec, "added")}>
               Add a goal at {formatTime(nowSec)}
-            </button>
+            </Button>
           </span>
         )
       }
     >
       {canMark ? (
-        <p className="mt-1 text-xs text-soft">
+        <p className="mt-1 text-xs text-muted-foreground">
           After a goal the scoring team pulls, so each pull points back at a goal. The tracker cannot tell a catch from a
           drop, so nothing counts until you mark it: go to the stretch, pause on the catch, and press Goal here.
           {!mapped && " Goals can be found once the field is mapped; until then, add them by hand."}
         </p>
       ) : (
-        <p className="mt-1 text-xs text-soft">The goals in this film, with who scored and who threw it.</p>
+        <p className="mt-1 text-xs text-muted-foreground">The goals in this film, with who scored and who threw it.</p>
       )}
-      {progress && <p className="mt-1 text-xs text-soft">{progress}</p>}
+      {progress && <p className="mt-1 text-xs text-muted-foreground">{progress}</p>}
       {error && (
         <p className="mt-1 text-sm text-negative" role="alert">
           {error}
@@ -140,21 +141,21 @@ export function GoalsPanel({ filmId, roster, teams, sections, goals, throws, spa
       )}
 
       {draft && (
-        <div className="mt-2 flex flex-wrap items-end gap-x-3 gap-y-2 rounded-lg border border-line p-2 text-sm" role="group" aria-label="Goal">
+        <div className="mt-2 flex flex-wrap items-end gap-x-3 gap-y-2 rounded-lg border border-border p-2 text-sm" role="group" aria-label="Goal">
           <span className="flex items-center gap-2">
             <span>
               Goal at <span className="tnum font-mono">{formatTime(draft.atSec)}</span>
             </span>
             {Math.abs(draft.atSec - nowSec) >= 0.5 && (
-              <button type="button" className={`${btn} min-h-9 px-2.5`} onClick={() => setDraft({ ...draft, atSec: nowSec })}>
+              <Button variant="outline" type="button" className="min-h-9 px-2.5" onClick={() => setDraft({ ...draft, atSec: nowSec })}>
                 Use {formatTime(nowSec)}
-              </button>
+              </Button>
             )}
           </span>
-          <label className="flex items-center gap-1 text-xs text-soft">
+          <label className="flex items-center gap-1 text-xs text-muted-foreground">
             <span>Scored by</span>
-            <select
-              className={`min-h-9 w-auto px-2 ${fieldClass}`}
+            <NativeSelect
+              className="w-auto px-2"
               value={draft.scorerId ?? ""}
               onChange={(e) => {
                 const scorer = roster.find((p) => p.id === e.target.value);
@@ -168,12 +169,12 @@ export function GoalsPanel({ filmId, roster, teams, sections, goals, throws, spa
                   {p.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
-          <label className="flex items-center gap-1 text-xs text-soft">
+          <label className="flex items-center gap-1 text-xs text-muted-foreground">
             <span>Thrown by</span>
-            <select
-              className={`min-h-9 w-auto px-2 ${fieldClass}`}
+            <NativeSelect
+              className="w-auto px-2"
               value={draft.assistId ?? ""}
               onChange={(e) => setDraft({ ...draft, assistId: e.target.value || null })}
             >
@@ -185,13 +186,13 @@ export function GoalsPanel({ filmId, roster, teams, sections, goals, throws, spa
                     {p.name}
                   </option>
                 ))}
-            </select>
+            </NativeSelect>
           </label>
           {game && (
-            <label className="flex items-center gap-1 text-xs text-soft">
+            <label className="flex items-center gap-1 text-xs text-muted-foreground">
               <span>For</span>
-              <select
-                className={`min-h-9 w-auto px-2 ${fieldClass}`}
+              <NativeSelect
+                className="w-auto px-2"
                 value={draft.team ?? NO_TEAM}
                 onChange={(e) => setDraft({ ...draft, team: e.target.value === NO_TEAM ? null : e.target.value })}
               >
@@ -201,79 +202,79 @@ export function GoalsPanel({ filmId, roster, teams, sections, goals, throws, spa
                     {teamName(t)}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           )}
           <span className="flex gap-2">
-            <button type="button" className={btnPrimary} disabled={busy || (game && draft.team === null)} onClick={() => void save()}>
+            <Button type="button" disabled={busy || (game && draft.team === null)} onClick={() => void save()}>
               {draft.id ? "Save" : "Mark goal"}
-            </button>
-            <button type="button" className={btn} onClick={() => setDraft(null)}>
+            </Button>
+            <Button variant="outline" type="button" onClick={() => setDraft(null)}>
               Cancel
-            </button>
+            </Button>
           </span>
         </div>
       )}
 
       {rows.length > 0 ? (
-        <ul className="mt-2 divide-y divide-line text-sm">
+        <ul className="mt-2 divide-y divide-border text-sm">
           {rows.map(({ goal, stretch }) =>
             goal ? (
               <li key={goal.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-                <button type="button" className="tnum font-mono text-accent underline" onClick={() => onGo(Math.max(0, goal.atSec - GOAL_MATCH_SEC))} title="Go to this goal">
+                <button type="button" className="tnum font-mono text-primary underline" onClick={() => onGo(Math.max(0, goal.atSec - GOAL_MATCH_SEC))} title="Go to this goal">
                   {formatTime(goal.atSec)}
                 </button>
                 <span className="min-w-0 flex-1">
-                  <span className={goal.scorerId ? "font-medium" : "text-soft"}>{goal.scorerId ? (names.get(goal.scorerId) ?? "Unknown") : "Scorer not set"}</span>
-                  {goal.assistId && <span className="text-soft"> from {names.get(goal.assistId) ?? "Unknown"}</span>}
-                  {game && goal.team !== null && <span className="text-soft"> · {teamName(goal.team)}</span>}
+                  <span className={goal.scorerId ? "font-medium" : "text-muted-foreground"}>{goal.scorerId ? (names.get(goal.scorerId) ?? "Unknown") : "Scorer not set"}</span>
+                  {goal.assistId && <span className="text-muted-foreground"> from {names.get(goal.assistId) ?? "Unknown"}</span>}
+                  {game && goal.team !== null && <span className="text-muted-foreground"> · {teamName(goal.team)}</span>}
                 </span>
-                {game && scoreAfter.get(goal.id) && <span className="tnum text-xs text-soft">{scoreAfter.get(goal.id)!.join(" - ")}</span>}
+                {game && scoreAfter.get(goal.id) && <span className="tnum text-xs text-muted-foreground">{scoreAfter.get(goal.id)!.join(" - ")}</span>}
                 {canMark && (
                   <>
-                    <button type="button" className={`${btn} min-h-9 px-2.5`} disabled={busy} onClick={() => setDraft({ ...goal })}>
+                    <Button variant="outline" type="button" className="min-h-9 px-2.5" disabled={busy} onClick={() => setDraft({ ...goal })}>
                       Edit
-                    </button>
-                    <button type="button" className={`${btn} min-h-9 px-2.5`} disabled={busy} onClick={() => onDelete(goal)}>
+                    </Button>
+                    <Button variant="outline" type="button" className="min-h-9 px-2.5" disabled={busy} onClick={() => onDelete(goal)}>
                       Remove
-                    </button>
+                    </Button>
                   </>
                 )}
               </li>
             ) : (
               <li key={`s${stretch!.from}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-                <button type="button" className="tnum font-mono text-accent underline" onClick={() => goTo(stretch!)} title="Go to this stretch">
+                <button type="button" className="tnum font-mono text-primary underline" onClick={() => goTo(stretch!)} title="Go to this stretch">
                   {formatTime(stretch!.from)}
                 </button>
-                <span className="min-w-0 flex-1 text-soft">
+                <span className="min-w-0 flex-1 text-muted-foreground">
                   A goal between {formatTime(stretch!.from)} and {formatTime(stretch!.to)}?
                   {stretch!.likely && <> Likely the catch at {formatTime(stretch!.likely.at)}.</>}
                 </span>
-                <button
+                <Button variant="outline"
                   type="button"
-                  className={`${btn} min-h-9 px-2.5`}
+                  className="min-h-9 px-2.5"
                   disabled={busy}
                   onClick={() => start(inStretch(stretch!) ? nowSec : (stretch!.likely?.at ?? nowSec), stretch!.why)}
                   title={inStretch(stretch!) ? `Mark a goal at ${formatTime(nowSec)}` : "Mark a goal at the likely catch"}
                 >
                   Goal here
-                </button>
-                <button
+                </Button>
+                <Button variant="outline"
                   type="button"
-                  className={`${btn} min-h-9 px-2.5`}
+                  className="min-h-9 px-2.5"
                   disabled={busy}
                   onClick={() =>
                     void onSave({ atSec: stretch!.likely?.at ?? stretch!.from, verdict: "not_goal", source: stretch!.why, scorerId: null, assistId: null, team: null })
                   }
                 >
                   No goal
-                </button>
+                </Button>
               </li>
             ),
           )}
         </ul>
       ) : (
-        <p className="mt-2 text-xs text-soft">
+        <p className="mt-2 text-xs text-muted-foreground">
           {!canMark ? "No goals marked in this film yet." : stretches ? "No goals found, and none marked. Add one at the video's time." : "No goals marked yet."}
         </p>
       )}

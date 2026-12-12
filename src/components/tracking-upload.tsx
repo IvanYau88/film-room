@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import type { TrackingRunInfo } from "@/tracking/types";
 import { TrackingUploadOutcomeUnknownError, uploadTrackingFolder, type UploadProgress } from "@/tracking/upload";
-import { btn, btnPrimary } from "./ui";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   filmId: string;
@@ -92,10 +92,10 @@ export function TrackingUpload({ filmId, disabled, onBusy, onUploaded, quiet = f
       {uploading ? (
         <div className="space-y-2" aria-live="polite">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-ink">{progressText(progress)}</span>
-            <button type="button" className={btn} onClick={() => abort.current?.abort()} disabled={progress.stage === "saving"}>
+            <span className="font-medium text-foreground">{progressText(progress)}</span>
+            <Button variant="outline" type="button" onClick={() => abort.current?.abort()} disabled={progress.stage === "saving"}>
               Cancel
-            </button>
+            </Button>
           </div>
           <div
             role="progressbar"
@@ -103,20 +103,20 @@ export function TrackingUpload({ filmId, disabled, onBusy, onUploaded, quiet = f
             aria-valuemin={0}
             aria-valuemax={progress.stage === "chunks" ? progress.total : undefined}
             aria-valuenow={progress.stage === "chunks" ? progress.done : undefined}
-            className="h-2 w-full max-w-md overflow-hidden rounded-full bg-surface-2"
+            className="h-2 w-full max-w-md overflow-hidden rounded-full bg-muted"
           >
             <div
-              className={`h-full rounded-full bg-accent transition-[width] duration-200 ${progress.stage === "saving" ? "animate-pulse" : ""}`}
+              className={`h-full rounded-full bg-primary transition-[width] duration-200 ${progress.stage === "saving" ? "animate-pulse" : ""}`}
               style={{ width: `${Math.round(fraction(progress) * 100)}%` }}
             />
           </div>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={quiet ? btn : btnPrimary} disabled={disabled} onClick={() => input.current?.click()}>
+          <Button variant={quiet ? "outline" : "default"} type="button" disabled={disabled} onClick={() => input.current?.click()}>
             Upload result folder
-          </button>
-          <span className="text-soft">
+          </Button>
+          <span className="text-muted-foreground">
             Pick the finished job&apos;s <code>result</code> folder, in the tracker&apos;s data folder under{" "}
             <code>jobs\&lt;job id&gt;</code>.
           </span>
@@ -128,7 +128,7 @@ export function TrackingUpload({ filmId, disabled, onBusy, onUploaded, quiet = f
             {notice.text}
           </p>
         ) : (
-          <p role="status" className="text-soft">
+          <p role="status" className="text-muted-foreground">
             {notice.text}
           </p>
         ))}

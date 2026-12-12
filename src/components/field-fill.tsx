@@ -5,7 +5,7 @@ import { usePollEffect } from "@/hooks/use-poll";
 import { api } from "@/lib/api";
 import type { FieldAnchor } from "@/tracking/field";
 import { isRequestActive, type TrackingRequestState } from "@/tracking/types";
-import { btn, btnPrimary } from "./ui";
+import { Button } from "@/components/ui/button";
 
 /** How often an active fill-in is checked on. */
 const POLL_MS = 5000;
@@ -86,26 +86,26 @@ export function FieldFill({
                 : null;
 
   return (
-    <div className="mt-3 border-t border-line pt-2 text-sm">
+    <div className="mt-3 border-t border-border pt-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">Fill in this film</span>
         {active ? (
-          <button type="button" className={btn} disabled={busy} onClick={() => void send("DELETE")}>
+          <Button variant="outline" type="button" disabled={busy} onClick={() => void send("DELETE")}>
             Cancel
-          </button>
+          </Button>
         ) : (
-          <button type="button" className={btnPrimary} disabled={busy || anchorCount === 0} onClick={() => void send("POST")}>
+          <Button type="button" disabled={busy || anchorCount === 0} onClick={() => void send("POST")}>
             Propose anchors for the other flights
-          </button>
+          </Button>
         )}
       </div>
-      <p className="mt-1 text-xs text-soft">
+      <p className="mt-1 text-xs text-muted-foreground">
         {anchorCount === 0
           ? "Anchor two or three frames from different flights first (cones work best). The tracking helper then matches every other flight of this film to them."
           : `The tracking helper matches every other flight of this film to your ${anchorCount} anchor${anchorCount === 1 ? "" : "s"}. Same night only: other films need their own anchors.`}
       </p>
       {status && (
-        <p className={`mt-1 ${request?.status === "failed" ? "text-negative" : "text-soft"}`} role="status">
+        <p className={`mt-1 ${request?.status === "failed" ? "text-negative" : "text-muted-foreground"}`} role="status">
           {status}
           {request?.stalled ? " (the helper went quiet: is it still running?)" : ""}
         </p>

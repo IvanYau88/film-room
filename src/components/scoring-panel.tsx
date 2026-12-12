@@ -27,7 +27,7 @@ export function ScoringPanel({ goals, sections, roster, teams, canMark }: Props)
         <p className="mt-1 text-sm">
           {teams.map((t, k) => (
             <span key={t}>
-              {k > 0 && <span className="text-soft"> · </span>}
+              {k > 0 && <span className="text-muted-foreground"> · </span>}
               {t || "Our team"} <span className="tnum font-semibold">{score[k]}</span>
             </span>
           ))}
@@ -35,7 +35,7 @@ export function ScoringPanel({ goals, sections, roster, teams, canMark }: Props)
       )}
       {rows.length > 0 ? (
         <table className="mt-2 w-full text-left text-sm">
-          <thead className="text-xs text-soft">
+          <thead className="text-xs text-muted-foreground">
             <tr>
               <th className="font-normal">Player</th>
               <th className="font-normal">Goals</th>
@@ -53,11 +53,11 @@ export function ScoringPanel({ goals, sections, roster, teams, canMark }: Props)
           </tbody>
         </table>
       ) : (
-        <p className="mt-1 text-xs text-soft">
+        <p className="mt-1 text-xs text-muted-foreground">
           {canMark ? "No goals marked yet: mark them in the Throws tab." : "Goals show here once an admin marks them."}
         </p>
       )}
-      <p className="mt-1 text-xs text-soft">Only marked goals count, and none from End zone drills.</p>
+      <p className="mt-1 text-xs text-muted-foreground">Only marked goals count, and none from End zone drills.</p>
     </Fold>
   );
 }

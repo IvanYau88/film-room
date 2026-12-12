@@ -31,14 +31,14 @@ export default async function PlayersPage() {
       <div className="mb-4 flex items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Team</h1>
-          <p className="mt-1 text-soft">Every player&rsquo;s clips. A signed-in player sees only their own page.</p>
+          <p className="mt-1 text-muted-foreground">Every player&rsquo;s clips. A signed-in player sees only their own page.</p>
         </div>
         <div className="flex flex-wrap justify-end gap-1">
           {/* A file download, not a page: a plain link (with `download`) rather than next/link. */}
-          <a href="/api/clips/export" download className="rounded-lg px-3 py-2 text-sm font-medium text-soft underline underline-offset-2 hover:text-ink">
+          <a href="/api/clips/export" download className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground underline underline-offset-2 hover:text-foreground">
             Download all clips (CSV)
           </a>
-          <Link href="/roster" className="rounded-lg px-3 py-2 text-sm font-medium text-soft underline underline-offset-2 hover:text-ink">
+          <Link href="/roster" className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground underline underline-offset-2 hover:text-foreground">
             Edit roster
           </Link>
         </div>

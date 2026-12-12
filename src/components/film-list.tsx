@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useLoad } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { filmName } from "@/lib/film-title";
-import { field } from "./ui";
+import { Input } from "@/components/ui/input";
+import { segmentGroupClass, segmentItemClass } from "@/components/ui/segmented";
 
 export interface FilmCard {
   id: string;
@@ -117,9 +118,7 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
       type="button"
       aria-pressed={sort === s}
       onClick={() => choose(s)}
-      className={`rounded-md px-2.5 py-1 text-sm font-medium transition-colors ${
-        sort === s ? "bg-accent text-accent-ink" : "text-soft hover:text-ink"
-      }`}
+      className={segmentItemClass(sort === s)}
     >
       {label}
     </button>
@@ -136,13 +135,13 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
             type="button"
             aria-pressed={newFirst}
             onClick={() => setNewFirst(!newFirst)}
-            className={`ml-auto rounded-lg border px-2.5 py-1 text-sm font-medium transition-colors ${newFirst ? "border-accent bg-accent text-accent-ink" : "border-line text-soft hover:text-ink"}`}
+            className={`ml-auto rounded-lg border px-2.5 py-1 text-sm font-medium transition-colors ${newFirst ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
           >
             Not reviewed first ({unreviewedCount})
           </button>
         )}
         {tracking && (
-          <div className="flex items-center gap-1 rounded-lg border border-line p-0.5" role="group" aria-label="Sort films by">
+          <div className={segmentGroupClass} role="group" aria-label="Sort films by">
             {toggle("date", "Date")}
             {toggle("named", "% named")}
           </div>
@@ -151,13 +150,13 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
       {(toReview > 0 || films.length >= SEARCH_FROM) && (
         <div className="mb-3 flex flex-wrap items-center gap-3">
           {films.length >= SEARCH_FROM && (
-            <input
+            <Input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search films by title or date"
               aria-label="Search films"
-              className={`${field} min-w-0 flex-1`}
+              className="min-w-0 flex-1"
             />
           )}
           {toReview > 0 && (
@@ -167,7 +166,7 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
           )}
         </div>
       )}
-      {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-soft">No films match “{query}”.</p>}
+      {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-muted-foreground">No films match “{query}”.</p>}
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {shown.map((f) => {
           const share = named[f.id];
@@ -177,15 +176,15 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
           return (
             <li key={f.id}>
               <Link href={`/films/${f.id}`} className="panel panel-link group flex h-full items-stretch gap-4 rounded-xl p-4">
-                <div className="flex w-14 shrink-0 flex-col items-center justify-center rounded-lg border border-line bg-surface-2 py-2 leading-none">
-                  <span className="text-xs font-medium text-soft">{month}</span>
+                <div className="flex w-14 shrink-0 flex-col items-center justify-center rounded-lg border border-border bg-muted py-2 leading-none">
+                  <span className="text-xs font-medium text-muted-foreground">{month}</span>
                   <span className="tnum mt-1 text-2xl font-semibold">{day.getUTCDate()}</span>
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium leading-snug group-hover:underline">
                     {f.name.fromTitle ? f.name.kind : f.title}
                   </p>
-                  <p className="mt-0.5 text-sm text-soft">
+                  <p className="mt-0.5 text-sm text-muted-foreground">
                     {weekday}
                     {f.name.fromTitle ? "" : `, ${month} ${day.getUTCDate()}`}
                     {" · "}
@@ -194,7 +193,7 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
                     </span>
                   </p>
                   {unreviewed(f) && (
-                    <p className="mt-0.5 text-xs font-medium text-accent" data-unreviewed>
+                    <p className="mt-0.5 text-xs font-medium text-primary" data-unreviewed>
                       Not reviewed yet
                     </p>
                   )}
@@ -204,9 +203,9 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
                     </p>
                   )}
                   {tracking && (
-                    <div className="mt-2 flex items-center gap-2 text-xs text-soft" title="Share of tracked player time with a confirmed name">
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
-                        <div className="h-full rounded-full bg-accent" style={{ width: `${Math.round((share ?? 0) * 100)}%` }} />
+                    <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground" title="Share of tracked player time with a confirmed name">
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-primary" style={{ width: `${Math.round((share ?? 0) * 100)}%` }} />
                       </div>
                       <span className="tnum shrink-0 whitespace-nowrap text-right">
                         {typeof share === "number" ? `${Math.round(share * 100)}% named` : share === null ? "no tracking" : ""}

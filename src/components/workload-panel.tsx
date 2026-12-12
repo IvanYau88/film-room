@@ -23,10 +23,10 @@ import {
   type ShotResult,
   type ShotTeams,
 } from "@/tracking/workload";
-import { btn } from "./ui";
 import { Fold } from "./fold";
 import { distanceUnit, formatArea, formatDistance, formatSpeed, fromMetres } from "@/lib/units";
 import { useUnits } from "./units";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   filmId: string;
@@ -113,24 +113,24 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
       title={
         <h2 className="text-base font-semibold">
           Workload and player stats{" "}
-          <span className="font-normal text-soft">
+          <span className="font-normal text-muted-foreground">
             ({shots.length} shot{shots.length === 1 ? "" : "s"})
           </span>
         </h2>
       }
       actions={
-        <button type="button" className={btn} disabled={!anchored || progress !== null || shots.length === 0} onClick={measure}>
+        <Button variant="outline" type="button" disabled={!anchored || progress !== null || shots.length === 0} onClick={measure}>
           {results.length ? "Measure again" : "Measure every shot"}
-        </button>
+        </Button>
       }
     >
-      <p className="mt-1 text-xs text-soft">
+      <p className="mt-1 text-xs text-muted-foreground">
         Each drone shot is usually a point. Untick drills and breaks. Numbers are for named players, on the field map only, and
         are estimates; a fast run is {formatSpeed(FAST_RUN_MS, units, 0, "km/h")} or more.
         {!anchored && (admin ? " Map the field first (Field tab)." : " There are no numbers until an admin maps the field.")}
         {anchored && anchorTimes.length > 0 && ` ${shots.filter((s) => anchorTimes.some((t) => t >= s.start && t < s.end)).length} of ${shots.length} shots have field lines.`}
       </p>
-      {progress && <p className="mt-1 text-xs text-soft">{progress}</p>}
+      {progress && <p className="mt-1 text-xs text-muted-foreground">{progress}</p>}
       {error && (
         <p className="mt-1 text-sm text-negative" role="alert">
           {error}
@@ -141,34 +141,34 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
         {shots.map((s) => {
           const r = results.find((x) => x.shot.n === s.n);
           return (
-            <li key={s.n} className="flex items-center gap-1 rounded-md border border-line px-1.5 py-1">
+            <li key={s.n} className="flex items-center gap-1 rounded-md border border-border px-1.5 py-1">
               <input
                 type="checkbox"
                 aria-label={`Count shot ${s.n} as a point`}
                 checked={counted.has(s.n)}
                 onChange={() => toggle(s.n)}
               />
-              <button type="button" className="tnum font-mono text-accent underline" onClick={() => onGo(s.start)} title="Go to this shot">
+              <button type="button" className="tnum font-mono text-primary underline" onClick={() => onGo(s.start)} title="Go to this shot">
                 {s.n}. {formatTime(s.start)}
               </button>
-              <span className="text-soft">{formatTime(s.end - s.start)}</span>
-              {sectionOf(s) && <span className="text-soft">{SECTION_LABELS[sectionOf(s)!.kind]}</span>}
+              <span className="text-muted-foreground">{formatTime(s.end - s.start)}</span>
+              {sectionOf(s) && <span className="text-muted-foreground">{SECTION_LABELS[sectionOf(s)!.kind]}</span>}
               {anchorTimes.some((t) => t >= s.start && t < s.end) ? (
                 <span className="text-positive" title="This shot has field lines">
                   field mapped
                 </span>
               ) : (
-                <span className="text-soft" title={admin ? "No field lines in this shot yet: anchor a frame in it (Field tab)" : "No field lines in this shot yet"}>
+                <span className="text-muted-foreground" title={admin ? "No field lines in this shot yet: anchor a frame in it (Field tab)" : "No field lines in this shot yet"}>
                   no field
                 </span>
               )}
-              {r && r.mappedShare < 0.5 && <span className="text-soft">(not mapped)</span>}
+              {r && r.mappedShare < 0.5 && <span className="text-muted-foreground">(not mapped)</span>}
             </li>
           );
         })}
       </ul>
       {unmapped.length > 0 && (
-        <p className="mt-1 text-xs text-soft">
+        <p className="mt-1 text-xs text-muted-foreground">
           Shot{unmapped.length === 1 ? "" : "s"} {unmapped.join(", ")} {unmapped.length === 1 ? "is" : "are"} mostly off the field map
           {admin ? `: anchor the field there for ${unmapped.length === 1 ? "its" : "their"} numbers.` : ", so most numbers are missing there."}
         </p>
@@ -176,7 +176,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
 
       {rows.length > 0 && (
         <table className="mt-2 w-full text-left text-sm">
-          <thead className="text-xs text-soft">
+          <thead className="text-xs text-muted-foreground">
             <tr>
               <th className="font-normal">Player</th>
               <th className="font-normal">Points</th>
@@ -222,7 +222,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
         </table>
       )}
       {rows.length > 0 && (
-        <p className="mt-1 text-xs text-soft">
+        <p className="mt-1 text-xs text-muted-foreground">
           Throws count where you or the tracker named both players; the tracker&apos;s receiver is often a defender, so check
           receivers in Throws first. Matched with is the opponent each player was nearest (within {formatDistance(5, units)}) for longest: on
           defence their mark, on offence who marked them.
@@ -231,7 +231,7 @@ export function WorkloadPanel({ filmId, shots, roster, anchored, anchorTimes = [
       {lines.rows.length > 0 && lines.shots.length > 1 && <LinesTable lines={lines} names={names} onGo={onGo} />}
       {teamRows.length > 0 && <TeamsTable rows={teamRows} onGo={onGo} />}
       {results.length > 0 && rows.length === 0 && !progress && (
-        <p className="mt-2 text-xs text-soft">No named players on the field map in the counted shots yet.{admin && " Name players first."}</p>
+        <p className="mt-2 text-xs text-muted-foreground">No named players on the field map in the counted shots yet.{admin && " Name players first."}</p>
       )}
     </Fold>
   );
@@ -251,15 +251,15 @@ export function LinesTable({
   return (
     <div className="mt-3">
       <h3 className="text-sm font-semibold">Lines</h3>
-      <p className="text-xs text-soft">Who played each counted point, with their distance in it ({distanceUnit(units)}).</p>
+      <p className="text-xs text-muted-foreground">Who played each counted point, with their distance in it ({distanceUnit(units)}).</p>
       <div className="mt-1 overflow-x-auto">
         <table className="text-left text-xs">
-          <thead className="text-soft">
+          <thead className="text-muted-foreground">
             <tr>
               <th className="pr-2 font-normal">Player</th>
               {lines.shots.map((shot) => (
                 <th key={shot.n} className="px-1 text-center font-normal">
-                  <button type="button" className="tnum text-accent underline" onClick={() => onGo(shot.start)} title={`Go to shot ${shot.n} (${formatTime(shot.start)})`}>
+                  <button type="button" className="tnum text-primary underline" onClick={() => onGo(shot.start)} title={`Go to shot ${shot.n} (${formatTime(shot.start)})`}>
                     {shot.n}
                   </button>
                 </th>
@@ -269,10 +269,10 @@ export function LinesTable({
           </thead>
           <tbody className="tnum">
             {lines.rows.map((row) => (
-              <tr key={row.playerId} className="border-t border-line">
+              <tr key={row.playerId} className="border-t border-border">
                 <td className="pr-2 text-sm">{names.get(row.playerId) ?? "Unknown"}</td>
                 {row.cells.map((d, k) => (
-                  <td key={lines.shots[k]!.n} className={`px-1 text-center ${d === null ? "text-soft" : "bg-accent/15"}`}>
+                  <td key={lines.shots[k]!.n} className={`px-1 text-center ${d === null ? "text-muted-foreground" : "bg-primary/15"}`}>
                     {d === null ? "·" : Math.round(fromMetres(d, units))}
                   </td>
                 ))}
@@ -294,13 +294,13 @@ export function TeamsTable({ rows, onGo }: { rows: ShotTeams[]; onGo: (t: number
   return (
     <div className="mt-3">
       <h3 className="text-sm font-semibold">Teams by point</h3>
-      <p className="text-xs text-soft">
+      <p className="text-xs text-muted-foreground">
         Teams are told apart by shirt colour. Spacing is the area the team covers, control the share of the field nearer
         to it, open the mean distance from its players to the nearest opponent.
       </p>
       <div className="mt-1 overflow-x-auto">
         <table className="text-left text-xs">
-          <thead className="text-soft">
+          <thead className="text-muted-foreground">
             <tr>
               <th className="pr-2 font-normal">Point</th>
               <th className="px-1 font-normal">Spacing A</th>
@@ -313,9 +313,9 @@ export function TeamsTable({ rows, onGo }: { rows: ShotTeams[]; onGo: (t: number
           </thead>
           <tbody className="tnum">
             {rows.map(({ shot, teams }) => (
-              <tr key={shot.n} className="border-t border-line">
+              <tr key={shot.n} className="border-t border-border">
                 <td className="pr-2">
-                  <button type="button" className="text-accent underline" onClick={() => onGo(shot.start)}>
+                  <button type="button" className="text-primary underline" onClick={() => onGo(shot.start)}>
                     {shot.n}. {formatTime(shot.start)}
                   </button>
                 </td>

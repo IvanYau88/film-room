@@ -79,14 +79,14 @@ export function SideDivider({
       <span
         aria-hidden
         className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors ${
-          dragging ? "bg-accent" : "bg-line group-hover:bg-accent group-focus-visible:bg-accent"
+          dragging ? "bg-primary" : "bg-border group-hover:bg-primary group-focus-visible:bg-primary"
         }`}
       />
       {/* The grip stays in view while the page scrolls. */}
       <span
         aria-hidden
         className={`sticky top-[50dvh] mx-auto block h-10 w-1.5 rounded-full transition-colors ${
-          dragging ? "bg-accent" : "bg-line group-hover:bg-accent group-focus-visible:bg-accent"
+          dragging ? "bg-primary" : "bg-border group-hover:bg-primary group-focus-visible:bg-primary"
         }`}
       />
     </div>

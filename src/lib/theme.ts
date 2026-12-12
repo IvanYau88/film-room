@@ -3,8 +3,8 @@ export type Theme = "light" | "dark";
 
 export const THEME_KEY = "film-room-theme";
 
-/** Browser chrome colour per theme: the page background (`--chalk` in `globals.css`). */
-export const THEME_COLOR: Record<Theme, string> = { light: "#f5f6f8", dark: "#0f1013" };
+/** Browser chrome colour per theme: the page background (`--background` in `globals.css`). */
+export const THEME_COLOR: Record<Theme, string> = { light: "#f6f6f7", dark: "#09090b" };
 
 /** A stored choice wins; with none (first visit), the system preference decides. */
 export function resolveTheme(stored: string | null, systemDark: boolean): Theme {
