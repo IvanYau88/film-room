@@ -23,7 +23,7 @@
  * - throws: thrower and receiver of each throw from the run's names, against the coach's (picks included).
  */
 import type { TrackEnds, TrackLabel } from "./labels";
-import { DEFAULT_LINKS, linkContext, suggestLabels, type LinkParams } from "./links";
+import { DEFAULT_LINKS, linkContext, lookDistance, suggestLabels, type LinkParams } from "./links";
 import { DEFAULT_FIND, findPlayer } from "./find";
 import { learnLooks } from "./look-metric";
 import { findNumbers } from "./numbers";
@@ -85,6 +85,13 @@ export interface CheckOptions {
   present?: ReadonlySet<string> | null;
   /** Who was on the field each point, by shot (`shotIndex`): a point's candidate lists offer only them. */
   lines?: ReadonlyMap<number, ReadonlySet<string>> | null;
+  /** "Name everyone here" by the look margin (`solveMoment` `margin`) instead of `setMinLogOdds`. */
+  setMargin?: number | null;
+  /**
+   * "Meet the team" first: the film's looks grouped into this many groups, and the coach names the most typical
+   * track of each by hand, before naming point by point.
+   */
+  meetTeam?: number | null;
   /** "Not them" answers the app adds on its own, as the stat log's lines (`lineRejections`) do. */
   seedRejected?: ReadonlyMap<string, ReadonlySet<number>> | null;
 }
@@ -204,7 +211,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -311,6 +318,7 @@ export function simulateNaming(
         to: shot < cuts.length ? cuts[shot]! : Infinity,
         numbers: momentNumbers,
         minLogOdds: setMinLogOdds,
+        margin: setMargin,
         maxPicks: setMaxPicks,
       });
       if (here.length < 2) return false;
@@ -394,6 +402,18 @@ export function simulateNaming(
     }
   };
 
+  if (meetTeam) {
+    const groups = lookGroups(
+      visible.filter((t) => t.look && t.lastT - t.firstT >= MEET_MIN_SEC && !offField.has(t.trackId)),
+      meetTeam,
+    );
+    for (const t of groups) {
+      if (filmBudget - spentAll() < HAND_CLICKS) break;
+      clicks.hand += HAND_CLICKS;
+      const want = truth.get(t.trackId);
+      if (want && !named.has(t.trackId)) name(t, want);
+    }
+  }
   if (find) {
     for (const shot of shots) pointPass(shot, find.seedPerPoint);
     findPass(find.rounds);
@@ -402,6 +422,38 @@ export function simulateNaming(
     for (const shot of shots) pointPass(shot, budget);
   }
   return { given, points, suggestClicks: clicks.suggest, setClicks: clicks.set, handClicks: clicks.hand, findClicks: clicks.find };
+}
+
+/** "Meet the team" groups only tracks this long: a short one's look is mostly noise. */
+const MEET_MIN_SEC = 10;
+
+/**
+ * The most typical track of each of `k` groups of looks (k-means, the farthest-first start, so it is the same
+ * every run): what "Meet the team" would show the coach to name.
+ */
+export function lookGroups(tracks: readonly TrackEnds[], k: number): TrackEnds[] {
+  const pts = tracks.filter((t) => t.look);
+  if (pts.length <= k) return [...pts];
+  const d = (a: number[], b: number[]) => lookDistance(a, b) ?? Infinity;
+  // Farthest-first from the longest track.
+  const longest = pts.reduce((a, b) => (b.lastT - b.firstT > a.lastT - a.firstT ? b : a));
+  let centres = [longest.look!];
+  while (centres.length < k) {
+    const far = pts.reduce((a, b) => (Math.min(...centres.map((c) => d(b.look!, c))) > Math.min(...centres.map((c) => d(a.look!, c))) ? b : a));
+    centres.push(far.look!);
+  }
+  let groupOf: number[] = [];
+  for (let it = 0; it < 20; it++) {
+    groupOf = pts.map((t) => centres.reduce((best, c, i) => (d(t.look!, c) < d(t.look!, centres[best]!) ? i : best), 0));
+    centres = centres.map((c, i) => {
+      const members = pts.filter((_, n) => groupOf[n] === i);
+      return members.length ? c.map((_, x) => members.reduce((s, m) => s + m.look![x]!, 0) / members.length) : c;
+    });
+  }
+  return centres.flatMap((c, i) => {
+    const members = pts.filter((_, n) => groupOf[n] === i);
+    return members.length ? [members.reduce((a, b) => (d(b.look!, c) < d(a.look!, c) ? b : a))] : [];
+  });
 }
 
 /** Run the check: simulate the coach within the budget and score the names it gave. */

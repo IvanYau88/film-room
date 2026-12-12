@@ -74,6 +74,10 @@ const { values } = parseArgs({
     // Who was on the field each point: "named" is the players named in it (an upper bound for a coach's lines);
     // "log" is the film's stat log as the app uses it (the export's statLines).
     lines: { type: "string", default: "off" },
+    // "Name everyone here" by the look margin (the next player this many times farther) instead of --sets.
+    "set-margin": { type: "string", default: "off" },
+    // "Meet the team" first: this many look groups ("players": as many as the players named in the film).
+    "meet-team": { type: "string", default: "off" },
   },
 });
 const baselinePath = values.baseline ?? (values.film === "bbq" ? "scripts/naming-check.baseline.json" : `scripts/naming-check.baseline-${values.film}.json`);
@@ -184,6 +188,8 @@ const run = (budget: number) =>
     present,
     lines,
     seedRejected,
+    setMargin: values["set-margin"] === "off" ? null : Number(values["set-margin"]),
+    meetTeam: values["meet-team"] === "off" ? null : values["meet-team"] === "players" ? new Set(truth.map((l) => l.playerId)).size : Number(values["meet-team"]),
   });
 
 const started = Date.now();
