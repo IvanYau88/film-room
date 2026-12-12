@@ -151,3 +151,21 @@ export function findPlayer(
     noLook: !ctx.playerLooks.has(playerId),
   };
 }
+
+/**
+ * Why tracks cannot all be named as one player, or null when they can: one is already someone else's (a name
+ * given by hand is not overwritten by a list that may be out of date), or two would put the player in two places
+ * at once (with each other, or with the player's other names). "Find all" and "Meet the team" both check this.
+ */
+export function acceptProblem(playerId: string, accept: readonly TrackEnds[], labels: readonly TrackLabel[]): string | null {
+  const named = accept.find((t) => labels.some((l) => l.trackId === t.trackId && l.playerId !== playerId));
+  if (named) return `Track ${named.trackId} is already named as someone else`;
+  const elsewhere = labels.filter((l) => l.playerId === playerId);
+  for (const [i, t] of accept.entries()) {
+    const clash =
+      accept.slice(0, i).find((o) => o.firstT <= t.lastT && t.firstT <= o.lastT)?.trackId ??
+      elsewhere.find((l) => l.trackId !== t.trackId && l.startT <= t.lastT && t.firstT <= l.endT)?.trackId;
+    if (clash !== undefined) return `Tracks ${clash} and ${t.trackId} are on screen at the same time`;
+  }
+  return null;
+}

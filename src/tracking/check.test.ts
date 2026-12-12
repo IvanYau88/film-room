@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linesFromNames, lookGroups, runCheck, scoreThrows, scoreTime, shotIndex, type CheckThrow } from "./check";
+import { linesFromNames, runCheck, scoreThrows, scoreTime, shotIndex, type CheckThrow } from "./check";
 import type { Box, TrackEnds, TrackLabel } from "./labels";
 import { DEFAULT_LINKS } from "./links";
 
@@ -174,14 +174,3 @@ describe("runCheck", () => {
   });
 });
 
-describe("lookGroups", () => {
-  it("groups alike looks and shows each group's most typical tracks, the biggest group first", () => {
-    const at = (trackId: number, look: number[]) => ({ ...track(trackId, 0, 20, 0.5, 0.5), look });
-    const tracks = [at(1, [0, 0]), at(2, [0.1, 0]), at(3, [0.3, 0]), at(4, [10, 10]), at(5, [10.1, 10]), at(6, [10.4, 10]), at(7, [10.2, 10])];
-    const groups = lookGroups(tracks, 2, 2);
-    expect(groups.map((g) => g.map((t) => t.trackId))).toEqual([
-      [7, 5],
-      [2, 1],
-    ]);
-  });
-});

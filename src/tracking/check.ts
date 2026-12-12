@@ -23,7 +23,8 @@
  * - throws: thrower and receiver of each throw from the run's names, against the coach's (picks included).
  */
 import type { TrackEnds, TrackLabel } from "./labels";
-import { DEFAULT_LINKS, linkContext, lookDistance, suggestLabels, type LinkParams } from "./links";
+import { DEFAULT_LINKS, linkContext, suggestLabels, type LinkParams } from "./links";
+import { lookGroups, MEET_MIN_SEC } from "./meet";
 import { DEFAULT_FIND, findPlayer } from "./find";
 import { learnLooks } from "./look-metric";
 import { findNumbers } from "./numbers";
@@ -101,6 +102,8 @@ export interface CheckOptions {
   /** "Not them" answers the app adds on its own, as the stat log's lines (`lineRejections`) do. */
   seedRejected?: ReadonlyMap<string, ReadonlySet<number>> | null;
 }
+
+export { lookGroups } from "./meet";
 
 export interface CheckScore {
   points: number;
@@ -442,36 +445,6 @@ export function simulateNaming(
     for (const shot of shots) pointPass(shot, budget);
   }
   return { given, points, suggestClicks: clicks.suggest, setClicks: clicks.set, handClicks: clicks.hand, findClicks: clicks.find };
-}
-
-/** "Meet the team" groups only tracks this long: a short one's look is mostly noise. */
-const MEET_MIN_SEC = 10;
-
-/**
- * The `shown` most typical tracks of each of `k` groups of looks (k-means from a farthest-first start, so it is
- * the same every run), the biggest groups first: what "Meet the team" would show the coach.
- */
-export function lookGroups(tracks: readonly TrackEnds[], k: number, shown: number): TrackEnds[][] {
-  const pts = tracks.filter((t) => t.look);
-  if (pts.length === 0) return [];
-  const d = (a: number[], b: number[]) => lookDistance(a, b) ?? Infinity;
-  const longest = pts.reduce((a, b) => (b.lastT - b.firstT > a.lastT - a.firstT ? b : a));
-  let centres = [longest.look!];
-  const nearest = (t: TrackEnds) => Math.min(...centres.map((c) => d(t.look!, c)));
-  while (centres.length < Math.min(k, pts.length)) centres.push(pts.reduce((a, b) => (nearest(b) > nearest(a) ? b : a)).look!);
-  let groupOf: number[] = [];
-  for (let it = 0; it < 20; it++) {
-    groupOf = pts.map((t) => centres.reduce((best, c, i) => (d(t.look!, c) < d(t.look!, centres[best]!) ? i : best), 0));
-    centres = centres.map((c, i) => {
-      const members = pts.filter((_, n) => groupOf[n] === i);
-      return members.length ? c.map((_, x) => members.reduce((s, m) => s + m.look![x]!, 0) / members.length) : c;
-    });
-  }
-  return centres
-    .map((c, i) => pts.filter((_, n) => groupOf[n] === i).sort((a, b) => d(a.look!, c) - d(b.look!, c)))
-    .filter((g) => g.length > 0)
-    .sort((a, b) => b.length - a.length)
-    .map((g) => g.slice(0, shown));
 }
 
 /** Run the check: simulate the coach within the budget and score the names it gave. */
