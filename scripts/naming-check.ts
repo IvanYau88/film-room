@@ -76,8 +76,11 @@ const { values } = parseArgs({
     lines: { type: "string", default: "off" },
     // "Name everyone here" by the look margin (the next player this many times farther) instead of --sets.
     "set-margin": { type: "string", default: "off" },
-    // "Meet the team" first: this many look groups ("players": as many as the players named in the film).
+    // "Meet the team" first: "GROUPS,SHOWN" look groups of SHOWN tracks each; GROUPS may be "players" (as many
+    // as the players named in the film) or "2players".
     "meet-team": { type: "string", default: "off" },
+    // A set's pick on a track the coach never named: "wrong" (a "Not them", as always) or "skip" (not scored).
+    unknown: { type: "string", default: "wrong" },
   },
 });
 const baselinePath = values.baseline ?? (values.film === "bbq" ? "scripts/naming-check.baseline.json" : `scripts/naming-check.baseline-${values.film}.json`);
@@ -188,8 +191,9 @@ const run = (budget: number) =>
     present,
     lines,
     seedRejected,
+    unknownPicks: values.unknown === "skip" ? "skip" : "wrong",
     setMargin: values["set-margin"] === "off" ? null : Number(values["set-margin"]),
-    meetTeam: values["meet-team"] === "off" ? null : values["meet-team"] === "players" ? new Set(truth.map((l) => l.playerId)).size : Number(values["meet-team"]),
+    meetTeam: meetTeam(values["meet-team"]),
   });
 
 const started = Date.now();
@@ -271,6 +275,14 @@ if (values.save) {
 } else if (base && now.wrong > base.wrong + 0.005) {
   console.error(`wrong names rose: ${base.wrong.toFixed(2)}% -> ${now.wrong.toFixed(2)}%. This change does not ship.`);
   process.exit(1);
+}
+
+function meetTeam(v: string): { groups: number; shown: number } | null {
+  if (v === "off") return null;
+  const [g = "players", shown = "6"] = v.split(",");
+  const players = new Set(truth.map((l) => l.playerId)).size;
+  const groups = g === "players" ? players : g === "2players" ? 2 * players : Number(g);
+  return { groups, shown: Number(shown) };
 }
 
 function bad(message: string): never {

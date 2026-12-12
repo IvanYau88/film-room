@@ -88,10 +88,16 @@ export interface CheckOptions {
   /** "Name everyone here" by the look margin (`solveMoment` `margin`) instead of `setMinLogOdds`. */
   setMargin?: number | null;
   /**
-   * "Meet the team" first: the film's looks grouped into this many groups, and the coach names the most typical
-   * track of each by hand, before naming point by point.
+   * "Meet the team" first: the film's looks in `groups` groups, each shown as its `shown` most typical tracks.
+   * The coach names a group for the player most of them are (2 clicks), says "Not them" to each one who is not
+   * (a click each), or skips a group that is nobody's (a click); then names point by point.
    */
-  meetTeam?: number | null;
+  meetTeam?: { groups: number; shown: number } | null;
+  /**
+   * A set's pick on a track the coach never named: "wrong" counts it as a wrong proposal (a "Not them", a click),
+   * as the check always has; "skip" leaves it out, neither right nor wrong, since the answer key cannot say.
+   */
+  unknownPicks?: "wrong" | "skip";
   /** "Not them" answers the app adds on its own, as the stat log's lines (`lineRejections`) do. */
   seedRejected?: ReadonlyMap<string, ReadonlySet<number>> | null;
 }
@@ -211,7 +217,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong" }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -323,11 +329,16 @@ export function simulateNaming(
       });
       if (here.length < 2) return false;
       const rightPicks = picks.filter((p) => truth.get(p.trackId) === p.playerId);
-      const cost = picks.length - rightPicks.length + 1;
+      const unknown = unknownPicks === "skip" ? picks.filter((p) => !truth.has(p.trackId)) : [];
+      const cost = picks.length - rightPicks.length - unknown.length + 1;
       if (rightPicks.length === 0 || cost > left()) return false;
       clicks.set += cost;
       const picked = new Set(picks.map((p) => p.trackId));
       for (const p of picks) {
+        if (unknownPicks === "skip" && !truth.has(p.trackId)) {
+          later.add(p.trackId);
+          continue;
+        }
         if (truth.get(p.trackId) === p.playerId) {
           name(byId.get(p.trackId)!, p.playerId);
           todo.delete(p.trackId);
@@ -403,15 +414,24 @@ export function simulateNaming(
   };
 
   if (meetTeam) {
-    const groups = lookGroups(
-      visible.filter((t) => t.look && t.lastT - t.firstT >= MEET_MIN_SEC && !offField.has(t.trackId)),
-      meetTeam,
-    );
-    for (const t of groups) {
+    const pool = visible.filter((t) => t.look && t.lastT - t.firstT >= MEET_MIN_SEC && !offField.has(t.trackId));
+    for (const shown of lookGroups(pool, meetTeam.groups, meetTeam.shown)) {
       if (filmBudget - spentAll() < HAND_CLICKS) break;
-      clicks.hand += HAND_CLICKS;
-      const want = truth.get(t.trackId);
-      if (want && !named.has(t.trackId)) name(t, want);
+      const votes = new Map<string, number>();
+      for (const t of shown) {
+        const p = truth.get(t.trackId);
+        if (p) votes.set(p, (votes.get(p) ?? 0) + 1);
+      }
+      const [player, n] = [...votes].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
+      if (!player || n < shown.length / 2) {
+        clicks.hand += 1;
+        continue;
+      }
+      const wrong = shown.filter((t) => truth.get(t.trackId) !== player);
+      if (filmBudget - spentAll() < HAND_CLICKS + wrong.length) break;
+      clicks.hand += HAND_CLICKS + wrong.length;
+      for (const t of wrong) reject(player, t.trackId);
+      for (const t of shown) if (truth.get(t.trackId) === player && !named.has(t.trackId)) name(t, player);
     }
   }
   if (find) {
@@ -428,20 +448,17 @@ export function simulateNaming(
 const MEET_MIN_SEC = 10;
 
 /**
- * The most typical track of each of `k` groups of looks (k-means, the farthest-first start, so it is the same
- * every run): what "Meet the team" would show the coach to name.
+ * The `shown` most typical tracks of each of `k` groups of looks (k-means from a farthest-first start, so it is
+ * the same every run), the biggest groups first: what "Meet the team" would show the coach.
  */
-export function lookGroups(tracks: readonly TrackEnds[], k: number): TrackEnds[] {
+export function lookGroups(tracks: readonly TrackEnds[], k: number, shown: number): TrackEnds[][] {
   const pts = tracks.filter((t) => t.look);
-  if (pts.length <= k) return [...pts];
+  if (pts.length === 0) return [];
   const d = (a: number[], b: number[]) => lookDistance(a, b) ?? Infinity;
-  // Farthest-first from the longest track.
   const longest = pts.reduce((a, b) => (b.lastT - b.firstT > a.lastT - a.firstT ? b : a));
   let centres = [longest.look!];
-  while (centres.length < k) {
-    const far = pts.reduce((a, b) => (Math.min(...centres.map((c) => d(b.look!, c))) > Math.min(...centres.map((c) => d(a.look!, c))) ? b : a));
-    centres.push(far.look!);
-  }
+  const nearest = (t: TrackEnds) => Math.min(...centres.map((c) => d(t.look!, c)));
+  while (centres.length < Math.min(k, pts.length)) centres.push(pts.reduce((a, b) => (nearest(b) > nearest(a) ? b : a)).look!);
   let groupOf: number[] = [];
   for (let it = 0; it < 20; it++) {
     groupOf = pts.map((t) => centres.reduce((best, c, i) => (d(t.look!, c) < d(t.look!, centres[best]!) ? i : best), 0));
@@ -450,10 +467,11 @@ export function lookGroups(tracks: readonly TrackEnds[], k: number): TrackEnds[]
       return members.length ? c.map((_, x) => members.reduce((s, m) => s + m.look![x]!, 0) / members.length) : c;
     });
   }
-  return centres.flatMap((c, i) => {
-    const members = pts.filter((_, n) => groupOf[n] === i);
-    return members.length ? [members.reduce((a, b) => (d(b.look!, c) < d(a.look!, c) ? b : a))] : [];
-  });
+  return centres
+    .map((c, i) => pts.filter((_, n) => groupOf[n] === i).sort((a, b) => d(a.look!, c) - d(b.look!, c)))
+    .filter((g) => g.length > 0)
+    .sort((a, b) => b.length - a.length)
+    .map((g) => g.slice(0, shown));
 }
 
 /** Run the check: simulate the coach within the budget and score the names it gave. */
