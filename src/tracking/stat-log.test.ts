@@ -3,13 +3,11 @@ import {
   filmPoints,
   lineRejections,
   logNames,
-  matchLogThrows,
   offLineNames,
   parseCsv,
   parseUltiAnalytics,
   proposeNames,
   proposePointShots,
-  spansFromPull,
   statCheck,
   type SavedLog,
 } from "./stat-log";
@@ -84,33 +82,20 @@ const game = parseUltiAnalytics(CSV)[0]!;
 const roster = Object.fromEntries("Ana Bo Cy Di Ed Flo Gus Hal Ivy Jo Kit Lu Mo Ned".split(" ").map((n) => [n, n.toLowerCase()]));
 
 describe("proposePointShots", () => {
-  it("pairs points with shots of about their length, skipping a short shot", () => {
+  const shot = (startSec: number, endSec: number, named: string[]) => ({ startSec, endSec, named });
+  it("gives each point the shot whose names are its line, in order, past shots too few are named in", () => {
     const shots = [
-      { startSec: 0, endSec: 100 },
-      { startSec: 100, endSec: 108 },
-      { startSec: 108, endSec: 190 },
+      shot(0, 100, ["ana", "bo", "cy", "di", "ed", "flo", "gus", "hal"]),
+      shot(100, 108, ["hal"]),
+      shot(108, 190, ["hal", "ivy", "jo", "kit", "lu", "mo"]),
     ];
-    expect(proposePointShots(game.points, shots)).toEqual([
+    expect(proposePointShots(game.points, shots, roster)).toEqual([
       { startSec: 0, endSec: 100 },
       { startSec: 108, endSec: 190 },
     ]);
   });
-  it("leaves a point out when no shot fits", () => {
-    expect(proposePointShots(game.points, [{ startSec: 0, endSec: 600 }])).toEqual([null, null]);
-  });
-});
-
-describe("spansFromPull", () => {
-  it("follows the log's clock from the pull the coach paused on, within the shot", () => {
-    const spans = spansFromPull(game.points, [null, null], 0, 1000, { startSec: 900, endSec: 2000 });
-    // Point 1's pull is at 0 on the log; point 2's (not logged) about 6 s before its first catch at 180.
-    expect(spans[0]).toEqual({ startSec: 985, endSec: 1083 });
-    expect(spans[1]).toEqual({ startSec: 1159, endSec: 1205 });
-  });
-  it("keeps what it had for points past the shot", () => {
-    const keep = { startSec: 5, endSec: 6 };
-    const spans = spansFromPull(game.points, [null, keep], 0, 1000, { startSec: 900, endSec: 1100 });
-    expect(spans[1]).toBe(keep);
+  it("leaves a point off where no shot's names are like its line", () => {
+    expect(proposePointShots(game.points, [shot(0, 600, ["ana", "hal", "ivy", "bo"])], roster)).toEqual([null, null]);
   });
 });
 
@@ -137,28 +122,6 @@ describe("lines", () => {
       { trackId: 2, playerId: "ana", startT: 110, endT: 150 },
     ];
     expect(offLineNames(saved, labels, 0, new Set(Object.values(roster)))).toEqual([{ trackId: 1, playerId: "hal", startSec: 110, endSec: 150, point: 1, score: "0-1" }]);
-  });
-});
-
-describe("matchLogThrows", () => {
-  it("lines the logged throws up with flights by their order and spacing, past the other team's", () => {
-    // Point 2 on film 300-400; its log taps at 180, 190, 200, so film = log + 140 (a second of tap lag).
-    const flights = [
-      { flightId: 1, endSec: 310 },
-      { flightId: 2, endSec: 319 },
-      { flightId: 3, endSec: 325 },
-      { flightId: 4, endSec: 329 },
-      { flightId: 5, endSec: 339 },
-    ];
-    const m = matchLogThrows(saved, flights);
-    expect([...m].map(([f, t]) => [f, t.passer, t.receiver])).toEqual([
-      [2, "Hal", "Ivy"],
-      [4, "Ivy", "Jo"],
-      [5, "Jo", "Kit"],
-    ]);
-  });
-  it("matches nothing on one lucky pair", () => {
-    expect(matchLogThrows(saved, [{ flightId: 1, endSec: 320 }]).size).toBe(0);
   });
 });
 

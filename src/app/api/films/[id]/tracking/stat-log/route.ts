@@ -5,7 +5,7 @@ import { filmTeams, teamOf } from "@/lib/teams";
 import { visibleLabels } from "@/tracking/hidden";
 import { requireAdmin } from "@/tracking/server";
 import { shotStarts } from "@/tracking/shots";
-import { matchLogThrows, offLineNames, statCheck, type Shot } from "@/tracking/stat-log";
+import { offLineNames, statCheck, type Shot } from "@/tracking/stat-log";
 import { resolveThrows } from "@/tracking/throws";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
@@ -49,8 +49,8 @@ const bodySchema = z
 
 /**
  * The film's UltiAnalytics log (README "Stat log"): what the admin saved, the film's shots to line points up
- * with, and what the log says about the names and throws so far: names in points their player sat out, throws
- * it matches (offered in the throws panel, never applied), and players whose throws and catches differ.
+ * with, and what the log says about the names so far: names in points their player sat out, and players whose
+ * throws and catches differ between the log and the film.
  */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
@@ -59,26 +59,21 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
   const offset = run.youtubeOffsetSec;
-  const starts = shotStarts(run.sceneCuts, run.trackedSpan, offset);
-  const shots: Shot[] = starts.map((s, k) => ({ startSec: s, endSec: starts[k + 1] ?? run.trackedSpan[1] + offset }));
-  const log = await repo.getStatLog(id);
-  if (!log) return NextResponse.json({ log: null, shots });
-  const [labels, players, { flights, picks, receiverPicks }] = await Promise.all([repo.listTrackLabels(run.id), repo.listPlayers(), repo.getDiscFlights(run.id)]);
+  const [log, labels] = await Promise.all([repo.getStatLog(id), repo.listTrackLabels(run.id)]);
   const named = visibleLabels(labels, run.hiddenTracks);
+  const starts = shotStarts(run.sceneCuts, run.trackedSpan, offset);
+  // Who is named in each shot, so points can be placed by their lines.
+  const shots: Shot[] = starts.map((s, k) => {
+    const endSec = starts[k + 1] ?? run.trackedSpan[1] + offset;
+    return { startSec: s, endSec, named: [...new Set(named.filter((l) => l.startT + offset >= s && l.startT + offset < endSec).map((l) => l.playerId))] };
+  });
+  if (!log) return NextResponse.json({ log: null, shots });
+  const [players, { flights, picks, receiverPicks }] = await Promise.all([repo.listPlayers(), repo.getDiscFlights(run.id)]);
   const throws = resolveThrows(flights, offset, labels, picks, run.hiddenTracks, receiverPicks);
-  const matched = matchLogThrows(log, throws);
   return NextResponse.json({
     log,
     shots,
     offLine: offLineNames(log, named, offset, new Set(players.filter((p) => teamOf(p) === log.team).map((p) => p.id))),
-    throws: [...matched].map(([flightId, t]) => ({
-      flightId,
-      point: t.point,
-      action: t.action,
-      passerId: log.names[t.passer] ?? null,
-      receiverId: t.receiver ? (log.names[t.receiver] ?? null) : null,
-      caught: t.caught,
-    })),
     statCheck: statCheck(log, throws),
   });
 });

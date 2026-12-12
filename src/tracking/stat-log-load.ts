@@ -1,5 +1,6 @@
 import type { Repo } from "@/db/repo";
 import { teamOf } from "@/lib/teams";
+import { loadOffField } from "./field-load";
 import type { Player } from "@/lib/types";
 import { filmPoints, lineRejections } from "./stat-log";
 
@@ -11,7 +12,7 @@ import { filmPoints, lineRejections } from "./stat-log";
 export async function rejectionsWithLines(
   repo: Repo,
   filmId: string,
-  run: { youtubeOffsetSec: number },
+  run: Parameters<typeof loadOffField>[1],
   tracks: readonly { trackId: number; firstT: number }[],
   rejected: Map<string, Set<number>>,
   players?: readonly Player[],
@@ -19,5 +20,5 @@ export async function rejectionsWithLines(
   const log = await repo.getStatLog(filmId);
   if (!log) return rejected;
   const ours = (players ?? (await repo.listPlayers())).filter((p) => teamOf(p) === log.team).map((p) => p.id);
-  return lineRejections(filmPoints(log), tracks, run.youtubeOffsetSec, ours, rejected);
+  return lineRejections(filmPoints(log), tracks, run.youtubeOffsetSec, ours, rejected, await loadOffField(repo, run));
 }

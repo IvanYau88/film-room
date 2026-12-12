@@ -1456,11 +1456,12 @@ test("an admin loads a game's stat log, lines it up with the film and removes it
   await panel.getByLabel("Stats file").setInputFiles({ name: "stats.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
   await expect(panel.getByRole("region", { name: "Names" })).toBeVisible();
   await expect(panel.getByLabel(`${line[0]} on the roster`)).not.toHaveValue("");
-  await panel.getByRole("listitem").filter({ hasText: "1. 1-0" }).getByRole("button", { name: "Pull is here" }).click();
+  await panel.getByRole("listitem").filter({ hasText: "1. 1-0" }).getByRole("button", { name: "Starts here" }).click();
+  await expect(panel.getByRole("listitem").filter({ hasText: "1. 1-0" }).getByRole("button", { name: /^0:00–/ })).toBeVisible();
   await checkPage(page, "stat-log-draft");
   await panel.screenshot({ path: "test-results/e2e/shots/stat-log-draft-panel.png" });
   await panel.getByRole("button", { name: "Save" }).click();
-  await expect(panel.getByRole("heading", { name: /Stat log \(2026-10-10 vs Rivals \(Fall\), \d of 2 points on the film\)/ })).toBeVisible();
+  await expect(panel.getByRole("heading", { name: /Stat log \(2026-10-10 vs Rivals \(Fall\), 1 of 2 points on the film\)/ })).toBeVisible();
   await expect(panel.getByRole("region", { name: "Not on the line" })).toBeVisible();
   await checkPage(page, "stat-log-saved");
   await panel.screenshot({ path: "test-results/e2e/shots/stat-log-saved-panel.png" });

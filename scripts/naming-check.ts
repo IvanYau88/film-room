@@ -164,6 +164,7 @@ const seedRejected = logPoints.length
       naming.youtubeOffsetSec ?? 0,
       players.filter((p) => (p.team ?? "") === values.team).map((p) => p.id),
       new Map(),
+      offField,
     )
   : null;
 const run = (budget: number) =>

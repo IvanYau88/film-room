@@ -1,9 +1,9 @@
 /**
  * A game's stat log from UltiAnalytics (README "Stat log"): the 7 on the line each point and every logged
- * throw, lined up with the film. Pure, so the panel, the routes and the naming check share it.
+ * throw, with its points placed on the film. Pure, so the panel, the routes and the naming check share it.
  *
  * The log only ever proposes: the coach maps its names to the roster and its points to the film before
- * anything uses it, and a throw it matches is offered, never applied.
+ * anything uses it.
  */
 import { matchName, normalizeName } from "@/lib/roster-match";
 
@@ -167,42 +167,42 @@ export function proposeNames(names: readonly string[], roster: readonly { id: st
 /** Where a logged point is on the film, YouTube time; null when it was not filmed. */
 export type PointSpan = { startSec: number; endSec: number } | null;
 
-/** A drone shot, YouTube time. */
+/** A drone shot, YouTube time, with the players already named in it (tracks starting in the shot). */
 export interface Shot {
   startSec: number;
   endSec: number;
+  named: string[];
 }
 
-/** A shot shorter than this is not a point (a test hover, a restart). */
-const MIN_POINT_SHOT_SEC = 20;
+/** A shot needs this many players named in it to say which point it is. */
+const MIN_NAMED = 3;
+/** And its names must be this much like a point's line (shared over either), with the sideline named too. */
+const MIN_ALIKE = 0.5;
 
 /**
- * Which shot each point is, when the drone stopped between points: in order, matched on length (a shot runs a
- * little past its point, before the pull and after the goal), points or shots left out where the lengths
- * disagree. Null for a point no shot fits. A film filmed in one go gets nulls here, and is lined up from the
- * coach's pause on one pull instead (`spansFromPull`).
+ * Which shot each point is, from the names already given: in order, each point to the shot whose named players
+ * are most like its line. The log's own times cannot do it: a stat keeper often enters a run of throws at once
+ * (the BBQ log has throws 4 s apart after two minutes of nothing, a 6 s point and an 11 minute one), and shot
+ * lengths matched only 1 of 10 points on the BBQ film. Null where no shot is clearly that point.
  */
-export function proposePointShots(points: readonly LogPoint[], shots: readonly Shot[]): PointSpan[] {
-  const fit = (p: LogPoint, s: Shot) => {
-    const len = s.endSec - s.startSec;
-    if (len < MIN_POINT_SHOT_SEC || p.seconds <= 0) return -Infinity;
-    const r = len / p.seconds;
-    // A shot holds the whole point, and not three of them.
-    if (r < 0.8 || r > 3) return -Infinity;
-    return 1 - Math.min(0.9, Math.abs(Math.log(r / 1.3)) / 2);
+export function proposePointShots(points: readonly LogPoint[], shots: readonly Shot[], names: Readonly<Record<string, string | null>>): PointSpan[] {
+  const lines = points.map((p) => new Set(p.line.map((n) => names[n]).filter((id): id is string => Boolean(id))));
+  const alike = (i: number, j: number) => {
+    const named = new Set(shots[j]!.named);
+    if (named.size < MIN_NAMED || lines[i]!.size === 0) return -Infinity;
+    const both = [...lines[i]!].filter((p) => named.has(p)).length;
+    const a = both / (lines[i]!.size + named.size - both);
+    return a >= MIN_ALIKE ? a : -Infinity;
   };
   const n = points.length;
   const m = shots.length;
   const best = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
   for (let i = 1; i <= n; i++)
-    for (let j = 1; j <= m; j++) {
-      const f = fit(points[i - 1]!, shots[j - 1]!);
-      best[i]![j] = Math.max(best[i - 1]![j]!, best[i]![j - 1]!, f === -Infinity ? -Infinity : best[i - 1]![j - 1]! + f);
-    }
+    for (let j = 1; j <= m; j++) best[i]![j] = Math.max(best[i - 1]![j]!, best[i]![j - 1]!, best[i - 1]![j - 1]! + alike(i - 1, j - 1));
   const out: PointSpan[] = new Array<PointSpan>(n).fill(null);
   for (let i = n, j = m; i > 0 && j > 0; ) {
-    const f = fit(points[i - 1]!, shots[j - 1]!);
-    if (f !== -Infinity && best[i]![j] === best[i - 1]![j - 1]! + f) {
+    const a = alike(i - 1, j - 1);
+    if (a !== -Infinity && best[i]![j] === best[i - 1]![j - 1]! + a) {
       out[i - 1] = { startSec: shots[j - 1]!.startSec, endSec: shots[j - 1]!.endSec };
       i--;
       j--;
@@ -210,35 +210,6 @@ export function proposePointShots(points: readonly LogPoint[], shots: readonly S
     else j--;
   }
   return out;
-}
-
-/** The other team's pull is not logged: it comes about this long before our first logged catch. */
-const UNLOGGED_PULL_SEC = 6;
-/** The line walks out before the pull, and the goal is logged a moment after the catch. */
-const BEFORE_PULL_SEC = 15;
-const AFTER_GOAL_SEC = 5;
-
-/** When the point's pull was, on the log's clock. */
-export function logPull(p: LogPoint): number {
-  const pull = p.events.find((e) => e.action.startsWith("Pull"));
-  if (pull) return pull.t;
-  return (p.events[0]?.t ?? 0) - UNLOGGED_PULL_SEC;
-}
-
-/**
- * Where points are on the film when it ran on through them: the coach paused on point `from`'s pull at
- * `pullSec` (YouTube time), and every later point in the same shot follows on the log's clock. Points before
- * `from`, and ones that would run past the shot, keep their `current` span.
- */
-export function spansFromPull(points: readonly LogPoint[], current: readonly PointSpan[], from: number, pullSec: number, shot: Shot): PointSpan[] {
-  const offset = pullSec - logPull(points[from]!);
-  return points.map((p, i) => {
-    if (i < from) return current[i] ?? null;
-    const startSec = Math.max(shot.startSec, logPull(p) + offset - BEFORE_PULL_SEC);
-    const endSec = Math.min(shot.endSec, (p.events.at(-1)?.t ?? logPull(p)) + offset + AFTER_GOAL_SEC);
-    const inShot = logPull(p) + offset >= shot.startSec && logPull(p) + offset < shot.endSec;
-    return inShot && endSec > startSec ? { startSec, endSec } : (current[i] ?? null);
-  });
 }
 
 /** What the coach saved: the game, its names on the roster, and its points on the film. */
@@ -282,8 +253,10 @@ export function pointAt(points: readonly FilmPoint[], sec: number): FilmPoint | 
 /**
  * The line as "Not them" answers: every one of our players not on the line, for each track that starts in a
  * point, so every candidate list (suggestions, "Name everyone here", "Find all", number reads) offers only the
- * 7. A point whose line is not all matched to the roster rules nobody out. Merged with the coach's own
- * answers; never saved as theirs.
+ * 7. People off the field (`offField`: the bench and the sideline, where the field is mapped) are not on the
+ * line and are left alone: on the BBQ film the coach named players on the sideline too (20 in one shot). A
+ * point whose line is not all matched to the roster rules nobody out. Merged with the coach's own answers;
+ * never saved as theirs.
  */
 export function lineRejections(
   points: readonly FilmPoint[],
@@ -291,10 +264,12 @@ export function lineRejections(
   offsetSec: number,
   ourPlayers: readonly string[],
   rejected: ReadonlyMap<string, ReadonlySet<number>>,
+  offField: ReadonlySet<number> = new Set(),
 ): Map<string, Set<number>> {
   const out = new Map([...rejected].map(([p, s]) => [p, new Set(s)]));
   if (!points.length) return out;
   for (const t of tracks) {
+    if (offField.has(t.trackId)) continue;
     const point = pointAt(points, t.firstT + offsetSec);
     if (!point || point.partial) continue;
     for (const p of ourPlayers) if (!point.line.has(p)) out.set(p, (out.get(p) ?? new Set()).add(t.trackId));
@@ -354,64 +329,6 @@ export function logThrows(p: LogPoint, point: number): LogThrow[] {
   return p.events
     .filter((e) => e.side === "offense" && e.passer && THROW_ACTIONS.has(e.action))
     .map((e) => ({ point, passer: e.passer!, receiver: e.receiver, caught: e.action === "Catch" || e.action === "Goal", action: e.action, t: e.t }));
-}
-
-/** A tap and the catch it logs agree within this (the keeper taps after seeing it). */
-export const TAP_MATCH_SEC = 3;
-
-/**
- * Logged throws matched to the tracker's flights, in order within each point: the shift between the log's clock
- * and the film that lines up the most of them (each within `TAP_MATCH_SEC` of a flight's end), never crossing.
- * Flights left over are the other team's, or ones the keeper missed. Returns flight id to logged throw.
- */
-export function matchLogThrows(log: SavedLog, flights: readonly { flightId: number; endSec: number }[]): Map<number, LogThrow> {
-  const out = new Map<number, LogThrow>();
-  for (const p of filmPoints(log)) {
-    const throws = logThrows(log.game.points[p.index]!, p.index + 1);
-    const inPoint = flights.filter((f) => f.endSec >= p.startSec && f.endSec < p.endSec).sort((a, b) => a.endSec - b.endSec);
-    if (!throws.length || !inPoint.length) continue;
-    let best: { n: number; err: number; pairs: [number, number][] } | null = null;
-    const shifts = new Set<number>();
-    for (const t of throws) for (const f of inPoint) shifts.add(Math.round((f.endSec - t.t) * 10) / 10);
-    for (const shift of shifts) {
-      const m = orderedMatch(throws.map((t) => t.t + shift), inPoint.map((f) => f.endSec));
-      if (!best || m.n > best.n || (m.n === best.n && m.err < best.err)) best = m;
-    }
-    // One lucky pair says nothing about the shift.
-    if (!best || best.n < Math.min(2, throws.length)) continue;
-    for (const [i, j] of best.pairs) out.set(inPoint[j]!.flightId, throws[i]!);
-  }
-  return out;
-}
-
-/** The most pairs (a[i], b[j]) within `TAP_MATCH_SEC` in the same order, least total error on ties. */
-function orderedMatch(a: readonly number[], b: readonly number[]) {
-  const n = a.length;
-  const m = b.length;
-  const cnt = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  const err = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  const better = (c1: number, e1: number, c2: number, e2: number) => c1 > c2 || (c1 === c2 && e1 < e2);
-  for (let i = 1; i <= n; i++)
-    for (let j = 1; j <= m; j++) {
-      let c = cnt[i - 1]![j]!;
-      let e = err[i - 1]![j]!;
-      if (better(cnt[i]![j - 1]!, err[i]![j - 1]!, c, e)) [c, e] = [cnt[i]![j - 1]!, err[i]![j - 1]!];
-      const d = Math.abs(a[i - 1]! - b[j - 1]!);
-      if (d <= TAP_MATCH_SEC && better(cnt[i - 1]![j - 1]! + 1, err[i - 1]![j - 1]! + d, c, e)) [c, e] = [cnt[i - 1]![j - 1]! + 1, err[i - 1]![j - 1]! + d];
-      cnt[i]![j] = c;
-      err[i]![j] = e;
-    }
-  const pairs: [number, number][] = [];
-  for (let i = n, j = m; i > 0 && j > 0; ) {
-    const d = Math.abs(a[i - 1]! - b[j - 1]!);
-    if (d <= TAP_MATCH_SEC && cnt[i]![j] === cnt[i - 1]![j - 1]! + 1 && Math.abs(err[i]![j]! - (err[i - 1]![j - 1]! + d)) < 1e-9) {
-      pairs.push([i - 1, j - 1]);
-      i--;
-      j--;
-    } else if (cnt[i]![j] === cnt[i - 1]![j] && err[i]![j] === err[i - 1]![j]) i--;
-    else j--;
-  }
-  return { n: cnt[n]![m]!, err: err[n]![m]!, pairs: pairs.reverse() };
 }
 
 /** One player's numbers in the filmed points: the log's against the app's. */

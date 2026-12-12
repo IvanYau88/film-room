@@ -1,17 +1,15 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import { OUR_TEAM, teamOf } from "@/lib/teams";
 import type { Player } from "@/lib/types";
-import { shotIndexAt } from "@/tracking/shots";
 import {
   logNames,
   parseUltiAnalytics,
   proposeNames,
   proposePointShots,
-  spansFromPull,
   type LogGame,
   type OffLineName,
   type PointSpan,
@@ -23,21 +21,10 @@ import { Fold, ResizableList } from "./fold";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 
-/** A throw the log matched to one of the tracker's flights, as the throws panel offers it. */
-export interface LogThrowMatch {
-  flightId: number;
-  point: number;
-  action: string;
-  passerId: string | null;
-  receiverId: string | null;
-  caught: boolean;
-}
-
 interface Loaded {
   log: SavedLog | null;
   shots: Shot[];
   offLine?: OffLineName[];
-  throws?: LogThrowMatch[];
   statCheck?: StatCheckRow[];
 }
 
@@ -50,8 +37,6 @@ interface Props {
   version: number;
   getTime: () => number;
   onGo: (sec: number) => void;
-  /** The throws the saved log matched, for the throws panel. */
-  onThrows: (throws: LogThrowMatch[]) => void;
   /** The log was saved or removed: the names offered change. */
   onChanged: () => void;
 }
@@ -66,10 +51,10 @@ export function ultiTeam(link: string): string | null {
 /**
  * The stat log from UltiAnalytics (README "Stat log"): the admin loads the team's stats, picks the game, checks
  * each name against the roster and each point against the film, and saves. Then the 7 on the line narrow the
- * names offered in each point, names in points the player sat out are listed, the logged throws are offered in
- * the throws panel, and throws and catches the film and the log disagree on are listed. Nothing is named here.
+ * names offered in each point, names in points the player sat out are listed, and throws and catches the film and
+ * the log disagree on are listed. Nothing is named here.
  */
-export function StatLogPanel({ filmId, roster, teams, version, getTime, onGo, onThrows, onChanged }: Props) {
+export function StatLogPanel({ filmId, roster, teams, version, getTime, onGo, onChanged }: Props) {
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -82,15 +67,11 @@ export function StatLogPanel({ filmId, roster, teams, version, getTime, onGo, on
   const logTeam = draft?.team ?? team;
   const ours = useMemo(() => roster.filter((p) => teamOf(p) === logTeam), [roster, logTeam]);
   const names = new Map(roster.map((p) => [p.id, p.name]));
-  const loaded = useEffectEvent((d: Loaded) => {
-    setData(d);
-    onThrows(d.throws ?? []);
-  });
 
   useEffect(() => {
     let cancelled = false;
     api<Loaded>(`/api/films/${filmId}/tracking/stat-log`)
-      .then((d) => !cancelled && loaded(d))
+      .then((d) => !cancelled && setData(d))
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not read the stat log"));
     return () => {
       cancelled = true;
@@ -116,13 +97,10 @@ export function StatLogPanel({ filmId, roster, teams, version, getTime, onGo, on
     pick(found[0]!);
   };
 
-  const pick = (game: LogGame, forTeam = logTeam) =>
-    setDraft({
-      game,
-      team: forTeam,
-      names: proposeNames(logNames(game), roster.filter((p) => teamOf(p) === forTeam)),
-      spans: proposePointShots(game.points, data?.shots ?? []),
-    });
+  const pick = (game: LogGame, forTeam = logTeam) => {
+    const names = proposeNames(logNames(game), roster.filter((p) => teamOf(p) === forTeam));
+    setDraft({ game, team: forTeam, names, spans: proposePointShots(game.points, data?.shots ?? [], names) });
+  };
 
   const fromLink = () =>
     act(async () => {
@@ -151,14 +129,17 @@ export function StatLogPanel({ filmId, roster, teams, version, getTime, onGo, on
       onChanged();
     });
 
-  /** Point i's pull is at the paused frame: it and the points after it in this shot follow the log's clock. */
-  const pullHere = (i: number) => {
-    if (!draft || !data?.shots.length) return;
-    const now = getTime();
-    const shot = data.shots[shotIndexAt(data.shots.map((s) => s.startSec), now)]!;
-    setDraft({ ...draft, spans: spansFromPull(draft.game.points, draft.spans, i, now, shot) });
-  };
+  const shots = data?.shots ?? [];
   const setSpan = (i: number, span: PointSpan) => draft && setDraft({ ...draft, spans: draft.spans.map((s, k) => (k === i ? span : s)) });
+  /** Point i starts or ends at the paused frame; a new start runs to the end of its shot until its end is set. */
+  const markHere = (i: number, edge: "start" | "end") => {
+    if (!draft) return;
+    const now = getTime();
+    const span = draft.spans[i] ?? null;
+    const shotEnd = shots.find((s) => s.startSec <= now && now < s.endSec)?.endSec ?? now + 60;
+    if (edge === "start") setSpan(i, { startSec: now, endSec: span && span.endSec > now ? span.endSec : shotEnd });
+    else if (span && now > span.startSec) setSpan(i, { startSec: span.startSec, endSec: now });
+  };
 
   const saved = data?.log ?? null;
   const onFilm = saved ? saved.spans.filter(Boolean).length : 0;
@@ -201,8 +182,8 @@ export function StatLogPanel({ filmId, roster, teams, version, getTime, onGo, on
       {!saved && !draft && (
         <>
           <p className="mt-1 text-xs text-muted-foreground">
-            For a game kept in UltiAnalytics: its lines and passes help name players. In each point, the names offered are
-            only the 7 on the line. Paste the team&apos;s link, or download the stats there (Download, then &ldquo;raw
+            For a game kept in UltiAnalytics: its lines help name players. In each point, the names offered are only the 7
+            on the line. Paste the team&apos;s link, or download the stats there (Download, then &ldquo;raw
             statistics in CSV format&rdquo;) and choose the file.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -304,10 +285,18 @@ export function StatLogPanel({ filmId, roster, teams, version, getTime, onGo, on
           <section aria-label="Points">
             <h3 className="text-sm font-medium">Where each point is</h3>
             <p className="text-xs text-muted-foreground">
-              Where the drone stopped between points, each point is matched to a shot of about its length. If it filmed on
-              through, pause on a pull and press &ldquo;Pull is here&rdquo; on that point: the points after it follow the
-              log&apos;s clock.
+              Each point goes with the shot whose named players match its line, where enough are named. Check them, pick
+              the shot for the others, or pause where a point starts and ends and mark it. A point left off the film
+              changes nothing.
             </p>
+            <Button
+              variant="outline"
+              type="button"
+              className="mt-1"
+              onClick={() => setDraft({ ...draft, spans: proposePointShots(draft.game.points, shots, draft.names) })}
+            >
+              Place points from the names
+            </Button>
             <ResizableList id="stat-log-points" label="points">
               <ol className="divide-y divide-border text-sm">
                 {draft.game.points.map((p, i) => {
@@ -317,22 +306,39 @@ export function StatLogPanel({ filmId, roster, teams, version, getTime, onGo, on
                       <span className="tnum w-24 shrink-0">
                         {i + 1}. {p.ours}-{p.theirs} {p.start === "O" ? "O" : "D"}
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={p.line.join(", ")}>
+                      <span className="order-last min-w-0 basis-full truncate text-xs text-muted-foreground" title={p.line.join(", ")}>
                         {p.line.join(", ")}
                       </span>
-                      {span ? (
+                      {span && (
                         <button type="button" className="tnum font-mono text-xs text-primary underline" onClick={() => onGo(span.startSec)}>
                           {formatTime(span.startSec)}–{formatTime(span.endSec)}
                         </button>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">Not on the film</span>
                       )}
-                      <Button variant="outline" type="button" className="min-h-9 px-2.5" onClick={() => pullHere(i)}>
-                        Pull is here
+                      <NativeSelect
+                        className="w-auto px-2 text-xs"
+                        aria-label={`Shot for point ${i + 1}`}
+                        value={span ? String(shots.findIndex((s) => s.startSec === span.startSec && s.endSec === span.endSec)) : ""}
+                        onChange={(e) => {
+                          const shot = shots[Number(e.target.value)];
+                          setSpan(i, e.target.value === "" || !shot ? null : { startSec: shot.startSec, endSec: shot.endSec });
+                        }}
+                      >
+                        <option value="">Not on the film</option>
+                        <option value="-1" disabled hidden>
+                          Marked by hand
+                        </option>
+                        {shots.map((s, k) => (
+                          <option key={k} value={k}>
+                            Shot {k + 1} at {formatTime(s.startSec)}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                      <Button variant="outline" type="button" className="min-h-9 px-2.5" onClick={() => markHere(i, "start")}>
+                        Starts here
                       </Button>
                       {span && (
-                        <Button variant="outline" type="button" className="min-h-9 px-2.5" onClick={() => setSpan(i, null)}>
-                          Not filmed
+                        <Button variant="outline" type="button" className="min-h-9 px-2.5" onClick={() => markHere(i, "end")}>
+                          Ends here
                         </Button>
                       )}
                     </li>
@@ -364,8 +370,7 @@ export function StatLogPanel({ filmId, roster, teams, version, getTime, onGo, on
       {saved && !draft && (
         <div className="mt-1 space-y-3 text-sm">
           <p className="text-xs text-muted-foreground">
-            In the {onFilm} points on the film, the names offered are only the 7 on the line. The logged throws are offered
-            in the Throws tab.
+            In the {onFilm} {onFilm === 1 ? "point" : "points"} on the film, the names offered are only the 7 on the line.
           </p>
           <section aria-label="Not on the line">
             <h3 className="font-medium">

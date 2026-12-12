@@ -62,7 +62,7 @@ import type { Area } from "@/tracking/area-hide";
 import { prefetchLikely } from "./likely-cache";
 import { Loupe } from "./loupe";
 import { GameSetup } from "./game-setup";
-import { StatLogPanel, type LogThrowMatch } from "./stat-log-panel";
+import { StatLogPanel } from "./stat-log-panel";
 import { NumbersPanel } from "./numbers-panel";
 import { NameMoment } from "./name-moment";
 import { currentItem, NamePlayers, QueueCard, type QueueState } from "./name-queue";
@@ -921,33 +921,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       throwsLoad.set(res);
     });
 
-  // The film's stat log's throws, by flight: offered in the throws panel.
-  const [logThrows, setLogThrows] = useState<ReadonlyMap<number, LogThrowMatch>>(new Map());
-
-  /**
-   * The coach's "Use the log" on a throw: the logged thrower (their named candidate track, else the tracker's
-   * unnamed thrower box named as them, else a roster pick), and the logged receiver or incomplete.
-   */
-  const applyLogThrow = (t: Throw, m: LogThrowMatch) =>
-    run(async () => {
-      if (!m.passerId) return;
-      const put = (body: object) => api<{ throws: Throw[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`, { method: "PUT", body: { flightId: t.flightId, ...body } });
-      let res: { throws: Throw[]; drafted: number[] } | null = null;
-      const theirs = t.throwerCandidates.find((c) => c.playerId === m.passerId);
-      if (theirs) {
-        if (t.thrower.trackId !== theirs.trackId) res = await put({ trackId: theirs.trackId });
-      } else if (t.thrower.trackId !== null && !t.thrower.playerId) {
-        await api(`/api/films/${film.id}/tracking/labels`, { method: "PUT", body: { trackId: t.thrower.trackId, playerId: m.passerId, scope: "track", atSec: t.releaseSec ?? t.startSec } });
-        setLabelVersion((v) => v + 1);
-      } else if (t.thrower.playerId !== m.passerId) {
-        res = await put({ thrower: { playerId: m.passerId } });
-      }
-      const receiver = m.caught && m.receiverId ? { playerId: m.receiverId } : "incomplete";
-      const same = receiver === "incomplete" ? t.incomplete : !t.incomplete && t.receiver.playerId === receiver.playerId;
-      if (!same) res = await put({ receiver });
-      if (res) throwsLoad.set(res);
-    });
-
   const pickReceiver = (t: Throw, receiver: { playerId: string } | "incomplete" | null) =>
     run(async () => {
       const res = await api<{ throws: Throw[]; drafted: number[] }>(`/api/films/${film.id}/tracking/throws`, {
@@ -1321,7 +1294,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               version={labelVersion}
               getTime={getTime}
               onGo={(t) => playerRef.current?.pauseAt(t)}
-              onThrows={(ts) => setLogThrows(new Map(ts.map((m) => [m.flightId, m])))}
               onChanged={() => setLabelVersion((v) => v + 1)}
             />
           )}
@@ -1449,8 +1421,6 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             onPlay={(t) => playerRef.current?.playClip({ start: Math.max(0, t.startSec - 1), end: t.endSec + 1 })}
             onDraft={draftThrows}
             canNameBoxes={admin}
-            fromLog={logThrows}
-            onUseLog={applyLogThrow}
           />
         )}
 
