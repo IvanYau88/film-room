@@ -1386,7 +1386,7 @@ export function createRepo(db: Db) {
     /** The film's UltiAnalytics log as the admin lined it up, if any (`src/tracking/stat-log.ts`). */
     async getStatLog(filmId: string): Promise<SavedLog | null> {
       const [row] = await db.select().from(filmStatLogs).where(eq(filmStatLogs.filmId, filmId));
-      return row ? { game: row.game, names: row.names, spans: row.spans } : null;
+      return row ? { game: row.game, team: row.team, names: row.names, spans: row.spans } : null;
     },
 
     async saveStatLog(filmId: string, log: SavedLog): Promise<void> {

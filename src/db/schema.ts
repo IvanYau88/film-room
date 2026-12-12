@@ -107,6 +107,7 @@ export const filmStatLogs = pgTable("film_stat_logs", {
     .primaryKey()
     .references(() => films.id, { onDelete: "cascade" }),
   game: jsonb("game").$type<LogGame>().notNull(),
+  team: text("team").notNull().default(""),
   names: jsonb("names").$type<Record<string, string | null>>().notNull(),
   spans: jsonb("spans").$type<PointSpan[]>().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

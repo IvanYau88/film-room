@@ -404,12 +404,12 @@ describe("stat log", () => {
     const player = await repo.createPlayer("Log Player");
     const game = { key: "k", date: "2026-10-10 10:59", tournament: "", opponent: "Rivals", points: [{ ours: 1, theirs: 0, start: "O" as const, line: ["Log"], seconds: 60, events: [] }] };
     expect(await repo.getStatLog(film.id)).toBeNull();
-    await repo.saveStatLog(film.id, { game, names: { Log: player.id }, spans: [null] });
-    await repo.saveStatLog(film.id, { game, names: { Log: player.id }, spans: [{ startSec: 10, endSec: 80 }] });
-    expect(await repo.getStatLog(film.id)).toEqual({ game, names: { Log: player.id }, spans: [{ startSec: 10, endSec: 80 }] });
+    await repo.saveStatLog(film.id, { game, team: "", names: { Log: player.id }, spans: [null] });
+    await repo.saveStatLog(film.id, { game, team: "", names: { Log: player.id }, spans: [{ startSec: 10, endSec: 80 }] });
+    expect(await repo.getStatLog(film.id)).toEqual({ game, team: "", names: { Log: player.id }, spans: [{ startSec: 10, endSec: 80 }] });
     await repo.deleteStatLog(film.id);
     expect(await repo.getStatLog(film.id)).toBeNull();
-    await repo.saveStatLog(film.id, { game, names: {}, spans: [null] });
+    await repo.saveStatLog(film.id, { game, team: "Others", names: {}, spans: [null] });
     await repo.deleteFilm(film.id);
     expect(await repo.getStatLog(film.id)).toBeNull();
   });

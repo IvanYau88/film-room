@@ -114,7 +114,7 @@ describe("spansFromPull", () => {
   });
 });
 
-const saved: SavedLog = { game, names: roster, spans: [{ startSec: 100, endSec: 200 }, { startSec: 300, endSec: 400 }] };
+const saved: SavedLog = { game, team: "", names: roster, spans: [{ startSec: 100, endSec: 200 }, { startSec: 300, endSec: 400 }] };
 
 describe("lines", () => {
   it("rules out everyone not on the line for tracks starting in a point, keeping the coach's answers", () => {

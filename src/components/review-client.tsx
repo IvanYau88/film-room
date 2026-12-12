@@ -1317,6 +1317,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             <StatLogPanel
               filmId={film.id}
               roster={roster}
+              teams={filmTeams(film)}
               version={labelVersion}
               getTime={getTime}
               onGo={(t) => playerRef.current?.pauseAt(t)}

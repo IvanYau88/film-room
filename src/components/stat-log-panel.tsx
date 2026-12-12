@@ -3,7 +3,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
-import { isOurs } from "@/lib/teams";
+import { OUR_TEAM, teamOf } from "@/lib/teams";
 import type { Player } from "@/lib/types";
 import { shotIndexAt } from "@/tracking/shots";
 import {
@@ -44,6 +44,8 @@ interface Loaded {
 interface Props {
   filmId: string;
   roster: Player[];
+  /** The teams playing in the film (`filmTeams`): the log is one of theirs. */
+  teams: string[];
   /** Changes when names change, so the checks are read again. */
   version: number;
   getTime: () => number;
@@ -67,7 +69,7 @@ export function ultiTeam(link: string): string | null {
  * names offered in each point, names in points the player sat out are listed, the logged throws are offered in
  * the throws panel, and throws and catches the film and the log disagree on are listed. Nothing is named here.
  */
-export function StatLogPanel({ filmId, roster, version, getTime, onGo, onThrows, onChanged }: Props) {
+export function StatLogPanel({ filmId, roster, teams, version, getTime, onGo, onThrows, onChanged }: Props) {
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -76,7 +78,9 @@ export function StatLogPanel({ filmId, roster, version, getTime, onGo, onThrows,
   const [draft, setDraft] = useState<SavedLog | null>(null);
   const [reload, setReload] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
-  const ours = useMemo(() => roster.filter(isOurs), [roster]);
+  const [team, setTeam] = useState(teams.includes(OUR_TEAM) ? OUR_TEAM : (teams[0] ?? OUR_TEAM));
+  const logTeam = draft?.team ?? team;
+  const ours = useMemo(() => roster.filter((p) => teamOf(p) === logTeam), [roster, logTeam]);
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const loaded = useEffectEvent((d: Loaded) => {
     setData(d);
@@ -112,8 +116,13 @@ export function StatLogPanel({ filmId, roster, version, getTime, onGo, onThrows,
     pick(found[0]!);
   };
 
-  const pick = (game: LogGame) =>
-    setDraft({ game, names: proposeNames(logNames(game), ours), spans: proposePointShots(game.points, data?.shots ?? []) });
+  const pick = (game: LogGame, forTeam = logTeam) =>
+    setDraft({
+      game,
+      team: forTeam,
+      names: proposeNames(logNames(game), roster.filter((p) => teamOf(p) === forTeam)),
+      spans: proposePointShots(game.points, data?.shots ?? []),
+    });
 
   const fromLink = () =>
     act(async () => {
@@ -228,6 +237,25 @@ export function StatLogPanel({ filmId, roster, version, getTime, onGo, onThrows,
 
       {draft && (
         <div className="mt-2 space-y-3">
+          {teams.length > 1 && (
+            <label className="flex flex-wrap items-center gap-2 text-sm">
+              <span>Whose stats</span>
+              <NativeSelect
+                className="w-auto"
+                value={draft.team}
+                onChange={(e) => {
+                  setTeam(e.target.value);
+                  pick(draft.game, e.target.value);
+                }}
+              >
+                {teams.map((t) => (
+                  <option key={t} value={t}>
+                    {t || "Our team"}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+          )}
           {games && games.length > 1 && (
             <label className="flex flex-wrap items-center gap-2 text-sm">
               <span>Game</span>
@@ -260,7 +288,7 @@ export function StatLogPanel({ filmId, roster, version, getTime, onGo, onThrows,
                       value={draft.names[n] ?? ""}
                       onChange={(e) => setDraft({ ...draft, names: { ...draft.names, [n]: e.target.value || null } })}
                     >
-                      <option value="">Not on our roster</option>
+                      <option value="">Not on the roster</option>
                       {ours.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}

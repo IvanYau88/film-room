@@ -1,6 +1,7 @@
 CREATE TABLE "film_stat_logs" (
 	"film_id" uuid PRIMARY KEY NOT NULL,
 	"game" jsonb NOT NULL,
+	"team" text DEFAULT '' NOT NULL,
 	"names" jsonb NOT NULL,
 	"spans" jsonb NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL

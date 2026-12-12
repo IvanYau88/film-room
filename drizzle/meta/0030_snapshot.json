@@ -1,5 +1,5 @@
 {
-  "id": "cca2ead2-1289-443c-a183-43194cd7db27",
+  "id": "74ffb5f9-8485-4c0e-8e43-5362891acf46",
   "prevId": "c8eafa1e-460b-4e36-82b1-13ee9e9fdc67",
   "version": "7",
   "dialect": "postgresql",
@@ -898,6 +898,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "team": {
+          "name": "team",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
         },
         "names": {
           "name": "names",

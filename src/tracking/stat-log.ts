@@ -244,6 +244,8 @@ export function spansFromPull(points: readonly LogPoint[], current: readonly Poi
 /** What the coach saved: the game, its names on the roster, and its points on the film. */
 export interface SavedLog {
   game: LogGame;
+  /** Whose log it is: our team (""), or another team on the film (game film of other teams). */
+  team: string;
   /** Log name to roster player; null for a name the coach left unmatched. */
   names: Record<string, string | null>;
   /** One per point, in the game's order. */
