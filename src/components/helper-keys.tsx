@@ -4,7 +4,8 @@ import { useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import type { HelperKeyInfo } from "@/lib/types";
 import { LocalTime } from "./local-time";
-import { btn, btnDanger, btnPrimary, field } from "./ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 const noSubscribe = () => () => {};
 
@@ -66,40 +67,40 @@ export function HelperKeys({ initial }: { initial: HelperKeyInfo[] }) {
         <h2 id="helper-keys-heading" className="text-lg font-semibold tracking-tight">
           Tracking helpers
         </h2>
-        <p className="mt-1 text-soft">
+        <p className="mt-1 text-muted-foreground">
           A tracking helper on a PC or a rented GPU machine works Track this film and Fill in this film. Make a key for each
           machine; removing it stops that helper.
         </p>
       </div>
 
       {keys.length > 0 && (
-        <ul className="divide-y divide-line rounded-xl panel text-sm">
+        <ul className="divide-y divide-border rounded-xl panel text-sm">
           {keys.map((k) => (
             <li key={k.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
               <span className="font-medium">{k.name}</span>
-              <span className="text-soft">
+              <span className="text-muted-foreground">
                 made <LocalTime iso={k.createdAt} />, last used {k.lastSeenAt ? <LocalTime iso={k.lastSeenAt} /> : "never"}
               </span>
-              <button type="button" className={`ml-auto ${btnDanger}`} disabled={busy} onClick={() => remove(k)}>
+              <Button variant="destructive" type="button" className="ml-auto" disabled={busy} onClick={() => remove(k)}>
                 Remove
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       )}
 
       <form onSubmit={make} className="flex flex-wrap items-center gap-2">
-        <input
-          className={field}
+        <Input
+         
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Name, e.g. Sam's laptop"
           maxLength={60}
           aria-label="Helper name"
         />
-        <button type="submit" className={btnPrimary} disabled={busy || !name.trim()}>
+        <Button type="submit" disabled={busy || !name.trim()}>
           Make key
-        </button>
+        </Button>
       </form>
 
       {made && (
@@ -109,23 +110,23 @@ export function HelperKeys({ initial }: { initial: HelperKeyInfo[] }) {
             terminal. In the tracker folder, run:
           </p>
           <pre className="overflow-x-auto whitespace-pre rounded-lg bg-black/40 p-2 font-mono text-xs">{command}</pre>
-          <p className="text-xs text-soft">
+          <p className="text-xs text-muted-foreground">
             For tracking on a GPU machine use <code>--kinds track</code>, or leave <code>--kinds</code> out for both.
           </p>
           <div className="flex gap-2">
-            <button
+            <Button variant="outline"
               type="button"
-              className={btn}
+             
               onClick={async () => {
                 await navigator.clipboard.writeText(command);
                 setCopied(true);
               }}
             >
               {copied ? "Copied" : "Copy"}
-            </button>
-            <button type="button" className={btn} onClick={() => setMade(null)}>
+            </Button>
+            <Button variant="outline" type="button" onClick={() => setMade(null)}>
               Done
-            </button>
+            </Button>
           </div>
         </div>
       )}

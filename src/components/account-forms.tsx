@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { ErrorNote, go, PasswordField, useSubmit } from "./sign-in-form";
-import { btnPrimary, field } from "./ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 /**
  * Join the team as the signed-in account: with the code from an invite link (`code`), or one typed in.
@@ -31,9 +32,9 @@ export function JoinTeamForm({ code, next = "/" }: { code?: string; next?: strin
           <label className="block text-sm font-medium" htmlFor="join-code">
             Invite code
           </label>
-          <input
+          <Input
             id="join-code"
-            className={`${field} mt-1 font-mono uppercase tracking-wider`}
+            className="mt-1 font-mono uppercase tracking-wider"
             autoComplete="off"
             autoCapitalize="characters"
             spellCheck={false}
@@ -44,9 +45,9 @@ export function JoinTeamForm({ code, next = "/" }: { code?: string; next?: strin
           />
         </div>
       )}
-      <button type="submit" className={`${btnPrimary} w-full`} disabled={busy || (!code && !typed.trim())}>
+      <Button type="submit" className="w-full" disabled={busy || (!code && !typed.trim())}>
         {busy ? "Joining..." : "Join the team"}
-      </button>
+      </Button>
       <ErrorNote error={error} />
     </form>
   );
@@ -82,9 +83,9 @@ export function ChangePasswordForm() {
         autoComplete="current-password"
       />
       <PasswordField label="New password" value={password} onChange={setPassword} autoComplete="new-password" hint="At least 8 characters." />
-      <button type="submit" className={`${btnPrimary} w-full`} disabled={busy || !current || !password}>
+      <Button type="submit" className="w-full" disabled={busy || !current || !password}>
         {busy ? "Saving..." : "Change password"}
-      </button>
+      </Button>
       {done && (
         <p role="status" className="rounded-lg bg-positive-bg p-2.5 text-sm text-positive">
           Password changed. You stay signed in here; other devices need the new password.

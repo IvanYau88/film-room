@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useState } from "react";
 import { cropTransform, EMBED_SCALE, FULL_FRAME, MIN_ZOOM_SIZE, stageUiScale, zoomCropAt, type Crop } from "@/tracking/follow";
-import { btn } from "./ui";
+import { Button } from "@/components/ui/button";
 
 const WHEEL_STEP = 1.25;
 const BUTTON_STEP = 1.6;
@@ -117,28 +117,28 @@ export function VideoZoom({
       <span className="px-1.5" aria-live="polite">
         {zoomed ? `${(1 / crop.size).toFixed(1)}x · right-drag to move` : hint}
       </span>
-      <button
+      <Button variant="outline"
         type="button"
-        className={`${btn} min-h-8 px-2.5`}
+        className="min-h-8 px-2.5"
         aria-label="Zoom in"
         disabled={crop.size <= MIN_ZOOM_SIZE + 1e-6}
         onClick={() => setCrop((c) => zoomCropAt(c, [0.5, 0.5], 1 / BUTTON_STEP))}
       >
         +
-      </button>
-      <button
+      </Button>
+      <Button variant="outline"
         type="button"
-        className={`${btn} min-h-8 px-2.5`}
+        className="min-h-8 px-2.5"
         aria-label="Zoom out"
         disabled={!zoomed}
         onClick={() => setCrop((c) => zoomCropAt(c, [0.5, 0.5], BUTTON_STEP))}
       >
         −
-      </button>
+      </Button>
       {zoomed && (
-        <button type="button" className={`${btn} min-h-8 px-2.5`} onClick={() => setCrop(FULL_FRAME)}>
+        <Button variant="outline" type="button" className="min-h-8 px-2.5" onClick={() => setCrop(FULL_FRAME)}>
           Whole picture
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -13,16 +13,17 @@ import { StrokeLayer } from "./stroke-layer";
 import { SummaryPanel } from "./summary-panel";
 import { useClipStrokes } from "@/hooks/use-clip-strokes";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
-import { btn, field } from "./ui";
 import { SpeedControl, useSpeed } from "./speed-control";
 import { CLIP_SEARCH_FROM, clipMatches } from "@/lib/clip-search";
 import { useStoredSetting } from "./stored-setting";
 import { addWatched, watchedClips } from "./watched-clips";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 const NO_STROKES: Stroke[] = [];
 
 function Kbd({ children }: { children: string }) {
-  return <kbd className="rounded border border-line px-1 font-mono">{children}</kbd>;
+  return <kbd className="rounded border border-border px-1 font-mono">{children}</kbd>;
 }
 /** The server's stand-in for the watched list, told apart by identity from an empty stored one. */
 const NOT_READ: string[] = [];
@@ -227,7 +228,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   const first = clips[0];
   if (!first) {
     return (
-      <div className="empty rounded-2xl p-6 text-soft">
+      <div className="empty rounded-2xl p-6 text-muted-foreground">
         {coach
           ? `No clips for ${player.name} yet. Clips appear here once they are tagged with their name in a film review.`
           : "No clips for you yet. They appear here once your coach tags you in a film review."}
@@ -240,7 +241,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
       <div className="min-w-0 space-y-4 lg:order-1">
         {(coach || summary) && <SummaryPanel player={player} clips={clips} initial={summary} canWrite={coach} onCite={play} />}
         {counts.size > 1 && (
-          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line p-0.5 text-sm sm:w-fit" role="group" aria-label="Show clips">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border p-0.5 text-sm sm:w-fit" role="group" aria-label="Show clips">
             {([null, ...CLIP_TAGS.filter((t) => counts.has(t))] as (ClipTag | null)[]).map((tag) => (
               <button
                 key={tag ?? "all"}
@@ -250,7 +251,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
                   setOnly(tag);
                   setQueueAt(null);
                 }}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${only === tag ? "bg-accent text-accent-ink" : "text-soft hover:text-ink"}`}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${only === tag ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
               >
                 {tag ? TAG_LABELS[tag] : "All"} <span className="tabular-nums opacity-80">{tag ? counts.get(tag) : clips.length}</span>
               </button>
@@ -258,7 +259,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
           </div>
         )}
         {clips.length >= CLIP_SEARCH_FROM && (
-          <input
+          <Input
             type="search"
             value={query}
             onChange={(e) => {
@@ -267,22 +268,22 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
             }}
             placeholder="Search clips by note, film or date"
             aria-label="Search clips"
-            className={`${field} w-full`}
+            className="w-full"
           />
         )}
-        {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-soft">No clips match “{query}”.</p>}
+        {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-muted-foreground">No clips match “{query}”.</p>}
         {seen && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-soft">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
             <span className="flex min-w-32 items-center gap-2" data-watched>
               <span
-                className="h-1.5 w-20 overflow-hidden rounded-full bg-surface-2"
+                className="h-1.5 w-20 overflow-hidden rounded-full bg-muted"
                 role="progressbar"
                 aria-label="Clips watched"
                 aria-valuemin={0}
                 aria-valuemax={clips.length}
                 aria-valuenow={clips.length - newCount}
               >
-                <span className="block h-full bg-accent" style={{ width: `${((clips.length - newCount) / clips.length) * 100}%` }} />
+                <span className="block h-full bg-primary" style={{ width: `${((clips.length - newCount) / clips.length) * 100}%` }} />
               </span>
               <span className="tabular-nums">
                 {clips.length - newCount} of {clips.length} watched
@@ -301,7 +302,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
                   setOnlyNewIds(onlyNewIds ? null : new Set(clips.filter((c) => !seen.has(c.id)).map((c) => c.id)));
                   setQueueAt(null);
                 }}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${onlyNewIds ? "bg-accent text-accent-ink" : "border border-line text-soft hover:text-ink"}`}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${onlyNewIds ? "bg-primary text-primary-foreground" : "border border-border text-muted-foreground hover:text-foreground"}`}
               >
                 Only new
               </button>
@@ -355,45 +356,45 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
             <StrokeLayer player={playerRef} strokes={(nowPlaying && strokes.get(nowPlaying.id)) || NO_STROKES} pass={pass} />
           </YouTubePlayer>
         </div>
-        <p className="mt-2 text-sm text-soft" aria-live="polite">
+        <p className="mt-2 text-sm text-muted-foreground" aria-live="polite">
           {nowPlaying
             ? `${queueAt !== null ? `Clip ${queueAt + 1} of ${ordered.length}: ` : ""}${nowPlaying.film.title} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`
             : "Tap a clip to play it here."}
         </p>
         {ordered.length > 1 && !following && queueAt === null && (
           <div className="mt-2 flex gap-2 sm:hidden" role="group" aria-label="Clip by clip">
-            <button type="button" className={`${btn} flex-1`} onClick={() => step(-1)}>
+            <Button variant="outline" type="button" className="flex-1" onClick={() => step(-1)}>
               Previous clip
-            </button>
-            <button type="button" className={`${btn} flex-1`} onClick={() => step(1)}>
+            </Button>
+            <Button variant="outline" type="button" className="flex-1" onClick={() => step(1)}>
               Next clip
-            </button>
+            </Button>
           </div>
         )}
         {ordered.length > 1 && !following && (
           <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Play all">
             {queueAt === null ? (
-              <button type="button" className={btn} onClick={() => playAt(0)}>
+              <Button variant="outline" type="button" onClick={() => playAt(0)}>
                 Play all ({ordered.length})
-              </button>
+              </Button>
             ) : (
               <>
-                <button type="button" className={btn} disabled={queueAt === 0} onClick={() => playAt(queueAt - 1)}>
+                <Button variant="outline" type="button" disabled={queueAt === 0} onClick={() => playAt(queueAt - 1)}>
                   Previous
-                </button>
-                <button type="button" className={btn} disabled={queueAt >= ordered.length - 1} onClick={() => playAt(queueAt + 1)}>
+                </Button>
+                <Button variant="outline" type="button" disabled={queueAt >= ordered.length - 1} onClick={() => playAt(queueAt + 1)}>
                   Next
-                </button>
-                <button
+                </Button>
+                <Button variant="outline"
                   type="button"
-                  className={btn}
+                 
                   onClick={() => {
                     setQueueAt(null);
                     if (playerRef.current?.isPlaying()) playerRef.current.toggle();
                   }}
                 >
                   Stop
-                </button>
+                </Button>
               </>
             )}
           </div>
@@ -406,13 +407,13 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
               aria-pressed={loop}
               onClick={() => setLoop(!loop)}
               title="Play the clip again from its start each time it ends"
-              className={`rounded-lg border px-2.5 py-1 text-sm font-medium transition-colors ${loop ? "border-accent bg-accent text-accent-ink" : "border-line text-soft hover:text-ink"}`}
+              className={`rounded-lg border px-2.5 py-1 text-sm font-medium transition-colors ${loop ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
             >
               Loop clip
             </button>
           )}
         </div>
-        <p className="mt-2 hidden text-xs text-soft sm:block" data-keys>
+        <p className="mt-2 hidden text-xs text-muted-foreground sm:block" data-keys>
           Keys: <Kbd>Space</Kbd> play or pause, <Kbd>N</Kbd> next clip, <Kbd>P</Kbd> previous, <Kbd>R</Kbd> play again
         </p>
         {error && (

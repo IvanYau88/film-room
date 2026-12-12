@@ -312,9 +312,9 @@ test("mark end is the highlighted step only after a start is marked", async ({ p
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
   const end = page.getByRole("button", { name: /^Mark end/ });
-  await expect(end).not.toHaveClass(/\bbtn-primary\b/);
+  await expect(end).not.toHaveAttribute("data-variant", "default");
   await page.getByRole("button", { name: /^Mark start/ }).click();
-  await expect(end).toHaveClass(/\bbtn-primary\b/);
+  await expect(end).toHaveAttribute("data-variant", "default");
 });
 
 test("team page", async ({ page }) => {
@@ -535,7 +535,7 @@ test("name a track with the keyboard only: S skips, Enter takes the first name",
     await page.keyboard.press("s");
   }
   await expect(panel.getByRole("heading")).toContainText(`Track ${items[skips]!.trackId},`);
-  await expect(page.getByRole("button", { name: /^Mark end/ })).not.toHaveClass(/\bbtn-primary\b/);
+  await expect(page.getByRole("button", { name: /^Mark end/ })).not.toHaveAttribute("data-variant", "default");
 
   // Enter names them with the first name offered.
   await expect(panel.getByRole("group", { name: /Suggested names|Likely players/ })).toBeVisible();

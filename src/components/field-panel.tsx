@@ -8,13 +8,13 @@ import type { AnchorPoint, FieldAnchor, FieldId, FieldSpec, Landmark, PitchFit, 
 import { MIN_CIRCLE_CLICKS, MIN_LINE_CLICKS, type FeatureId } from "@/tracking/field-fit";
 import type { PlayerMetrics, TeamMetrics } from "@/tracking/field-metrics";
 import type { AnchorDraft } from "./field-overlay";
-import { btn, btnPrimary } from "./ui";
 import { Fold } from "./fold";
 import { FieldFill } from "./field-fill";
 import { FieldGaps } from "./field-gaps";
 import { VenueProposals } from "./venue-proposals";
 import { distanceUnit, formatArea, formatDistance, formatSpeed, fromMetres, toMetres, type Units } from "@/lib/units";
 import { useUnits } from "./units";
+import { Button } from "@/components/ui/button";
 
 export interface FieldInfo {
   anchors: FieldAnchor[];
@@ -219,7 +219,7 @@ export function FieldPanel({
       label="Field"
       title={
         <h2 className="text-base font-semibold">
-          Field <span className="font-normal text-soft">({anchors.length} anchor{anchors.length === 1 ? "" : "s"}{proposed.length ? `, ${proposed.length} proposed` : ""})</span>
+          Field <span className="font-normal text-muted-foreground">({anchors.length} anchor{anchors.length === 1 ? "" : "s"}{proposed.length ? `, ${proposed.length} proposed` : ""})</span>
         </h2>
       }
       actions={
@@ -229,7 +229,7 @@ export function FieldPanel({
         </label>
       }
     >
-      <p className="mt-1 text-xs text-soft">
+      <p className="mt-1 text-xs text-muted-foreground">
         Pause where the field marks are clear and anchor that frame by clicking at least 4 of them (more lets a wrong click
         be caught).{" "}
         {info.cameraMotion
@@ -242,7 +242,7 @@ export function FieldPanel({
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="tnum font-mono">{formatTime(draft.t)}</span>
             <select
-              className="rounded border border-line bg-transparent px-1 py-0.5"
+              className="rounded border border-border bg-transparent px-1 py-0.5"
               value={draft.field}
               onChange={(e) => {
                 const id = e.target.value as FieldId;
@@ -263,7 +263,7 @@ export function FieldPanel({
             <div className="flex flex-wrap items-center gap-1 text-xs">
               <span>Pitch</span>
               <input
-                className="w-14 rounded border border-line bg-transparent px-1 py-0.5"
+                className="w-14 rounded border border-border bg-transparent px-1 py-0.5"
                 inputMode="decimal"
                 placeholder="length"
                 aria-label={`Pitch length in ${units === "us" ? "yards" : "metres"}`}
@@ -272,14 +272,14 @@ export function FieldPanel({
               />
               <span>x</span>
               <input
-                className="w-14 rounded border border-line bg-transparent px-1 py-0.5"
+                className="w-14 rounded border border-border bg-transparent px-1 py-0.5"
                 inputMode="decimal"
                 placeholder="width"
                 aria-label={`Pitch width in ${units === "us" ? "yards" : "metres"}`}
                 value={pitch.width}
                 onChange={(e) => setPitch({ ...pitch, width: e.target.value })}
               />
-              <span className="text-soft">{distanceUnit(units)}. Leave blank to measure it from the clicks.</span>
+              <span className="text-muted-foreground">{distanceUnit(units)}. Leave blank to measure it from the clicks.</span>
             </div>
           )}
           <ul className="flex flex-wrap gap-1 text-xs">
@@ -292,7 +292,7 @@ export function FieldPanel({
                     type="button"
                     title={l.label}
                     aria-pressed={on}
-                    className={`rounded border px-1.5 py-0.5 ${on ? "border-accent bg-accent/20" : placed ? "border-sky-400" : "border-line"}`}
+                    className={`rounded border px-1.5 py-0.5 ${on ? "border-primary bg-primary/20" : placed ? "border-sky-400" : "border-border"}`}
                     onClick={() =>
                       placed
                         ? onDraft({ ...draft, points: draft.points.filter((p) => p.landmark !== l.id), next: l.id, tracing: null })
@@ -307,10 +307,10 @@ export function FieldPanel({
             })}
           </ul>
           <details className="text-xs" open={draft.traces.length > 0}>
-            <summary className="cursor-pointer text-soft">
+            <summary className="cursor-pointer text-muted-foreground">
               Trace lines and curves ({draft.traces.filter((tr) => tr.image.length > 0).length}): when fewer than 4 marks are in view
             </summary>
-            <p className="mt-1 text-soft">
+            <p className="mt-1 text-muted-foreground">
               Pick a painted line or curve, then click anywhere along it on the video: {MIN_LINE_CLICKS}+ points on a line,{" "}
               {MIN_CIRCLE_CLICKS}+ on a curve (spread out). Lines, curves and marks are fitted together.
             </p>
@@ -324,7 +324,7 @@ export function FieldPanel({
                     <button
                       type="button"
                       aria-pressed={on}
-                      className={`rounded border px-1.5 py-0.5 ${on ? "border-accent bg-accent/20" : n > 0 ? "border-amber-400" : "border-line"}`}
+                      className={`rounded border px-1.5 py-0.5 ${on ? "border-primary bg-primary/20" : n > 0 ? "border-amber-400" : "border-border"}`}
                       onClick={() =>
                         on && n > 0
                           ? onDraft({ ...draft, traces: draft.traces.filter((x) => x.feature !== f.id), tracing: null })
@@ -340,38 +340,38 @@ export function FieldPanel({
               })}
             </ul>
           </details>
-          <p className="text-xs text-soft">
+          <p className="text-xs text-muted-foreground">
             Click a placed mark to take it back. End A and {field.kind === "soccer" ? "side" : "sideline"} 1 can be either side, as long
             as the clicks agree.
             {field.kind === "soccer" &&
               " To measure the pitch, click 5 or more marks including a box, the circle or a spot, plus a corner or the halfway line."}
           </p>
           <div className="flex gap-2">
-            <button
+            <Button
               type="button"
-              className={btnPrimary}
+             
               disabled={busy || (draft.points.length < 4 && !draft.traces.some((tr) => tr.image.length > 0))}
               onClick={save}
             >
               {draft.replaces ? "Save changes" : "Save anchor"} ({draft.points.length} marks
               {draft.traces.length > 0 ? `, ${draft.traces.length} lines` : ""})
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
-              className={btn}
+             
               onClick={() => {
                 setError(null);
                 onDraft(null);
               }}
             >
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       ) : (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <select
-            className="rounded border border-line bg-transparent px-1 py-0.5 text-sm"
+            className="rounded border border-border bg-transparent px-1 py-0.5 text-sm"
             value={fieldId}
             onChange={(e) => setFieldId(e.target.value as FieldId)}
             aria-label="Field size"
@@ -382,24 +382,24 @@ export function FieldPanel({
               </option>
             ))}
           </select>
-          <button type="button" className={btn} onClick={start}>
+          <Button variant="outline" type="button" onClick={start}>
             Anchor this frame
-          </button>
+          </Button>
           {anchors.length > 0 && (
-            <button
+            <Button variant="outline"
               type="button"
-              className={btn}
+             
               disabled={busy}
               onClick={adjustHere}
               title="Start an anchor here with the marks where the lines put them now, and drag the ones that are off"
             >
               Adjust here
-            </button>
+            </Button>
           )}
         </div>
       )}
 
-      {notice && <p className="mt-2 text-xs text-soft">{notice}</p>}
+      {notice && <p className="mt-2 text-xs text-muted-foreground">{notice}</p>}
 
       {error && (
         <p className="mt-2 text-sm text-negative" role="alert">
@@ -408,13 +408,13 @@ export function FieldPanel({
       )}
 
       {anchors.length > 0 && (
-        <ul className="mt-2 max-h-40 divide-y divide-line overflow-y-auto text-sm">
+        <ul className="mt-2 max-h-40 divide-y divide-border overflow-y-auto text-sm">
           {anchors.map((a) => (
             <li key={a.id} className="flex items-center gap-3 py-1.5">
-              <button type="button" className="tnum font-mono text-accent underline" onClick={() => onGo(a.t)} title="Go to this anchor">
+              <button type="button" className="tnum font-mono text-primary underline" onClick={() => onGo(a.t)} title="Go to this anchor">
                 {formatTime(a.t)}
               </button>
-              <span className="text-soft">
+              <span className="text-muted-foreground">
                 {a.points.length ? `${a.points.length} marks` : "venue match"}
                 {a.traces?.length ? `, ${a.traces.length} lines` : ""}, {a.field.toUpperCase()}
                 {a.size
@@ -422,7 +422,7 @@ export function FieldPanel({
                   : ""}
               </span>
               <a
-                className="ml-auto text-xs text-soft underline"
+                className="ml-auto text-xs text-muted-foreground underline"
                 href={`/api/films/${filmId}/tracking/field/venue?anchor=${a.id}`}
                 download
                 title="Save this anchor for venue matching: tracker venue-save makes the venue file from it and the video"
@@ -430,11 +430,11 @@ export function FieldPanel({
                 Save as venue
               </a>
               {a.points.length > 0 && (
-                <button type="button" className="text-xs text-soft underline" disabled={busy} onClick={() => edit(a)}>
+                <button type="button" className="text-xs text-muted-foreground underline" disabled={busy} onClick={() => edit(a)}>
                   Edit
                 </button>
               )}
-              <button type="button" className="text-xs text-soft underline" disabled={busy} onClick={() => remove(a)}>
+              <button type="button" className="text-xs text-muted-foreground underline" disabled={busy} onClick={() => remove(a)}>
                 Remove
               </button>
             </li>
@@ -460,23 +460,23 @@ export function FieldPanel({
         onPreview={onPreview}
       />
 
-      <div className="mt-3 border-t border-line pt-2">
+      <div className="mt-3 border-t border-border pt-2">
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={btn} disabled={busy || anchors.length === 0} onClick={run}>
+          <Button variant="outline" type="button" disabled={busy || anchors.length === 0} onClick={run}>
             Measure {range ? "this clip" : "this minute"}
-          </button>
-          <span className="tnum font-mono text-xs text-soft">
+          </Button>
+          <span className="tnum font-mono text-xs text-muted-foreground">
             {formatTime(measure.start)} - {formatTime(measure.end)}
           </span>
         </div>
         {metrics && (
           <div className="mt-2 space-y-2 text-sm">
-            <p className="text-xs text-soft">
+            <p className="text-xs text-muted-foreground">
               {Math.round(metrics.m.mappedShare * 100)}% of {formatTime(metrics.range.start)} - {formatTime(metrics.range.end)} was on
               the field map. Teams are the tracker&apos;s shirt-colour guess (A lighter, B darker). Estimates.
             </p>
             <table className="w-full text-left">
-              <thead className="text-xs text-soft">
+              <thead className="text-xs text-muted-foreground">
                 <tr>
                   <th className="font-normal">Team</th>
                   <th className="font-normal">Field held</th>
@@ -499,7 +499,7 @@ export function FieldPanel({
               </tbody>
             </table>
             <table className="w-full text-left">
-              <thead className="text-xs text-soft">
+              <thead className="text-xs text-muted-foreground">
                 <tr>
                   <th className="font-normal">Player</th>
                   <th className="font-normal">Team</th>

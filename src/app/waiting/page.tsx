@@ -18,16 +18,16 @@ export default async function WaitingPage() {
       {signedIn.waitingFor === "roster" ? (
         <>
           <h1 className="text-2xl font-semibold tracking-tight">You&rsquo;re on the team</h1>
-          <p className="mt-2 text-soft">
-            Your coach still needs to link <span className="font-medium text-ink">{username}</span> to your name on the roster. Once they do, your clips show up
+          <p className="mt-2 text-muted-foreground">
+            Your coach still needs to link <span className="font-medium text-foreground">{username}</span> to your name on the roster. Once they do, your clips show up
             here; reload the page to check.
           </p>
         </>
       ) : (
         <>
           <h1 className="text-2xl font-semibold tracking-tight">Waiting for an invite</h1>
-          <p className="mt-2 text-soft">
-            Your account <span className="font-medium text-ink">{username}</span> is ready, but it is not on a team yet. Open the invite link from your coach, or
+          <p className="mt-2 text-muted-foreground">
+            Your account <span className="font-medium text-foreground">{username}</span> is ready, but it is not on a team yet. Open the invite link from your coach, or
             type the invite code here.
           </p>
           <div className="mt-5 panel rounded-2xl p-4">
@@ -36,7 +36,7 @@ export default async function WaitingPage() {
         </>
       )}
       <p className="mt-5 text-sm">
-        <Link href="/account" className="font-medium text-soft underline underline-offset-2 hover:text-ink">
+        <Link href="/account" className="font-medium text-muted-foreground underline underline-offset-2 hover:text-foreground">
           Change your password
         </Link>
       </p>

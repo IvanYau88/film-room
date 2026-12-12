@@ -58,13 +58,13 @@ export default async function PlayerPage({ params, searchParams }: Props) {
       {page.preview && (
         <p role="status" className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-coaching-bg px-4 py-2.5 text-sm">
           <span>You are seeing {page.player.name}&rsquo;s page as {page.player.name} sees it.</span>
-          <Link href={`/players/${slug}`} className="font-medium underline underline-offset-2 hover:text-ink">
+          <Link href={`/players/${slug}`} className="font-medium underline underline-offset-2 hover:text-foreground">
             Back to your view
           </Link>
         </p>
       )}
       {page.coach && (
-        <Link href="/players" className="text-sm text-soft underline underline-offset-2 hover:text-ink">
+        <Link href="/players" className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">
           Back to team
         </Link>
       )}
@@ -72,12 +72,12 @@ export default async function PlayerPage({ params, searchParams }: Props) {
         <h1 className="text-3xl font-semibold tracking-tight">{page.player.name}</h1>
         <div className="flex flex-wrap items-baseline justify-end gap-x-4 gap-y-1">
           {"canPreview" in page && page.canPreview && (
-            <Link href={`/players/${slug}?view=player`} className="text-sm text-soft underline underline-offset-2 hover:text-ink">
+            <Link href={`/players/${slug}?view=player`} className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">
               View as player
             </Link>
           )}
           {page.clips.length > 0 && (
-            <Link href={`/players/${slug}/print`} className="text-sm text-soft underline underline-offset-2 hover:text-ink">
+            <Link href={`/players/${slug}/print`} className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">
               Print sheet
             </Link>
           )}

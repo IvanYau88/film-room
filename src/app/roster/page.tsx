@@ -13,16 +13,16 @@ export default async function RosterPage() {
   const players = await (await getRepo()).listPlayers();
   return (
     <div className="mx-auto max-w-2xl">
-      <Link href="/players" className="text-sm text-soft underline underline-offset-2 hover:text-ink">
+      <Link href="/players" className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">
         Back to team
       </Link>
       <h1 className="mb-1 mt-2 text-2xl font-semibold tracking-tight">Edit roster</h1>
-      <p className="mb-1 text-soft">
+      <p className="mb-1 text-muted-foreground">
         The voice agent matches spoken names against this list. Renaming keeps a player&rsquo;s link and clips.
       </p>
-      <p className="mb-4 text-soft">
+      <p className="mb-4 text-muted-foreground">
         Players sign in with their own accounts: share the invite link and link each account to a name on the{" "}
-        <Link href="/players" className="underline underline-offset-2 hover:text-ink">
+        <Link href="/players" className="underline underline-offset-2 hover:text-foreground">
           Team page
         </Link>
         . They see only their own clips, never coach notes.
@@ -30,7 +30,7 @@ export default async function RosterPage() {
       <RosterEditor players={players.filter(isOurs)} />
 
       <h2 className="mb-1 mt-10 text-xl font-semibold tracking-tight">Other teams</h2>
-      <p className="mb-4 text-soft">
+      <p className="mb-4 text-muted-foreground">
         Opponents whose film you name. They are offered for naming only on films they play in (set under Player tracking
         on the film), never appear on the Team page and never get accounts.
       </p>

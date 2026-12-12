@@ -14,14 +14,14 @@ export default async function AccountPage() {
       <h1 className="text-2xl font-semibold tracking-tight">Your account</h1>
       {account ? (
         <>
-          <p className="mt-1 text-soft">
-            Signed in as <span className="font-medium text-ink">{account.username}</span>.
+          <p className="mt-1 text-muted-foreground">
+            Signed in as <span className="font-medium text-foreground">{account.username}</span>.
           </p>
           <h2 className="mb-2 mt-6 font-medium">Change password</h2>
           <ChangePasswordForm />
         </>
       ) : (
-        <p className="mt-2 text-soft">This is a development sign-in, which has no account or password.</p>
+        <p className="mt-2 text-muted-foreground">This is a development sign-in, which has no account or password.</p>
       )}
     </div>
   );

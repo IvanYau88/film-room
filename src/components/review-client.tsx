@@ -69,11 +69,11 @@ import type { OddName } from "@/tracking/odd-names";
 import type { QueueItem } from "@/tracking/queue";
 import type { Throw } from "@/tracking/throws";
 import type { OverlayBox } from "@/tracking/types";
-import { btn, btnPrimary } from "./ui";
 import { SpeedControl, useSpeed } from "./speed-control";
 import { saveFile, textDataUrl } from "./save-file";
 import { MicButton, VoicePanel } from "./voice-panel";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   film: Film;
@@ -1057,18 +1057,18 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           <section aria-label="Drafts to review">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold">
-                Review drafts <span className="font-normal text-soft">({pending.length})</span>
+                Review drafts <span className="font-normal text-muted-foreground">({pending.length})</span>
               </h2>
               {ready.length >= 2 && (
-                <button
+                <Button variant="outline"
                   type="button"
-                  className={btn}
+                 
                   disabled={busy}
                   onClick={() => void acceptReady(ready)}
                   title="Accept every draft whose names are all settled; drafts with a name to check stay here"
                 >
                   Accept {ready.length === pending.length ? "all" : `${ready.length} ready`}
-                </button>
+                </Button>
               )}
             </div>
             <ul className="space-y-2">
@@ -1094,14 +1094,14 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-base font-semibold">
               Clips{" "}
-              <span className="font-normal text-soft">
+              <span className="font-normal text-muted-foreground">
                 ({shownSaved.length === accepted.length ? accepted.length : `${shownSaved.length} of ${accepted.length}`})
               </span>
             </h2>
             {accepted.length > 1 && !selected && (
               <button
                 type="button"
-                className="ml-auto min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
+                className="ml-auto min-h-9 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
                 onClick={() => setSelected(new Set())}
               >
                 Select
@@ -1110,7 +1110,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             {accepted.length > 0 && (
               <button
                 type="button"
-                className="min-h-9 rounded-lg px-2 text-xs font-medium text-soft hover:bg-surface-2 hover:text-ink"
+                className="min-h-9 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
                 onClick={() => saveFile(csvFileName(filmName(film.title, film.filmedOn).display), textDataUrl(clipsCsv(accepted, roster, film.youtubeId), "text/csv"))}
               >
                 Download CSV
@@ -1119,13 +1119,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           </div>
           {selected && <BulkPlayersBar count={selected.size} roster={roster} busy={busy} onApply={bulkPlayer} onDone={() => setSelected(null)} />}
           {accepted.length === 0 ? (
-            <p className="empty rounded-xl p-4 text-sm text-soft">
+            <p className="empty rounded-xl p-4 text-sm text-muted-foreground">
               No clips yet. Press S at the start of a play and E at the end, or turn on voice tagging and talk about what you see.
             </p>
           ) : (
             <>
               {accepted.length >= 2 && <SavedClipFilter clips={accepted} roster={roster} value={savedFilter} onChange={setSavedFilter} />}
-              {shownSaved.length === 0 && <p className="empty rounded-xl p-4 text-sm text-soft">No saved clips match. Clear the filter to see them all.</p>}
+              {shownSaved.length === 0 && <p className="empty rounded-xl p-4 text-sm text-muted-foreground">No saved clips match. Clear the filter to see them all.</p>}
               <ul className="space-y-2">
                 {shownSaved.map((c) => (
                   <ClipCard
@@ -1157,12 +1157,12 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const sidePanels = (
     <>
       {notice && (
-        <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm">
+        <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
           {notice.text}
           {notice.box && notice.atSec !== undefined && (
             <button
               type="button"
-              className="font-medium text-accent underline"
+              className="font-medium text-primary underline"
               onClick={() => {
                 setPicked({ box: notice.box!, atSec: notice.atSec! });
                 setNotice(null);
@@ -1172,14 +1172,14 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             </button>
           )}
           {notice.findPlayerId && tracking?.run && (
-            <button type="button" className="font-medium text-accent underline" onClick={() => findAll(notice.findPlayerId!)}>
+            <button type="button" className="font-medium text-primary underline" onClick={() => findAll(notice.findPlayerId!)}>
               Find all of {names.get(notice.findPlayerId) ?? "them"}
             </button>
           )}
           {notice.actions?.map((a) => (
-            <button key={a.label} type="button" className={btn} disabled={busy} onClick={a.run}>
+            <Button variant="outline" key={a.label} type="button" disabled={busy} onClick={a.run}>
               {a.label}
-            </button>
+            </Button>
           ))}
         </p>
       )}
@@ -1193,7 +1193,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               videoId={film.youtubeId}
               atSec={nowSec}
               box={picked?.box.box ?? null}
-              className="relative aspect-video w-full max-w-md rounded-xl border border-line"
+              className="relative aspect-video w-full max-w-md rounded-xl border border-border"
             />
           )}
           {queueItem && (
@@ -1249,7 +1249,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       )}
 
       {/* Beside the video the column scrolls on its own; the tabs stay at its top. */}
-      <ReviewTabs tabs={tabList} tab={tab} onTab={setTab} className={theater ? "" : "lg:sticky lg:top-0 lg:z-10 lg:bg-chalk"} />
+      <ReviewTabs tabs={tabList} tab={tab} onTab={setTab} className={theater ? "" : "lg:sticky lg:top-0 lg:z-10"} />
       <div hidden={tab !== "clips"} data-tab="clips" role="tabpanel" className="space-y-4">
         {theater && clipsPane}
       </div>
@@ -1518,8 +1518,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           onDismissError={voice.clearError}
         />
 
-        <details className="hidden text-sm text-soft lg:block">
-          <summary className="cursor-pointer font-medium text-ink">Keyboard shortcuts</summary>
+        <details className="hidden text-sm text-muted-foreground lg:block">
+          <summary className="cursor-pointer font-medium text-foreground">Keyboard shortcuts</summary>
           <p className="mt-1">
             S mark start, E mark end and add a clip, M toggle voice, D draw on the clip (Ctrl+Z undoes a drawing), T theater mode, Space
             play or pause, Left and Right skip 5 seconds.
@@ -1681,35 +1681,35 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               onToggle={toggleVoice}
               compact
             />
-            <button type="button" className={btn} onClick={markIn} title="Mark start (S)">
+            <Button variant="outline" type="button" onClick={markIn} title="Mark start (S)">
               Mark start
-              <kbd className="hidden rounded border border-line px-1 font-mono text-xs text-soft sm:inline">S</kbd>
-            </button>
-            <button type="button" className={markStart !== null ? btnPrimary : btn} onClick={markOut} title="Mark end and add a clip (E)">
+              <kbd className="hidden h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground sm:inline-flex">S</kbd>
+            </Button>
+            <Button variant={markStart !== null ? "default" : "outline"} type="button" onClick={markOut} title="Mark end and add a clip (E)">
               Mark end
-              <kbd className={`hidden rounded border px-1 font-mono text-xs sm:inline ${markStart !== null ? "border-accent-ink/40" : "border-line text-soft"}`}>E</kbd>
-            </button>
-            <button
+              <kbd className={`hidden h-5 min-w-5 items-center justify-center rounded-sm px-1 font-sans text-xs font-medium sm:inline-flex ${markStart !== null ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground"}`}>E</kbd>
+            </Button>
+            <Button variant={drawing ? "default" : "outline"}
               type="button"
-              className={drawing ? btnPrimary : btn}
+             
               aria-pressed={drawing}
               onClick={toggleDrawing}
               title="Draw on the clip (D)"
             >
               <PenIcon className="size-4" />
               Draw
-              <kbd className={`hidden rounded border px-1 font-mono text-xs sm:inline ${drawing ? "border-accent-ink/40" : "border-line text-soft"}`}>D</kbd>
-            </button>
-            <button
+              <kbd className={`hidden h-5 min-w-5 items-center justify-center rounded-sm px-1 font-sans text-xs font-medium sm:inline-flex ${drawing ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground"}`}>D</kbd>
+            </Button>
+            <Button variant={theater ? "default" : "outline"}
               type="button"
-              className={theater ? btnPrimary : btn}
+             
               aria-pressed={theater}
               onClick={toggleTheater}
               title={theater ? "Back to the video with the panels beside it (T)" : "Theater mode: a bigger video, with the panels below it (T)"}
             >
               Theater
-              <kbd className="hidden rounded border border-line px-1 font-mono text-xs sm:inline">T</kbd>
-            </button>
+              <kbd className="hidden h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground sm:inline-flex">T</kbd>
+            </Button>
             <SpeedControl />
             {tracking?.run && (
               // Follow a player on the main video; in a game, only our team is offered.
@@ -1717,7 +1717,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 <select
                   aria-label="Follow a player"
                   title="Zoom the video onto one player as it plays; it zooms back out while they are off the field"
-                  className={`${field} w-auto min-w-36 text-sm ${followId ? "border-accent" : ""}`}
+                  className={`${field} w-auto min-w-36 text-sm ${followId ? "border-primary" : ""}`}
                   value={followId ?? ""}
                   onChange={(e) => setFollowId(e.target.value || null)}
                 >
@@ -1731,26 +1731,26 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                     ))}
                 </select>
                 {followId && (
-                  <button type="button" className={btn} onClick={() => setFollowId(null)}>
+                  <Button variant="outline" type="button" onClick={() => setFollowId(null)}>
                     Stop following
-                  </button>
+                  </Button>
                 )}
               </span>
             )}
             {shots.length > 1 && (
               <span className="flex items-center gap-1">
-                <button type="button" className={btn} onClick={() => jumpShot(-1)} title="Previous drone shot ([)" aria-label="Previous shot">
+                <Button variant="outline" type="button" onClick={() => jumpShot(-1)} title="Previous drone shot ([)" aria-label="Previous shot">
                   ‹
-                </button>
-                <span className="tnum text-sm text-soft">
+                </Button>
+                <span className="tnum text-sm text-muted-foreground">
                   Shot {shotIndexAt(shots, nowSec) + 1}/{shots.length}
                 </span>
-                <button type="button" className={btn} onClick={() => jumpShot(1)} title="Next drone shot (])" aria-label="Next shot">
+                <Button variant="outline" type="button" onClick={() => jumpShot(1)} title="Next drone shot (])" aria-label="Next shot">
                   ›
-                </button>
+                </Button>
               </span>
             )}
-            {markStart !== null && <span className="tnum font-mono text-sm text-soft">In at {formatTime(markStart)}</span>}
+            {markStart !== null && <span className="tnum font-mono text-sm text-muted-foreground">In at {formatTime(markStart)}</span>}
           </div>
           {drawing && (
             <PenToolbar

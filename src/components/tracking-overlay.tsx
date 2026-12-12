@@ -329,7 +329,7 @@ export function TrackingOverlay({
             : twice
             ? "border-negative bg-negative/15"
             : name
-            ? "border-accent bg-accent/10"
+            ? "border-primary bg-primary/10"
             : guess
               ? "border-dashed border-coaching"
               : b.opponent
@@ -341,7 +341,7 @@ export function TrackingOverlay({
           const tag = label && (
             <span
               className={`absolute bottom-full ${tagAt} mb-0.5 whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 ${
-                focused ? "bg-fuchsia-400 text-black" : twice ? "bg-negative text-white" : name ? "bg-accent text-accent-ink" : "bg-coaching text-black"
+                focused ? "bg-fuchsia-400 text-black" : twice ? "bg-negative text-white" : name ? "bg-primary text-primary-foreground" : "bg-coaching text-black"
               }`}
               // Zoomed in, the tag stays readable: the same size on screen, grown from the box's top edge.
               style={{ scale: "var(--ui-scale, 1)", transformOrigin: tagAt === "right-0" ? "bottom right" : tagAt === "left-0" ? "bottom left" : "bottom center" }}

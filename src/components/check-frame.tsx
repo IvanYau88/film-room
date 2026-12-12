@@ -7,7 +7,7 @@ import { formatTime } from "@/lib/clip-range";
 import { boxFromCorners, hiddenReasons, type CheckBox, type DetectorCheck, type HiddenReason } from "@/tracking/detector-checks";
 import { contentRect, frameAt } from "@/tracking/overlay";
 import type { TrackingRunInfo } from "@/tracking/types";
-import { btn, btnPrimary } from "./ui";
+import { Button, buttonVariants } from "@/components/ui/button";
 
 /**
  * A frame being checked: the tracker's boxes (each kept, removed, or unsure), the boxes the coach added, and the
@@ -328,14 +328,14 @@ export function DetectorTrainingPanel({
   const people = draft ? draftResult(draft) : null;
   return (
     <details data-fold="train-detector" className="panel rounded-xl p-3 text-sm">
-      <summary className="cursor-pointer font-semibold text-ink">
+      <summary className="cursor-pointer font-semibold text-foreground">
         Train the detector{" "}
-        <span className="font-normal text-soft">
+        <span className="font-normal text-muted-foreground">
           ({checks.length} frame{checks.length === 1 ? "" : "s"} checked)
         </span>
       </summary>
       <div className="mt-2 space-y-2">
-        <p className="text-xs text-soft">
+        <p className="text-xs text-muted-foreground">
           Pause on a frame and check it: box anyone the tracker missed, remove boxes that are not people (bags, cones,
           shadows). Box everyone on or next to your field, the bench and sideline too; Shift+drag far background people
           (other fields, the stands) as unsure, so the score is about the people the tracker needs. If you cannot tell whether a far speck is a person, mark it unsure
@@ -350,20 +350,20 @@ export function DetectorTrainingPanel({
               {formatTime(draft.t)}: {people.boxes.length} people ({people.added} added, {people.removed} removed
               {people.unsure.length ? `, ${people.unsure.length} unsure` : ""})
             </span>
-            <button type="button" className={btnPrimary} disabled={busy} onClick={onSave}>
+            <Button type="button" disabled={busy} onClick={onSave}>
               Frame checked
-            </button>
-            <button type="button" className={btn} onClick={onCancel}>
+            </Button>
+            <Button variant="outline" type="button" onClick={onCancel}>
               Cancel
-            </button>
+            </Button>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className={btnPrimary} disabled={busy || !paused} onClick={onCheck} title={paused ? undefined : "Pause first"}>
+            <Button type="button" disabled={busy || !paused} onClick={onCheck} title={paused ? undefined : "Pause first"}>
               Check this frame
-            </button>
+            </Button>
             {checks.length > 0 && (
-              <a className={btn} href={`/api/films/${filmId}/tracking/checks/export`} download>
+              <a className={buttonVariants({ variant: "outline" })} href={`/api/films/${filmId}/tracking/checks/export`} download>
                 Download labels
               </a>
             )}
@@ -371,7 +371,7 @@ export function DetectorTrainingPanel({
         )}
         {!draft && suggested.length > 0 && (
           <div className="space-y-1">
-            <p className="text-xs text-soft">
+            <p className="text-xs text-muted-foreground">
               Suggested frames, where the tracker lost someone or a box flickered. They teach the detector the most:
             </p>
             <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Suggested frames">
@@ -379,7 +379,7 @@ export function DetectorTrainingPanel({
                 <li key={f.t}>
                   <button
                     type="button"
-                    className="rounded-md border border-line px-1.5 py-1 font-mono text-accent hover:border-accent"
+                    className="rounded-md border border-border px-1.5 py-1 font-mono text-primary hover:border-primary"
                     onClick={() => onGo(f.t)}
                     title={`${f.signals} track ${f.signals === 1 ? "start, end or flicker" : "starts, ends and flickers"} nearby`}
                   >
@@ -392,19 +392,19 @@ export function DetectorTrainingPanel({
         )}
         {checks.length > 0 && (
           <>
-            <p className="text-xs text-soft">
+            <p className="text-xs text-muted-foreground">
               So far {added} missed {added === 1 ? "person" : "people"} added and {removed} false {removed === 1 ? "box" : "boxes"} removed.
             </p>
             <ul className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto text-xs" aria-label="Checked frames">
               {checks.map((c) => (
-                <li key={c.id} className="flex items-center gap-1 rounded-md border border-line px-1.5 py-1">
-                  <button type="button" className="tnum font-mono text-accent underline" onClick={() => onGo(c.t)}>
+                <li key={c.id} className="flex items-center gap-1 rounded-md border border-border px-1.5 py-1">
+                  <button type="button" className="tnum font-mono text-primary underline" onClick={() => onGo(c.t)}>
                     {formatTime(c.t)}
                   </button>
-                  <span className="text-soft">
+                  <span className="text-muted-foreground">
                     +{c.added} −{c.removed}
                   </span>
-                  <button type="button" className="text-soft hover:text-negative" aria-label={`Remove the check at ${formatTime(c.t)}`} onClick={() => onDelete(c)}>
+                  <button type="button" className="text-muted-foreground hover:text-negative" aria-label={`Remove the check at ${formatTime(c.t)}`} onClick={() => onDelete(c)}>
                     ×
                   </button>
                 </li>

@@ -2,7 +2,8 @@
 
 import { NO_FILTER, type ClipFilter } from "@/lib/clip-filter";
 import { CLIP_TAGS, TAG_LABELS, type Clip, type Player } from "@/lib/types";
-import { field } from "./ui";
+import { NativeSelect } from "@/components/ui/input";
+import { segmentGroupClass, segmentItemClass } from "@/components/ui/segmented";
 
 /** Narrow the review screen's saved clips to one kind and/or one player in them. */
 export function SavedClipFilter({
@@ -23,7 +24,7 @@ export function SavedClipFilter({
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2">
       <div
-        className="flex items-center gap-1 rounded-lg border border-line p-0.5 text-sm"
+        className={segmentGroupClass}
         role="group"
         aria-label="Show saved clips"
       >
@@ -33,16 +34,16 @@ export function SavedClipFilter({
             type="button"
             aria-pressed={value.tag === t}
             onClick={() => onChange({ ...value, tag: t })}
-            className={`rounded-md px-2.5 py-1 font-medium transition-colors ${value.tag === t ? "bg-accent text-accent-ink" : "text-soft hover:text-ink"}`}
+            className={segmentItemClass(value.tag === t)}
           >
             {t ? TAG_LABELS[t] : "All"}
           </button>
         ))}
       </div>
       {inClips.length > 0 && (
-        <select
+        <NativeSelect
           aria-label="Saved clips with player"
-          className={`${field} w-auto text-sm`}
+          className="w-auto text-sm"
           value={value.playerId ?? ""}
           onChange={(e) =>
             onChange({ ...value, playerId: e.target.value || null })
@@ -54,12 +55,12 @@ export function SavedClipFilter({
               {p.name}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       )}
       {(value.tag || value.playerId) && (
         <button
           type="button"
-          className="text-sm text-soft underline-offset-2 hover:text-ink hover:underline"
+          className="text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
           onClick={() => onChange(NO_FILTER)}
         >
           Clear

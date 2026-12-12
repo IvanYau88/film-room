@@ -4,9 +4,10 @@ import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { isOurs } from "@/lib/teams";
 import type { Player } from "@/lib/types";
-import { btn, btnPrimary, field } from "./ui";
 import { Fold } from "./fold";
 import { Key, useNamingKeys } from "./use-naming-keys";
+import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/input";
 
 interface MomentTrack {
   trackId: number;
@@ -172,29 +173,29 @@ export function NameMoment({
       id="name-everyone"
       label="Name everyone here"
       className="text-sm"
-      title={<h3 className="font-semibold text-ink">Name everyone here</h3>}
-      actions={done > 0 && <span className="text-xs text-soft">{done} named this sitting</span>}
+      title={<h3 className="font-semibold text-foreground">Name everyone here</h3>}
+      actions={done > 0 && <span className="text-xs text-muted-foreground">{done} named this sitting</span>}
     >
       {!moment && (
         <div className="mt-2 space-y-2">
-          <p className="text-xs text-soft">
+          <p className="text-xs text-muted-foreground">
             Pauses where the most players are unnamed and proposes a name for each by their jersey number and how they look, every player once.
             Fix any that are wrong, then confirm them all with one click.
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={btnPrimary} disabled={busy} onClick={() => void load(later)}>
+            <Button type="button" disabled={busy} onClick={() => void load(later)}>
               Name everyone here
-            </button>
+            </Button>
             {getTime && (
-              <button
+              <Button variant="outline"
                 type="button"
-                className={btn}
+               
                 disabled={busy}
                 onClick={() => void load(later, getTime())}
                 title="Use the frame you are paused on: a roll call, a lineup or a huddle where everyone is easy to tell apart"
               >
                 On this frame
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -202,18 +203,18 @@ export function NameMoment({
       {moment && moment.atSec === null && (
         <div className="mt-2 space-y-2">
           {ownFrame ? (
-            <p className="text-soft">Nobody unnamed on this frame. Pause where people are on screen, or let it pick the busiest moment.</p>
+            <p className="text-muted-foreground">Nobody unnamed on this frame. Pause where people are on screen, or let it pick the busiest moment.</p>
           ) : (
             <p className="text-positive">Nobody left to name here{later.length ? " (apart from the ones you left for later)" : ""}.</p>
           )}
-          <button type="button" className={btn} onClick={stop}>
+          <Button variant="outline" type="button" onClick={stop}>
             Close
-          </button>
+          </Button>
         </div>
       )}
       {moment && moment.atSec !== null && (
         <div className="mt-2 space-y-2">
-          <p className="text-xs text-soft">
+          <p className="text-xs text-muted-foreground">
             {moment.tracks.length} unnamed {moment.tracks.length === 1 ? "person" : "people"} on screen; {moment.left} unnamed
             tracks left on the film. Names in grey are a maybe: check those boxes first.
           </p>
@@ -225,14 +226,14 @@ export function NameMoment({
                 <li key={t.trackId} className="flex items-center gap-2" onMouseEnter={() => onFocus(t.trackId)} onMouseLeave={() => onFocus(null)}>
                   <button
                     type="button"
-                    className="tnum w-6 shrink-0 text-right text-soft underline"
+                    className="tnum w-6 shrink-0 text-right text-muted-foreground underline"
                     title="Show this person"
                     onClick={() => onFocus(t.trackId)}
                   >
                     {k + 1}
                   </button>
-                  <select
-                    className={`${field} min-w-0 flex-1 ${t.sure === "maybe" && choice === t.playerId ? "text-soft" : ""} ${clash ? "border-negative" : ""}`}
+                  <NativeSelect
+                    className={`min-w-0 flex-1 ${t.sure === "maybe" && choice === t.playerId ? "text-muted-foreground" : ""} ${clash ? "border-negative" : ""}`}
                     value={choice}
                     aria-label={`Person ${k + 1}`}
                     onFocus={() => onFocus(t.trackId)}
@@ -254,7 +255,7 @@ export function NameMoment({
                           </option>
                         ))}
                     </optgroup>
-                  </select>
+                  </NativeSelect>
                 </li>
               );
             })}
@@ -265,23 +266,23 @@ export function NameMoment({
             </p>
           )}
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={btnPrimary} disabled={busy || twice.size > 0} onClick={() => void confirm()}>
+            <Button type="button" disabled={busy || twice.size > 0} onClick={() => void confirm()}>
               Confirm all
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
-              className={btn}
+             
               disabled={busy}
               onClick={skipMoment}
             >
               Skip this moment
-            </button>
-            <button type="button" className={btn} onClick={stop}>
+            </Button>
+            <Button variant="outline" type="button" onClick={stop}>
               Stop
-            </button>
+            </Button>
           </div>
           {keys && (
-            <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-soft" aria-label="Keys">
+            <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Keys">
               <span className="whitespace-nowrap">
                 <Key>Enter</Key> confirm all
               </span>

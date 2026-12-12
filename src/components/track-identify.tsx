@@ -7,8 +7,8 @@ import { formatTime } from "@/lib/clip-range";
 import type { Clip, Player } from "@/lib/types";
 import type { SuggestionOption } from "@/tracking/labels";
 import type { OverlayBox } from "@/tracking/types";
-import { btn, btnDanger, btnPrimary } from "./ui";
 import { useNamingKeys } from "./use-naming-keys";
+import { Button } from "@/components/ui/button";
 
 export type LabelScope = "track" | "from";
 
@@ -135,21 +135,21 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
           {current ? `Track ${box.trackId}: ${current}` : box.opponent ? `Track ${box.trackId}: opponent` : "Who is this?"}{" "}
-          <span className="font-normal text-soft">
+          <span className="font-normal text-muted-foreground">
             {current || box.opponent ? "" : `Track ${box.trackId}, `}at {formatTime(atSec)}
           </span>
         </h2>
-        <button type="button" className="text-sm font-medium text-soft hover:text-ink" onClick={onCancel}>
+        <button type="button" className="text-sm font-medium text-muted-foreground hover:text-foreground" onClick={onCancel}>
           Close
         </button>
       </div>
 
       {box.opponent && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <span className="text-sm text-soft">Marked as the other team for the whole track, so it is never offered a name.</span>
-          <button type="button" className={btn} disabled={busy} onClick={() => onOpponent(false)}>
+          <span className="text-sm text-muted-foreground">Marked as the other team for the whole track, so it is never offered a name.</span>
+          <Button variant="outline" type="button" disabled={busy} onClick={() => onOpponent(false)}>
             Not an opponent
-          </button>
+          </Button>
         </div>
       )}
 
@@ -168,12 +168,12 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
 
       {options.length > 0 && !current && (
         <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Suggested names">
-          {options.length > 1 && <span className="text-sm font-medium text-soft">Name?</span>}
+          {options.length > 1 && <span className="text-sm font-medium text-muted-foreground">Name?</span>}
           {options.map((o, i) => (
-            <button
+            <Button variant={i === 0 ? "default" : "outline"}
               key={o.playerId}
               type="button"
-              className={`${i === 0 ? btnPrimary : btn} w-full sm:w-auto`}
+              className="w-full sm:w-auto"
               disabled={busy}
               onClick={() => assign(o.playerId)}
             >
@@ -181,30 +181,30 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
               {options.length > 1 ? o.name : `Yes, it's ${o.name}`}
               <span className="font-normal opacity-80">(continues their earlier box)</span>
               {keyHint(o.playerId)}
-            </button>
+            </Button>
           ))}
         </div>
       )}
 
       {shortlisted.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Likely players">
-          <span className="text-sm font-medium text-soft">{options.length ? "Or" : "Likely"}:</span>
+          <span className="text-sm font-medium text-muted-foreground">{options.length ? "Or" : "Likely"}:</span>
           {shortlisted.map((id) => (
-            <button key={id} type="button" className={`${btn} w-full sm:w-auto`} disabled={busy} onClick={() => assign(id)}>
+            <Button variant="outline" key={id} type="button" className="w-full sm:w-auto" disabled={busy} onClick={() => assign(id)}>
               {face(id)}
               {names.get(id)}
               {keyHint(id)}
-            </button>
+            </Button>
           ))}
         </div>
       )}
 
       {onNotThem && proposed && !current && (
         <div className="mb-3">
-          <button type="button" className={btn} disabled={busy} onClick={() => onNotThem(proposed)}>
+          <Button variant="outline" type="button" disabled={busy} onClick={() => onNotThem(proposed)}>
             Not {names.get(proposed)}
             <kbd className="ml-1 rounded border border-current/40 px-1 text-[11px] opacity-70">N</kbd>
-          </button>
+          </Button>
         </div>
       )}
 
@@ -216,7 +216,7 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
       <input
         ref={filterRef}
         type="search"
-        className="mb-2 min-h-9 w-full max-w-xs rounded-lg border border-line bg-surface px-2 text-sm text-ink"
+        className="mb-2 min-h-9 w-full max-w-xs rounded-lg border border-border bg-card px-2 text-sm text-foreground"
         placeholder={quick.length ? "Type a name, or press 1 to 3" : "Type a name, Enter to pick"}
         aria-label="Filter the roster"
         value={filter}
@@ -245,13 +245,13 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
             aria-pressed={p.id === box.playerId}
             onClick={() => assign(p.id)}
             className={`min-h-9 rounded-full border px-3 text-sm font-medium transition-colors disabled:opacity-50 ${
-              p.id === box.playerId ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface text-ink hover:bg-surface-2"
+              p.id === box.playerId ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted"
             }`}
           >
             {p.name}
           </button>
         ))}
-        {shown.length === 0 && <span className="text-sm text-soft">No one on the roster matches &ldquo;{filter}&rdquo;.</span>}
+        {shown.length === 0 && <span className="text-sm text-muted-foreground">No one on the roster matches &ldquo;{filter}&rdquo;.</span>}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -273,46 +273,46 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
           </label>
         )}
         {current && !swapping && (
-          <button
+          <Button variant="outline"
             type="button"
-            className={btn}
+           
             disabled={busy}
             title={`The tracker swapped players here: name who this track is from ${formatTime(atSec)} on; ${current} keeps the part before`}
             onClick={startSwap}
           >
             Swap here
-          </button>
+          </Button>
         )}
         {current && (
           <>
-            <button type="button" className={btn} disabled={busy} onClick={() => onFindAll(box.playerId!)}>
+            <Button variant="outline" type="button" disabled={busy} onClick={() => onFindAll(box.playerId!)}>
               Find all of {current}
-            </button>
-            <button type="button" className={btn} disabled={busy} onClick={() => assign(null)}>
+            </Button>
+            <Button variant="outline" type="button" disabled={busy} onClick={() => assign(null)}>
               Clear name
-            </button>
+            </Button>
           </>
         )}
         {!current && !box.opponent && (
-          <button
+          <Button variant="outline"
             type="button"
-            className={btn}
+           
             disabled={busy}
             title="The other team in a game: keep this whole track on screen and in the field numbers, but never suggest a name for it"
             onClick={() => onOpponent(true)}
           >
             Opponent
-          </button>
+          </Button>
         )}
-        <button
+        <Button variant="destructive"
           type="button"
-          className={btnDanger}
+         
           disabled={busy}
           title="Bench, sideline or a passer-by: hide this whole track"
           onClick={onHide}
         >
           Not a player
-        </button>
+        </Button>
       </div>
     </section>
   );

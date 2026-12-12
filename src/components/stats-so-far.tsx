@@ -41,15 +41,15 @@ export function StatsSoFarPanel({ filmId, roster, version }: { filmId: string; r
   if (!data) return null;
   return (
     <details data-fold="stats-so-far" className="glass rounded-xl p-3 text-sm">
-      <summary className="cursor-pointer font-semibold text-ink">
-        Stats so far <span className="font-normal text-soft">{soFarNote(data.namedPct)}</span>
+      <summary className="cursor-pointer font-semibold text-foreground">
+        Stats so far <span className="font-normal text-muted-foreground">{soFarNote(data.namedPct)}</span>
       </summary>
       {data.players.length === 0 ? (
-        <p className="mt-2 text-soft">Nothing named yet. As you name players, their clips, throws and catches show here.</p>
+        <p className="mt-2 text-muted-foreground">Nothing named yet. As you name players, their clips, throws and catches show here.</p>
       ) : (
         <>
           <table className="mt-2 w-full text-xs">
-            <thead className="text-left text-soft">
+            <thead className="text-left text-muted-foreground">
               <tr>
                 <th className="py-1 font-medium">Player</th>
                 <th className="py-1 text-right font-medium">Clips</th>
@@ -59,7 +59,7 @@ export function StatsSoFarPanel({ filmId, roster, version }: { filmId: string; r
             </thead>
             <tbody>
               {data.players.map((p) => (
-                <tr key={p.playerId} className="border-t border-line">
+                <tr key={p.playerId} className="border-t border-border">
                   <td className="py-1">{names.get(p.playerId) ?? "Unknown"}</td>
                   <td className="tnum py-1 text-right">{p.clips}</td>
                   <td className="tnum py-1 text-right">{p.throws}</td>
@@ -68,7 +68,7 @@ export function StatsSoFarPanel({ filmId, roster, version }: { filmId: string; r
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-xs text-soft">
+          <p className="mt-2 text-xs text-muted-foreground">
             Clips: this film&apos;s saved clips with the player named on screen. Throws and catches: the throws panel&apos;s,
             where the thrower or receiver is named. Unnamed time counts for nobody yet.
           </p>
@@ -84,7 +84,7 @@ export function PlayerSoFar({ films }: { films: FilmSoFar[] }) {
     <section aria-label="Stats so far" className="glass mb-4 rounded-xl p-3 text-sm">
       <h2 className="font-semibold">Stats so far</h2>
       {films.length === 0 ? (
-        <p className="mt-1 text-soft">Not named in any tracked film yet. Once they are, their clips, throws and catches show here.</p>
+        <p className="mt-1 text-muted-foreground">Not named in any tracked film yet. Once they are, their clips, throws and catches show here.</p>
       ) : (
         <ul className="mt-1 space-y-1">
           {films.map((f) => (
@@ -94,7 +94,7 @@ export function PlayerSoFar({ films }: { films: FilmSoFar[] }) {
                 {f.clips} clip{f.clips === 1 ? "" : "s"}, {f.throws} throw{f.throws === 1 ? "" : "s"}, {f.catches} catch
                 {f.catches === 1 ? "" : "es"}
               </span>
-              <span className="text-xs text-soft">{soFarNote(f.namedPct)}</span>
+              <span className="text-xs text-muted-foreground">{soFarNote(f.namedPct)}</span>
             </li>
           ))}
         </ul>

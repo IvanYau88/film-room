@@ -7,7 +7,8 @@ import { api } from "@/lib/api";
 import { filmTeams, OUR_TEAM } from "@/lib/teams";
 import type { Film } from "@/lib/types";
 import { youtubeWatchUrl } from "@/lib/youtube";
-import { btn, btnDanger, btnPrimary, field } from "./ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 /** `teams`: the other teams on the roster, offered as teams playing in the film. */
 export function FilmHeader({ film, teams = [], onChange }: { film: Film; teams?: string[]; onChange: (film: Film) => void }) {
@@ -57,12 +58,12 @@ export function FilmHeader({ film, teams = [], onChange }: { film: Film; teams?:
         }}
       >
         <div className="flex flex-col gap-2 sm:flex-row">
-          <input className={field} value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Film title" maxLength={200} required />
-          <input className={`${field} sm:w-44`} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Film date" required />
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Film title" maxLength={200} required />
+          <Input className="sm:w-44" type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Film date" required />
         </div>
         {teams.length > 0 && (
           <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-            <legend className="mb-1 text-soft">Teams playing (offered when naming players)</legend>
+            <legend className="mb-1 text-muted-foreground">Teams playing (offered when naming players)</legend>
             {[OUR_TEAM, ...teams].map((team) => (
               <label key={team || "ours"} className="inline-flex items-center gap-1.5">
                 <input type="checkbox" checked={playing.includes(team)} onChange={() => toggle(team)} />
@@ -72,9 +73,9 @@ export function FilmHeader({ film, teams = [], onChange }: { film: Film; teams?:
           </fieldset>
         )}
         <div className="flex gap-2">
-          <button type="submit" className={btnPrimary} disabled={teams.length > 0 && playing.length === 0}>Save</button>
-          <button type="button" className={btn} onClick={() => setEditing(false)}>Cancel</button>
-          <button type="button" className={`${btnDanger} ml-auto`} onClick={remove}>Delete film</button>
+          <Button type="submit" disabled={teams.length > 0 && playing.length === 0}>Save</Button>
+          <Button variant="outline" type="button" onClick={() => setEditing(false)}>Cancel</Button>
+          <Button variant="destructive" type="button" className="ml-auto" onClick={remove}>Delete film</Button>
         </div>
         {error && <p role="alert" className="text-sm text-negative">{error}</p>}
       </form>
@@ -86,16 +87,16 @@ export function FilmHeader({ film, teams = [], onChange }: { film: Film; teams?:
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
         <h1 className="text-xl font-semibold leading-tight tracking-tight sm:text-2xl">{named.fromTitle ? named.kind : film.title}</h1>
-        <p className="mt-0.5 text-sm text-soft">
+        <p className="mt-0.5 text-sm text-muted-foreground">
           {longDay(named.playedOn)}
           {" · "}
-          <a className="underline underline-offset-2 hover:text-ink" href={youtubeWatchUrl(film.youtubeId)} target="_blank" rel="noreferrer">
+          <a className="underline underline-offset-2 hover:text-foreground" href={youtubeWatchUrl(film.youtubeId)} target="_blank" rel="noreferrer">
             Open on YouTube
           </a>
           {film.teams?.length ? ` · ${film.teams.map((t) => t || "Our team").join(" vs ")}` : ""}
         </p>
       </div>
-      <button type="button" className={btn} onClick={() => setEditing(true)}>Edit</button>
+      <Button variant="outline" type="button" onClick={() => setEditing(true)}>Edit</Button>
     </div>
   );
 }

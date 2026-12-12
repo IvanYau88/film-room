@@ -6,7 +6,8 @@ import { filmName } from "@/lib/film-title";
 import { api } from "@/lib/api";
 import type { Film } from "@/lib/types";
 import { storedSetting, useStoredSetting } from "./stored-setting";
-import { btnPrimary, field } from "./ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 /** Whether a new film is sent to the tracking helper as soon as it is added, per browser. */
 const autoTrackSetting = storedSetting<boolean>(
@@ -51,9 +52,9 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
         Paste a YouTube link to review a film
       </label>
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-        <input
+        <Input
           id="film-url"
-          className={field}
+         
           type="url"
           inputMode="url"
           autoComplete="off"
@@ -62,19 +63,19 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
           onChange={(e) => setUrl(e.target.value)}
           required
         />
-        <button type="submit" className={`${btnPrimary} sm:min-w-36`} disabled={busy || !url.trim()}>
+        <Button type="submit" className="sm:min-w-36" disabled={busy || !url.trim()}>
           {busy ? "Adding..." : "Start review"}
-        </button>
+        </Button>
       </div>
       <details className="mt-3 text-sm">
-        <summary className="cursor-pointer font-medium text-soft">Title and date (optional)</summary>
+        <summary className="cursor-pointer font-medium text-muted-foreground">Title and date (optional)</summary>
         <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_11rem]">
-          <input className={field} placeholder="Defaults to the YouTube title" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Film title" maxLength={200} />
-          <input className={field} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Film date" />
+          <Input placeholder="Defaults to the YouTube title" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Film title" maxLength={200} />
+          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Film date" />
         </div>
       </details>
       {canTrack && (
-        <label className="mt-3 flex items-center gap-2 text-sm text-soft">
+        <label className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
           <input type="checkbox" checked={autoTrack} onChange={(e) => setAutoTrack(e.target.checked)} />
           Track players as soon as a film is added
         </label>
