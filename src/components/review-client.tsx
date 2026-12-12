@@ -62,6 +62,7 @@ import type { Area } from "@/tracking/area-hide";
 import { prefetchLikely } from "./likely-cache";
 import { Loupe } from "./loupe";
 import { GameSetup } from "./game-setup";
+import { StatLogPanel } from "./stat-log-panel";
 import { NumbersPanel } from "./numbers-panel";
 import { NameMoment } from "./name-moment";
 import { currentItem, NamePlayers, QueueCard, type QueueState } from "./name-queue";
@@ -1282,6 +1283,18 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: ids } } : t));
                 setLabelVersion((v) => v + 1);
               }}
+            />
+          )}
+
+          {tracking?.run && (
+            <StatLogPanel
+              filmId={film.id}
+              roster={roster}
+              teams={filmTeams(film)}
+              version={labelVersion}
+              getTime={getTime}
+              onGo={(t) => playerRef.current?.pauseAt(t)}
+              onChanged={() => setLabelVersion((v) => v + 1)}
             />
           )}
 

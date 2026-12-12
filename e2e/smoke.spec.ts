@@ -1436,3 +1436,36 @@ test("signed out: the sign-in page and an invite link that no longer works", asy
   await checkPage(page, "join-old-link");
   expect(errors).toEqual([]);
 });
+
+test("an admin loads a game's stat log, lines it up with the film and removes it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const panel = page.locator("[data-fold=stat-log]");
+  await panel.evaluate((d) => ((d as HTMLDetailsElement).open = true));
+  await checkPage(page, "stat-log-empty");
+  await panel.screenshot({ path: "test-results/e2e/shots/stat-log-empty-panel.png" });
+  // A game logged with seven of the roster's first names, two points, the first with two throws.
+  const { players } = (await (await page.request.get("/api/players")).json()) as { players: { name: string; team?: string | null }[] };
+  const line = players.filter((p) => !p.team).slice(0, 7).map((p) => p.name.split(" ")[0]!);
+  const cols = "Date/Time,Tournamemnt,Opponent,Point Elapsed Seconds,Line,Our Score - End of Point,Their Score - End of Point,Event Type,Action,Passer,Receiver,Defender,Hang Time (secs),Player 0,Player 1,Player 2,Player 3,Player 4,Player 5,Player 6,Elapsed Time (secs)";
+  const row = (secs: number, o: string, ours: number, theirs: number, action: string, passer: string, receiver: string, t: number) =>
+    `2026-10-10 10:59,Fall,Rivals,${secs},${o},${ours},${theirs},Offense,${action},${passer},${receiver},,,${line.join(",")},${t}`;
+  const csv = [cols, row(20, "O", 1, 0, "Catch", line[0]!, line[1]!, 3), row(20, "O", 1, 0, "Goal", line[1]!, line[2]!, 6), row(15, "D", 1, 1, "Throwaway", line[3]!, "Anonymous", 40)].join("\n");
+  await panel.getByLabel("Stats file").setInputFiles({ name: "stats.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await expect(panel.getByRole("region", { name: "Names" })).toBeVisible();
+  await expect(panel.getByLabel(`${line[0]} on the roster`)).not.toHaveValue("");
+  await panel.getByRole("listitem").filter({ hasText: "1. 1-0" }).getByRole("button", { name: "Starts here" }).click();
+  await expect(panel.getByRole("listitem").filter({ hasText: "1. 1-0" }).getByRole("button", { name: /^0:00–/ })).toBeVisible();
+  await checkPage(page, "stat-log-draft");
+  await panel.screenshot({ path: "test-results/e2e/shots/stat-log-draft-panel.png" });
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(panel.getByRole("heading", { name: /Stat log \(2026-10-10 vs Rivals \(Fall\), 1 of 2 points on the film\)/ })).toBeVisible();
+  await expect(panel.getByRole("region", { name: "Not on the line" })).toBeVisible();
+  await checkPage(page, "stat-log-saved");
+  await panel.screenshot({ path: "test-results/e2e/shots/stat-log-saved-panel.png" });
+  await panel.getByRole("button", { name: "Remove" }).click();
+  await expect(panel.getByLabel("UltiAnalytics team link")).toBeVisible();
+  expect(errors).toEqual([]);
+});

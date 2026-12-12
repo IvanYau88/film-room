@@ -85,6 +85,8 @@ export interface CheckOptions {
   present?: ReadonlySet<string> | null;
   /** Who was on the field each point, by shot (`shotIndex`): a point's candidate lists offer only them. */
   lines?: ReadonlyMap<number, ReadonlySet<string>> | null;
+  /** "Not them" answers the app adds on its own, as the stat log's lines (`lineRejections`) do. */
+  seedRejected?: ReadonlyMap<string, ReadonlySet<number>> | null;
 }
 
 export interface CheckScore {
@@ -202,7 +204,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -247,6 +249,7 @@ export function simulateNaming(
       for (const p of everyone) if ((present && !present.has(p)) || (lines && !line?.has(p))) reject(p, t.trackId);
     }
   }
+  for (const [p, ts] of seedRejected ?? []) for (const t of ts) reject(p, t);
   const clicks = { suggest: 0, set: 0, hand: 0, find: 0 };
   const spentAll = () => clicks.suggest + clicks.set + clicks.hand + clicks.find;
   const name = (t: TrackEnds, playerId: string) => {

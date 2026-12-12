@@ -24,6 +24,7 @@ import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
 import type { AnchorPoint, FieldId, Mat3, PitchSize, VenueMatch } from "@/tracking/field";
 import type { AnchorTrace } from "@/tracking/field-fit";
 import type { TrackEnds } from "@/tracking/labels";
+import type { LogGame, PointSpan } from "@/tracking/stat-log";
 import { TRACKING_REQUEST_STATUSES } from "@/tracking/types";
 
 export const clipTagEnum = pgEnum("clip_tag", ["positive", "negative", "coaching"]);
@@ -95,6 +96,22 @@ export const filmGoals = pgTable(
   },
   (t) => [index("film_goals_film_idx").on(t.filmId, t.atSec)],
 ).enableRLS();
+
+/**
+ * A game's stat log from UltiAnalytics, lined up with the film (README "Stat log", `src/tracking/stat-log.ts`):
+ * the parsed game, the admin's roster player for each name in it, and where each point is on the film (YouTube
+ * time, so it outlives a new tracking run). One per film.
+ */
+export const filmStatLogs = pgTable("film_stat_logs", {
+  filmId: uuid("film_id")
+    .primaryKey()
+    .references(() => films.id, { onDelete: "cascade" }),
+  game: jsonb("game").$type<LogGame>().notNull(),
+  team: text("team").notNull().default(""),
+  names: jsonb("names").$type<Record<string, string | null>>().notNull(),
+  spans: jsonb("spans").$type<PointSpan[]>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();
 
 /**
  * Frames the coach checked for training the person detector: every person in the frame boxed, the tracker's

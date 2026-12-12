@@ -2,6 +2,7 @@ import type { AppearanceLinks } from "../src/tracking/schema";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { lineRejections } from "../src/tracking/stat-log";
 import { linesFromNames, runCheck, scoreThrows, type CheckScore, type CheckThrow } from "../src/tracking/check";
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
 import { linkParamsFor, type LinkParams } from "../src/tracking/links";
@@ -19,7 +20,7 @@ import type { TrackingFrame } from "../src/tracking/schema";
 //   npx tsx scripts/naming-check.ts --dir "<Film Room>/naming-1021"            (the main team, 10-21 practice)
 //   npx tsx scripts/naming-check.ts --dir "<Film Room>/bbq" --film bbq --team "Texas BBQ"   (other teams' game film)
 //     [--budget 5] [--votes VOTES.json] [--order set-first|suggest-first] [--sets N|off] [--set-picks N|all] [--set-numbers N|off]
-//     [--find SEED,ROUNDS|off] [--hand gain|longest] [--present off|named|named+N [--seed N]] [--lines off|named]
+//     [--find SEED,ROUNDS|off] [--hand gain|longest] [--present off|named|named+N [--seed N]] [--lines off|named|log]
 //     [--baseline FILE] [--save --label TEXT]
 // Defaults are the app as it is: its set threshold and number weight, the export's number reads.
 // Prints the four numbers; with a baseline, the change from it, and exits 1 when the wrong-name rate rose.
@@ -70,7 +71,8 @@ const { values } = parseArgs({
     // lists offer only them.
     present: { type: "string", default: "off" },
     seed: { type: "string", default: "1" },
-    // Who was on the field each point: "named" is the players named in it (an upper bound for a coach's lines).
+    // Who was on the field each point: "named" is the players named in it (an upper bound for a coach's lines);
+    // "log" is the film's stat log as the app uses it (the export's statLines).
     lines: { type: "string", default: "off" },
   },
 });
@@ -92,6 +94,8 @@ const naming = read<{
   jerseyVotes?: Record<string, Record<string, number>>;
   offField?: number[];
   opponentTracks?: number[];
+  youtubeOffsetSec?: number;
+  statLines?: { startSec: number; endSec: number; line: string[]; partial: boolean }[] | null;
 }>(`naming-${values.film}.json`);
 const { players } = read<{ players: { id: string; team?: string; number?: string }[] }>(`players-${values.film}.json`);
 const votes = values.votes
@@ -151,7 +155,18 @@ if (values.find !== "off" && !/^\d+,\d+$/.test(values.find)) throw new Error('--
 const [seed, rounds] = values.find === "off" ? [null, null] : values.find.split(",").map(Number);
 const find = seed === null || seed === undefined ? null : { seedPerPoint: seed, rounds: rounds ?? 4 };
 const present = presentPlayers(values.present);
-const lines = values.lines === "named" ? linesFromNames(truth, naming.sceneCuts) : values.lines === "off" ? null : bad("--lines takes named or off");
+const lines = values.lines === "named" ? linesFromNames(truth, naming.sceneCuts) : values.lines === "off" || values.lines === "log" ? null : bad("--lines takes named, log or off");
+const logPoints = values.lines === "log" ? (naming.statLines ?? bad("--lines log needs an export of a film with a saved stat log")) : [];
+const seedRejected = logPoints.length
+  ? lineRejections(
+      logPoints.map((p, index) => ({ ...p, index, line: new Set(p.line) })),
+      naming.tracks,
+      naming.youtubeOffsetSec ?? 0,
+      players.filter((p) => (p.team ?? "") === values.team).map((p) => p.id),
+      new Map(),
+      offField,
+    )
+  : null;
 const run = (budget: number) =>
   runCheck(naming.tracks, truth, naming.sceneCuts, aspect, checkThrows, params, {
     budget,
@@ -168,6 +183,7 @@ const run = (budget: number) =>
     setMaxPicks: setPicks,
     present,
     lines,
+    seedRejected,
   });
 
 const started = Date.now();

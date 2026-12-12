@@ -28,6 +28,7 @@ import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
 import { anchorField, checkAnchor, type FieldAnchor, type FieldId, type Mat3, type PitchSize, type VenueMatch } from "@/tracking/field";
 import type { AppearanceLinks, TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
+import type { SavedLog } from "@/tracking/stat-log";
 import type { RunSummary, TrackingRequestKind } from "@/tracking/types";
 
 /** A film already has an active helper request of the other kind (Track this film or Fill in this film). */
@@ -61,6 +62,7 @@ import {
   fieldAnchors,
   filmSections,
   filmGoals,
+  filmStatLogs,
   detectorChecks,
   films,
   playerSummaries,
@@ -1379,6 +1381,23 @@ export function createRepo(db: Db) {
         .where(and(eq(filmGoals.filmId, filmId), eq(filmGoals.id, id)))
         .returning({ id: filmGoals.id });
       return gone.length > 0;
+    },
+
+    /** The film's UltiAnalytics log as the admin lined it up, if any (`src/tracking/stat-log.ts`). */
+    async getStatLog(filmId: string): Promise<SavedLog | null> {
+      const [row] = await db.select().from(filmStatLogs).where(eq(filmStatLogs.filmId, filmId));
+      return row ? { game: row.game, team: row.team, names: row.names, spans: row.spans } : null;
+    },
+
+    async saveStatLog(filmId: string, log: SavedLog): Promise<void> {
+      await db
+        .insert(filmStatLogs)
+        .values({ filmId, ...log })
+        .onConflictDoUpdate({ target: filmStatLogs.filmId, set: { ...log, updatedAt: new Date() } });
+    },
+
+    async deleteStatLog(filmId: string): Promise<void> {
+      await db.delete(filmStatLogs).where(eq(filmStatLogs.filmId, filmId));
     },
 
     async listDetectorChecks(filmId: string): Promise<DetectorCheck[]> {
