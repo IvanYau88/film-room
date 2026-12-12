@@ -10,6 +10,7 @@ import { learnLooks } from "@/tracking/look-metric";
 import { requireAdmin } from "@/tracking/server";
 import type { FindList } from "@/tracking/types";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
+import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
 /** The film's run, or 404. */
 async function runOf(repo: Repo, filmId: string) {
@@ -21,13 +22,14 @@ async function runOf(repo: Repo, filmId: string) {
 /** The list for one player, in YouTube time. */
 async function listFor(repo: Repo, filmId: string, playerId: string): Promise<FindList> {
   const run = await runOf(repo, filmId);
-  const [ends, votes, allLabels, rejected, players] = await Promise.all([
+  const [ends, votes, allLabels, coachRejected, players] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.getJerseyVotes(run.id),
     repo.listTrackLabels(run.id),
     repo.listTrackRejections(run.id),
     repo.listPlayers(),
   ]);
+  const rejected = await rejectionsWithLines(repo, filmId, run, ends, coachRejected, players);
   const allTracks = withJersey(ends, votes);
   // A track marked "Not a player" is neither listed nor counted towards anyone's look.
   const tracks = visibleTracks(allTracks, notToName(run));

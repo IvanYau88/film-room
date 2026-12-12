@@ -4,6 +4,7 @@ import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
 import { throwerAlternatives, throwStatus, type Throw, type ThrowCandidate, type ThrowStatus } from "@/tracking/throws";
 import { Fold, ResizableList } from "./fold";
+import type { LogThrowMatch } from "./stat-log-panel";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/input";
 
@@ -25,6 +26,9 @@ interface Props {
    * throw. A coach reads the throws and drafts their clips.
    */
   canNameBoxes: boolean;
+  /** Throws the film's stat log matched (`StatLogPanel`), by flight id: offered, never applied. */
+  fromLog?: ReadonlyMap<number, LogThrowMatch>;
+  onUseLog?: (t: Throw, m: LogThrowMatch) => void;
 }
 
 const STATUS_TEXT: Record<ThrowStatus, string> = {
@@ -35,7 +39,7 @@ const STATUS_TEXT: Record<ThrowStatus, string> = {
 };
 
 /** The disc flights the tracker found, and one button to draft clips for those between named players. */
-export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft, onPickThrower, onPickReceiver, canNameBoxes }: Props) {
+export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft, onPickThrower, onPickReceiver, canNameBoxes, fromLog, onUseLog }: Props) {
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const done = new Set(drafted);
   const statuses = throws.map((t) => throwStatus(t, names, done));
@@ -152,6 +156,27 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                         </Button>
                       </span>
                     )}
+                  {status !== "drafted" &&
+                    canNameBoxes &&
+                    onUseLog &&
+                    (() => {
+                      const m = fromLog?.get(t.flightId);
+                      if (!m?.passerId) return null;
+                      const receiver = m.caught ? m.receiverId : null;
+                      const agrees = t.thrower.playerId === m.passerId && (m.caught ? t.receiver.playerId === receiver && !t.incomplete : t.incomplete);
+                      if (agrees) return null;
+                      const nameBox = t.thrower.trackId !== null && !t.thrower.playerId && !t.throwerCandidates.some((c) => c.playerId === m.passerId);
+                      const to = m.caught ? (receiver ? names.get(receiver) : "someone not matched") : m.action === "Drop" ? `${m.receiverId ? names.get(m.receiverId) : "someone"}, dropped` : "a throwaway";
+                      return (
+                        <span className="flex basis-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          Stat log: {names.get(m.passerId)} to {to}
+                          {nameBox && ` (names track ${t.thrower.trackId} ${names.get(m.passerId)})`}.
+                          <Button variant="outline" type="button" className="min-h-9 px-2.5" disabled={busy} onClick={() => onUseLog(t, m)}>
+                            Use the log
+                          </Button>
+                        </span>
+                      );
+                    })()}
                   {alternatives.length > 0 && (
                     <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                       {t.throwerPicked ? "You picked the thrower. The tracker also considered" : "Or was it"}

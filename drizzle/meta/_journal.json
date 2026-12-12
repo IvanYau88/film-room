@@ -211,6 +211,13 @@
       "when": 1797016286567,
       "tag": "0029_film_goals",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797114313490,
+      "tag": "0030_film_stat_logs",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,7 @@ import { NUMBER_LOG_ODDS, proposeMoment } from "@/tracking/moment";
 import { withJersey } from "@/tracking/numbers";
 import { requireAdmin } from "@/tracking/server";
 import { cachedLinks } from "@/tracking/suggest-cache";
+import { rejectionsWithLines } from "@/tracking/stat-log-load";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 /** Above this log-odds a proposed name is shown as likely, below it as a maybe. */
@@ -28,7 +29,7 @@ async function load(id: string) {
     repo.listPlayers(),
     repo.getJerseyVotes(run.id),
   ]);
-  return { repo, run, tracks, labels, rejected, players, votes };
+  return { repo, run, tracks, labels, rejected: await rejectionsWithLines(repo, id, run, tracks, rejected, players), players, votes };
 }
 
 /**

@@ -5,6 +5,7 @@ import { notToName, visibleLabels } from "@/tracking/hidden";
 import { hasNumbers, numberSummary, withJersey } from "@/tracking/numbers";
 import { requireAdmin } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
+import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
 /** Most tracks one request may carry reads for; a long game film has a few thousand. */
 const MAX_TRACKS = 10_000;
@@ -32,13 +33,14 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const [run, film] = await Promise.all([repo.getTrackingRun(id), repo.getFilm(id)]);
   if (!run || !film) throw new HttpError(404, "This film has no tracking");
-  const [ends, votes, allLabels, rejected, players] = await Promise.all([
+  const [ends, votes, allLabels, coachRejected, players] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.getJerseyVotes(run.id),
     repo.listTrackLabels(run.id),
     repo.listTrackRejections(run.id),
     repo.listPlayers(),
   ]);
+  const rejected = await rejectionsWithLines(repo, id, run, ends, coachRejected, players);
   const skip = new Set(notToName(run));
   const tracks = withJersey(ends, votes).filter((t) => !skip.has(t.trackId));
   const named = new Set(visibleLabels(allLabels, notToName(run)).map((l) => l.trackId));

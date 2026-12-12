@@ -398,6 +398,23 @@ describe("practice sections", () => {
   });
 });
 
+describe("stat log", () => {
+  it("keeps one log per film, replaces it on save, and drops it with the film", async () => {
+    const film = await repo.createFilm({ title: "Logged game", youtubeId: "dQw4w9WgXcQ", filmedOn: "2026-10-10" });
+    const player = await repo.createPlayer("Log Player");
+    const game = { key: "k", date: "2026-10-10 10:59", tournament: "", opponent: "Rivals", points: [{ ours: 1, theirs: 0, start: "O" as const, line: ["Log"], seconds: 60, events: [] }] };
+    expect(await repo.getStatLog(film.id)).toBeNull();
+    await repo.saveStatLog(film.id, { game, names: { Log: player.id }, spans: [null] });
+    await repo.saveStatLog(film.id, { game, names: { Log: player.id }, spans: [{ startSec: 10, endSec: 80 }] });
+    expect(await repo.getStatLog(film.id)).toEqual({ game, names: { Log: player.id }, spans: [{ startSec: 10, endSec: 80 }] });
+    await repo.deleteStatLog(film.id);
+    expect(await repo.getStatLog(film.id)).toBeNull();
+    await repo.saveStatLog(film.id, { game, names: {}, spans: [null] });
+    await repo.deleteFilm(film.id);
+    expect(await repo.getStatLog(film.id)).toBeNull();
+  });
+});
+
 describe("goals", () => {
   it("keeps the coach's goals in film order, changes and removes them, and drops them with the film", async () => {
     const film = await repo.createFilm({ title: "Goals", youtubeId: "dQw4w9WgXcQ", filmedOn: "2026-11-11" });

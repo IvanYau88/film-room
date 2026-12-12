@@ -7,6 +7,7 @@ import { buildOverlayFrames, packOverlayFrames } from "@/tracking/overlay";
 import { requireCoach } from "@/tracking/server";
 import { cachedSuggestions } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
+import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
 /** Longest window one request may ask for, in seconds. */
 const MAX_WINDOW_SEC = 30;
@@ -25,12 +26,13 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
   const offset = run.youtubeOffsetSec;
-  const [frames, labels, tracks, rejected] = await Promise.all([
+  const [frames, labels, tracks, coachRejected] = await Promise.all([
     repo.trackingFrames(run.id, from - offset, to - offset),
     repo.listTrackLabels(run.id),
     repo.getTrackEnds(run.id),
     repo.listTrackRejections(run.id),
   ]);
+  const rejected = await rejectionsWithLines(repo, id, run, tracks, coachRejected);
   const hidden = run.hiddenTracks;
   // Opponents stay on the overlay but are never offered a name.
   const unnamed = notToName(run);
