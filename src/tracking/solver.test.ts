@@ -120,3 +120,16 @@ describe("solveMoment", () => {
     expect(solveMoment([onB], [], close, teams, { solver: { teamAgree: 0.9 } })[0]?.playerId).toBe("alex");
   });
 });
+
+describe("solveMoment with a look margin", () => {
+  const looks = new Map([
+    ["a", [0, 0]],
+    ["b", [10, 0]],
+  ]);
+  it("offers the closest player only when the next is that many times farther", () => {
+    const clear = track(1, [1, 0]);
+    const unsure = track(2, [4.5, 0]);
+    const picks = solveMoment([clear, unsure], [], looks, new Map(), { margin: 1.5 });
+    expect(picks.map((p) => [p.trackId, p.playerId])).toEqual([[1, "a"]]);
+  });
+});
