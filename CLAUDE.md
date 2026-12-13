@@ -25,3 +25,4 @@ Background for each area is in `AGENTS.md` and `README.md`; read the section for
 - If a fix needs a timer, a retry or a comment defending a workaround, find the event or state you are missing.
 - Comments say why, never what.
 - After three failed rounds on the same check, stop and report; never loosen the check.
+- A test is fair before it decides anything (README "Fair tests"): held-out film first, no answers the app would not have yet, both scorings, the conditions the idea needs, more than one film or game.
