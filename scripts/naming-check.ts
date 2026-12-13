@@ -78,7 +78,7 @@ const { values } = parseArgs({
     // "Name everyone here" by the look margin (the next player this many times farther) instead of --sets.
     "set-margin": { type: "string", default: "off" },
     // "Meet the team" first: "GROUPS,SHOWN" look groups of SHOWN tracks each; GROUPS may be "players" (as many
-    // as the players named in the film) or "2players".
+    // as the players named in the film) or a multiple of it ("1.5players").
     "meet-team": { type: "string", default: "off" },
     // A set's pick on a track the coach never named: "wrong" (a "Not them", as always) or "skip" (not scored).
     unknown: { type: "string", default: "wrong" },
@@ -293,7 +293,8 @@ function meetTeam(v: string): { groups: number; shown: number } | null {
   if (v === "off") return null;
   const [g = "players", shown = "6"] = v.split(",");
   const players = new Set(truth.map((l) => l.playerId)).size;
-  const groups = g === "players" ? players : g === "2players" ? 2 * players : Number(g);
+  const times = /^([\d.]*)players$/.exec(g);
+  const groups = times ? Math.round((times[1] ? Number(times[1]) : 1) * players) : Number(g);
   return { groups, shown: Number(shown) };
 }
 

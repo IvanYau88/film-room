@@ -93,10 +93,8 @@ for (const film of films)
       const base = want(film, common);
       const vars: Record<string, string> = {};
       for (const v of variants) {
-        // A variant that sets Meet the team itself is run once per scoring, as given.
-        const own = v.flags.includes("--meet-team");
-        if (own && cond === "mt-on") continue;
-        vars[v.name] = want(film, [...(own ? [] : cond === "mt-on" ? MEET : []), "--unknown", unknown, ...v.flags]);
+        // A variant's own --meet-team comes last, so it replaces the condition's (parseArgs keeps the last).
+        vars[v.name] = want(film, [...(cond === "mt-on" ? MEET : []), "--unknown", unknown, ...v.flags]);
       }
       cells.push({ film, cond, unknown, base, vars });
     }

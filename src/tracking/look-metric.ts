@@ -23,6 +23,12 @@ export interface LookMetricParams {
   minQueries: number;
   /** The learned metric must get this many more held-out matches right (share) to be used. */
   minGain: number;
+  /**
+   * Also stretch the directions players differ in (LDA on the whitened looks), each by the square root of its
+   * between-player spread over the average, shrunk this much toward no stretch; null leaves it out (the app's).
+   * Tried 2026-12-06 and in the fair retest (IMPOSSIBLE.md).
+   */
+  lda?: number | null;
 }
 
 export const DEFAULT_LOOK_METRIC: LookMetricParams = { shrink: 0.5, minPlayers: 4, minQueries: 20, minGain: 0.03 };
@@ -179,9 +185,20 @@ export function fitTransform(samples: readonly LookSample[], params: LookMetricP
   const { values, vectors } = symmetricEigen(shrunk);
   const floor = trace * 1e-6;
   // V diag(1/sqrt(lambda)) V^T
-  return Array.from({ length: d }, (_, i) =>
+  const w = Array.from({ length: d }, (_, i) =>
     Array.from({ length: d }, (_, j) => values.reduce((s, lam, k) => s + (vectors[i]![k]! * vectors[j]![k]!) / Math.sqrt(Math.max(lam, floor)), 0)),
   );
+  if (params.lda === null || params.lda === undefined) return w;
+  // Between-player spread of the players' mean looks once whitened, and a stretch along its directions.
+  const means = groups.map((g) => apply(w, Array.from({ length: d }, (_, j) => g.reduce((s, x) => s + x[j]!, 0) / g.length)));
+  const centre = Array.from({ length: d }, (_, j) => means.reduce((s, m) => s + m[j]!, 0) / means.length);
+  const sb = Array.from({ length: d }, (_, i) => Array.from({ length: d }, (_, j) => means.reduce((s, m) => s + (m[i]! - centre[i]!) * (m[j]! - centre[j]!), 0) / means.length));
+  const between = symmetricEigen(sb);
+  const avg = between.values.reduce((s, v) => s + Math.max(v, 0), 0) / d || 1;
+  const stretch = between.values.map((v) => params.lda! + (1 - params.lda!) * Math.sqrt(Math.max(v, 0) / avg));
+  // U diag(stretch) U^T W
+  const s = Array.from({ length: d }, (_, i) => Array.from({ length: d }, (_, j) => stretch.reduce((acc, k, n) => acc + between.vectors[i]![n]! * between.vectors[j]![n]! * k, 0)));
+  return s.map((row) => Array.from({ length: d }, (_, j) => row.reduce((acc, v, k) => acc + v * w[k]![j]!, 0)));
 }
 
 /** Log-distance model for the same player and for two different players, from samples in different shots. */
