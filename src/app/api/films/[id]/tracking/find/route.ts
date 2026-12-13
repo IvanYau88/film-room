@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
 import type { Repo } from "@/db/repo";
-import { findPlayer } from "@/tracking/find";
+import { acceptProblem, findPlayer } from "@/tracking/find";
 import { findNumbers, withJersey } from "@/tracking/numbers";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
-import { linkParamsFor, overlap } from "@/tracking/links";
+import { linkParamsFor } from "@/tracking/links";
 import { learnLooks } from "@/tracking/look-metric";
 import { requireAdmin } from "@/tracking/server";
 import type { FindList } from "@/tracking/types";
@@ -97,17 +97,8 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   if (body.reject.some((t) => !byId.has(t))) throw new HttpError(404, "A rejected track is not in this film's tracking");
   if (accept.some((t) => body.reject.includes(t.trackId)))
     throw new HttpError(400, "A track cannot be both accepted and rejected");
-  // A name the coach gave by hand is not overwritten by a list that may be out of date.
-  const named = accept.find((t) => labels.some((l) => l.trackId === t.trackId && l.playerId !== body.playerId));
-  if (named) throw new HttpError(409, `Track ${named.trackId} is already named as someone else`);
-  // A player is in one place at a time: accepted tracks may not overlap each other or the player's other names.
-  const elsewhere = labels.filter((l) => l.playerId === body.playerId);
-  for (const [i, t] of accept.entries()) {
-    const clash =
-      accept.slice(0, i).find((o) => overlap(o, t))?.trackId ??
-      elsewhere.find((l) => l.trackId !== t.trackId && l.startT <= t.lastT && t.firstT <= l.endT)?.trackId;
-    if (clash !== undefined) throw new HttpError(409, `Tracks ${clash} and ${t.trackId} are on screen at the same time`);
-  }
+  const problem = acceptProblem(body.playerId, accept, labels);
+  if (problem) throw new HttpError(409, problem);
   await repo.applyFindAll(
     run.id,
     body.playerId,

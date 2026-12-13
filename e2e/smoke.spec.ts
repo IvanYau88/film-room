@@ -1469,3 +1469,33 @@ test("an admin loads a game's stat log, lines it up with the film and removes it
   await expect(panel.getByLabel("UltiAnalytics team link")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("an admin meets the team: the film's looks in groups, named a group at a time", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const panel = page.locator("[data-fold=meet-team]");
+  await panel.evaluate((d) => ((d as HTMLDetailsElement).open = true));
+  await panel.getByRole("spinbutton").fill("3");
+  await panel.getByRole("button", { name: "Show the groups" }).click();
+  const group = panel.getByRole("group", { name: "Group" });
+  await expect(group.or(panel.getByText(/Nothing to group|Every group answered/))).toBeVisible();
+  await panel.screenshot({ path: "test-results/e2e/shots/meet-team-empty-panel.png" });
+  // The seed's tracking has no looks to group: a group as a film with looks gives one.
+  const at = (trackId: number, firstT: number) => ({ trackId, firstT, lastT: firstT + 12 });
+  await page.route(`**/api/films/${seed.filmId}/tracking/meet?groups=*`, (route) =>
+    route.fulfill({ json: { runId: "r", groups: [[at(2, 1), at(3, 14), at(4, 30)], [at(5, 2)]] } }),
+  );
+  await panel.getByRole("button", { name: "Group again" }).click();
+  await expect(group).toBeVisible();
+  await expect(group.getByRole("button", { name: "Name 3" })).toBeDisabled();
+  await group.getByLabel("Track 3 is them").uncheck();
+  await group.getByLabel("Who most of them are").selectOption({ index: 1 });
+  await expect(group.getByRole("button", { name: "Name 2" })).toBeEnabled();
+  await checkPage(page, "meet-team");
+  await panel.screenshot({ path: "test-results/e2e/shots/meet-team-panel.png" });
+  await group.getByRole("button", { name: "Skip this group" }).click();
+  await expect(panel.getByText(/group 2 of 2/)).toBeVisible();
+  expect(errors).toEqual([]);
+});

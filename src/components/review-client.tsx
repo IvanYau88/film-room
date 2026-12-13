@@ -63,6 +63,7 @@ import { prefetchLikely } from "./likely-cache";
 import { Loupe } from "./loupe";
 import { GameSetup } from "./game-setup";
 import { StatLogPanel } from "./stat-log-panel";
+import { MeetTeam } from "./meet-team";
 import { NumbersPanel } from "./numbers-panel";
 import { NameMoment } from "./name-moment";
 import { currentItem, NamePlayers, QueueCard, type QueueState } from "./name-queue";
@@ -1269,6 +1270,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               onUndoLikely={() => lastBatch && void markLikelyOpponents(lastBatch, false)}
             />
           )}
+
+          {tracking?.run && <MeetTeam filmId={film.id} roster={rosterFor(roster, film)} onShow={showTrack} onNamed={onNamedInBulk} />}
 
           {tracking?.run && (
             <GameSetup

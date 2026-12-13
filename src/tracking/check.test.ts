@@ -173,3 +173,4 @@ describe("runCheck", () => {
     expect(without.wrongSec).toBeCloseTo(0);
   });
 });
+
