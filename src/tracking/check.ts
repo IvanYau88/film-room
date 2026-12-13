@@ -101,6 +101,8 @@ export interface CheckOptions {
   unknownPicks?: "wrong" | "skip";
   /** The per-film look metric's settings (`learnLooks`), when not the app's. */
   lookMetric?: LookMetricParams;
+  /** How "Name everyone here" picks its moment (`proposeMoment` `choose`). */
+  setMoment?: "busiest" | "gain";
   /** "Not them" answers the app adds on its own, as the stat log's lines (`lineRejections`) do. */
   seedRejected?: ReadonlyMap<string, ReadonlySet<number>> | null;
 }
@@ -222,7 +224,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest" }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -330,6 +332,7 @@ export function simulateNaming(
         numbers: momentNumbers,
         minLogOdds: setMinLogOdds,
         margin: setMargin,
+        choose: setMoment,
         maxPicks: setMaxPicks,
       });
       if (here.length < 2) return false;

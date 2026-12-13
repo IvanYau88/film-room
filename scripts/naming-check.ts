@@ -88,6 +88,8 @@ const { values } = parseArgs({
     "off-share": { type: "string" },
     // Write the scores (budgeted, full, and each point's) to this file, for scripts/naming-fair.ts.
     json: { type: "string" },
+    // How "Name everyone here" picks its moment: "busiest" (the app's) or "gain".
+    "set-moment": { type: "string", default: "busiest" },
   },
 });
 const baselinePath = values.baseline ?? (values.film === "bbq" ? "scripts/naming-check.baseline.json" : `scripts/naming-check.baseline-${values.film}.json`);
@@ -199,6 +201,7 @@ const run = (budget: number) =>
     lines,
     seedRejected,
     unknownPicks: values.unknown === "skip" ? "skip" : "wrong",
+    setMoment: values["set-moment"] === "gain" ? "gain" : "busiest",
     lookMetric: { ...DEFAULT_LOOK_METRIC, ...(values["look-metric"] ? (JSON.parse(values["look-metric"]) as Partial<LookMetricParams>) : {}) },
     setMargin: values["set-margin"] === "off" ? null : Number(values["set-margin"]),
     meetTeam: meetTeam(values["meet-team"]),
