@@ -51,8 +51,10 @@ function splitFlags(s: string): string[] {
       else cur += c;
     } else if (depth > 0 && c !== "{" && c !== "}") cur += c;
     else if (c === "'" || c === '"') quote = c;
-    else if (c === "{") (depth++, (cur += c));
-    else if (c === "}") (depth--, (cur += c));
+    else if (c === "{" || c === "}") {
+      depth += c === "{" ? 1 : -1;
+      cur += c;
+    }
     else if (c === " " && depth === 0) {
       if (cur) out.push(cur);
       cur = "";
