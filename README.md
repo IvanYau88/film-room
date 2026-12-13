@@ -489,6 +489,17 @@ A simulated coach names each point (a shot, cut to cut) with at most 5 clicks, o
 The answer key is only what the coach named: a set's pick on a track the coach never named counts as wrong (a "Not them", a click), though it may be right. `--unknown skip` leaves such picks out instead; on 11-11 the score goes from 20.8% to 31.6% named that way (10-21 30.0% to 31.5%), so the more of a film the coach leaves unnamed, the more the check undercounts. A retrained look model is scored on a film it never saw with `tracker/scripts/reid-compare/run_holdout.sh` (trains without 10-21 and HOLDOUT, default 11-11, and gives HOLDOUT's tracks the new looks; on a rented GPU from Drive ids, or overnight on a laptop's CPU from the Film Room folder's clip-run: `bash tracker/scripts/reid-compare/run_holdout.sh ".../Film Room/clip-run"` in WSL), then `npx tsx scripts/naming-looks.ts --naming naming-1111.json --header looks-1111/header.json -o OUT.json` puts them in the film's naming export for the check.
 It exits 1 when wrong names rose, so such a change does not ship. Approaches that failed are in `IMPOSSIBLE.md`, with their numbers, to rerun when a new model comes out.
 
+#### Fair tests
+
+Before a naming result ships or goes in `IMPOSSIBLE.md`, check the test against each of these, and say in the write-up which ones it could not meet:
+1. **Held-out films decide.** Only a film the look model never trained on counts: 10-21, and 11-11 once a model held out from it exists (`run_holdout.sh`). Films the model trained on are reported apart, as a direction only.
+2. **No answers the app would not have.** An idea may use only what the app knows at that step: names given earlier in the replay, never the coach's finished names (placing points, picking references, choosing thresholds). Analyses that use the whole film's names say so, and are not evidence for the app.
+3. **Both scorings.** Run `--unknown wrong` and `--unknown skip`: picks on tracks the coach never named are not known to be wrong.
+4. **The conditions the idea needs.** Test it where it is meant to work, and with what it depends on (a margin rule after Meet the team, lines on game film), not only in the setting that is easiest to run.
+5. **More than one film, and more than one setting.** One film or game moves a point or two by chance; try a few thresholds, and seeds for anything trained.
+6. **Same baseline, same run.** Compare against the current code run the same way, on the same inputs, not against an older number.
+7. **Say what was not tested.** Untested cases (no field mapping, another stat keeper, another team) are listed, not assumed.
+
 ### Field mapping
 
 The Field panel places tracked players on the field, in metres, so a clip or the last minute gets numbers: distance and top speed per player, and per team how much of the field it holds (nearest-player zones), how spread out it is (the area its players cover) and how far its players are from the nearest opponent.
