@@ -30,6 +30,9 @@ export const MOMENT_MAX_PICKS = 4;
  */
 export const NUMBER_LOG_ODDS = 5.5;
 
+/** Moments a "gain" choice tries in a point: the starts of unnamed tracks, evenly thinned to this many. */
+const GAIN_MOMENTS = 24;
+
 export interface MomentInput {
   /** The run's tracks the coach can name (hidden ones left out), with looks as the link model learned them. */
   tracks: readonly TrackEnds[];
@@ -63,6 +66,12 @@ export interface MomentInput {
    * Nobody to name there gives `at: null`, like an empty film.
    */
   atT?: number;
+  /**
+   * How the moment is chosen when the coach did not pick one: "busiest" (the most unnamed people on screen, the
+   * app's), or "gain" (the moment whose set names the most unnamed seconds, each pick's track length weighed by
+   * its odds; IMPOSSIBLE.md, tried 2026-12-07 and again in the fair retest).
+   */
+  choose?: "busiest" | "gain";
 }
 
 export interface MomentProposal {
@@ -105,20 +114,35 @@ export function proposeMoment(input: MomentInput): MomentProposal {
           Infinity,
         );
   if (!at) return { at: null, open, here: [], picks: [] };
-  const here = open.filter((t) => t.firstT <= at.t && at.t <= t.lastT);
   const looks = new Map([...input.playerLooks].filter(([p]) => ourPlayers.has(p)));
-  const picks = solveMoment(here, [...named], looks, input.playerTeams, {
-    params: input.params,
-    rejected: input.rejected,
-    minLogOdds: input.minLogOdds ?? MOMENT_MIN_LOG_ODDS,
-    numbers: input.numbers,
-    margin: input.margin ?? null,
-  });
+  const solveAt = (t: number) => {
+    const here = open.filter((o) => o.firstT <= t && t <= o.lastT);
+    const picks = solveMoment(here, [...named], looks, input.playerTeams, {
+      params: input.params,
+      rejected: input.rejected,
+      minLogOdds: input.minLogOdds ?? MOMENT_MIN_LOG_ODDS,
+      numbers: input.numbers,
+      margin: input.margin ?? null,
+    });
+    return { t, here, picks };
+  };
+  let best = solveAt(at.t);
+  if (input.choose === "gain" && input.atT === undefined) {
+    const len = new Map(open.map((o) => [o.trackId, o.lastT - o.firstT]));
+    const worth = (s: ReturnType<typeof solveAt>) => s.picks.reduce((sum, p) => sum + (len.get(p.trackId) ?? 0) / (1 + Math.exp(-p.logOdds)), 0);
+    const starts = [...new Set(open.map((o) => o.firstT))].sort((a, b) => a - b);
+    const step = Math.max(1, Math.ceil(starts.length / GAIN_MOMENTS));
+    for (let i = 0; i < starts.length; i += step) {
+      const s = solveAt(starts[i]!);
+      if (worth(s) > worth(best)) best = s;
+    }
+  }
+  const { here, picks } = best;
   const maxPicks = input.maxPicks === undefined ? MOMENT_MAX_PICKS : input.maxPicks;
   if (maxPicks !== null && picks.length > maxPicks) {
     const len = new Map(here.map((o) => [o.trackId, o.lastT - o.firstT]));
     picks.sort((a, b) => b.logOdds - a.logOdds || (len.get(b.trackId) ?? 0) - (len.get(a.trackId) ?? 0));
     picks.length = maxPicks;
   }
-  return { at: at.t, open, here, picks };
+  return { at: best.t, open, here, picks };
 }

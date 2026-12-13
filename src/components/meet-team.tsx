@@ -98,8 +98,8 @@ export function MeetTeam({ filmId, roster, onShow, onNamed }: Props) {
     >
       <p className="mt-1 text-xs text-muted-foreground">
         Start here on a new film. Its people are put in groups that look alike, about one per player. Name each group
-        for whoever most of it is and untick anyone who is not them: everyone then has a few names to go on before you
-        name point by point.
+        for whoever most of it is and untick anyone who is not them. Everyone then has a few names to go on, and the
+        names offered later are wrong less often.
       </p>
       {error && (
         <p className="mt-1 text-sm text-negative" role="alert">
