@@ -7,6 +7,7 @@ import { linesFromNames, runCheck, scoreThrows, type CheckScore, type CheckThrow
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
 import { linkParamsFor, type LinkParams } from "../src/tracking/links";
 import { MOMENT_MAX_PICKS, MOMENT_MIN_LOG_ODDS, NUMBER_LOG_ODDS } from "../src/tracking/moment";
+import { DEFAULT_LOOK_METRIC, type LookMetricParams } from "../src/tracking/look-metric";
 import { withJersey } from "../src/tracking/numbers";
 import { anchorField, carryAnchors, type FieldAnchor } from "../src/tracking/field";
 import { readChunk } from "../src/tracking/import";
@@ -81,6 +82,12 @@ const { values } = parseArgs({
     "meet-team": { type: "string", default: "off" },
     // A set's pick on a track the coach never named: "wrong" (a "Not them", as always) or "skip" (not scored).
     unknown: { type: "string", default: "wrong" },
+    // The per-film look metric's settings over the app's (`LookMetricParams`), as JSON.
+    "look-metric": { type: "string" },
+    // With --field: off the field when in play on under this share of its mapped frames (the app's is OFF_FIELD_SHARE).
+    "off-share": { type: "string" },
+    // Write the scores (budgeted, full, and each point's) to this file, for scripts/naming-fair.ts.
+    json: { type: "string" },
   },
 });
 const baselinePath = values.baseline ?? (values.film === "bbq" ? "scripts/naming-check.baseline.json" : `scripts/naming-check.baseline-${values.film}.json`);
@@ -192,6 +199,7 @@ const run = (budget: number) =>
     lines,
     seedRejected,
     unknownPicks: values.unknown === "skip" ? "skip" : "wrong",
+    lookMetric: { ...DEFAULT_LOOK_METRIC, ...(values["look-metric"] ? (JSON.parse(values["look-metric"]) as Partial<LookMetricParams>) : {}) },
     setMargin: values["set-margin"] === "off" ? null : Number(values["set-margin"]),
     meetTeam: meetTeam(values["meet-team"]),
   });
@@ -265,6 +273,7 @@ console.log(row("now", now));
 console.log(Object.entries(now.detail).map(([k, v]) => `${k} ${v}`).join(", "));
 console.log(`points (right s / named s): ${budgeted.byPoint.map((p) => `${Math.round(p.rightSec)}/${Math.round(p.truthSec)}`).join(" ")}`);
 console.log("goal: (a) >= 90% at <= 5 clicks a point, (c) <= 2%");
+if (values.json) writeFileSync(values.json, JSON.stringify({ film: values.film, board: now, byPoint: budgeted.byPoint }));
 
 if (values.save) {
   writeFileSync(
@@ -344,7 +353,7 @@ function offFieldFromFiles(fieldFile: string): Set<number> {
     sceneCuts: naming.sceneCuts,
   });
   const mapped = mappings.filter(Boolean).length;
-  const out = offFieldTracks(trackInPlay(frames, inPlay));
+  const out = values["off-share"] ? offFieldTracks(trackInPlay(frames, inPlay), Number(values["off-share"])) : offFieldTracks(trackInPlay(frames, inPlay));
   console.log(`field: ${accepted.length} anchors map ${mapped} of ${frames.length} frames; ${out.size} tracks off the field`);
   return out;
 }

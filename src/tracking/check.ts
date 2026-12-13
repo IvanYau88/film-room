@@ -26,7 +26,7 @@ import type { TrackEnds, TrackLabel } from "./labels";
 import { DEFAULT_LINKS, linkContext, suggestLabels, type LinkParams } from "./links";
 import { lookGroups, MEET_MIN_SEC } from "./meet";
 import { DEFAULT_FIND, findPlayer } from "./find";
-import { learnLooks } from "./look-metric";
+import { DEFAULT_LOOK_METRIC, learnLooks, type LookMetricParams } from "./look-metric";
 import { findNumbers } from "./numbers";
 import { proposeMoment } from "./moment";
 import { namingGains } from "./gain";
@@ -99,6 +99,8 @@ export interface CheckOptions {
    * as the check always has; "skip" leaves it out, neither right nor wrong, since the answer key cannot say.
    */
   unknownPicks?: "wrong" | "skip";
+  /** The per-film look metric's settings (`learnLooks`), when not the app's. */
+  lookMetric?: LookMetricParams;
   /** "Not them" answers the app adds on its own, as the stat log's lines (`lineRejections`) do. */
   seedRejected?: ReadonlyMap<string, ReadonlySet<number>> | null;
 }
@@ -220,7 +222,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong" }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -283,7 +285,7 @@ export function simulateNaming(
     if (left() <= 0) return;
     // Looks from every point named so far, and this one.
     const seen = visible.filter((t) => named.has(t.trackId) || shotOf(t.firstT) === shot);
-    const learned = learnLooks(seen, given, cuts, params);
+    const learned = learnLooks(seen, given, cuts, params, lookMetric);
     const byId = new Map(learned.tracks.map((t) => [t.trackId, t]));
     const pool = learned.tracks;
 
@@ -392,7 +394,7 @@ export function simulateNaming(
       const players = [...new Set([...given.map((g) => g.playerId), ...numbered])].filter((p) => !done.has(p));
       for (const player of players) {
         if (filmBudget - spentAll() < 2) return;
-        const learned = learnLooks(visible, given, cuts, params);
+        const learned = learnLooks(visible, given, cuts, params, lookMetric);
         const numbers = roster.length ? findNumbers(roster, player) : null;
         const rows = findPlayer(player, learned.tracks, given, cuts, aspect, rejected, learned.params, DEFAULT_FIND, numbers).candidates.filter(
           (c) => c.likely && c.conflictsWith === null,
