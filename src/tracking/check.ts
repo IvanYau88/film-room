@@ -101,6 +101,12 @@ export interface CheckOptions {
   unknownPicks?: "wrong" | "skip";
   /** The per-film look metric's settings (`learnLooks`), when not the app's. */
   lookMetric?: LookMetricParams;
+  /**
+   * "Name everyone here" in two tiers: the usual sure picks, confirmed together in one click, and below them up to
+   * `max` "maybe" picks with log-odds above `floor`, each with its own Yes. The coach clicks Yes on a right maybe
+   * and passes over a wrong one, so a maybe costs a click only when it names someone.
+   */
+  setMaybe?: { floor: number; max: number } | null;
   /** How "Name everyone here" picks its moment (`proposeMoment` `choose`). */
   setMoment?: "busiest" | "gain";
   /** "Not them" answers the app adds on its own, as the stat log's lines (`lineRejections`) do. */
@@ -224,7 +230,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest" }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -315,7 +321,7 @@ export function simulateNaming(
     const set = () => {
       if (setMinLogOdds === null) return false;
       const ctx = linkContext(pool, given, cuts, aspect, learned.params, rejected);
-      const { here, picks } = proposeMoment({
+      const { here, picks: all } = proposeMoment({
         tracks: pool,
         allTracks: guessTracks,
         named: given,
@@ -330,18 +336,29 @@ export function simulateNaming(
         from: shot === 0 ? -Infinity : cuts[shot - 1]!,
         to: shot < cuts.length ? cuts[shot]! : Infinity,
         numbers: momentNumbers,
-        minLogOdds: setMinLogOdds,
+        minLogOdds: setMaybe ? Math.min(setMaybe.floor, setMinLogOdds) : setMinLogOdds,
         margin: setMargin,
         choose: setMoment,
-        maxPicks: setMaxPicks,
+        maxPicks: setMaybe ? null : setMaxPicks,
       });
       if (here.length < 2) return false;
+      const ranked = setMaybe ? [...all].sort((a, b) => b.logOdds - a.logOdds) : all;
+      const sureAll = setMaybe ? ranked.filter((p) => p.logOdds > setMinLogOdds) : ranked;
+      const picks = setMaybe && setMaxPicks !== null ? sureAll.slice(0, setMaxPicks) : sureAll;
+      const maybes = setMaybe ? ranked.filter((p) => !picks.includes(p)).slice(0, setMaybe.max) : [];
       const rightPicks = picks.filter((p) => truth.get(p.trackId) === p.playerId);
+      const rightMaybes = maybes.filter((p) => truth.get(p.trackId) === p.playerId);
       const unknown = unknownPicks === "skip" ? picks.filter((p) => !truth.has(p.trackId)) : [];
-      const cost = picks.length - rightPicks.length - unknown.length + 1;
-      if (rightPicks.length === 0 || cost > left()) return false;
+      const cost = picks.length ? picks.length - rightPicks.length - unknown.length + 1 : 0;
+      if (rightPicks.length + rightMaybes.length === 0 || cost + (rightMaybes.length ? 1 : 0) > left()) return false;
       clicks.set += cost;
-      const picked = new Set(picks.map((p) => p.trackId));
+      for (const p of rightMaybes) {
+        if (left() <= 0) break;
+        clicks.set++;
+        name(byId.get(p.trackId)!, p.playerId);
+        todo.delete(p.trackId);
+      }
+      const picked = new Set([...picks, ...maybes].map((p) => p.trackId));
       for (const p of picks) {
         if (unknownPicks === "skip" && !truth.has(p.trackId)) {
           later.add(p.trackId);

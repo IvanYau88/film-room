@@ -67,6 +67,14 @@ Meet the team itself, under the same test: passes the old scoring (wrong names t
 | Look cap 12 | flat / 22.6% to 22.4% | 8/6, 9/11 | fails |
 | Find all | 18.0% to 12.0% | 3/22 | fails |
 
+**Follow-ups to busiest moment by gain (2026-12-13)**, same fair test on the 8 named practices and BBQ (10-21 held out). None passed, so none went to the 11-11 GPU check:
+
+| Idea | Flags | What moved |
+|---|---|---|
+| Gain with a stricter bar | `--set-moment gain --sets 6` / `7` | named falls everywhere (10-21 30.0% to 25.7%, BBQ 52.5% to 39-41%); fewer sets clear the bar, and the gain search no longer finds its extra names |
+| Sure-and-maybe sets | `--set-maybe 2,4` / `0,4` | flat: 10-21 30.0% to 28.9% (31.5% to 32.2% with `skip`), BBQ up 2-4 points, wrong names up a little on 11-11 (9.1% to 10.2%). A maybe costs a click like a suggestion, so with clicks as the limit it adds nothing the suggestions do not |
+| Gain with maybes | `--set-moment gain --set-maybe 2,4` (and with `--sets 7`) | the trained-on average 31.8% to 35.8% and BBQ 52.5% to 61.3% (90 points better, 32 worse with old scoring, p 0.008), but 10-21 flat and wrong names up on 11-02, 11-04, 11-09 and BBQ (0.00% to 0.80%) |
+
 Not run again here, and why: SigLIP2 looks, the other look-model training, the detector fine-tune and SAM 2 masks (a GPU and the videos); Gemini Decision 1 (the API and new picture strips); the number rules and lone digits (BBQ is the only film with number reads, so one film, and their code is gone); stitching (a measurement, not a naming change); the two oracles (upper bounds, not ideas); the stat log's throws (one game's log). The deciding gap is a second held-out film: after Meet the team, 10-21's 9 points barely move for any idea, so the 11-11 held-out look model (`run_holdout.sh`) comes before more retests.
 
 ## Gemini Decision 1 (2026-12-11)
