@@ -21,12 +21,14 @@ import { Input } from "./ui/input";
 type Props = {
   run:TrackingRunInfo;film:Film;roster:Player[];data:AnalyticsData;onSave:(d:AnalyticsData)=>void;
   reload:()=>void;admin:boolean;throws:Throw[];goals:FilmGoal[];sections:Section[];version:string;
-  anchored:boolean;now:number;onPlay:(start:number,end:number)=>void;onTab:(tab:"map"|"stats"|"field"|"name"|"throws")=>void;
+  anchored:boolean;now:number;onPlay:(start:number,end:number)=>void;onTab:(tab:"map"|"field")=>void;
+  /** The shared stores changed: names on the tracks, who threw and caught, goals. */
+  onNamed:()=>void;onThrows:(r:{throws:Throw[];drafted:number[]})=>void;onGoals:(goals:FilmGoal[])=>void;
 };
 const panel="panel min-w-0 space-y-3 rounded-xl p-3 text-sm";
 const note="text-xs leading-5 text-muted-foreground";
 
-export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals,sections,version,anchored,now,onPlay,onTab}:Props) {
+export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals,sections,version,anchored,now,onPlay,onTab,onNamed,onThrows,onGoals}:Props) {
   const {kits,review,revision}=data;
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -51,8 +53,6 @@ export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals
   const rows=entries.filter(e=>filter==="all" || (filter==="check" ? unresolved(e) : e.checked));
   const people=new Map(roster.map(p=>[p.id,p.name]));
   const label=(id:string|null)=>id ? people.get(id) ?? (id.includes("-")?"Former player":id) : "Unknown";
-  const assignments=review.assignments.filter(a=>a.run===run.id);
-  const assigned=new Map(assignments.map(a=>[a.code,a.player]));
   const summary=summarize(checkedOnly?active.filter(e=>e.checked):active,cuts);
   const {A,B}=summary.teams;
   const allKits=Object.values(kits);
@@ -60,9 +60,7 @@ export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals
   const hint=(jersey:string|null)=>{
     if (!jersey) return null;
     const matches=roster.filter(p=>p.number===jersey);
-    if (matches.length===1) return matches[0]!.id;
-    const learned=data.hints[jersey];
-    return learned && people.has(learned) ? learned : null;
+    return matches.length===1 ? matches[0]!.id : null;
   };
   const chosen=allKits.find(k=>k.code===code);
   const suggestion=hint(chosen?.jersey??null);
@@ -73,8 +71,41 @@ export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals
       onSave({...data,...result,review:next});
       edit(null);
       if(next.season!==review.season) reload();
-    } catch(e) {setError(e instanceof Error?e.message:"Could not save game");}
+      return true;
+    } catch(e) {setError(e instanceof Error?e.message:"Could not save game"); return false;}
     finally {setBusy(false);}
+  };
+  const isPlayer=(id:string|null):id is string=>!!id && people.has(id);
+  const throwsUrl=`/api/films/${film.id}/tracking/throws`;
+  // A reviewed throw also sets who threw and who caught it, the same as picking them on the Throws tab.
+  const syncThrow=async(play:Play)=>{
+    const flight=entries.find(e=>e.key===play.key)?.flight;
+    const t=throws.find(x=>x.flightId===flight);
+    if (!t || play.kind==="ignore") return;
+    const caught=play.kind==="goal" || play.kind==="complete";
+    const picks=[
+      ...(isPlayer(play.from) && play.from!==t.thrower.playerId ? [{flightId:t.flightId,thrower:{playerId:play.from}}] : []),
+      ...(caught && isPlayer(play.to) && play.to!==t.receiver.playerId ? [{flightId:t.flightId,receiver:{playerId:play.to}}] :
+        !caught && t.receiver.playerId ? [{flightId:t.flightId,receiver:"incomplete"}] : []),
+    ];
+    for (const body of picks) onThrows(await api<{throws:Throw[];drafted:number[]}>(throwsUrl,{method:"PUT",body}));
+  };
+  // A goal reviewed here is a goal mark, so the score and Stats count it once.
+  const syncGoal=async(play:Play|undefined,was:Play|undefined)=>{
+    const scores=(p?:Play)=>p?.kind==="goal" || p?.kind==="callahan";
+    const at=(play??was)?.end;
+    if (at===undefined) return;
+    const near=goals.find(g=>g.verdict==="goal" && Math.abs(g.atSec-at)<=1.5);
+    const goalsUrl=`/api/films/${film.id}/goals`;
+    if (play && scores(play)) {
+      const scorer=play.kind==="callahan"?play.defender:play.to, assist=play.kind==="callahan"?null:play.from;
+      onGoals((await api<{goals:FilmGoal[]}>(goalsUrl,{method:"PUT",body:{
+        ...(near?{id:near.id,atSec:near.atSec,source:near.source,team:near.team}:{atSec:play.end,source:"added",team:null}),
+        verdict:"goal",scorerId:isPlayer(scorer)?scorer:null,assistId:isPlayer(assist)&&assist!==scorer?assist:null,
+      }})).goals);
+    } else if (scores(was) && near?.source==="added") {
+      onGoals((await api<{goals:FilmGoal[]}>(`${goalsUrl}?id=${near.id}`,{method:"DELETE"})).goals);
+    }
   };
   const settings=()=>{
     const fields=start.trim().split(":");
@@ -83,11 +114,25 @@ export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals
     if (seconds>run.durationSec+run.youtubeOffsetSec || !season.trim()) return setError("Check the season and game start.");
     void save({...review,start:seconds,season:season.trim(),lightAttacks:direction});
   };
-  const update=(play?:Play)=>{
+  const update=async(play?:Play)=>{
     if (!editing) return;
+    const was:Play|undefined=review.edits.find(e=>e.key===editing.key) ?? entries.find(e=>e.key===editing.key);
     const edits=review.edits.filter(e=>e.key!==editing.key);
     if (play) edits.push(play);
-    void save({...review,edits});
+    if (!await save({...review,edits})) return;
+    try {
+      if (play) await syncThrow(play);
+      await syncGoal(play,was);
+    } catch(e) {setError("The play is saved, but "+(e instanceof Error?e.message:"the throw or goal did not update")+".");}
+  };
+  // Matching a number names the track, the same as naming it on the video, so the name shows everywhere.
+  const match=async(trackId:number,player:string)=>{
+    setError("");setBusy(true);
+    try {
+      await api(`/api/films/${film.id}/tracking/labels`,{method:"PUT",body:{trackId,playerId:player||null,scope:"track",atSec:now}});
+      onNamed();
+    } catch(e) {setError(e instanceof Error?e.message:"Could not save the name");}
+    finally {setBusy(false);}
   };
   const replay=(e:Play)=>onPlay(Math.max(review.start,e.start-2),e.end+2);
   const players=[...summary.players].sort((a,b)=>b[1].touches-a[1].touches);
@@ -180,23 +225,19 @@ export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals
         <p className={"my-2 "+note}>Use the number shown on the video. This applies to that continuous stretch. A roster match or a previously reviewed jersey can suggest a name.</p>
         <select aria-label="Temporary number" className={selectClass} value={code} onChange={ev=>setCode(ev.target.value)}>
           <option value="">Choose a number</option>
-          {codes.map(c=><option key={c} value={c}>{c}{assigned.has(c)?" · "+label(assigned.get(c)!):""}</option>)}
+          {allKits.map(k=><option key={k.code} value={k.code}>{k.code}{k.named?" · "+label(k.named):""}</option>)}
         </select>
-        {chosen && <form key={code} className="mt-2 space-y-2" onSubmit={ev=>{
+        {chosen && <form key={code+":"+chosen.named} className="mt-2 space-y-2" onSubmit={ev=>{
           ev.preventDefault();
-          const player=String(new FormData(ev.currentTarget).get("player")??"");
-          const next=review.assignments.filter(a=>a.run!==run.id || a.code!==code);
-          if(player) next.push({run:run.id,code,player,jersey:chosen.jersey});
-          const edits=review.edits.map(e=>e.key.startsWith(run.id+":") && player ? {...e,
-            from:e.from===code?player:e.from,to:e.to===code?player:e.to,defender:e.defender===code?player:e.defender}:e);
-          void save({...review,assignments:next,edits});
+          const trackId=Number(Object.entries(kits).find(([,k])=>k===chosen)?.[0]);
+          void match(trackId,String(new FormData(ev.currentTarget).get("player")??""));
         }}>
           {suggestion && <p>Jersey #{chosen.jersey} · {label(suggestion)}?</p>}
-          <select aria-label="Roster name" name="player" defaultValue={assigned.get(code)??suggestion??""} className={selectClass}>
-            <option value="">Keep temporary number</option>
+          <select aria-label="Roster name" name="player" defaultValue={chosen.named??suggestion??""} className={selectClass}>
+            <option value="">No name</option>
             {roster.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
-          <Button disabled={busy} size="sm">Save match</Button>
+          <Button disabled={busy} size="sm">Save name</Button>
         </form>}
       </details>}
       <Table title="Connections" rows={summary.links.map(p=>({From:label(p.from),To:label(p.to),Caught:p.count,"Net yd":fixed(p.mapped?p.gain:null)}))}/>
@@ -212,12 +253,9 @@ export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals
               {Array.from(bins,(n,i)=>n>0?<rect key={i} x={(i%32)*10} y={Math.floor(i/32)*10} width="10" height="10" className="fill-primary" opacity={Math.sqrt(n/peak)}/>:null)}
             </svg></div>;
         })}
-        <Table title="Movement" rows={m.players.map(p=>({Player:label(p.playerId),"Run yd":fixed(p.distanceM/.9144),"Peak mph":fixed(p.topSpeedMs===null?null:p.topSpeedMs*2.23694),Cuts:p.playerId.includes("-")?p.cuts:"—"}))}/>
-        <Table title="Nearest opponent" rows={[...m.pairs.values()].flat().map(p=>({Player:label(p.playerId),Opponent:label(p.opponentId),Seconds:fixed(p.sec)}))}/>
       </>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={()=>onTab("map")}>Map</Button>
-        <Button size="sm" variant="outline" onClick={()=>onTab("stats")}>Stats &amp; spacing</Button>
         {admin && <Button size="sm" variant="outline" onClick={()=>onTab("field")}>Field setup</Button>}
       </div>
     </section>

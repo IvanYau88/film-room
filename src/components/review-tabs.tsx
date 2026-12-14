@@ -3,7 +3,7 @@
 import { segmentGroupClass, segmentItemClass } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 
-export type ReviewTab = "clips" | "name" | "throws" | "analytics" | "map" | "stats" | "field" | "practice";
+export type ReviewTab = "clips" | "name" | "throws" | "map" | "stats" | "field" | "practice";
 
 export interface TabInfo {
   key: ReviewTab;

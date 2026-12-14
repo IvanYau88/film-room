@@ -586,7 +586,7 @@ export function createRepo(db: Db) {
         if (startSec > 0) {
           await tx.insert(filmAnalytics).values({
             filmId: row!.id, revision: 1,
-            review: { start: startSec, season: data.filmedOn.slice(0,4), lightAttacks: "unknown", edits: [], assignments: [] },
+            review: { start: startSec, season: data.filmedOn.slice(0,4), lightAttacks: "unknown", edits: [] },
           });
         }
         return toFilm(row!);

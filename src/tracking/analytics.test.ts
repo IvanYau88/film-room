@@ -6,8 +6,8 @@ import { parseYouTubeUrl } from "@/lib/youtube";
 
 const run="a1012345-0000-4000-8000-123456789abc";
 const id="00000000-0000-4000-8000-000000000123";
-const review:Review={start:465,season:"2026",lightAttacks:"B",edits:[],assignments:[]};
-const kits:Kits={1:{team:"A",code:"L1",jersey:"11"},2:{team:"A",code:"L2",jersey:null},3:{team:"B",code:"D1",jersey:null}};
+const review:Review={start:465,season:"2026",lightAttacks:"B",edits:[]};
+const kits:Kits={1:{team:"A",code:"L1",jersey:"11",named:null},2:{team:"A",code:"L2",jersey:null,named:null},3:{team:"B",code:"D1",jersey:null,named:null}};
 function pass(t:number,a=1,b=2):Throw {
   return {flightId:t,startSec:t,endSec:t+1,releaseSec:null,points:[],thrower:{playerId:null,trackId:a},
     receiver:{playerId:null,trackId:b},throwerCandidates:[],throwerPicked:false,receiverPicked:false,incomplete:false,nextThrower:null};
@@ -56,13 +56,19 @@ describe("coach analytics",()=>{
     expect(teams.B.goals).toBe(1);
     expect(reviewSchema.safeParse({...review,edits:[play("block",500)]}).success).toBe(false);
   });
-  it("uses reviewed jersey hints without merging temporary IDs or stale flights across games",()=>{
-    const book={...review,assignments:[{run,code:"L2",jersey:"11",player:id}],
-      edits:[play("goal",465,{to:id}),play("goal",470,{to:id,key:"old:23"})]};
-    const stats=seasonStats([{review:book,runId:run},{review:book,runId:run}]);
-    expect(stats.season).toHaveLength(1);
-    expect(stats.season[0]?.[1].goals).toBe(2);
-    expect(stats.hints["11"]).toBe(id);
-    expect(seasonStats([{review:book,runId:"other"}]).hints).toEqual({});
+  it("reads names from the tracks and the throw, never a second copy",()=>{
+    const named:Kits={...kits,2:{...kits[2]!,named:id}};
+    const saved={...play("complete",465,{key:run+":465:465:466",from:"L1",to:"L2"})};
+    const [reviewed]=gameEntries(run,{...review,edits:[saved]},named,[pass(465)],[],new Map(),new Set(),new Set(),[]);
+    expect(reviewed).toMatchObject({checked:true,from:"L1",to:id});
+    const picked={...pass(465),thrower:{playerId:"00000000-0000-4000-8000-000000000999",trackId:1}};
+    expect(gameEntries(run,{...review,edits:[saved]},named,[picked],[],new Map(),new Set(),new Set(),[])[0]?.from)
+      .toBe("00000000-0000-4000-8000-000000000999");
+  });
+  it("adds up only named players across games, and only this run's plays",()=>{
+    const book={...review,edits:[play("goal",465,{to:id}),play("goal",470,{to:id,key:"old:23"})]};
+    const season=seasonStats([{review:book,runId:run},{review:book,runId:run}]);
+    expect(season).toHaveLength(1);
+    expect(season[0]?.[1].goals).toBe(2);
   });
 });

@@ -28,12 +28,12 @@ const eventSchema = z.object({
 export const reviewSchema = z.object({
   start: clock, season: z.string().trim().min(1).max(48), lightAttacks: direction,
   edits: z.array(eventSchema).max(3000),
-  assignments: z.array(z.object({ run: z.uuid(), code: person.unwrap(), player: z.uuid(), jersey: z.string().regex(/^\d{1,2}$/).nullable() })).max(3000),
 }).refine(r => new Set(r.edits.map(e => e.key)).size === r.edits.length, "Duplicate plays.");
 export type Review = z.infer<typeof reviewSchema>;
 export type Play = z.infer<typeof eventSchema>;
 export type Entry = Play & { checked: boolean; reason: string; flight?: number };
-export type Kit = { code: string; team: Team | null; jersey: string | null };
+/** An unnamed stretch's working label (L1, D3, U2), and the name on the track once an admin gives one. */
+export type Kit = { code: string; team: Team | null; jersey: string | null; named: string | null };
 export type Kits = Record<number, Kit>;
 export const other = (t: Team) => t === "A" ? "B" : "A";
 export const teamName = (t: Team | null) => t === "A" ? "Light" : t === "B" ? "Dark" : "Unknown";
@@ -54,13 +54,11 @@ export interface AnalyticsData {
   runId: string;
   kits: Kits;
   season: [string,Line][];
-  hints: Record<string,string>;
 }
 
 /** Only named players can be joined across games. Anonymous numbers restart on every run. */
 export function seasonStats(games: {review:Review;runId:string|null}[]) {
   const totals = new Map<string,Line>();
-  const evidence = new Map<string,Set<string>>();
   for (const {review,runId} of games) {
     const plays = forRun(review,runId);
     for (const [id,p] of summarize(plays).players) {
@@ -69,15 +67,8 @@ export function seasonStats(games: {review:Review;runId:string|null}[]) {
       for (const key of Object.keys(total) as (keyof Line)[]) total[key]+=p[key];
       totals.set(id,total);
     }
-    for (const {jersey,player,run} of review.assignments) if (jersey && run===runId) {
-      const seen = evidence.get(jersey) ?? new Set<string>();
-      seen.add(player);
-      evidence.set(jersey,seen);
-    }
   }
-  const hints: Record<string,string> = {};
-  for (const [number,set] of evidence) if (set.size===1) hints[number]=[...set][0]!;
-  return { season:[...totals],hints };
+  return [...totals];
 }
 
 export function gameEntries(
@@ -85,12 +76,11 @@ export function gameEntries(
   mapped: Map<number, ThrowOnField>, possibleGoals: Set<number>, pulls: Set<number>, cuts: number[],
 ): Entry[] {
   const edits = new Map(review.edits.map(e => [e.key, e]));
-  const assigned = new Map(review.assignments.filter(a => a.run === run).map(a => [a.code,a.player]));
+  // Names live on the tracks (the Name tab); a code saved before its track was named reads as that name.
+  const byCode = new Map(Object.values(kits).map(k => [k.code, k.named]));
+  const named = (id: string | null) => (id && byCode.get(id)) || id;
   const kit = (p: ThrowEnd) => p.trackId === null ? undefined : kits[p.trackId];
-  function who(p: ThrowEnd) {
-    const code = kit(p)?.code;
-    return p.playerId ?? (code ? assigned.get(code) ?? code : null);
-  }
+  const who = (p: ThrowEnd) => p.playerId ?? kit(p)?.code ?? null;
   const active = throws.filter(t => (t.releaseSec ?? t.startSec) >= review.start).sort((a,b) => a.startSec - b.startSec);
   const marks = new Map<number,FilmGoal>();
   for (const g of goals) {
@@ -102,7 +92,10 @@ export function gameEntries(
     const key = [run,t.flightId,t.startSec,t.endSec].join(":");
     const saved = edits.get(key);
     edits.delete(key);
-    if (saved) return { ...saved, checked: true, reason: "Reviewed", flight: t.flightId };
+    // Who threw and who caught come from the throw itself, so the Throws tab and this list agree.
+    if (saved) return { ...saved, from: t.thrower.playerId ?? named(saved.from),
+      to: (["goal","complete"].includes(saved.kind) && t.receiver.playerId) || named(saved.to),
+      defender: named(saved.defender), checked: true, reason: "Reviewed", flight: t.flightId };
     const next = active[i+1];
     const mark = marks.get(t.flightId);
     const scored = mark?.verdict === "goal";
@@ -122,7 +115,9 @@ export function gameEntries(
     return { ...blankPlay(t.releaseSec ?? t.startSec,key), end:t.endSec, team, from, to, kind, reason,
       checked:false, flight:t.flightId };
   }).filter(e=>e.start>=review.start);
-  for (const e of edits.values()) if (e.start>=review.start && e.key.startsWith("manual:")) entries.push({ ...e, checked:true,reason:"Added" });
+  for (const e of edits.values()) if (e.start>=review.start && e.key.startsWith("manual:")) {
+    entries.push({ ...e, from:named(e.from), to:named(e.to), defender:named(e.defender), checked:true, reason:"Added" });
+  }
   entries.sort((a,b) => a.start-b.start);
   let light = review.lightAttacks;
   for (const e of entries) {

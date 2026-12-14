@@ -6,7 +6,15 @@ import { requireAdmin, requireCoach } from "@/tracking/server";
 import { reviewSchema, seasonStats, type AnalyticsData, type Kits, type Review } from "@/tracking/analytics";
 import { trackNumber, withJersey } from "@/tracking/numbers";
 import { trackTeams } from "@/tracking/teams";
+import type { TrackLabel } from "@/tracking/labels";
 import { HttpError, isUuid, readBody, route, type Ctx } from "../../../../_lib";
+
+/** The name that covers most of a track, if it has any. */
+function longestName(labels: TrackLabel[]): string | null {
+  const time = new Map<string,number>();
+  for (const l of labels) time.set(l.playerId,(time.get(l.playerId) ?? 0)+l.endT-l.startT);
+  return [...time].sort((a,b)=>b[1]-a[1])[0]?.[0] ?? null;
+}
 
 async function load(id: string) {
   if (!isUuid(id)) throw new HttpError(404,"Film not found");
@@ -14,7 +22,7 @@ async function load(id: string) {
   const [run, film, saved] = await Promise.all([repo.getTrackingRun(id),repo.getFilm(id),repo.getAnalytics(id)]);
   if (!run || !film) throw new HttpError(404,"This film has no tracking");
   const review: Review = saved?.review ?? {
-    start:0, lightAttacks:"unknown", season:film.filmedOn.slice(0,4), edits:[], assignments:[],
+    start:0, lightAttacks:"unknown", season:film.filmedOn.slice(0,4), edits:[],
   };
   const [tracks,labels,votes] = await Promise.all([
     repo.getTrackEnds(run.id),repo.listTrackLabels(run.id),repo.getJerseyVotes(run.id),
@@ -30,6 +38,7 @@ async function load(id: string) {
     if (!hidden.has(track.trackId)) kits[track.trackId] = {
       code, team:teams.get(track.trackId) ?? null,
       jersey:run.opponentTracks.includes(track.trackId) ? null : trackNumber(track)?.number ?? null,
+      named:longestName(labels.filter(l => l.trackId === track.trackId)),
     };
   }
   return {repo,run,film,kits,review,revision:saved?.revision ?? 0};
@@ -40,7 +49,7 @@ export const GET = route(async (_req: Request, {params}: Ctx) => {
   const {id} = await params;
   const {repo,run,kits,review,revision} = await load(id);
   const season = seasonStats(await repo.seasonReviews(review.season,id));
-  return NextResponse.json({runId:run.id,review,revision,kits,...season} satisfies AnalyticsData);
+  return NextResponse.json({runId:run.id,review,revision,kits,season} satisfies AnalyticsData);
 });
 
 const update = z.object({runId:z.uuid(),revision:z.int().nonnegative(),review:reviewSchema});
@@ -56,14 +65,6 @@ export const PUT = route(async (req: Request, {params}: Ctx) => {
   const codes = new Map(Object.values(kits).map(k=>[k.code,k]));
   const conflict = new HttpError(409,"This film changed. Reload before editing.");
   if (runId!==run.id) throw conflict;
-  for (const a of review.assignments) {
-    if (old.assignments.some(b=>b.code===a.code && a.run===b.run && b.jersey===a.jersey && b.player===a.player)) continue;
-    if (a.run !== runId) {
-      throw conflict;
-    } else if (!players.has(a.player) || !codes.has(a.code) || codes.get(a.code)?.jersey!==a.jersey) {
-      throw new HttpError(400,"Check the player and shirt number");
-    }
-  }
   for (const e of review.edits) {
     if (old.edits.some(b=>b.key===e.key && Object.entries(e).every(([key,v])=>b[key as keyof typeof e]===v))) continue;
     if (!e.key.startsWith(runId+":") && !e.key.startsWith("manual:")) throw conflict;

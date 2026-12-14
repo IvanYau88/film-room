@@ -503,7 +503,7 @@ The 11-11 practice's result is under the tracker helper's data folder (`jobs/<jo
 
 ### CPU tracking and game analytics
 
-An admin can leave automatic tracking selected on the film form. Paste a YouTube watch link. A link ending in `&t=7m45s` starts Analytics at 7:45. The helper still analyses the whole recording so you can move the start later or earlier. Only use videos you have permission to process. A helper needs temporary disk space for the download. It deletes the video after tracking and sends the existing staged tracking results to Film Room.
+An admin can leave automatic tracking selected on the film form. Paste a YouTube watch link. A link ending in `&t=7m45s` starts the game stats at 7:45. The helper still analyses the whole recording so you can move the start later or earlier. Only use videos you have permission to process. A helper needs temporary disk space for the download. It deletes the video after tracking and sends the existing staged tracking results to Film Room.
 
 #### Windows helper without a GPU
 
@@ -515,13 +515,23 @@ Enable tracking and the tracking helper on your site as described under Track th
 
 The script restores the base dependencies from the existing lockfile, downloads the [official YOLOX-Tiny ONNX weights](https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0) once, verifies their checksum and prompts for a helper key if needed. Keep it running while your team submits films. No paid processing service is required. Results can take longer than the film, especially on a laptop. Use the existing GPU helper for higher player detail. Runs never silently switch devices. For non-Windows setup see [the worker guide](tracker/README.md).
 
-#### Reading Analytics
+#### Reading the game stats
 
-Open **Analytics** on a tracked film. The first pass uses disc flights and shirt estimates. When there are accepted field references, the tab measures movement, coverage and mapped throws in the background while open. Click a time to replay the throw with tracking. The L, D and U numbers identify light, dark and unknown shirt stretches. They can change when the drone moves or players overlap. Existing player labels take precedence. Match a number to the roster to use a name for that stretch in Analytics. A reliable jersey read may offer a roster match or an unambiguous match reviewed in another film in the same season. Suggestions never assign a name.
+The game stats sit at the top of **Stats** on a tracked film.
+They start from the disc flights and the tracker's shirt groups, and measure mapped throws and coverage in the background when the field is mapped.
+Click a time to replay the throw with tracking.
+For an admin, unnamed players carry working labels: L, D and U for light, dark and unknown shirts.
+**Match a number to the roster** names that player's whole track, the same as naming them on the video, so the name shows on the Map, in Stats and on the player's page.
+A jersey number on the roster can suggest a name; nothing is named without the admin's click.
+
+There is one copy of each fact:
+names live on the tracks (the Name tab), who threw and who caught a throw in its picks (the Throws tab), and goals in the goal marks (the Score panel).
+Reviewing a throw here sets its thrower and receiver picks, and reviewing a goal (or a Callahan) marks it as a goal; undoing a goal reviewed here takes back the mark it added.
+The game log (`film_analytics`) keeps only what those do not: each play's outcome (a drop, a block, a stall and so on), the game start, which end Light attacks, the season and plays added by hand.
 
 - Set the cutoff and the first end Light attacks. Check the direction after edits. A reviewed goal flips it. Enter the attacking end on an individual throw to reset the direction. Forward, negative, net and receiving yards need a direction or an entered gain. Blank yards are unmeasured. Projected yardage uses the tracked part of each flight and can miss the release or catch.
 - Review ambiguous catches, drops, blocks, interceptions and possible goals. An unclear incompletion counts as a team turnover only. Mark false alarms as **Not a play**. Add missed plays at the video time, including pulls to establish holds and breaks. A stall count requires a coach's observation. A D counts as a forced turnover. Possession and holding times depend on consecutive events in the log.
-- The provisional box score includes estimates. **Reviewed only** and the season totals use plays saved in Analytics. The season defaults to the film year and groups named players across games. Existing goal marks provide hints on nearby flights. Analytics corrections do not change existing clips, stats logs or roster labels.
+- The provisional box score includes estimates. **Reviewed only** and the season totals use plays saved in Analytics. The season defaults to the film year and groups named players across games. Goal marks count as goals on the nearest flight.
 - A new tracking run archives the old run’s flight reviews. The game start and manual plays survive. Export reviewed plays before tracking again. The original video and model weights do not belong in Git.
 ### Scoring the tracking
 
