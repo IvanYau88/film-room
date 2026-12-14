@@ -46,7 +46,8 @@ else
       names) [[ -s names-$a.json ]] || get "$b" "names-$a.json" ;;
     esac
   done < "$SRC"
-  TRACKER=$D/tracker
+  # A tracker sent with the inputs wins over the copy this script sits in.
+  [[ -d $D/tracker ]] && TRACKER=$D/tracker
 fi
 for f in "${FILMS[@]}"; do
   [[ -s run$f-reid.zip ]] || cat pieces/run$f-reid.zip.part* > "run$f-reid.zip"
