@@ -688,6 +688,32 @@ test("same name on two boxes is settled in one click", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("likely swaps name the players, never a track number", async ({ page }) => {
+  const errors = watchErrors(page);
+  // One side of the seeded crossing named, the other left unnamed, whatever earlier tests named.
+  const label = (trackId: number, playerId: string | null) =>
+    page.request.put(`/api/films/${seed.filmId}/tracking/labels`, { data: { trackId, playerId, scope: "track", atSec: 0 } });
+  expect((await label(15, null)).ok()).toBe(true);
+  expect((await label(13, seed.numberedId)).ok()).toBe(true);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const summary = page.locator("summary", { hasText: "Crossings" });
+  const load = page.getByRole("button", { name: "Likely swaps in the film" });
+  await expect(async () => {
+    if (!(await load.isVisible())) await summary.click();
+    await expect(load).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await load.click();
+  const list = page.getByRole("list", { name: "Likely swaps" });
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list).not.toContainText(/track \d/i);
+  await expect(list).toContainText(`${seed.numberedName} × unnamed player`);
+  await checkPage(page, "likely-swaps");
+  expect((await label(13, null)).ok()).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test("game film: the other team is marked by shirt colour in one click", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
