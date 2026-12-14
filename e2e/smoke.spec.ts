@@ -636,6 +636,11 @@ test("same name on two boxes is settled in one click", async ({ page }) => {
 
 test("likely swaps name the players, never a track number", async ({ page }) => {
   const errors = watchErrors(page);
+  // One side of the seeded crossing named, the other left unnamed, whatever earlier tests named.
+  const label = (trackId: number, playerId: string | null) =>
+    page.request.put(`/api/films/${seed.filmId}/tracking/labels`, { data: { trackId, playerId, scope: "track", atSec: 0 } });
+  expect((await label(15, null)).ok()).toBe(true);
+  expect((await label(13, seed.numberedId)).ok()).toBe(true);
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
   await page.getByRole("tab", { name: /^Name/ }).click();
@@ -649,7 +654,9 @@ test("likely swaps name the players, never a track number", async ({ page }) => 
   const list = page.getByRole("list", { name: "Likely swaps" });
   await expect(list.getByRole("listitem")).toHaveCount(1);
   await expect(list).not.toContainText(/track \d/i);
+  await expect(list).toContainText(`${seed.numberedName} × unnamed player`);
   await checkPage(page, "likely-swaps");
+  expect((await label(13, null)).ok()).toBe(true);
   expect(errors).toEqual([]);
 });
 
