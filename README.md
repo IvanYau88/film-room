@@ -259,14 +259,14 @@ Only an admin can reset an admin's password or take an admin off the team.
 Why a flag on coach accounts rather than a third role: everything a coach may do, an admin may do too, so each check stays "is this a coach" plus one more where it matters (`requireAdmin()`, `adminOnly()`).
 
 **Passwords.** Passwords need at least 8 characters and are hashed with scrypt (`src/auth/passwords.ts`).
-Anyone signed in can change theirs by clicking their name in the header.
+Anyone signed in can change theirs on their account page, from **Account** in the header.
 There is no email reset: a coach presses **Reset password** next to the account and gets a new password to pass on in person.
 The account is signed out everywhere and can change the password once signed back in.
 
 **Throttling.** Wrong passwords are capped per username from one network (5 in 15 minutes), per username from everywhere (50) and per network (20), and so are wrong invite codes; account creation is capped too (`src/auth/rate-limit.ts`). The tight cap is per username and network, so someone guessing at the coach's username locks out only themselves; the network limits leave room for a whole team signing up at one practice.
 
 **Sessions.** A sign-in lasts 90 days on that browser, in a signed, HttpOnly cookie.
-"Sign out" in the header ends it.
+"Sign out" ends it: in the header on a wide screen, and on the account page (where a phone finds it).
 Changing your password ends your other sessions, and a coach's reset or removal ends all of them.
 Changing `AUTH_SECRET` signs everyone out.
 
