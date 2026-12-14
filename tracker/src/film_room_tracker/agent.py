@@ -2,8 +2,8 @@
 
 It runs on the coach's PC and works the "Track this film" requests of the Film Room site:
 
-    ask the site for a request  ->  check the graphics card  ->  download the film from YouTube
-    ->  track it on the GPU  ->  upload the result  ->  delete the download
+    ask the site for a request  ->  check the selected detector  ->  download the film from YouTube
+    ->  track it locally  ->  upload the result  ->  delete the download
 
 Everything goes outward: the helper polls the site over HTTPS (no port is opened on this machine) and
 authenticates with its own token (`TRACKER_HELPER_TOKEN`), which opens only the site's helper routes.
@@ -11,8 +11,7 @@ The tracked file is the film's own YouTube copy, so the result's sync offset is 
 the embed.
 
 Rules this module keeps:
-  - Never a silent CPU run. The device is checked first, and the job then names the GPU it found, which makes
-    that device mandatory. If the check fails (or only a CPU is found), the request fails with the reason.
+  - Only --cpu selects the lightweight detector. GPU helpers still require a working graphics card.
   - The site decides when to stop: every call about a request can answer 409 (cancelled, or taken over by
     another helper), and the helper then stops, cancels its job and deletes its files without reporting.
   - Uploading follows the browser upload: header.json, then one chunk per request (the site's request body
@@ -457,8 +456,15 @@ class Agent:
                 return
             if claim.kind != "track":
                 raise AgentFailure(f"this helper does not know {claim.kind!r} requests: update it")
-            reporter.send("downloading", None, "checking the graphics card", force=True)
-            device = self._check_gpu(self.settings)
+            if self.settings.detector == "yolox":
+                from film_room_tracker.detectors.yolox import checked_weights
+
+                reporter.send("downloading", None, "checking the CPU detector", force=True)
+                checked_weights(self.settings.models_dir)
+                device = "cpu"
+            else:
+                reporter.send("downloading", None, "checking the graphics card", force=True)
+                device = self._check_gpu(self.settings)
             reporter.send("downloading", 0.0, force=True)
             video = self._download(
                 claim.youtube_id,
@@ -631,7 +637,14 @@ class Agent:
         self.service.start()
         try:
             if "track" in self.site.kinds:
-                self._announce_gpu()
+                if self.settings.detector == "yolox":
+                    from film_room_tracker.devices import open_detector
+
+                    opened = open_detector("cpu", "yolox", "tiny", "fp32", self.settings.models_dir)
+                    log.info("%s", opened.log_line())
+                    opened.detector.close()
+                else:
+                    self._announce_gpu()
             log.info(
                 "helper ready for %s requests; waiting for them from %s",
                 " and ".join(self.site.kinds),
@@ -668,6 +681,24 @@ class Agent:
             self._check_gpu(self.settings)
         except AgentFailure as e:
             log.warning("%s. Requests will fail with this reason until it is fixed.", e)
+
+
+# Roughly two overlapping tiles at 1080p, four observations per second.
+# Motion and camera processing still see the intervening frames.
+CPU_PROFILE = {
+    "tiling.target_player_px": 16,
+    "tiling.min_scale": 0.1,
+    "tiling.overlap": 0.15,
+    "tracker.process_fps": 15,
+    "tracker.detect_every": 4,
+    "tracker.track_activation_threshold": 0.3,
+    "tracker.high_conf_det_threshold": 0.3,
+    "disc.fps": 15,
+    "disc.min_points": 4,
+    "disc.owner_max_dist_box_h": 1.25,
+    "disc.moving_min_area_px": 12,
+    "disc.max_concurrent_flights": 1,
+}
 
 
 def _job_overrides(base: dict[str, Any], claim: Claim) -> dict[str, Any]:

@@ -12,8 +12,8 @@ import { Input } from "@/components/ui/input";
 /** Whether a new film is sent to the tracking helper as soon as it is added, per browser. */
 const autoTrackSetting = storedSetting<boolean>(
   "film-room:auto-track",
-  (raw) => raw === "1",
-  (on) => (on ? "1" : null),
+  (raw) => raw !== "0",
+  (on) => (on ? "1" : "0"),
 );
 
 /** `canTrack`: the tracking helper is set up, so a new film can be queued for tracking right away. */
@@ -25,7 +25,7 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
   const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [autoTrack, setAutoTrack] = useStoredSetting(autoTrackSetting, false);
+  const [autoTrack, setAutoTrack] = useStoredSetting(autoTrackSetting, true);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -37,7 +37,9 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
       });
       if (canTrack && autoTrack) {
         // The film is added either way; if queueing fails, the review screen still offers "Track this film".
-        await api(`/api/films/${film.id}/tracking/request`, { method: "POST", body: { includeThrows: false } }).catch(() => undefined);
+        await api(`/api/films/${film.id}/tracking/request`, { method: "POST", body: { includeThrows: true } }).catch(() => {
+          throw new Error("Film added. Tracking could not start. Open it from the list and choose Track this film to retry.");
+        });
       }
       router.push(`/films/${film.id}`);
     } catch (err) {
@@ -77,7 +79,7 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
       {canTrack && (
         <label className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
           <input type="checkbox" checked={autoTrack} onChange={(e) => setAutoTrack(e.target.checked)} />
-          Track players as soon as a film is added
+          Track players and throws automatically · Add &amp;t=7m45s to a watch link to skip warm-ups in Analytics
         </label>
       )}
       {error && (

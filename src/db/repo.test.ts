@@ -20,6 +20,15 @@ afterAll(async () => {
   await handle.close();
 });
 
+it("starts analytics at the linked time and rejects updates without a matching run", async () => {
+  const film = await repo.createFilm({title:"Timed",youtubeId:"testgame123",filmedOn:"2026-11-09"},465);
+  const saved = await repo.getAnalytics(film.id);
+  expect(saved?.review).toMatchObject({start:465,season:"2026"});
+  expect(await repo.saveAnalytics(film.id, randomUUID(),1,saved!.review)).toBe(false);
+  await repo.deleteFilm(film.id);
+  expect(await repo.getAnalytics(film.id)).toBeNull();
+});
+
 describe("roster", () => {
   it("is seeded with the 22 team members, once", async () => {
     const list = await repo.listPlayers();

@@ -119,6 +119,31 @@ test("review screen and every tab", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("Analytics keeps a cutoff and a manual play across reloads", async ({page}) => {
+  const errors=watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab",{name:"Analytics"}).click();
+  const panel=page.locator('[data-tab="analytics"]');
+  await expect(panel.getByRole("heading",{name:"Game analytics"})).toBeVisible();
+  await panel.getByRole("button",{name:/Add at/}).click();
+  await panel.getByLabel("Throwing team").selectOption("A");
+  await panel.getByRole("combobox",{name:"Outcome",exact:true}).selectOption("goal");
+  await panel.getByRole("button",{name:"Save play"}).click();
+  await expect(panel.getByText("1 – 0",{exact:true})).toBeVisible();
+  await panel.getByText("Game start, direction and season").click();
+  await panel.getByRole("textbox",{name:"Game start",exact:true}).fill("0:05");
+  await panel.getByRole("button",{name:"Save settings"}).click();
+  await expect(panel.getByText(/Provisional from 0:05/)).toBeVisible();
+  await page.reload();
+  await settle(page);
+  await page.getByRole("tab",{name:"Analytics"}).click();
+  await expect(panel.getByText(/Provisional from 0:05/)).toBeVisible();
+  await expect(panel.getByText("0 – 0",{exact:true})).toBeVisible();
+  await checkPage(page,"analytics-cutoff");
+  expect(errors).toEqual([]);
+});
+
 test("an admin finds the goals, marks one, and it counts in Stats", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

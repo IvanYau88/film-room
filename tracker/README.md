@@ -1,6 +1,12 @@
 # Film Room tracker
 
 The offline player-tracking worker.
+
+## Lightweight helper
+
+Use [the Windows CPU launcher](../README.md#cpu-tracking-and-game-analytics) or set `TRACKER_DETECTOR_DIR` to a folder containing the [official YOLOX-Tiny export](https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx) and run `uv run --frozen tracker agent --cpu --site https://your-film-room.example` with a helper key in `TRACKER_HELPER_TOKEN`. The base environment includes OpenCV. The worker checks the SHA-256 digest and runs a warm-up before claiming tracking requests. There is no need to install Torch, ONNX Runtime or GPU drivers for this mode.
+
+This preset is tuned for drone film. It estimates shirt groups and samples people roughly four times per second on 30 fps video. The disc finder uses motion and the camera sees more frames than the detector. A track can split during an overlap or a cut. White hats and field lights can look like throws. Review the proposed plays before using the numbers.
 It runs once per game on the original drone video file and writes per-frame player boxes with persistent track IDs, in the tracking schema version 1 the app reads.
 It is a separate Python service with its own job API; the web app never imports it.
 
@@ -66,7 +72,7 @@ If the PC sleeps or the window is closed mid-request, the site shows that the he
 To start it with Windows, make a shortcut to the `powershell -ExecutionPolicy Bypass -File ... agent --site ...` command above (with the token set in the environment of the user account) in the Startup folder (`shell:startup`).
 Starting from WSL needs WSL to be running too, so a Windows-side shortcut is more reliable.
 
-For each request the helper:
+For each request the default GPU helper:
 
 1. Checks the graphics card first, in its own process like `tracker doctor`.
    A device check that fails, or finds only a CPU, fails the request with the reason on the review screen; it never falls back to the CPU.

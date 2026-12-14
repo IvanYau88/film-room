@@ -187,6 +187,17 @@ function onMap(field: FieldSpec, [x, y]: Vec2): boolean {
 }
 
 /** The mapped frame nearest file time t, within half a second; -1 when none is. */
+/** Signed yards require both ends of the flight on one calibrated stretch. */
+export function fullyMapped(f: FlightIn, frames: readonly TrackingFrame[], mappings: readonly (FrameMapping|null)[], field: FieldSpec): boolean {
+  const first = nearestMapped(frames,mappings,f.first_t);
+  const last = nearestMapped(frames,mappings,f.last_t);
+  if (first<0 || last<=first || Math.abs(frames[first]!.t-f.first_t)>.15 || Math.abs(frames[last]!.t-f.last_t)>.15) return false;
+  const origin = mappings[first]!.anchorId;
+  for (let i=first;i<=last;i++) if (mappings[i]?.anchorId !== origin) return false;
+  const path = flightOnField(f,frames,mappings,field);
+  return path[0]?.t === f.first_t && path.at(-1)?.t === f.last_t;
+}
+
 function nearestMapped(frames: readonly TrackingFrame[], mappings: readonly (FrameMapping | null)[], t: number): number {
   let best = -1;
   for (const [k, f] of frames.entries()) {

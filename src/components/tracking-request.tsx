@@ -55,7 +55,7 @@ export function requestLine(request: TrackingRequestInfo, helperOnline: boolean,
 /** "Track this film": queue a request for the helper on the coach's PC, watch it, cancel it. */
 export function TrackingRequest({ filmId, run, disabled, state, problem, onState, onDelivered }: Props) {
   const [busy, setBusy] = useState(false);
-  const [includeThrows, setIncludeThrows] = useState(false);
+  const [includeThrows, setIncludeThrows] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { request, helperOnline } = state;
   const active = request !== null && isRequestActive(request.status);
@@ -184,7 +184,7 @@ export function TrackingRequest({ filmId, run, disabled, state, problem, onState
             Include throws
           </label>
           <span className="text-muted-foreground">
-            {includeThrows ? "Also tracks the disc, which adds tracking time. " : ""}The helper on your PC downloads the film from YouTube, tracks it on its graphics card and uploads the result.
+            {includeThrows ? "Also tracks the disc, which adds tracking time. " : ""}The helper uses a temporary YouTube copy on your PC. Start it in CPU mode if you don’t have a GPU.
           </span>
         </div>
       )}
