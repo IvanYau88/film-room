@@ -41,6 +41,8 @@ import { useClipStrokes } from "@/hooks/use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
 import { FieldMap } from "./field-map";
 import { NamingProgressPanel } from "./naming-progress";
+import { Analytics } from "./analytics";
+import type { AnalyticsData } from "@/tracking/analytics";
 import { StatsSoFarPanel } from "./stats-so-far";
 import { CutsPanel, type CutDraft } from "./cuts-panel";
 import { CrossingsPanel } from "./crossings-panel";
@@ -842,6 +844,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const throwsLoad = useApi<{ throws: Throw[]; drafted: number[] }>(throwsKey ? `/api/films/${film.id}/tracking/throws` : null, {
     version: throwsKey ?? "",
     failure: "Could not load throws",
+    keep: true,
   });
   const throws = throwsLoad.data ?? null;
 
@@ -1010,6 +1013,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     [film.id],
   );
 
+  const book = useApi<AnalyticsData>(coachRun ? `/api/films/${film.id}/tracking/analytics` : null, {
+    version: `${coachRun?.id}:${labelVersion}`,
+    keep: true,
+  });
+  // Unnamed stretches carry the admin's working label (L1, D3); names already show from the tracks.
+  const tags = useMemo(() => {
+    const tags: Record<number, string> = {};
+    if (admin && book.data && book.data.runId === coachRun?.id) {
+      for (const [key, kit] of Object.entries(book.data.kits)) if (!kit.named) tags[Number(key)] = kit.code;
+    }
+    return tags;
+  }, [book.data, coachRun, admin]);
+
   const rangeLabel = (r: { start: number; end: number }) => `${formatTime(r.start)} - ${formatTime(r.end)}`;
 
   const tabList: TabInfo[] = [
@@ -1024,7 +1040,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               : undefined,
             badgeTitle: "Throws you have checked, of the ones the tracker found",
           }] : []),
-    ...(tracking?.run && field ? [{ key: "map" as const, label: "Map" }, { key: "stats" as const, label: "Stats" }] : []),
+    ...(tracking?.run && field ? [{ key: "map" as const, label: "Map" }] : []),
+    ...(tracking?.run ? [{ key: "stats" as const, label: "Stats" }] : []),
     ...(tracking?.run && field && admin ? [{ key: "field" as const, label: "Field" }] : []),
     { key: "practice" as const, label: "Practice" },
     ];
@@ -1450,6 +1467,20 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         )}
       </div>
       <div hidden={tab !== "stats"} data-tab="stats" role="tabpanel" className="space-y-4">
+        {tab === "stats" && coachRun && (
+          <div data-analytics>
+          {book.error ? <p role="alert">{book.error}</p> : book.data && book.data.runId !== coachRun.id ?
+            <p>Tracking changed. Reload the film to see the latest review.</p> : !book.data || (throwsLoad.loading && !throws) ?
+            <p>Loading game log…</p> :
+            <Analytics key={coachRun.id} run={coachRun} film={film} roster={rosterFor(roster,film)} data={book.data}
+              onSave={book.set} reload={book.reload} admin={admin} throws={throws?.throws ?? []} goals={goals}
+              sections={sections} version={fieldVersion + ":" + labelVersion}
+              anchored={!!field?.anchors.some(a => !a.proposed)} now={nowSec}
+              onPlay={(start,end) => {setShowTracking(true); playerRef.current?.playClip({start,end});}}
+              onTab={setTab} onNamed={() => setLabelVersion((v) => v + 1)}
+              onThrows={throwsLoad.set} onGoals={(g) => goalsLoad.set({ goals: g })} />}
+          </div>
+        )}
         <ScoringPanel
           goals={goals}
           sections={sections}
@@ -1648,6 +1679,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               )}
               {tracking?.run && showTracking && started && !drawing && !anchorDraft && !checkDraft && (
                 <TrackingOverlay
+                  tags={tags}
                   showOffField={showOffField}
                   fieldVersion={fieldVersion}
                   filmId={film.id}

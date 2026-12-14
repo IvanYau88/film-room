@@ -189,7 +189,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_agent(args: argparse.Namespace) -> int:
-    from film_room_tracker.agent import Agent, SiteClient, validate_site_url
+    from dataclasses import replace
+
+    from film_room_tracker.agent import CPU_PROFILE, Agent, SiteClient, validate_site_url
 
     token = (os.environ.get("TRACKER_HELPER_TOKEN") or "").strip()
     if not token:
@@ -201,12 +203,16 @@ def cmd_agent(args: argparse.Namespace) -> int:
     if cookies and not cookies.is_file():
         raise CliError(f"no such cookies file: {cookies}")
     settings = Settings.from_env()
+    overrides = _parse_overrides(args.overrides)
+    if args.cpu:
+        settings = replace(settings, detector="yolox", device="cpu")
+        overrides = {**CPU_PROFILE, **overrides}
     agent = Agent(
         settings,
         SiteClient(validate_site_url(site), token, kinds=args.kinds.split(",")),
         poll_sec=args.poll_sec,
         cookies_file=cookies,
-        profile_overrides=_parse_overrides(args.overrides),
+        profile_overrides=overrides,
     )
     log.info("tracker %s helper (data in %s)", __version__, settings.data_dir)
     agent.run(once=args.once)
@@ -880,16 +886,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "agent",
-        help="work the site's Track this film requests: download from YouTube, track on the GPU, upload",
+        help="work the site's Track this film requests: download from YouTube, track locally, upload",
     )
     p.add_argument("--site", help="the site's address, https://... (default TRACKER_SITE_URL)")
     p.add_argument("--poll-sec", type=float, default=20.0, help="seconds between asks for work (default 20)")
+    p.add_argument("--cpu", action="store_true", help="use YOLOX-Tiny with OpenCV on CPU instead of the GPU")
     p.add_argument("--cookies", help="a cookies.txt, for YouTube downloads that ask you to sign in")
     p.add_argument("--once", action="store_true", help="work one request, then exit")
     p.add_argument(
         "--kinds",
         default="track,field",
-        help="which requests to take: track (needs a GPU), field (Fill in this film, CPU only), "
+        help="which requests to take: track (GPU or --cpu), field (Fill in this film, CPU only), "
         "or both (default track,field)",
     )
     p.add_argument(

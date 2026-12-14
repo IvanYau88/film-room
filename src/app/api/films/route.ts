@@ -31,9 +31,10 @@ export const POST = route(async (req: Request) => {
   const parsed = parseYouTubeUrl(body.url);
   if (!parsed) throw new HttpError(400, "That does not look like a YouTube link");
 
+  if (parsed.startSec > 86400) throw new HttpError(400, "Check the YouTube start time");
   const title = body.title ?? (await fetchYouTubeTitle(parsed.videoId)) ?? "Untitled film";
   const filmedOn = body.filmedOn ?? new Date().toISOString().slice(0, 10);
   const repo = await getRepo();
-  const film = await repo.createFilm({ title, youtubeId: parsed.videoId, filmedOn });
+  const film = await repo.createFilm({ title, youtubeId: parsed.videoId, filmedOn }, parsed.startSec);
   return NextResponse.json({ film, startSec: parsed.startSec }, { status: 201 });
 });

@@ -281,6 +281,13 @@ def open_detector(
     With `auto`, a device that probes fine but fails to build or run (for example a driver problem)
     is skipped with its reason, and the next device is tried.
     """
+    if detector == "yolox":
+        if requested != "cpu":
+            raise DeviceUnavailable("YOLOX-Tiny is only enabled for explicit CPU jobs")
+        from film_room_tracker.detectors.yolox import YoloX
+
+        cpu = YoloX(models_dir)
+        return OpenedDetector(DeviceChoice(kind="cpu", label="CPU (OpenCV)"), cpu, warm_up(cpu))
     if detector == "fake":
         det = FakeDetector()
         return OpenedDetector(DeviceChoice(kind="fake", label="cpu (fake detector)"), det, warm_up(det))

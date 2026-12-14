@@ -119,6 +119,60 @@ test("review screen and every tab", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("game stats keep a cutoff and a manual play across reloads, and a goal there is a goal mark", async ({page}) => {
+  const errors=watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab",{name:"Stats"}).click();
+  const panel=page.locator("[data-analytics]");
+  await expect(panel.getByRole("heading",{name:"Game analytics"})).toBeVisible();
+  await panel.getByRole("button",{name:/Add at/}).click();
+  await panel.getByLabel("Throwing team").selectOption("A");
+  await panel.getByRole("combobox",{name:"Outcome",exact:true}).selectOption("goal");
+  await panel.getByRole("button",{name:"Save play"}).click();
+  await expect(panel.getByText("1 – 0",{exact:true})).toBeVisible();
+  const marks=await (await page.request.get(`/api/films/${seed.filmId}/goals`)).json();
+  expect(marks.goals.filter((g:{source:string})=>g.source==="added")).toHaveLength(1);
+  await panel.getByText("Game start, direction and season").click();
+  await panel.getByRole("textbox",{name:"Game start",exact:true}).fill("0:05");
+  await panel.getByRole("button",{name:"Save settings"}).click();
+  await expect(panel.getByText(/Provisional from 0:05/)).toBeVisible();
+  await page.reload();
+  await settle(page);
+  await page.getByRole("tab",{name:"Stats"}).click();
+  await expect(panel.getByText(/Provisional from 0:05/)).toBeVisible();
+  await expect(panel.getByText("0 – 0",{exact:true})).toBeVisible();
+  await checkPage(page,"analytics-cutoff");
+  // Leave the goals as the later tests expect them.
+  for (const g of marks.goals.filter((g:{source:string})=>g.source==="added")) await page.request.delete(`/api/films/${seed.filmId}/goals?id=${g.id}`);
+  expect(errors).toEqual([]);
+});
+
+test("matching a shirt number in game stats names the track, as the Name tab does", async ({ page }) => {
+  const errors = watchErrors(page);
+  const kits = async () => (await (await page.request.get(`/api/films/${seed.filmId}/tracking/analytics`)).json()).kits as Record<string, { code: string; named: string | null; jersey: string | null }>;
+  // A track nobody named and with no number read, and a player named nowhere, so no other test's names move.
+  const [trackId, kit] = Object.entries(await kits()).find(([, k]) => !k.named && !k.jersey)!;
+  const roster = (await (await page.request.get("/api/players")).json()).players as { id: string; name: string }[];
+  const named = new Set(Object.values(await kits()).map((k) => k.named));
+  const player = roster.filter((p) => !named.has(p.id) && p.id !== seed.numberedId).at(-1)!;
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: "Stats" }).click();
+  const panel = page.locator("[data-analytics]");
+  await panel.getByText("Match a number to the roster").click();
+  await panel.getByLabel("Temporary number").selectOption(kit.code);
+  await panel.getByLabel("Roster name").selectOption({ label: player.name });
+  await panel.getByRole("button", { name: "Save name" }).click();
+  await expect(panel.getByLabel("Temporary number")).toContainText(`${kit.code} · ${player.name}`);
+  expect((await kits())[trackId]!.named).not.toBeNull();
+  // Take the name back off, as the later naming tests expect the seeded names only.
+  await panel.getByLabel("Roster name").selectOption("");
+  await panel.getByRole("button", { name: "Save name" }).click();
+  await expect(panel.getByLabel("Temporary number")).not.toContainText(`${kit.code} · ${player.name}`);
+  expect(errors).toEqual([]);
+});
+
 test("an admin finds the goals, marks one, and it counts in Stats", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
@@ -1318,7 +1372,7 @@ test("a film added with tracking ticked is queued for the helper right away", as
   const errors = watchErrors(page);
   await page.goto("/");
   await settle(page);
-  const auto = page.getByRole("checkbox", { name: "Track players as soon as a film is added" });
+  const auto = page.getByRole("checkbox", { name: "Track players and throws as soon as a film is added" });
   await auto.check();
   await page.getByLabel("Paste a YouTube link to review a film").fill("https://www.youtube.com/watch?v=aqz-KE-bpKQ");
   await page.getByText("Title and date (optional)").click();
@@ -1328,7 +1382,7 @@ test("a film added with tracking ticked is queued for the helper right away", as
   const filmId = page.url().split("/").pop()!;
   const state = await (await page.request.get(`/api/films/${filmId}/tracking/request`)).json();
   expect(state.request).not.toBeNull();
-  expect(state.request.includeThrows).toBe(false);
+  expect(state.request.includeThrows).toBe(true);
   // The choice is remembered for the next film.
   await page.goto("/");
   await settle(page);
