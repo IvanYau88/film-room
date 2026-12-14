@@ -55,6 +55,18 @@ Every row above that can run in the naming check, run again under README "Fair t
 
 Meet the team itself, under the same test: passes the old scoring (wrong names the same or lower on every film), fails `skip` by 11-04's wrong names (0.29% to 0.31%) and BBQ (58.1% to 54.8%), and its 10-21 gain (30.0% to 35.5%) is 5 points better and 4 worse, which chance would do. Kept live for what holds: wrong names fall on 7 of 8 practices, by half on 11-11 (README "Meet the team").
 
+**Second held-out film (2026-12-13).** The look model trained without 10-21 and 11-11 (`run_holdout.sh`, RTX 4090, 37 min; it puts the right player first for 73.9% of 11-11's 368 named tracks) and 11-11 scored with its looks (`naming-looks.ts`, `naming-fair.ts --films 1111 --held-out 1111`). With the looks the app has, which trained on 11-11, 11-11 scores 20.8% named; with looks that never saw it, 18.0%: the trained-on films flatter by a few points.
+
+| Idea | 11-11 held out: named, wrong (old scoring / `skip`) | Points better/worse | Verdict |
+|---|---|---|---|
+| Meet the team | 18.0% to 25.4%, wrong 12.3% to 6.3% / 22.6% to 27.3%, wrong 10.2% to 6.1% | 15/10, 14/11 | passes both scorings; with 10-21 (5/4), two held-out films agree, still within chance point by point |
+| Busiest moment by gain | 18.0% to 24.5%, wrong 12.3% to 13.4% / 22.6% to 26.5%, wrong 10.2% to 11.9% | 18/4 (p 0.004), 15/2 (p 0.002) | fails: the gain is real, and so is the rise in wrong names |
+| Look margin 1.5, 4 a set | 18.0% to 18.6% / 22.6% to 24.8%, wrong unchanged or lower | 9/8, 12/9 | passes without Meet the team, within chance; after it, wrong 6.34% to 6.44% (old scoring) |
+| Look margin, no limit | wrong up (fair scoring), named 18.0% to 17.4% (old) | | fails |
+| Lines (upper bound) | 18.0% to 19.9%, wrong down / 22.6% to 26.9%, wrong 10.23% to 10.30% | 7/1, 10/1 (p 0.012) | fails by 0.07 points of wrong names with `skip`; after Meet the team wrong rises more |
+| Look cap 12 | flat / 22.6% to 22.4% | 8/6, 9/11 | fails |
+| Find all | 18.0% to 12.0% | 3/22 | fails |
+
 Not run again here, and why: SigLIP2 looks, the other look-model training, the detector fine-tune and SAM 2 masks (a GPU and the videos); Gemini Decision 1 (the API and new picture strips); the number rules and lone digits (BBQ is the only film with number reads, so one film, and their code is gone); stitching (a measurement, not a naming change); the two oracles (upper bounds, not ideas); the stat log's throws (one game's log). The deciding gap is a second held-out film: after Meet the team, 10-21's 9 points barely move for any idea, so the 11-11 held-out look model (`run_holdout.sh`) comes before more retests.
 
 ## Gemini Decision 1 (2026-12-11)
