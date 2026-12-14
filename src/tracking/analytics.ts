@@ -117,8 +117,8 @@ export function gameEntries(
       !mark && possibleGoals.has(t.flightId) ? "goal" : "complete";
     const duplicate = active.slice(Math.max(0,i-4),i).some(p =>
       Math.min(p.endSec,t.endSec)-t.startSec > .5*Math.min(p.endSec-p.startSec,t.endSec-t.startSec));
-    const reason = scored ? "Marked goal" : duplicate ? "Overlapping flight" : t.incomplete ? "Check cause" : kind === "pull" ? "Possible pull" :
-      kind === "goal" ? "Possible goal" : doubtful ? "Check possession" : follows ? "Receiver throws next" : "Check catch";
+    const reason = scored ? "Marked goal" : duplicate ? "Same throw twice?" : t.incomplete ? "Check cause" : kind === "pull" ? "Possible pull" :
+      kind === "goal" ? "Possible goal" : doubtful ? "Check who threw" : follows ? "Receiver throws next" : "Check catch";
     return { ...blankPlay(t.releaseSec ?? t.startSec,key), end:t.endSec, team, from, to, kind, reason,
       checked:false, flight:t.flightId };
   }).filter(e=>e.start>=review.start);
@@ -159,7 +159,7 @@ export function summarize(entries: Play[], cuts: number[] = []) {
   for (const e of [...entries].sort((a,b) => a.start-b.start)) {
     if (e.kind === "ignore") continue;
     const { team, kind } = e;
-    if (!team || ("reason" in e && (e.reason === "Check possession" || e.reason === "Overlapping flight"))) {
+    if (!team || ("reason" in e && (e.reason === "Check who threw" || e.reason === "Same throw twice?"))) {
       last = possession = receiving = null;
       continue;
     }

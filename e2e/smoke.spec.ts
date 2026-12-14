@@ -1343,7 +1343,7 @@ test("a film added with tracking ticked is queued for the helper right away", as
   const errors = watchErrors(page);
   await page.goto("/");
   await settle(page);
-  const auto = page.getByRole("checkbox", { name: "Track players as soon as a film is added" });
+  const auto = page.getByRole("checkbox", { name: "Track players and throws as soon as a film is added" });
   await auto.check();
   await page.getByLabel("Paste a YouTube link to review a film").fill("https://www.youtube.com/watch?v=aqz-KE-bpKQ");
   await page.getByText("Title and date (optional)").click();
@@ -1353,7 +1353,7 @@ test("a film added with tracking ticked is queued for the helper right away", as
   const filmId = page.url().split("/").pop()!;
   const state = await (await page.request.get(`/api/films/${filmId}/tracking/request`)).json();
   expect(state.request).not.toBeNull();
-  expect(state.request.includeThrows).toBe(false);
+  expect(state.request.includeThrows).toBe(true);
   // The choice is remembered for the next film.
   await page.goto("/");
   await settle(page);

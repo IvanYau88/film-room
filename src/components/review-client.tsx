@@ -1020,11 +1020,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     if (book.data && book.data.runId === coachRun?.id) {
       const assigned = new Map(book.data.review.assignments.filter(a => a.run === coachRun.id).map(a=>[a.code,a.player]));
       for (const [key,kit] of Object.entries(book.data.kits)) {
-        tags[Number(key)] = names.get(assigned.get(kit.code) ?? "") ?? kit.code;
+        // The shirt codes are the admin's working labels; a coach sees only names an admin matched.
+        const name = names.get(assigned.get(kit.code) ?? "") ?? (admin ? kit.code : undefined);
+        if (name) tags[Number(key)] = name;
       }
     }
     return tags;
-  }, [book.data, coachRun, names]);
+  }, [book.data, coachRun, names, admin]);
 
   const rangeLabel = (r: { start: number; end: number }) => `${formatTime(r.start)} - ${formatTime(r.end)}`;
 

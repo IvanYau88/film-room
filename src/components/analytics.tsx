@@ -23,7 +23,7 @@ type Props = {
   reload:()=>void;admin:boolean;throws:Throw[];goals:FilmGoal[];sections:Section[];version:string;
   anchored:boolean;now:number;onPlay:(start:number,end:number)=>void;onTab:(tab:"map"|"stats"|"field"|"name"|"throws")=>void;
 };
-const panel="glass min-w-0 space-y-3 rounded-xl p-3 text-sm";
+const panel="panel min-w-0 space-y-3 rounded-xl p-3 text-sm";
 const note="text-xs leading-5 text-muted-foreground";
 
 export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals,sections,version,anchored,now,onPlay,onTab}:Props) {
@@ -114,20 +114,20 @@ export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals
         <span className="tnum text-2xl font-semibold">{A.goals} – {B.goals}</span>
         <span className="font-medium">Dark</span>
       </div>
-      <p className={note}>{checkedOnly?"Reviewed plays":"Provisional"} from {formatTime(review.start)} · {A.attempts+B.attempts} throws · {A.mapped+B.mapped} with signed yards</p>
+      <p className={note}>{checkedOnly?"Reviewed plays":"Provisional"} from {formatTime(review.start)} · {A.attempts+B.attempts} throws · {A.mapped+B.mapped} with yards gained</p>
       <p className={note}>Unclear possession and overlapping flights stay out of totals. A missing play or a shirt change can affect the score.</p>
       {admin && <details>
         <summary className="cursor-pointer font-medium">Game start, direction and season</summary>
         <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
           <label>Game start<Input aria-label="Game start" value={start} onChange={e=>setStart(e.target.value)} placeholder="7:45"/></label>
           <label>Season<Input maxLength={48} value={season} onChange={e=>setSeason(e.target.value)}/></label>
-          <label className="col-span-2">First end Light attacks
+          <label className="col-span-2">End Light attacks first
             <select className={selectClass} value={direction} onChange={e=>setDirection(e.target.value as Review["lightAttacks"])}>
-              <option value="unknown">Unknown · leave signed yards blank</option>
-              <option value="A">End A · decreasing X</option><option value="B">End B · increasing X</option>
+              <option value="unknown">Not set · leave yards gained blank</option>
+              <option value="A">Left end on the Map</option><option value="B">Right end on the Map</option>
             </select>
           </label>
-          <p className={"col-span-2 "+note}>Direction flips after a reviewed goal. Correct it on any throw if the camera changes ends. The start applies to Analytics only.</p>
+          <p className={"col-span-2 "+note}>Direction flips after a reviewed goal. Left and right are as the Map shows them before Rotate. Correct it on any throw if the camera changes ends. The start applies to Analytics only.</p>
           <Button size="sm" disabled={busy} onClick={settings}>Save settings</Button>
         </div>
       </details>}
@@ -147,7 +147,7 @@ export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals
         </select>
         <Button size="sm" variant="ghost" disabled={!rows.length} onClick={()=>exportRows("Plays",rows.map(e=>({
           Release:e.start,End:e.end,Team:teamName(e.team),Thrower:label(e.from),Target:label(e.to),Outcome:outcomes[e.kind],
-          Defender:e.defender?label(e.defender):"",Status:e.reason,"Signed yd":e.gain??"","Lateral yd":e.lateral??"",
+          Defender:e.defender?label(e.defender):"",Status:e.reason,"Yards gained":e.gain??"","Yards across":e.lateral??"",
         })))}>Export CSV</Button>
       </div>
       {!rows.length && <p className={note}>{!run.discTracked?"No disc pass on this film. Track again with throws enabled.":!entries.length?"No flights found after the game start. Add missed plays at the video time.":"No plays in this view."}</p>}
@@ -157,7 +157,7 @@ export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals
             <span className="shrink-0 font-medium text-primary">{formatTime(e.start)}</span>
             <span className="min-w-0">
               <span className="block truncate">{label(e.from)} → {label(e.to)}</span>
-              <span className={note}>{e.reason==="Check possession" || e.reason==="Overlapping flight" ? e.reason :
+              <span className={note}>{e.reason==="Check who threw" || e.reason==="Same throw twice?" ? e.reason :
                 outcomes[e.kind]+" · "+e.reason}{e.gain!==null?" · "+fixed(e.gain)+" yd":""}</span>
             </span>
           </button>

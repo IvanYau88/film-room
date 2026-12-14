@@ -42,10 +42,10 @@ export function PlayEditor({initial,roster,codes,busy,onSave,onCancel,onReset}:{
       <label>Release (s)<Input type="number" min={0} step="any" required value={e.start} onChange={ev=>set({...e,start:Number(ev.target.value)})}/></label>
       <label>Outcome (s)<Input type="number" min={e.start} step="any" required value={e.end} onChange={ev=>set({...e,end:Number(ev.target.value)})}/></label>
       <label>Attacking end<select className={selectClass} value={e.attack} onChange={ev=>set({...e,attack:ev.target.value as Play["attack"]})}>
-        <option value="unknown">Use game setting</option><option>A</option><option>B</option>
+        <option value="unknown">Use game setting</option><option value="A">Left end on the Map</option><option value="B">Right end on the Map</option>
       </select></label>
       <label>Stall count<Input type="number" min={0} max={10} value={e.stallCount??""} onChange={ev=>set({...e,stallCount:ev.target.value===""?null:Number(ev.target.value)})}/></label>
-      {caught && (["gain","lateral"] as const).map(k=><label key={k}>{k==="gain"?"Signed yards":"Lateral yards"}
+      {caught && (["gain","lateral"] as const).map(k=><label key={k}>{k==="gain"?"Yards gained":"Yards across"}
         <Input type="number" step="any" value={e[k]??""} placeholder="Auto if mapped" onChange={ev=>set({...e,[k]:ev.target.value===""?null:Number(ev.target.value)})}/>
       </label>)}
     </div>

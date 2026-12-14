@@ -37,9 +37,7 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
       });
       if (canTrack && autoTrack) {
         // The film is added either way; if queueing fails, the review screen still offers "Track this film".
-        await api(`/api/films/${film.id}/tracking/request`, { method: "POST", body: { includeThrows: true } }).catch(() => {
-          throw new Error("Film added. Tracking could not start. Open it from the list and choose Track this film to retry.");
-        });
+        await api(`/api/films/${film.id}/tracking/request`, { method: "POST", body: { includeThrows: true } }).catch(() => undefined);
       }
       router.push(`/films/${film.id}`);
     } catch (err) {
@@ -79,8 +77,11 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
       {canTrack && (
         <label className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
           <input type="checkbox" checked={autoTrack} onChange={(e) => setAutoTrack(e.target.checked)} />
-          Track players and throws automatically · Add &amp;t=7m45s to a watch link to skip warm-ups in Analytics
+          Track players and throws as soon as a film is added
         </label>
+      )}
+      {canTrack && autoTrack && (
+        <p className="mt-1 text-xs text-muted-foreground">A link with a start time, like &amp;t=7m45s, starts the game stats there.</p>
       )}
       {error && (
         <p role="alert" className="mt-3 text-sm text-negative">

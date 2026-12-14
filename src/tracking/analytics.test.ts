@@ -25,7 +25,7 @@ describe("coach analytics",()=>{
     expect(parseYouTubeUrl("https://youtu.be/abcdefghijk?t=7m45s")?.startSec).toBe(465);
     const e=entries([pass(463),pass(465),pass(465.1),pass(468,2,1),pass(480,1,3)]);
     expect(e).toHaveLength(4);
-    expect(e[1]!.reason).toBe("Overlapping flight");
+    expect(e[1]!.reason).toBe("Same throw twice?");
     expect(summarize(e).teams.A).toMatchObject({attempts:2,completed:2,turnovers:0,mapped:2});
     expect(entries([pass(465),pass(468,2,1)])[0]?.reason).toBe("Receiver throws next");
     expect(entries([pass(465),pass(468,2,1)],review,[467])[0]?.reason).toBe("Check catch");
