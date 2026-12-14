@@ -23,6 +23,7 @@
  * - throws: thrower and receiver of each throw from the run's names, against the coach's (picks included).
  */
 import type { TrackEnds, TrackLabel } from "./labels";
+import type { SwapCheck } from "./swaps";
 import { DEFAULT_LINKS, linkContext, suggestLabels, type LinkParams } from "./links";
 import { lookGroups, MEET_MIN_SEC } from "./meet";
 import { DEFAULT_FIND, findPlayer } from "./find";
@@ -122,6 +123,11 @@ export interface CheckOptions {
    * than half the picks just above the bar were right, down `step` (not below `floor`) when nearly all were.
    */
   setCalibrate?: { step: number; floor: number } | null;
+  /**
+   * The tracker's likely swaps (`swap_checks`): a name given to a track ends at the first one on it, where the
+   * tracker probably carried the box onto someone else, instead of running to the end of the track.
+   */
+  swapStops?: readonly SwapCheck[] | null;
 }
 
 export { lookGroups } from "./meet";
@@ -241,7 +247,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null, swapStops = null }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -303,8 +309,13 @@ export function simulateNaming(
     else if (rate >= 0.85) bar = Math.max(setCalibrate.floor, bar - setCalibrate.step);
   };
   const spentAll = () => clicks.suggest + clicks.set + clicks.hand + clicks.find + clicks.line;
+  const stopAt = new Map<number, number>();
+  for (const c of swapStops ?? [])
+    for (const id of [c.a, c.b]) stopAt.set(id, Math.min(stopAt.get(id) ?? Infinity, c.start_t));
   const name = (t: TrackEnds, playerId: string) => {
-    given.push({ id: `g${t.trackId}`, trackId: t.trackId, playerId, startT: t.firstT, endT: t.lastT });
+    const stop = stopAt.get(t.trackId);
+    const endT = stop !== undefined && stop > t.firstT ? Math.min(stop, t.lastT) : t.lastT;
+    given.push({ id: `g${t.trackId}`, trackId: t.trackId, playerId, startT: t.firstT, endT });
     named.add(t.trackId);
   };
 

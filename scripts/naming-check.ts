@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { lineRejections } from "../src/tracking/stat-log";
+import { swapChecksOf, type SwapCheck } from "../src/tracking/swaps";
 import { linesFromNames, runCheck, scoreThrows, type CheckScore, type CheckThrow } from "../src/tracking/check";
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
 import { linkParamsFor, type LinkParams } from "../src/tracking/links";
@@ -92,6 +93,7 @@ const { values } = parseArgs({
     "set-maybe": { type: "string", default: "off" },
     "point-players": { type: "boolean", default: false },
     "set-calibrate": { type: "string", default: "off" },
+    "swaps-dir": { type: "string" },
     // How "Name everyone here" picks its moment: "busiest" (the app's) or "gain".
     "set-moment": { type: "string", default: "busiest" },
   },
@@ -168,6 +170,12 @@ const offField = naming.offField ? new Set(naming.offField) : values.field ? off
 const params = { ...linkParamsFor(naming.appearanceMethod, naming.appearanceLinks), ...(values.links ? (JSON.parse(values.links) as Partial<LinkParams>) : {}) };
 const aspect = naming.width / naming.height;
 const hidden = new Set(naming.hidden);
+/** The tracker's likely swaps for this film, from `--swaps-dir`/run<film>-clip/header.json; none without one. */
+function swapStops(): SwapCheck[] | null {
+  if (!values["swaps-dir"]) return null;
+  const file = join(values["swaps-dir"], `run${values.film}-clip`, "header.json");
+  return existsSync(file) ? swapChecksOf(JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>) : [];
+}
 const sets = values.sets === "off" ? null : Number(values.sets);
 const setPicks = values["set-picks"] === "all" ? null : Number(values["set-picks"]);
 if (setPicks !== null && !(Number.isInteger(setPicks) && setPicks > 0)) throw new Error('--set-picks takes a whole number or "all"');
@@ -207,6 +215,7 @@ const run = (budget: number) =>
     unknownPicks: values.unknown === "skip" ? "skip" : "wrong",
     setMoment: values["set-moment"] === "gain" ? "gain" : "busiest",
     pointPlayers: values["point-players"],
+    swapStops: swapStops(),
     setCalibrate: values["set-calibrate"] === "off" ? null : (([step, floor]) => ({ step: Number(step), floor: Number(floor ?? 0) }))(values["set-calibrate"].split(",")),
     setMaybe: values["set-maybe"] === "off" ? null : (([floor, max]) => ({ floor: Number(floor), max: Number(max ?? 4) }))(values["set-maybe"].split(",")),
     lookMetric: { ...DEFAULT_LOOK_METRIC, ...(values["look-metric"] ? (JSON.parse(values["look-metric"]) as Partial<LookMetricParams>) : {}) },
