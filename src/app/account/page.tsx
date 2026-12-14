@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { pageSignedIn } from "@/auth/server";
 import { ChangePasswordForm } from "@/components/account-forms";
+import { Button } from "@/components/ui/button";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Your account" };
 
-/** Any signed-in account: change its password. */
+/** Any signed-in account: change its password, and sign out (the header has no room for that on a phone). */
 export default async function AccountPage() {
   const { account } = await pageSignedIn("/account");
 
@@ -23,6 +24,11 @@ export default async function AccountPage() {
       ) : (
         <p className="mt-2 text-muted-foreground">This is a development sign-in, which has no account or password.</p>
       )}
+      <form action="/api/auth/sign-out" method="post" className="mt-6">
+        <Button type="submit" variant="outline" className="w-full">
+          Sign out
+        </Button>
+      </form>
     </div>
   );
 }

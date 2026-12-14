@@ -1259,7 +1259,7 @@ test("on a phone the top bar fits: nothing overlaps", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto("/");
   const boxes = await Promise.all(
-    [page.getByRole("link", { name: "Film Room" }), page.getByRole("link", { name: "Films" }), page.getByRole("link", { name: "Team" }), page.getByRole("button", { name: "Sign out" }), page.getByRole("button", { name: /theme/i })].map(
+    [page.getByRole("link", { name: "Film Room" }), page.getByRole("link", { name: "Films" }), page.getByRole("link", { name: "Team" }), page.getByRole("link", { name: "Account" }), page.getByRole("button", { name: /theme/i })].map(
       async (l) => (await l.first().boundingBox())!,
     ),
   );
@@ -1273,6 +1273,33 @@ test("on a phone the top bar fits: nothing overlaps", async ({ page }) => {
   }
   await expect(page.getByRole("group", { name: "Units" })).toBeHidden();
   await checkPage(page, "header-phone");
+  // The account page is where a password is changed, so a phone reaches it from the header; signing out is
+  // there too, since the bar has room for only one of them.
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeHidden();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" }).click();
+  await expect(page).toHaveURL("/account");
+  await expect(page.getByRole("heading", { name: "Your account" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await checkPage(page, "account-phone");
+});
+
+test("the top bar names the account page at phone and desktop width, in both themes", async ({ page }) => {
+  const errors = watchErrors(page);
+  for (const theme of ["dark", "light"] as const) {
+    await page.addInitScript((t) => localStorage.setItem("film-room-theme", t), theme);
+    for (const [label, width] of [["phone", 360], ["desktop", 1440]] as const) {
+      await page.setViewportSize({ width, height: 780 });
+      await page.goto("/players");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const account = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" });
+      await expect(account).toBeVisible();
+      await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible({ visible: label === "desktop" });
+      await settle(page);
+      await page.locator("header").screenshot({ path: `test-results/e2e/shots/header-${label}-${theme}.png` });
+    }
+  }
+  expect(errors).toEqual([]);
 });
 
 test("a film added with tracking ticked is queued for the helper right away", async ({ page }) => {
