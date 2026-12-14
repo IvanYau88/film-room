@@ -506,12 +506,43 @@ export const accounts = pgTable(
       .references(() => players.id, { onDelete: "set null" }),
     /** Carried in every session cookie; raising it signs the account out everywhere. */
     sessionVersion: integer("session_version").notNull().default(1),
+    /**
+     * The account's own email, stored lowercased (`normalizeEmail`), for password reset links. Only the
+     * account itself ever sees it. Reset links go only to a confirmed one (`emailVerifiedAt`).
+     */
+    email: text("email"),
+    /** When the account confirmed `email` from the link sent to it; null while unconfirmed. */
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check("accounts_player_is_player", sql`${t.playerId} is null or ${t.role} = 'player'`),
     check("accounts_admin_is_coach", sql`not ${t.admin} or ${t.role} = 'coach'`),
+    check("accounts_email_lowercase", sql`${t.email} = lower(${t.email})`),
+    check("accounts_verified_has_email", sql`${t.emailVerifiedAt} is null or ${t.email} is not null`),
+    // Unique among confirmed emails only: a typed but unconfirmed address must neither block its real owner
+    // nor tell whoever typed it that another account already has it.
+    uniqueIndex("accounts_verified_email_idx").on(t.email).where(sql`${t.emailVerifiedAt} is not null`),
   ],
+).enableRLS();
+
+/**
+ * Emailed password reset links (`src/auth/password-reset.ts`). Only the SHA-256 of each token is kept, so
+ * the table alone opens nothing. A link works once, until `expiresAt`.
+ */
+export const passwordResets = pgTable(
+  "password_resets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+  },
+  (t) => [index("password_resets_account_idx").on(t.accountId)],
 ).enableRLS();
 
 /**

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useId, useState } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -101,12 +102,25 @@ export function PasswordField({
 /**
  * Sign in, or create an account. `code` is the team invite from an invite link: it goes along either way,
  * so the account joins the team as it signs in. Without one, a new account can type an invite code.
+ * `canEmail`: the site can send email, so a new account may give one and a forgotten password is reset by
+ * email; without it, nothing on the form promises an email.
  */
-export function SignInForm({ next, code, initialMode = "sign-in" }: { next: string; code?: string; initialMode?: "sign-in" | "sign-up" }) {
+export function SignInForm({
+  next,
+  code,
+  initialMode = "sign-in",
+  canEmail = false,
+}: {
+  next: string;
+  code?: string;
+  initialMode?: "sign-in" | "sign-up";
+  canEmail?: boolean;
+}) {
   const [mode, setMode] = useState(initialMode);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [typedCode, setTypedCode] = useState("");
+  const [email, setEmail] = useState("");
   const { busy, error, setError, run } = useSubmit();
   const creating = mode === "sign-up";
 
@@ -114,7 +128,7 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
     run(async () => {
       const teamCode = code ?? (creating ? typedCode.trim() : "");
       await api(creating ? "/api/auth/sign-up" : "/api/auth/sign-in", {
-        body: { username, password, ...(teamCode ? { code: teamCode } : {}) },
+        body: { username, password, ...(teamCode ? { code: teamCode } : {}), ...(creating && canEmail && email.trim() ? { email } : {}) },
       });
       return go(next);
     });
@@ -163,7 +177,7 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
           />
           {creating && (
             <p id="sign-in-username-hint" className="mt-1 text-sm text-muted-foreground">
-              Anything your coach will recognise. An email works too; nothing is ever sent to it.
+              Anything your coach will recognise.
             </p>
           )}
         </div>
@@ -174,6 +188,28 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
           autoComplete={creating ? "new-password" : "current-password"}
           hint={creating ? "At least 8 characters." : undefined}
         />
+        {creating && canEmail && (
+          <div>
+            <label className="block text-sm font-medium" htmlFor="sign-in-email">
+              Email <span className="font-normal text-muted-foreground">(optional)</span>
+            </label>
+            <Input
+              id="sign-in-email"
+              type="email"
+              className="mt-1"
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={254}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              aria-describedby="sign-in-email-hint"
+            />
+            <p id="sign-in-email-hint" className="mt-1 text-sm text-muted-foreground">
+              Only for resetting your password. We send a link to confirm it; nobody else sees it.
+            </p>
+          </div>
+        )}
         {creating && !code && (
           <div>
             <label className="block text-sm font-medium" htmlFor="sign-in-code">
@@ -196,7 +232,16 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
         </Button>
       </form>
       <ErrorNote error={error} className="mt-3" />
-      {!creating && <p className="mt-3 text-sm text-muted-foreground">Forgot your password? Ask your coach to reset it.</p>}
+      {!creating &&
+        (canEmail ? (
+          <p className="mt-3 text-sm">
+            <Link href="/forgot-password" className="font-medium text-primary underline-offset-4 hover:underline">
+              Forgot password?
+            </Link>
+          </p>
+        ) : (
+          <p className="mt-3 text-sm text-muted-foreground">Forgot your password? Ask your coach to reset it.</p>
+        ))}
     </div>
   );
 }

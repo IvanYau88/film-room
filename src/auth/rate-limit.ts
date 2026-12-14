@@ -7,7 +7,8 @@
  * stranger guessing at the coach's username locks out only themselves, not the coach; the loose per-username cap
  * still bounds guessing spread over many networks. Each check is counted before it is made, so concurrent guesses cannot slip past the cap.
  * Creating accounts is capped too, so nobody can fill the database or probe usernames in bulk. The IP
- * limits are loose enough for a whole team signing up at one practice on one network.
+ * limits are loose enough for a whole team signing up at one practice on one network. Asking for a reset link
+ * and sending confirmation emails are capped too, so nobody can use the site to mail strangers in bulk.
  */
 
 export interface RateLimitStore {
@@ -30,7 +31,22 @@ export const LIMITS = {
   wrongCodePerAccountIp: { max: 5, windowSec: 900 },
   wrongCodePerAccount: { max: 50, windowSec: 900 },
   wrongCodePerIp: { max: 20, windowSec: 900 },
+  /** Asking for a password reset link: per network, per name typed (known or not) and per account mailed. */
+  resetPerIp: { max: 10, windowSec: 3600 },
+  resetPerName: { max: 3, windowSec: 3600 },
+  resetPerAccount: { max: 3, windowSec: 3600 },
+  /** Setting a new password from a link (each costs a password hash). */
+  resetUsePerIp: { max: 20, windowSec: 900 },
+  /** Confirmation emails: saving an email mails an address someone typed, so it is capped like a sign-up. */
+  verifyEmailPerAccount: { max: 5, windowSec: 3600 },
+  verifyEmailPerIp: { max: 20, windowSec: 3600 },
 } satisfies Record<string, Limit>;
+
+/** Count one hit on each of `keys` under its limit; false when any is over. */
+export async function allow(store: RateLimitStore, ...keys: Array<[string, Limit]>): Promise<boolean> {
+  const counts = await Promise.all(keys.map(([key, limit]) => store.rateLimitHit(key, limit.windowSec)));
+  return counts.every((count, i) => count <= keys[i]![1].max);
+}
 
 /** Count a sign-up attempt; false when the username or IP has tried too many lately. */
 export async function allowSignUp(store: RateLimitStore, username: string, ip: string): Promise<boolean> {

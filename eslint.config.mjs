@@ -9,7 +9,7 @@ const LLM_SDK = {
   message: "Reach the LLM only through LlmClient (src/llm), so tests can pass a fake.",
 };
 const SERVER = {
-  group: ["@/db", "@/db/*", "@/auth/server", "@/auth/session", "@/auth/passwords", "@/auth/team-codes", "@/tracking/server", "@/tracking/staging", "@/tracking/import", "@/tracking/field-load", "@/tracking/helper-auth", "next/headers"],
+  group: ["@/db", "@/db/*", "@/auth/server", "@/auth/session", "@/auth/passwords", "@/auth/team-codes", "@/auth/email", "@/auth/password-reset", "@/email", "@/email/*", "@/tracking/server", "@/tracking/staging", "@/tracking/import", "@/tracking/field-load", "@/tracking/helper-auth", "next/headers"],
   allowTypeImports: true,
   message: "Server code in a component. Load it in a page, layout or route and pass the data down as props.",
 };

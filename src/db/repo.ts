@@ -56,6 +56,7 @@ import type { Db } from "./connect";
 import {
   accounts,
   authRateLimits,
+  passwordResets,
   clipPlayers,
   clips,
   clipStrokes,
@@ -106,6 +107,12 @@ const toAccount = (r: AccountRow): Account => ({
   admin: r.admin,
   sessionVersion: r.sessionVersion,
 });
+
+/** A Postgres unique violation, also when wrapped by Drizzle. */
+function isUniqueViolation(error: unknown): boolean {
+  const e = error as { code?: string; cause?: { code?: string } };
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
 
 /** Chunks are inserted a few at a time: a 60-minute game is about 360 chunks of 30 to 60 kB. */
 const CHUNK_INSERT_BATCH = 20;
@@ -1653,6 +1660,87 @@ export function createRepo(db: Db) {
           .where(and(eq(accounts.id, accountId), eq(accounts.role, "coach")))
           .returning();
         return row ? toAccount(row) : null;
+      });
+    },
+
+    // ---- the account's own email and password reset links (src/auth/email.ts, password-reset.ts) ----
+    /** The account's email, for the account itself only (never part of `Account` or the Team page). */
+    async getOwnEmail(accountId: string): Promise<{ email: string | null; verified: boolean } | null> {
+      const [row] = await db.select({ email: accounts.email, at: accounts.emailVerifiedAt }).from(accounts).where(eq(accounts.id, accountId));
+      return row ? { email: row.email, verified: row.at !== null } : null;
+    },
+
+    /**
+     * Save a new (normalized) email, unconfirmed, or none. The account's reset links in flight are dropped,
+     * since they went to the old address. Saving the address it already has changes nothing.
+     */
+    async setEmail(accountId: string, email: string | null): Promise<"saved" | "same" | null> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.select({ email: accounts.email }).from(accounts).where(eq(accounts.id, accountId)).for("update");
+        if (!row) return null;
+        if (row.email === email) return "same";
+        await tx.update(accounts).set({ email, emailVerifiedAt: null }).where(eq(accounts.id, accountId));
+        await tx.delete(passwordResets).where(eq(passwordResets.accountId, accountId));
+        return "saved";
+      });
+    },
+
+    /**
+     * Confirm `email` for the account, if it is still the account's email. "taken" when another account
+     * confirmed the same address first (only whoever reads that inbox gets this far).
+     */
+    async confirmEmail(accountId: string, email: string, now: Date = new Date()): Promise<"confirmed" | "already" | "changed" | "taken"> {
+      const [row] = await db.select({ email: accounts.email, at: accounts.emailVerifiedAt }).from(accounts).where(eq(accounts.id, accountId));
+      if (!row || row.email !== email) return "changed";
+      if (row.at) return "already";
+      try {
+        const [done] = await db
+          .update(accounts)
+          .set({ emailVerifiedAt: now })
+          .where(and(eq(accounts.id, accountId), eq(accounts.email, email)))
+          .returning({ id: accounts.id });
+        return done ? "confirmed" : "changed";
+      } catch (error) {
+        if (isUniqueViolation(error)) return "taken";
+        throw error;
+      }
+    },
+
+    async findResetTargets(identifier: string): Promise<Array<{ id: string; username: string; email: string }>> {
+      const rows = await db
+        .select({ id: accounts.id, username: accounts.username, email: accounts.email })
+        .from(accounts)
+        .where(and(isNotNull(accounts.emailVerifiedAt), or(eq(accounts.username, identifier), eq(accounts.email, identifier))));
+      return rows.flatMap((r) => (r.email ? [{ id: r.id, username: r.username, email: r.email }] : []));
+    },
+
+    async createPasswordReset(accountId: string, tokenHash: string, expiresAt: Date): Promise<void> {
+      await db.insert(passwordResets).values({ accountId, tokenHash, expiresAt });
+    },
+
+    /** Whether a reset link would still work: known, unused and unexpired. */
+    async passwordResetUsable(tokenHash: string, now: Date = new Date()): Promise<boolean> {
+      const [row] = await db
+        .select({ id: passwordResets.id })
+        .from(passwordResets)
+        .where(and(eq(passwordResets.tokenHash, tokenHash), isNull(passwordResets.usedAt), gt(passwordResets.expiresAt, now)));
+      return Boolean(row);
+    },
+
+    /**
+     * Use a reset link: marks it used in one statement, so two tabs cannot both use it, and drops the
+     * account's other links. The account it resets, or null for an unknown, used or expired link.
+     */
+    async usePasswordReset(tokenHash: string, now: Date = new Date()): Promise<string | null> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(passwordResets)
+          .set({ usedAt: now })
+          .where(and(eq(passwordResets.tokenHash, tokenHash), isNull(passwordResets.usedAt), gt(passwordResets.expiresAt, now)))
+          .returning({ id: passwordResets.id, accountId: passwordResets.accountId });
+        if (!row) return null;
+        await tx.delete(passwordResets).where(and(eq(passwordResets.accountId, row.accountId), ne(passwordResets.id, row.id)));
+        return row.accountId;
       });
     },
 

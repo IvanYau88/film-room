@@ -1,7 +1,8 @@
 /**
  * Team login settings, read from the environment (README "Team login").
  *
- * - Accounts are a username and a password kept in our own database; no email is ever sent.
+ * - Accounts are a username and a password kept in our own database, with an optional email for password
+ *   reset links (`src/email/`).
  *   The session is the app's own signed cookie (`AUTH_SECRET`).
  * - An account joins the team as a player through the coach's invite, or as a coach with `COACH_SETUP_CODE`.
  * - Outside production with `AUTH_SECRET` unset, a development sign-in also lets you pick the coach or any

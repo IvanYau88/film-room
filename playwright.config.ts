@@ -39,6 +39,10 @@ export default defineConfig({
       // Turns the helper on, so the Team page shows its helper keys (seeded with a time on them).
       TRACKER_HELPER_TOKEN: "e2e-helper-token-only-for-the-local-test-run",
       AUTH_SECRET: "",
+      // The mock mailer, whatever .env.local says: the run reads its emails and must never send real ones.
+      EMAIL_PROVIDER: "mock",
+      RESEND_API_KEY: "",
+      APP_URL: `http://localhost:${PORT}`,
       DATABASE_URL: "",
       NEXT_TELEMETRY_DISABLED: "1",
       // The server in UTC, as on Vercel, and the browser in Chicago (`timezoneId` above).

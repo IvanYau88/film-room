@@ -31,11 +31,14 @@ vi.mock("@/db", () => ({ getRepo: () => state.repo }));
 const SECRET = "test-secret-test-secret-test-secret-0123";
 const HELPER_TOKEN = "helper-token-helper-token-helper-token-0123";
 
-/** Routes anyone may call: making an account, signing in and out. */
-const PUBLIC_ROUTES = new Set(["auth/sign-up", "auth/sign-in", "auth/dev", "auth/sign-out"]);
-/** Routes any signed-in account may call, on the team or not: joining it, changing your password. */
-const ACCOUNT_ROUTES = new Set(["auth/join", "account/password"]);
-const PUBLIC_PAGES = new Set(["sign-in", "join/[code]"]);
+/**
+ * Routes anyone may call: making an account, signing in and out, password reset links and confirming an
+ * email (each opened by its emailed link), and the development mock mailbox (404 outside development).
+ */
+const PUBLIC_ROUTES = new Set(["auth/sign-up", "auth/sign-in", "auth/dev", "auth/sign-out", "auth/forgot-password", "auth/reset-password", "auth/verify-email", "auth/dev/mail"]);
+/** Routes any signed-in account may call, on the team or not: joining it, changing your password and email. */
+const ACCOUNT_ROUTES = new Set(["auth/join", "account/password", "account/email"]);
+const PUBLIC_PAGES = new Set(["sign-in", "join/[code]", "forgot-password", "reset-password", "verify-email"]);
 /** Pages any signed-in account sees, on the team or not. */
 const ACCOUNT_PAGES = new Set(["waiting", "account"]);
 /** Reads a player may make for their own clips; for anything else (here a random id) they get 404. */
@@ -399,7 +402,7 @@ describe("pages", () => {
   });
 
   it("finds the pages", () => {
-    expect(pages.map((p) => p.path).sort()).toEqual(["", "account", "films/[id]", "join/[code]", "players", "players/[slug]", "players/[slug]/print", "roster", "sign-in", "waiting"]);
+    expect(pages.map((p) => p.path).sort()).toEqual(["", "account", "films/[id]", "forgot-password", "join/[code]", "players", "players/[slug]", "players/[slug]/print", "reset-password", "roster", "sign-in", "verify-email", "waiting"]);
   });
 
   it("send a signed-out visitor to sign in, and back afterwards", async () => {

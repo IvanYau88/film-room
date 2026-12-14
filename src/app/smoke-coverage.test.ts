@@ -6,9 +6,7 @@ const APP = resolve(__dirname);
 const SMOKE = resolve(__dirname, "../../e2e/smoke.spec.ts");
 
 /** Pages the smoke run cannot reach, and why. Keep this short: a page here is checked by hand. */
-const NOT_VISITED: Record<string, string> = {
-  waiting: "needs a real account that is not on the team, and accounts need AUTH_SECRET, which turns off the development sign-in the run uses",
-};
+const NOT_VISITED: Record<string, string> = {};
 
 function pages(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

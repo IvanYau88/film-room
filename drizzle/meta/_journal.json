@@ -218,6 +218,13 @@
       "when": 1797115263922,
       "tag": "0030_film_stat_logs",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797225523162,
+      "tag": "0031_password_reset",
+      "breakpoints": true
     }
   ]
 }

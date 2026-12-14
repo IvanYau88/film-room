@@ -10,7 +10,7 @@ Paste a YouTube link, talk through the plays while you watch, and every player g
 - **Pen and highlighter.** Draw over the video on a clip, on a paused frame or while it plays; the drawing replays in time with the clip, for the coach and on the player's page.
 - **Team catalog.** Each player's card shows their clip count, the latest film they have one in and a bar of positive, negative and coaching clips; order the cards by name, most clips, or longest without a clip (who has had no feedback lately). Pick a name, see that player's clips grouped by film, and click one to play it in place. **Play all** plays every clip on the page back to back, with Previous, Next and Stop. Buttons above the list show only one kind (Positive, Negative, Coaching point), with how many of each; Play all then plays just those. Clips not yet played on that device are marked **New**, with a count above the list (remembered in the browser, `src/components/watched-clips.ts`).
 - **Player summary.** "Summarize" reads all of a player's clips and writes strengths, recurring issues and coaching points. Each point links to the clips it came from.
-- **Team login.** Players make an account with a username and password and join through the coach's invite link; no email is ever sent. A player sees only their own page. The coach sees and edits everything, and can add coach notes that players never see.
+- **Team login.** Players make an account with a username and password and join through the coach's invite link. An email is optional, only for resetting a forgotten password. A player sees only their own page. The coach sees and edits everything, and can add coach notes that players never see.
 
 Clips are timestamps only.
 YouTube video cannot be downloaded, so playing a clip seeks the embed to the start and pauses at the end.
@@ -44,6 +44,10 @@ To use the real services, fill in `.env.local`:
 | `SPEECH_PROVIDER` | `whisper` (default) or `deepgram`. See [Speech-to-text](#speech-to-text). |
 | `WHISPER_MODEL` | Optional Hugging Face model id for in-browser Whisper. Default `Xenova/whisper-base.en`. |
 | `DEEPGRAM_API_KEY` | Optional. Turns on Deepgram as an alternative to in-browser Whisper. The server only uses it to mint short-lived browser tokens, the key never reaches the browser. |
+| `EMAIL_PROVIDER` | `resend` or `mock`. Default `resend` when `RESEND_API_KEY` is set, otherwise `mock`, which writes each email (link included) to the server log. See [Email](#email). |
+| `RESEND_API_KEY` | Only with `EMAIL_PROVIDER=resend`: a [Resend](https://resend.com) API key with sending access. |
+| `EMAIL_FROM` | Only with `EMAIL_PROVIDER=resend`: the sender, on a domain verified in Resend, for example `Film Room <team@films.example.com>`. |
+| `APP_URL` | The site's address for links in emails, for example `https://films.example.com`. In production it defaults to Vercel's production domain; in development to `http://localhost:3000`. |
 
 `LLM_PROVIDER=mock` answers from keyword rules with no network, so you can click through the app offline.
 Its tags and summaries are not real analysis.
@@ -174,6 +178,8 @@ The app deploys as a standard Next.js project.
    | `DATABASE_CA_CERT` | Optional. Supabase CA certificate, to verify the database connection. |
    | `WHISPER_MODEL` | Optional. Hugging Face model id for in-browser Whisper. |
    | `TRACKING_ENABLED` | Optional. Coach-only [player tracking](#player-tracking-in-progress): the signed-in coach uploads each finished job's result folder on the review screen. Leave `TRACKER_URL` unset, since Vercel cannot reach the tracker on the coach's machine. |
+   | `RESEND_API_KEY`, `EMAIL_FROM` | Optional: password reset by email (see [Email](#email)). Without them nothing offers an email and the coach resets passwords. |
+   | `APP_URL` | Optional: the address links in emails point at, if not the Vercel production domain (a custom domain). |
    | `TRACKER_HELPER_TOKEN` | Optional, with `TRACKING_ENABLED`: 32 or more random characters (`openssl rand -base64 32`). Turns on **Track this film**, which the [tracking helper](#the-tracking-helper) on the coach's PC works. Give the same token to the helper. It opens only the helper's routes. |
 
 5. Click **Deploy**.
@@ -219,7 +225,7 @@ To deploy by hand, run the workflow from **Actions, Check and deploy, Run workfl
 ## Team login
 
 Everyone has an account with a username and a password, stored in the app's own database.
-No email is ever sent and nothing needs verifying; a username may be an email address, but it is only a name.
+An email is optional and only for resetting a forgotten password (see [Email](#email)); a username may be an email address, but it is only a name.
 Players join the team through an invite link from the coach.
 
 | Who | Gets in by | Sees |
@@ -260,10 +266,15 @@ Why a flag on coach accounts rather than a third role: everything a coach may do
 
 **Passwords.** Passwords need at least 8 characters and are hashed with scrypt (`src/auth/passwords.ts`).
 Anyone signed in can change theirs on their account page, from **Account** in the header.
-There is no email reset: a coach presses **Reset password** next to the account and gets a new password to pass on in person.
-The account is signed out everywhere and can change the password once signed back in.
+A forgotten password is reset in one of two ways:
+- **By email**, when the site can send email and the account has a confirmed email: **Forgot password?** on the sign-in page asks for the username or email and mails a link (`src/auth/password-reset.ts`).
+  The page answers the same whether or not an account matched, and the email goes out after the answer, so neither tells anyone which accounts or emails exist.
+  The link carries 32 random bytes and only their SHA-256 is stored (`password_resets`); it works once, for 30 minutes, and using it drops the account's other links.
+- **By the coach**: **Reset password** next to the account on **Team** gives a new password to pass on in person.
 
-**Throttling.** Wrong passwords are capped per username from one network (5 in 15 minutes), per username from everywhere (50) and per network (20), and so are wrong invite codes; account creation is capped too (`src/auth/rate-limit.ts`). The tight cap is per username and network, so someone guessing at the coach's username locks out only themselves; the network limits leave room for a whole team signing up at one practice.
+Either way the account is signed out everywhere; after the coach's reset it can change the password once signed back in.
+
+**Throttling.** Wrong passwords are capped per username from one network (5 in 15 minutes), per username from everywhere (50) and per network (20), and so are wrong invite codes; account creation, reset link requests (per network, per name typed and per account) and confirmation emails are capped too (`src/auth/rate-limit.ts`). The tight cap is per username and network, so someone guessing at the coach's username locks out only themselves; the network limits leave room for a whole team signing up at one practice.
 
 **Sessions.** A sign-in lasts 90 days on that browser, in a signed, HttpOnly cookie.
 "Sign out" ends it: in the header on a wide screen, and on the account page (where a phone finds it).
@@ -272,6 +283,21 @@ Changing `AUTH_SECRET` signs everyone out.
 
 **Local development.** With `AUTH_SECRET` unset, `npm run dev` also offers "sign in as" the coach or any player on the sign-in page.
 It never turns on in production, where a missing `AUTH_SECRET` keeps everyone signed out and the sign-in page says so.
+
+### Email
+
+An account may add an email on its account page, or when it is made; only the account itself ever sees it (not the coach, an admin or other players).
+Saving it mails a link to confirm it, and reset links go only to a confirmed email.
+Confirmed emails are unique; one typed but not yet confirmed blocks nobody and tells nobody it is in use.
+
+Email is sent through `src/email/` (one file per provider, like `src/llm/`): `EMAIL_PROVIDER=resend` calls Resend's HTTP API, and `mock` writes each email, link included, to the server log.
+Local development and the end-to-end run need no keys: they use the mock, and the run reads the last email from `GET /api/auth/dev/mail` (development sign-in only).
+In production without a working provider, the mock sends nothing and nothing offers an email: the sign-in page keeps "Ask your coach to reset it".
+
+To send real email:
+1. In Resend, add a domain you own (a subdomain such as `mail.films.example.com` works), copy its DNS records (DKIM and SPF) into your DNS host, and wait until Resend shows it verified.
+2. Create an API key with sending access.
+3. In Vercel, add `RESEND_API_KEY`, `EMAIL_FROM` (an address on the verified domain) and, if the site is not on its Vercel production domain, `APP_URL`; then redeploy.
 
 ### Setting it up (Vercel)
 
