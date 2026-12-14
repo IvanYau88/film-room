@@ -634,6 +634,25 @@ test("same name on two boxes is settled in one click", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("likely swaps name the players, never a track number", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const summary = page.locator("summary", { hasText: "Crossings" });
+  const load = page.getByRole("button", { name: "Likely swaps in the film" });
+  await expect(async () => {
+    if (!(await load.isVisible())) await summary.click();
+    await expect(load).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await load.click();
+  const list = page.getByRole("list", { name: "Likely swaps" });
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list).not.toContainText(/track \d/i);
+  await checkPage(page, "likely-swaps");
+  expect(errors).toEqual([]);
+});
+
 test("game film: the other team is marked by shirt colour in one click", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

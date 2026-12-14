@@ -44,6 +44,8 @@ const source: TrackingSource = {
         estimate: true,
       })),
     };
+    // A crossing of the named track 1 with another that tracker reid thought swapped, for "Likely swaps in the film".
+    header.swap_checks = [{ a: 1, b: 14, start_t: 4, end_t: 5, ratio: 0.3 }];
     return header;
   },
   // The fixture predates person outlines: every detected box gets an oval one, as the tracker would write it.

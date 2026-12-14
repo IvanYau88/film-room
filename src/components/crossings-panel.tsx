@@ -60,7 +60,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
     void onClearScope(w.trackId, scope, at)
       .then(() => {
         setShirts((s) => (s ? { ...s, flagged: s.flagged.filter((x) => shirtKey(x) !== shirtKey(w)) } : s));
-        setConflictNote(`Cleared ${name} from track ${w.trackId}.`);
+        setConflictNote(`Cleared ${name} from the box in the other team\u2019s shirt at ${formatTime(w.startT)}.`);
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not clear the name"))
       .finally(() => setBusy(false));
@@ -131,7 +131,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
     }
   };
 
-  const who = (playerId: string | null, trackId: number) => (playerId ? (names.get(playerId) ?? "Unknown") : `track ${trackId}`);
+  const who = (playerId: string | null) => (playerId ? (names.get(playerId) ?? "Unknown") : "unnamed player");
   const key = (c: Crossing) => `${c.a}:${c.b}:${c.startT}`;
   const rows = answer && answer.forShot === shot?.start ? answer.crossings.filter((c) => !done.has(key(c))) : [];
 
@@ -296,7 +296,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
               <li key={swapKey(s)} className="flex flex-wrap items-center gap-2 rounded-lg border border-coaching/60 p-2">
                 <span className="tnum font-mono text-muted-foreground">{formatTime(s.startT)}</span>
                 <span className="font-medium">
-                  {who(s.playerA, s.a)} × {who(s.playerB, s.b)}
+                  {who(s.playerA)} × {who(s.playerB)}
                 </span>
                 <span className="text-xs text-muted-foreground">{Math.round((1 - s.ratio) * 100)}% sure</span>
                 <span className="ml-auto flex flex-wrap justify-end gap-1.5">
@@ -321,7 +321,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
                           .then(() => {
                             setSwapDone((d) => new Set(d).add(swapKey(s)));
                             setSwapped(
-                              `Swapped ${who(s.playerA, s.a)} and ${who(s.playerB, s.b)} ${side} ${formatTime(s.checkT)}.`,
+                              `Swapped ${who(s.playerA)} and ${who(s.playerB)} ${side} ${formatTime(s.checkT)}.`,
                             );
                             // Show the result where the names changed.
                             onGo(side === "after" ? s.checkT + 0.5 : Math.max(0, s.startT - 1));
@@ -358,7 +358,7 @@ export function CrossingsPanel({ filmId, shot, names, onGo, onSwap, onNamesChang
               <li key={key(c)} className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2">
                 <span className="tnum font-mono text-muted-foreground">{formatTime(c.startT)}</span>
                 <span className="font-medium">
-                  {who(c.playerA, c.a)} × {who(c.playerB, c.b)}
+                  {who(c.playerA)} × {who(c.playerB)}
                 </span>
                 <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                   <Button variant="outline" type="button" onClick={() => onGo(c.checkT)} title="Pause just after they come apart">
