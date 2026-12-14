@@ -57,6 +57,14 @@ export async function allowSignUp(store: RateLimitStore, username: string, ip: s
   return byUsername <= LIMITS.signUpPerUsername.max && byIp <= LIMITS.signUpPerIp.max;
 }
 
+/**
+ * Forget the wrong passwords counted against `username`, from everywhere and from `ip`: an emailed reset
+ * proves the account is theirs, and someone locked out by their own guesses is who asks for one.
+ */
+export async function clearWrongPasswords(store: RateLimitStore, username: string, ip: string): Promise<void> {
+  await Promise.all([store.rateLimitReset(`wrong-password:username:${username}`), store.rateLimitReset(`wrong-password:username-ip:${username}:${ip}`)]);
+}
+
 export type Checked = "right" | "wrong" | "blocked";
 
 /** What is being checked: passwords and team codes are counted separately. */

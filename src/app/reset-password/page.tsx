@@ -27,7 +27,7 @@ export default async function ResetPasswordPage({ searchParams }: Props) {
       ) : (
         <p className="mt-2 text-muted-foreground">
           This link has expired or was already used.{" "}
-          <Link href="/forgot-password" className="font-medium text-primary underline-offset-4 hover:underline">
+          <Link href="/forgot-password" className="whitespace-nowrap font-medium text-primary underline-offset-4 hover:underline">
             Ask for a new link
           </Link>
         </p>

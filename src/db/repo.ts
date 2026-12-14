@@ -1714,7 +1714,9 @@ export function createRepo(db: Db) {
       return rows.flatMap((r) => (r.email ? [{ id: r.id, username: r.username, email: r.email }] : []));
     },
 
-    async createPasswordReset(accountId: string, tokenHash: string, expiresAt: Date): Promise<void> {
+    /** A new reset link; the account's expired ones go, so links never asked for again do not pile up. */
+    async createPasswordReset(accountId: string, tokenHash: string, expiresAt: Date, now: Date = new Date()): Promise<void> {
+      await db.delete(passwordResets).where(and(eq(passwordResets.accountId, accountId), lte(passwordResets.expiresAt, now)));
       await db.insert(passwordResets).values({ accountId, tokenHash, expiresAt });
     },
 

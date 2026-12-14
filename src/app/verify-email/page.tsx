@@ -25,7 +25,7 @@ export default async function VerifyEmailPage({ searchParams }: Props) {
       <h1 className="text-2xl font-semibold tracking-tight">Confirm your email</h1>
       {link && token && current && own?.verified ? (
         <p className="mt-2 text-muted-foreground">
-          <span className="font-medium break-all text-foreground">{link.email}</span> is confirmed. If you forget your password, you can reset it from the sign-in page.
+          <span className="font-medium [overflow-wrap:anywhere] text-foreground">{link.email}</span> is confirmed. If you forget your password, you can reset it from the sign-in page.
         </p>
       ) : link && token && current ? (
         <div className="mt-5">

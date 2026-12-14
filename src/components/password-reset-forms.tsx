@@ -126,7 +126,7 @@ export function ConfirmEmailForm({ token, email }: { token: string; email: strin
       ) : (
         <>
           <p className="text-sm">
-            Use <span className="font-medium break-all">{email}</span> for password reset links?
+            Use <span className="font-medium [overflow-wrap:anywhere]">{email}</span> for password reset links?
           </p>
           <Button type="button" className="w-full" disabled={busy} onClick={() => void confirm()}>
             {busy ? "Confirming..." : "Confirm email"}

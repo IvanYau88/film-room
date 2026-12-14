@@ -112,12 +112,12 @@ describe("an account's email", () => {
 
   it("can be added, changed and removed on the account page; a change needs confirming again", async () => {
     const { id } = await confirmed("first@example.com");
-    expect(await json(saveEmail(post({ email: "first@example.com" })))).toEqual({ email: "first@example.com", verified: true });
+    expect(await json(saveEmail(post({ email: "first@example.com", password: "first password" })))).toEqual({ email: "first@example.com", verified: true });
     const oldLink = await lastLink("verify-email");
-    expect(await json(saveEmail(post({ email: "Second@Example.com" })))).toEqual({ email: "second@example.com", verified: false });
+    expect(await json(saveEmail(post({ email: "Second@Example.com", password: "first password" })))).toEqual({ email: "second@example.com", verified: false });
     expect(lastMockEmail()?.to).toBe("second@example.com");
     expect(await json(verify(post({ token: oldLink })))).toEqual({ error: "This link is for an email the account no longer uses." });
-    expect(await json(saveEmail(post({ email: "" })))).toEqual({ email: null, verified: false });
+    expect(await json(saveEmail(post({ email: "", password: "first password" })))).toEqual({ email: null, verified: false });
     expect(await repo.getOwnEmail(id)).toEqual({ email: null, verified: false });
   });
 
@@ -132,14 +132,20 @@ describe("an account's email", () => {
   it("can be typed by two accounts, but only the first to confirm it keeps it, and typing it tells nobody", async () => {
     await confirmed("shared@example.com");
     await account();
-    expect(await json(saveEmail(post({ email: "shared@example.com" })))).toEqual({ email: "shared@example.com", verified: false });
+    expect(await json(saveEmail(post({ email: "shared@example.com", password: "first password" })))).toEqual({ email: "shared@example.com", verified: false });
     expect(await json(verify(post({ token: await lastLink("verify-email") })))).toEqual({ error: "This email is already confirmed on another account." });
+  });
+
+  it("takes the account's current password, since the email can reset it", async () => {
+    const { id } = await account();
+    expect(await json(saveEmail(post({ email: "thief@example.com", password: "a wrong guess" })))).toEqual({ error: "Your password is not right" });
+    expect(await repo.getOwnEmail(id)).toEqual({ email: null, verified: false });
   });
 
   it("confirmation emails are capped per account", async () => {
     await account();
-    for (let i = 0; i < 5; i++) expect(await status(saveEmail(post({ email: `try${i}@example.com` })))).toBe(200);
-    expect(await json(saveEmail(post({ email: "try9@example.com" })))).toEqual({ error: "Too many confirmation emails just now. Wait an hour, then try again." });
+    for (let i = 0; i < 5; i++) expect(await status(saveEmail(post({ email: `try${i}@example.com`, password: "first password" })))).toBe(200);
+    expect(await json(saveEmail(post({ email: "try9@example.com", password: "first password" })))).toEqual({ error: "Too many confirmation emails just now. Wait an hour, then try again." });
   });
 });
 
@@ -174,6 +180,15 @@ describe("forgot password", () => {
     expect(await json(reset(post({ token: older, password: "another password" })))).toEqual(gone);
   });
 
+  it("lifts a lockout from wrong passwords, since the locked-out owner is who asks for a link", async () => {
+    const { username } = await confirmed("locked@example.com");
+    for (let i = 0; i < 6; i++) await signInStatus(username, `wrong guess ${i}`);
+    expect(await signInStatus(username, "first password")).toBe(429);
+    await forgot(post({ identifier: username }));
+    expect(await json(reset(post({ token: await lastLink("reset-password"), password: "unlocked password" })))).toEqual({ changed: true });
+    expect(await signInStatus(username, "unlocked password")).toBe(200);
+  });
+
   it("a link stops working after 30 minutes", async () => {
     const { username } = await confirmed("slow@example.com");
     await forgot(post({ identifier: username }));
@@ -187,7 +202,7 @@ describe("forgot password", () => {
     const { username } = await confirmed("old.inbox@example.com");
     await forgot(post({ identifier: username }));
     const token = await lastLink("reset-password");
-    await saveEmail(post({ email: "new.inbox@example.com" }));
+    await saveEmail(post({ email: "new.inbox@example.com", password: "first password" }));
     expect(await status(reset(post({ token, password: "stolen password" })))).toBe(400);
   });
 
