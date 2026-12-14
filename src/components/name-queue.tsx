@@ -127,7 +127,7 @@ export function QueueCard({
   onOpponent: () => void;
 }) {
   const name = (id: string) => names.get(id) ?? "Unknown";
-  const head = `${formatTime(item.startT)} · track ${item.trackId}`;
+  const head = formatTime(item.startT);
   // S skips any item; on a check, Enter is "Looks right" and N is "Not <name>". A name's Enter, N and 1 to 3
   // are the "Who is this?" panel's, which knows the names it offers.
   useNamingKeys(
