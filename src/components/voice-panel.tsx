@@ -6,8 +6,10 @@ import type { AgentEvent } from "@/agent/types";
 import type { Player } from "@/lib/types";
 import type { SpeechProviderId } from "@/voice/provider";
 import type { VoiceStatus } from "@/voice/use-voice-agent";
-import { btn, field, MicIcon } from "./ui";
+import { MicIcon } from "@/components/tags";
 import { Fold } from "./fold";
+import { Button } from "@/components/ui/button";
+import { Input, NativeSelect } from "@/components/ui/input";
 
 interface Props {
   status: VoiceStatus;
@@ -58,20 +60,21 @@ export function MicButton({
           ? "Voice"
           : "Start voice tagging";
   return (
-    <button
+    <Button
+      variant={on ? "default" : busy ? "outline" : "default"}
       type="button"
       onClick={onToggle}
       aria-pressed={on}
       disabled={status === "connecting" || (disabled && status === "idle")}
       title={busy ? "Cancel loading" : "Toggle voice tagging (M)"}
-      className={on ? "btn-primary border-transparent bg-negative text-negative-ink shadow-none hover:bg-negative" : busy ? "btn font-semibold" : "btn-primary"}
+      className={on ? "bg-negative text-negative-ink shadow-none hover:bg-negative" : "font-semibold"}
     >
       <span className="relative grid place-items-center">
         {on && <span aria-hidden className="absolute size-7 animate-ping rounded-full bg-negative-ink/30 motion-reduce:animate-none" />}
         <MicIcon className="relative size-4" />
       </span>
       <span className="tnum">{label}</span>
-    </button>
+    </Button>
   );
 }
 
@@ -106,7 +109,7 @@ export function VoicePanel({
       title={<h2 className="text-base font-semibold">Voice tagging</h2>}
       actions={<MicButton status={status} loadPercent={loadPercent} disabled={unsupported !== null} onToggle={onToggle} />}
     >
-      <p className="mt-1 text-sm text-soft">
+      <p className="mt-1 text-sm text-muted-foreground">
         {listening
           ? "Listening. Talk about a play, name the player, and a clip is drafted for you."
           : "Talk through the film and clips are drafted for you to confirm. The agent only hears you, not the video."}
@@ -114,9 +117,9 @@ export function VoicePanel({
 
       {providers.length > 1 && (
         <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-soft">Speech recognition</span>
-          <select
-            className="min-h-10 field w-auto px-2.5 text-sm text-ink disabled:opacity-50"
+          <span className="text-muted-foreground">Speech recognition</span>
+          <NativeSelect
+            className="w-auto px-2.5 text-sm"
             value={provider}
             disabled={!idle}
             onChange={(e) => onSelectProvider(e.target.value as SpeechProviderId)}
@@ -126,7 +129,7 @@ export function VoicePanel({
                 {p.label}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </label>
       )}
 
@@ -138,7 +141,7 @@ export function VoicePanel({
 
       {loading && (
         <div className="mt-3 text-sm" aria-live="polite">
-          <p className="text-soft">
+          <p className="text-muted-foreground">
             {loadPercent === null
               ? "Preparing the speech model..."
               : "Downloading the speech model. This happens once; your browser keeps it for next time."}
@@ -149,10 +152,10 @@ export function VoicePanel({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={loadPercent ?? undefined}
-            className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-2"
+            className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
           >
             <div
-              className={`h-full rounded-full bg-accent transition-[width] ${loadPercent === null ? "w-1/3 animate-pulse motion-reduce:animate-none" : ""}`}
+              className={`h-full rounded-full bg-primary transition-[width] ${loadPercent === null ? "w-1/3 animate-pulse motion-reduce:animate-none" : ""}`}
               style={loadPercent === null ? undefined : { width: `${loadPercent}%` }}
             />
           </div>
@@ -169,19 +172,19 @@ export function VoicePanel({
       )}
 
       {(listening || interim || heard.length > 0) && (
-        <div className="mt-3 rounded-lg bg-surface-2 p-2.5 text-sm" aria-live="polite">
+        <div className="mt-3 rounded-lg bg-muted p-2.5 text-sm" aria-live="polite">
           {heard.slice(-2).map((h, i) => (
-            <p key={i} className="text-soft">
+            <p key={i} className="text-muted-foreground">
               Heard: {h}
             </p>
           ))}
           {interim && <p className="italic">{interim}</p>}
-          {listening && !interim && heard.length === 0 && <p className="text-soft">Say something about the play you just watched...</p>}
-          {processing > 0 && <p className="mt-1 font-medium text-accent">Working on it...</p>}
+          {listening && !interim && heard.length === 0 && <p className="text-muted-foreground">Say something about the play you just watched...</p>}
+          {processing > 0 && <p className="mt-1 font-medium text-primary">Working on it...</p>}
         </div>
       )}
 
-      <p className="mt-3 text-xs text-soft">
+      <p className="mt-3 text-xs text-muted-foreground">
         Voice commands: &ldquo;undo&rdquo;, &ldquo;make that clip longer&rdquo;, &ldquo;mark that for Joel&rdquo;.
       </p>
 
@@ -195,22 +198,22 @@ export function VoicePanel({
           }
         }}
       >
-        <input
-          className={field}
+        <Input
+         
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Or type it: Joel cut deep early, great timing."
           aria-label="Type a comment instead of speaking"
         />
-        <button type="submit" className={btn} disabled={!text.trim() || processing > 0}>
+        <Button variant="outline" type="submit" disabled={!text.trim() || processing > 0}>
           Send
-        </button>
+        </Button>
       </form>
 
       {activity.length > 0 && (
         <ul className="mt-3 space-y-1.5" aria-live="polite" aria-label="Agent activity">
           {activity.map(({ id, event }) => (
-            <li key={id} className="rounded-lg border border-line px-2.5 py-1.5 text-sm">
+            <li key={id} className="rounded-lg border border-border px-2.5 py-1.5 text-sm">
               {describeEvent(event, nameOf)}
             </li>
           ))}

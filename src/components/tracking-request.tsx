@@ -5,7 +5,7 @@ import { usePollEffect } from "@/hooks/use-poll";
 import { api } from "@/lib/api";
 import { isRequestActive, type TrackingRequestInfo, type TrackingRequestState, type TrackingRunInfo } from "@/tracking/types";
 import { percent, throwsMissing } from "./tracking-summary";
-import { btn, btnPrimary } from "./ui";
+import { Button } from "@/components/ui/button";
 
 /** How often the review screen asks for a request's progress while it is active. */
 const POLL_MS = 3000;
@@ -146,13 +146,13 @@ export function TrackingRequest({ filmId, run, disabled, state, problem, onState
                 : request.status === "ready"
                   ? "font-medium text-positive"
                   : active
-                    ? "font-medium text-ink"
-                    : "text-soft"
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground"
             }
           >
             {requestLine(request, helperOnline, run)}
           </p>
-          {active && request.includeThrows && <p className="text-soft">Throws included: the helper also tracks the disc, which adds tracking time.</p>}
+          {active && request.includeThrows && <p className="text-muted-foreground">Throws included: the helper also tracks the disc, which adds tracking time.</p>}
           {working && (
             <div
               role="progressbar"
@@ -160,10 +160,10 @@ export function TrackingRequest({ filmId, run, disabled, state, problem, onState
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={request.progress === null ? undefined : Math.round(request.progress * 100)}
-              className="h-2 w-full max-w-md overflow-hidden rounded-full bg-surface-2"
+              className="h-2 w-full max-w-md overflow-hidden rounded-full bg-muted"
             >
               <div
-                className={`h-full rounded-full bg-accent transition-[width] duration-500 ${request.progress === null ? "animate-pulse" : ""}`}
+                className={`h-full rounded-full bg-primary transition-[width] duration-500 ${request.progress === null ? "animate-pulse" : ""}`}
                 style={{ width: `${Math.round((request.progress ?? 1) * 100)}%` }}
               />
             </div>
@@ -171,19 +171,19 @@ export function TrackingRequest({ filmId, run, disabled, state, problem, onState
         </>
       )}
       {active ? (
-        <button type="button" className={btn} disabled={busy} onClick={() => void cancel()}>
+        <Button variant="outline" type="button" disabled={busy} onClick={() => void cancel()}>
           Cancel
-        </button>
+        </Button>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={hasRun ? btn : btnPrimary} disabled={busy || disabled} onClick={() => void queue()}>
+          <Button variant={hasRun ? "outline" : "default"} type="button" disabled={busy || disabled} onClick={() => void queue()}>
             {hasRun ? "Track again" : "Track this film"}
-          </button>
+          </Button>
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={includeThrows} disabled={busy || disabled} onChange={(e) => setIncludeThrows(e.target.checked)} />
             Include throws
           </label>
-          <span className="text-soft">
+          <span className="text-muted-foreground">
             {includeThrows ? "Also tracks the disc, which adds tracking time. " : ""}The helper on your PC downloads the film from YouTube, tracks it on its graphics card and uploads the result.
           </span>
         </div>

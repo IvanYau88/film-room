@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TrackEnds, TrackLabel } from "./labels";
 import { DEFAULT_LINKS } from "./links";
-import { evaluateLooks, fitTransform, learnLooks, lookSamples, shotAt, symmetricEigen } from "./look-metric";
+import { DEFAULT_LOOK_METRIC, evaluateLooks, fitTransform, learnLooks, lookSamples, shotAt, symmetricEigen } from "./look-metric";
 
 /** A seeded uniform generator, so the synthetic looks are the same on every run. */
 function rng(seed: number) {
@@ -106,5 +106,21 @@ describe("look metric", () => {
     const e = evaluateLooks(samples, () => null);
     expect(e.queries).toBe(8);
     expect(fitTransform(samples.slice(0, 3))).toBeNull();
+  });
+});
+
+describe("fitTransform with lda", () => {
+  it("stretches the looks apart along the way two players differ, and leaves the app's whitening alone without it", () => {
+    const samples = [
+      ...[0, 1, 2].map((k) => ({ playerId: "a", shot: k, look: [0 + k * 0.1, 0, k * 0.05] })),
+      ...[0, 1, 2].map((k) => ({ playerId: "b", shot: k, look: [1 + k * 0.1, 0.02 * k, 0] })),
+      ...[0, 1, 2].map((k) => ({ playerId: "c", shot: k, look: [0.5, 1 + k * 0.1, 0.03 * k] })),
+      ...[0, 1, 2].map((k) => ({ playerId: "d", shot: k, look: [0.2 * k, 0.5, 1] })),
+    ];
+    const plain = fitTransform(samples, { ...DEFAULT_LOOK_METRIC, minPlayers: 2 })!;
+    expect(fitTransform(samples, { ...DEFAULT_LOOK_METRIC, minPlayers: 2, lda: null })).toEqual(plain);
+    const stretched = fitTransform(samples, { ...DEFAULT_LOOK_METRIC, minPlayers: 2, lda: 0.5 })!;
+    expect(stretched).not.toEqual(plain);
+    expect(stretched.flat().every(Number.isFinite)).toBe(true);
   });
 });

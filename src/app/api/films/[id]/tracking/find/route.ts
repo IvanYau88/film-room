@@ -2,14 +2,15 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
 import type { Repo } from "@/db/repo";
-import { findPlayer } from "@/tracking/find";
+import { acceptProblem, findPlayer } from "@/tracking/find";
 import { findNumbers, withJersey } from "@/tracking/numbers";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
-import { linkParamsFor, overlap } from "@/tracking/links";
+import { linkParamsFor } from "@/tracking/links";
 import { learnLooks } from "@/tracking/look-metric";
 import { requireAdmin } from "@/tracking/server";
 import type { FindList } from "@/tracking/types";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
+import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
 /** The film's run, or 404. */
 async function runOf(repo: Repo, filmId: string) {
@@ -21,13 +22,14 @@ async function runOf(repo: Repo, filmId: string) {
 /** The list for one player, in YouTube time. */
 async function listFor(repo: Repo, filmId: string, playerId: string): Promise<FindList> {
   const run = await runOf(repo, filmId);
-  const [ends, votes, allLabels, rejected, players] = await Promise.all([
+  const [ends, votes, allLabels, coachRejected, players] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.getJerseyVotes(run.id),
     repo.listTrackLabels(run.id),
     repo.listTrackRejections(run.id),
     repo.listPlayers(),
   ]);
+  const rejected = await rejectionsWithLines(repo, filmId, run, ends, coachRejected, players);
   const allTracks = withJersey(ends, votes);
   // A track marked "Not a player" is neither listed nor counted towards anyone's look.
   const tracks = visibleTracks(allTracks, notToName(run));
@@ -95,17 +97,8 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   if (body.reject.some((t) => !byId.has(t))) throw new HttpError(404, "A rejected track is not in this film's tracking");
   if (accept.some((t) => body.reject.includes(t.trackId)))
     throw new HttpError(400, "A track cannot be both accepted and rejected");
-  // A name the coach gave by hand is not overwritten by a list that may be out of date.
-  const named = accept.find((t) => labels.some((l) => l.trackId === t.trackId && l.playerId !== body.playerId));
-  if (named) throw new HttpError(409, `Track ${named.trackId} is already named as someone else`);
-  // A player is in one place at a time: accepted tracks may not overlap each other or the player's other names.
-  const elsewhere = labels.filter((l) => l.playerId === body.playerId);
-  for (const [i, t] of accept.entries()) {
-    const clash =
-      accept.slice(0, i).find((o) => overlap(o, t))?.trackId ??
-      elsewhere.find((l) => l.trackId !== t.trackId && l.startT <= t.lastT && t.firstT <= l.endT)?.trackId;
-    if (clash !== undefined) throw new HttpError(409, `Tracks ${clash} and ${t.trackId} are on screen at the same time`);
-  }
+  const problem = acceptProblem(body.playerId, accept, labels);
+  if (problem) throw new HttpError(409, problem);
   await repo.applyFindAll(
     run.id,
     body.playerId,

@@ -10,7 +10,7 @@ export function FilmPlayersSummary({ clips, roster }: { clips: readonly Clip[]; 
   return (
     <section aria-label="Players in this film" className="mt-4 text-sm">
       <h3 className="mb-1 font-medium">Players in this film&rsquo;s clips</h3>
-      <p className="text-soft" data-with-clips>
+      <p className="text-muted-foreground" data-with-clips>
         {withClips.map(({ player, count }, k) => (
           <span key={player.id}>
             {k > 0 && ", "}
@@ -19,7 +19,7 @@ export function FilmPlayersSummary({ clips, roster }: { clips: readonly Clip[]; 
         ))}
       </p>
       {without.length > 0 && (
-        <details className="mt-1 text-soft">
+        <details className="mt-1 text-muted-foreground">
           <summary className="cursor-pointer">
             No clips yet: {without.length} {without.length === 1 ? "player" : "players"}
           </summary>

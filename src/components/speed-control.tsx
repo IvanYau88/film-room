@@ -1,6 +1,7 @@
 "use client";
 
 import { storedSetting, useStoredSetting } from "./stored-setting";
+import { segmentGroupClass, segmentItemClass } from "@/components/ui/segmented";
 
 /** Playback speeds offered, slowest first; YouTube supports each of these on every video. */
 export const SPEEDS = [0.25, 0.5, 1] as const;
@@ -21,14 +22,14 @@ export function useSpeed(): Speed {
 export function SpeedControl() {
   const [speed, setSpeed] = useStoredSetting(speedSetting, 1);
   return (
-    <div className="flex items-center gap-1 rounded-lg border border-line p-0.5 text-sm" role="group" aria-label="Speed">
+    <div className={segmentGroupClass} role="group" aria-label="Speed">
       {SPEEDS.map((s) => (
         <button
           key={s}
           type="button"
           aria-pressed={speed === s}
           onClick={() => setSpeed(s)}
-          className={`rounded-md px-2 py-1 font-medium tabular-nums transition-colors ${speed === s ? "bg-accent text-accent-ink" : "text-soft hover:text-ink"}`}
+          className={segmentItemClass(speed === s, "px-2 tabular-nums")}
         >
           {s === 1 ? "1×" : `${s}×`}
         </button>

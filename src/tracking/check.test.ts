@@ -145,6 +145,21 @@ describe("runCheck", () => {
     expect(there.wrongSec).toBeCloseTo(0);
   });
 
+  it("asks Only these players this point once a moment is all named, and the coach says Yes only when nobody else played", () => {
+    const two = [track(1, 0, 10, 0.2, 0.5), track(2, 10.5, 20, 0.2, 0.5), track(4, 0, 10, 0.8, 0.5), track(5, 10.5, 20, 0.8, 0.5)];
+    const names = two.map((t) => label(t.trackId, t.trackId <= 2 ? "ana" : "bo", t.firstT, t.lastT));
+    const clicks = (tr: TrackEnds[], tl: TrackLabel[], pointPlayers: boolean) => {
+      const s = runCheck(tr, tl, [], ASPECT, [], DEFAULT_LINKS, { budget: Infinity, setMinLogOdds: null, pointPlayers });
+      expect(s.wrongSec).toBe(0);
+      return s.clicks;
+    };
+    expect(clicks(two, names, true)).toBe(clicks(two, names, false) + 1);
+    // Cy played the point too, after the moment the app offers: the coach turns it down, at no cost.
+    const three = [...two, track(9, 12, 20, 0.5, 0.9)];
+    const withCy = [...names, label(9, "cy", 12, 20)];
+    expect(clicks(three, withCy, true)).toBe(clicks(three, withCy, false));
+  });
+
   it("offers only each point's line", () => {
     // Bo plays the first point only; Ana both, looking the same in both. A cut at 15 s makes two points.
     const cut = [15];
@@ -173,3 +188,4 @@ describe("runCheck", () => {
     expect(without.wrongSec).toBeCloseTo(0);
   });
 });
+

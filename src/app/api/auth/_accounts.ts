@@ -1,5 +1,8 @@
+import { after } from "next/server";
 import { z } from "zod";
 import type { AuthConfig } from "@/auth/config";
+import { createEmailToken, EMAIL_MAX, verifyEmailMessage } from "@/auth/email";
+import { createMailer, emailConfig } from "@/email";
 import { normalizeUsername, PASSWORD_MAX, USERNAME_MAX } from "@/auth/passwords";
 import { limitedCheck } from "@/auth/rate-limit";
 import { roleForCode } from "@/auth/team-codes";
@@ -13,6 +16,8 @@ export const credentialsSchema = z.object({
   password: z.string().max(PASSWORD_MAX),
   /** A team invite or the coach setup code: typed, or carried in from an invite link. */
   code: z.string().max(200).optional(),
+  /** Sign-up only, optional: an email to confirm, for password reset links. */
+  email: z.string().max(EMAIL_MAX + 50).optional(),
 });
 
 /**
@@ -33,4 +38,16 @@ export async function checkTeamCode(repo: Repo, config: AuthConfig, username: st
 
 export function requireSecret(config: AuthConfig): void {
   if (!config.secret) throw new HttpError(503, "Sign-in is not set up on this server");
+}
+
+/**
+ * Mail the link confirming `email` for `account`, once the response has gone: how long a send takes must not
+ * hold up the page, and a failed send is logged for whoever runs the site, not shown as an error.
+ */
+export function mailConfirmation(account: { id: string; username: string }, email: string, secret: string): void {
+  const mailer = createMailer();
+  const { appUrl } = emailConfig();
+  if (!mailer || !appUrl) return;
+  const link = `${appUrl}/verify-email?token=${createEmailToken(account.id, email, secret)}`;
+  after(() => mailer.send({ to: email, ...verifyEmailMessage(account.username, link) }).catch((error) => console.error("confirmation email not sent", error)));
 }

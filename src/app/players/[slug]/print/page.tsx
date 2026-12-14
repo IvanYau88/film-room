@@ -30,25 +30,25 @@ export default async function PrintSheet({ params }: Params) {
   return (
     <article className="mx-auto max-w-2xl print:max-w-none print:text-black">
       <div className="mb-4 flex items-start justify-between gap-3 print:hidden">
-        <Link href={`/players/${slug}`} className="text-sm text-soft underline underline-offset-2 hover:text-ink">
+        <Link href={`/players/${slug}`} className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">
           Back to clips
         </Link>
         <PrintButton />
       </div>
       <h1 className="text-3xl font-semibold tracking-tight">{page.player.name}</h1>
-      <p className="mt-1 text-soft print:text-black">
+      <p className="mt-1 text-muted-foreground print:text-black">
         {page.clips.length} {page.clips.length === 1 ? "clip" : "clips"}
       </p>
-      {groups.length === 0 && <p className="mt-6 text-soft">No clips yet.</p>}
+      {groups.length === 0 && <p className="mt-6 text-muted-foreground">No clips yet.</p>}
       {groups.map((g) => (
         <section key={g.tag} aria-label={TAG_LABELS[g.tag]} className="mt-6 break-inside-avoid-page">
-          <h2 className="border-b border-line pb-1 text-lg font-semibold print:border-black">
-            {TAG_LABELS[g.tag]} <span className="font-normal text-soft print:text-black">({g.clips.length})</span>
+          <h2 className="border-b border-border pb-1 text-lg font-semibold print:border-black">
+            {TAG_LABELS[g.tag]} <span className="font-normal text-muted-foreground print:text-black">({g.clips.length})</span>
           </h2>
           <ul className="mt-2 space-y-2">
             {g.clips.map((c) => (
               <li key={c.id} className="break-inside-avoid">
-                <p className="text-sm text-soft print:text-black">
+                <p className="text-sm text-muted-foreground print:text-black">
                   {c.film} · <span className="font-mono">{formatRange({ start: c.startSec, end: c.endSec })}</span>
                 </p>
                 <p>{c.note || "No note"}</p>

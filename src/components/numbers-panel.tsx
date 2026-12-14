@@ -5,7 +5,8 @@ import { useApi } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import type { Player } from "@/lib/types";
 import type { NumberSummary } from "@/tracking/numbers";
-import { btn } from "./ui";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 interface Props {
   filmId: string;
@@ -55,8 +56,8 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
     }
   }
   const readsInput = (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-soft">
-      <label className={`${btn} cursor-pointer whitespace-nowrap`}>
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <label className={cn(buttonVariants({ variant: "outline" }), "cursor-pointer whitespace-nowrap")}>
         {info?.hasReads ? "Replace number reads" : "Add number reads"}
         <input
           type="file"
@@ -79,9 +80,9 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
   if (!info.hasReads)
     return (
       <details data-fold="numbers" className="panel rounded-xl p-3 text-sm">
-        <summary className="cursor-pointer font-semibold text-ink">Name by number</summary>
+        <summary className="cursor-pointer font-semibold text-foreground">Name by number</summary>
         <div className="mt-2 space-y-2">
-          <p className="text-xs text-soft">No jersey numbers were read on this film yet.</p>
+          <p className="text-xs text-muted-foreground">No jersey numbers were read on this film yet.</p>
           {readsInput}
         </div>
       </details>
@@ -91,19 +92,19 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
 
   return (
     <details data-fold="numbers" className="panel rounded-xl p-3 text-sm" open={total > 0}>
-      <summary className="cursor-pointer font-semibold text-ink">
-        Name by number{total > 0 && <span className="font-normal text-soft"> ({total} {total === 1 ? "track" : "tracks"})</span>}
+      <summary className="cursor-pointer font-semibold text-foreground">
+        Name by number{total > 0 && <span className="font-normal text-muted-foreground"> ({total} {total === 1 ? "track" : "tracks"})</span>}
       </summary>
       <div className="mt-2 space-y-2">
         {info.numbered === 0 ? (
-          <p className="text-xs text-soft">
+          <p className="text-xs text-muted-foreground">
             Jersey numbers were read on this film. Add your players&rsquo; numbers on the Team page to get names from them.
           </p>
         ) : info.players.length === 0 ? (
-          <p className="text-xs text-soft">Every track showing a roster number is named.</p>
+          <p className="text-xs text-muted-foreground">Every track showing a roster number is named.</p>
         ) : (
           <>
-            <p className="text-xs text-soft">
+            <p className="text-xs text-muted-foreground">
               Tracks where a player&rsquo;s number was read on their back. Check them in Find all, then accept; nothing is
               named until you do.
             </p>
@@ -112,13 +113,13 @@ export function NumbersPanel({ filmId, roster, version, onFindAll }: Props) {
                 <li key={p.playerId} className="flex flex-wrap items-center gap-2">
                   <span className="min-w-10 font-semibold tabular-nums">#{p.number}</span>
                   <span className="min-w-0 flex-1 truncate">{names.get(p.playerId) ?? "Unknown"}</span>
-                  <span className="text-xs text-soft">
+                  <span className="text-xs text-muted-foreground">
                     {p.tracks} {p.tracks === 1 ? "track" : "tracks"}, {minutes(p.seconds)}
                     {p.ambiguous > 0 && `, ${p.ambiguous} unsure`}
                   </span>
-                  <button type="button" className={btn} onClick={() => onFindAll(p.playerId)}>
+                  <Button variant="outline" type="button" onClick={() => onFindAll(p.playerId)}>
                     Check
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>

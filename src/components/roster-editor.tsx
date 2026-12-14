@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { Player } from "@/lib/types";
 import { JERSEY_NUMBER, parseRosterLine } from "@/tracking/numbers";
-import { btn, btnDanger, btnPrimary, field } from "./ui";
+import { Button } from "@/components/ui/button";
+import { Input, Textarea } from "@/components/ui/input";
 
 function Row({ player, onChanged }: { player: Player; onChanged: () => void }) {
   const [name, setName] = useState(player.name);
@@ -32,9 +33,9 @@ function Row({ player, onChanged }: { player: Player; onChanged: () => void }) {
 
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_4rem_auto_auto] gap-2">
-      <input className={field} value={name} onChange={(e) => setName(e.target.value)} aria-label={`Name for ${player.name}`} maxLength={60} />
-      <input
-        className={field}
+      <Input value={name} onChange={(e) => setName(e.target.value)} aria-label={`Name for ${player.name}`} maxLength={60} />
+      <Input
+       
         value={number}
         onChange={(e) => setNumber(e.target.value)}
         placeholder="#"
@@ -42,9 +43,9 @@ function Row({ player, onChanged }: { player: Player; onChanged: () => void }) {
         aria-label={`Jersey number for ${player.name}`}
         maxLength={2}
       />
-      <button
+      <Button variant="outline"
         type="button"
-        className={btn}
+       
         disabled={!dirty}
         onClick={() =>
           call(() =>
@@ -56,10 +57,10 @@ function Row({ player, onChanged }: { player: Player; onChanged: () => void }) {
         }
       >
         Save
-      </button>
-      <button
+      </Button>
+      <Button variant="destructive"
         type="button"
-        className={btnDanger}
+       
         aria-label={`Remove ${player.name}`}
         onClick={() => {
           if (confirm(`Remove ${player.name}? Their clips stay on the films but are no longer linked to them, and their account waits for a new roster name.`)) {
@@ -68,7 +69,7 @@ function Row({ player, onChanged }: { player: Player; onChanged: () => void }) {
         }}
       >
         Remove
-      </button>
+      </Button>
       {error && (
         <p ref={errorRef} role="alert" className="col-span-full text-sm text-negative">
           {error}
@@ -101,10 +102,10 @@ export function RosterEditor({ players, team }: { players: Player[]; team?: stri
           }
         }}
       >
-        <input className={field} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={team ? `Add a ${team} player` : "Add a player"} aria-label={team ? `New ${team} player name` : "New player name"} maxLength={60} />
-        <button type="submit" className={btnPrimary} disabled={!newName.trim()}>
+        <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={team ? `Add a ${team} player` : "Add a player"} aria-label={team ? `New ${team} player name` : "New player name"} maxLength={60} />
+        <Button type="submit" disabled={!newName.trim()}>
           Add
-        </button>
+        </Button>
       </form>
       {error && (
         <p role="alert" className="text-sm text-negative">
@@ -152,17 +153,17 @@ export function AddTeam() {
         router.refresh();
       }}
     >
-      <input className={field} value={team} onChange={(e) => setTeam(e.target.value)} placeholder="Team name, e.g. Colorado" aria-label="Other team name" maxLength={60} />
-      <textarea
-        className={`${field} min-h-32`}
+      <Input value={team} onChange={(e) => setTeam(e.target.value)} placeholder="Team name, e.g. Colorado" aria-label="Other team name" maxLength={60} />
+      <Textarea
+        className="min-h-32"
         value={names}
         onChange={(e) => setNames(e.target.value)}
         placeholder="One player per line, with a jersey number if you like: Sam #23"
         aria-label="Players to add, one per line"
       />
-      <button type="submit" className={btnPrimary} disabled={busy || !team.trim() || list.length === 0}>
+      <Button type="submit" disabled={busy || !team.trim() || list.length === 0}>
         {busy ? "Adding..." : `Add ${list.length || ""} ${list.length === 1 ? "player" : "players"}`}
-      </button>
+      </Button>
       {error && (
         <p role="alert" className="text-sm text-negative">
           {error}

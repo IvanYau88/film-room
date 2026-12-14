@@ -5,7 +5,8 @@ import { useState, useSyncExternalStore } from "react";
 import { groupsOfFour } from "@/auth/code-format";
 import { api } from "@/lib/api";
 import type { TeamAccount } from "@/lib/types";
-import { btn, btnDanger, btnPrimary, field } from "./ui";
+import { Button } from "@/components/ui/button";
+import { Input, NativeSelect } from "@/components/ui/input";
 
 type RosterName = { id: string; name: string };
 
@@ -43,7 +44,7 @@ export function TeamAccess({
         <h2 id="team-login-heading" className="text-lg font-semibold tracking-tight">
           Team login
         </h2>
-        <p className="mt-1 text-soft">
+        <p className="mt-1 text-muted-foreground">
           Players make an account with a username and password, using your invite link. Then link each account to their name, and they see their own clips.
         </p>
       </div>
@@ -90,38 +91,38 @@ function InvitePanel({ invite }: { invite: string | null }) {
       <h3 className="font-medium">Invite link</h3>
       {invite ? (
         <>
-          <p className="mt-1 text-sm text-soft">
+          <p className="mt-1 text-sm text-muted-foreground">
             Send this to the team. Anyone with it can join as a player, but sees nothing until you link their account to a name below.
           </p>
           <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-            <input className={`${field} font-mono`} readOnly value={link} aria-label="Invite link" onFocus={(e) => e.currentTarget.select()} />
-            <button type="button" className={`${btnPrimary} shrink-0`} onClick={() => void copy()} disabled={!origin}>
+            <Input className="font-mono" readOnly value={link} aria-label="Invite link" onFocus={(e) => e.currentTarget.select()} />
+            <Button type="button" className="shrink-0" onClick={() => void copy()} disabled={!origin}>
               {copied ? "Copied" : "Copy link"}
-            </button>
+            </Button>
           </div>
-          <p className="mt-2 text-sm text-soft">
-            Or they type the code <span className="font-mono font-medium text-ink">{groupsOfFour(invite)}</span> when they make their account.
+          <p className="mt-2 text-sm text-muted-foreground">
+            Or they type the code <span className="font-mono font-medium text-foreground">{groupsOfFour(invite)}</span> when they make their account.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" className={btn} disabled={busy} onClick={() => void change("POST", "Make a new invite link? The current link stops working.")}>
+            <Button variant="outline" type="button" disabled={busy} onClick={() => void change("POST", "Make a new invite link? The current link stops working.")}>
               New link
-            </button>
-            <button
+            </Button>
+            <Button variant="destructive"
               type="button"
-              className={btnDanger}
+             
               disabled={busy}
               onClick={() => void change("DELETE", "Turn invites off? The link stops working. Players who already joined stay on the team.")}
             >
               Turn off invites
-            </button>
+            </Button>
           </div>
         </>
       ) : (
         <>
-          <p className="mt-1 text-sm text-soft">Invites are off. Make a link to let players join the team.</p>
-          <button type="button" className={`${btnPrimary} mt-3`} disabled={busy} onClick={() => void change("POST", null)}>
+          <p className="mt-1 text-sm text-muted-foreground">Invites are off. Make a link to let players join the team.</p>
+          <Button type="button" className="mt-3" disabled={busy} onClick={() => void change("POST", null)}>
             Create invite link
-          </button>
+          </Button>
         </>
       )}
       {error && (
@@ -144,7 +145,7 @@ function AccountList({ accounts, roster, selfId, admin }: { accounts: TeamAccoun
   return (
     <div className="panel rounded-2xl p-4">
       <h3 className="font-medium">Accounts</h3>
-      <p className="mt-1 text-sm text-soft">
+      <p className="mt-1 text-sm text-muted-foreground">
         {players === 0
           ? "No players have joined yet."
           : waiting > 0
@@ -152,7 +153,7 @@ function AccountList({ accounts, roster, selfId, admin }: { accounts: TeamAccoun
             : "Every player who joined is linked to a roster name."}
       </p>
       {accounts.length > 0 && (
-        <ul className="mt-3 divide-y divide-line">
+        <ul className="mt-3 divide-y divide-border">
           {sorted.map((a) => (
             <AccountRow
               key={a.id}
@@ -248,14 +249,14 @@ function AccountRow({
           <p className="truncate font-medium" title={account.username}>
             {account.username}
           </p>
-          <p className="text-sm text-soft">
+          <p className="text-sm text-muted-foreground">
             {account.role === "coach" ? (account.admin ? "Admin" : "Coach") : account.player ? "Player" : <span className="font-medium text-coaching">Needs a roster name</span>}
             {self && " (you)"}
           </p>
         </div>
         {account.role === "player" && (
-          <select
-            className="field sm:w-48 text-base sm:text-sm"
+          <NativeSelect
+            className="sm:w-48"
             value={account.player?.id ?? ""}
             disabled={busy}
             aria-label={`Roster name for ${account.username}`}
@@ -271,23 +272,23 @@ function AccountRow({
                 </option>
               );
             })}
-          </select>
+          </NativeSelect>
         )}
         {(canSetAdmin || (!self && canManage)) && (
           <div className="flex flex-wrap gap-2">
             {canSetAdmin && (
-              <button type="button" className={btn} disabled={busy} onClick={() => setAdmin(!account.admin)}>
+              <Button variant="outline" type="button" disabled={busy} onClick={() => setAdmin(!account.admin)}>
                 {account.admin ? "Make coach" : "Make admin"}
-              </button>
+              </Button>
             )}
             {!self && canManage && (
               <>
-                <button type="button" className={btn} disabled={busy} onClick={reset}>
+                <Button variant="outline" type="button" disabled={busy} onClick={reset}>
                   Reset password
-                </button>
-                <button type="button" className={btnDanger} disabled={busy} onClick={remove} aria-label={`Take ${account.username} off the team`}>
+                </Button>
+                <Button variant="destructive" type="button" disabled={busy} onClick={remove} aria-label={`Take ${account.username} off the team`}>
                   Remove
-                </button>
+                </Button>
               </>
             )}
           </div>

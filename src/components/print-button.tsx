@@ -1,11 +1,11 @@
 "use client";
 
-import { btnPrimary } from "./ui";
+import { Button } from "@/components/ui/button";
 
 export function PrintButton() {
   return (
-    <button type="button" className={`${btnPrimary} print:hidden`} onClick={() => window.print()}>
+    <Button type="button" className="print:hidden" onClick={() => window.print()}>
       Print
-    </button>
+    </Button>
   );
 }

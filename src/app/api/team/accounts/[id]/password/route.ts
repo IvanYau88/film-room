@@ -5,7 +5,8 @@ import { getRepo } from "@/db";
 import { HttpError, isUuid, route, type Ctx } from "../../../../_lib";
 
 /**
- * Coach: reset a team member's forgotten password, since no email is ever sent. Answers with a new
+ * Coach: reset a team member's forgotten password, for an account with no confirmed email or a site that
+ * sends none. Answers with a new
  * password, shown to the coach once, to pass on in person; the account is signed out everywhere and can
  * change the password on its account page.
  */

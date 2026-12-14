@@ -3,8 +3,9 @@
 import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
 import { throwerAlternatives, throwStatus, type Throw, type ThrowCandidate, type ThrowStatus } from "@/tracking/throws";
-import { btn, btnPrimary } from "./ui";
 import { Fold, ResizableList } from "./fold";
+import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/input";
 
 interface Props {
   throws: Throw[];
@@ -19,14 +20,17 @@ interface Props {
   onPickThrower: (t: Throw, pick: number | { playerId: string } | null) => void;
   /** Set who caught it from the roster, "incomplete", or null to go back to the tracker's guess. */
   onPickReceiver: (t: Throw, receiver: { playerId: string } | "incomplete" | null) => void;
-  /** Whoever names players on the video (an admin): a coach picks the players from the lists only. */
+  /**
+   * An admin, who gets the film ready: names players on the video and corrects who threw and caught each
+   * throw. A coach reads the throws and drafts their clips.
+   */
   canNameBoxes: boolean;
 }
 
 const STATUS_TEXT: Record<ThrowStatus, string> = {
   drafted: "Drafted",
   ready: "Ready to draft",
-  "needs-names": "Pick the players",
+  "needs-names": "Players not named yet",
   "no-players": "No players near the disc",
 };
 
@@ -47,52 +51,52 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
       label="Throws"
       title={
         <h2 className="text-base font-semibold">
-          Throws <span className="font-normal text-soft">({throws.length})</span>
+          Throws <span className="font-normal text-muted-foreground">({throws.length})</span>
         </h2>
       }
       actions={
-        <button type="button" className={btnPrimary} disabled={busy || ready === 0} onClick={onDraft}>
+        <Button type="button" disabled={busy || ready === 0} onClick={onDraft}>
           {ready === 0 ? "No throws to draft" : `Draft ${ready} clip${ready === 1 ? "" : "s"}`}
-        </button>
+        </Button>
       }
     >
-      <p className="mt-1 text-xs text-soft">
+      <p className="mt-1 text-xs text-muted-foreground">
         Found from the disc&apos;s motion, so some are missed and a few are not throws. A clip is drafted only when both
-        players are named: {canNameBoxes ? "open a throw and click a box to name someone" : "pick them from the lists"}. The tracker&apos;s best guess at the thrower comes
-        first, with the other likely throwers offered next to it: pick one if it is them. The receiver is often wrong (the
-        tracker loses the disc in the catch), so set it from the list when it is.
+        players are named.
+        {canNameBoxes &&
+          " Open a throw and click a box to name someone. The tracker's best guess at the thrower comes first, with the other likely throwers offered next to it: pick one if it is them. The receiver is often wrong (the tracker loses the disc in the catch), so set it from the list when it is."}
       </p>
       <div className="mt-2">
         <ResizableList id="throws" label="throws">
-          <ul className="divide-y divide-line text-sm">
+          <ul className="divide-y divide-border text-sm">
             {throws.map((t, i) => {
               const status = statuses[i]!;
               // Picking an unnamed candidate helps only someone who can then name it.
-              const alternatives = status === "drafted" ? [] : throwerAlternatives(t).filter((c) => canNameBoxes || c.playerId);
+              const alternatives = status === "drafted" || !canNameBoxes ? [] : throwerAlternatives(t);
               return (
                 <li key={t.flightId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-                  <button type="button" className="tnum font-mono text-accent underline" onClick={() => onPlay(t)} title="Play this throw">
+                  <button type="button" className="tnum font-mono text-primary underline" onClick={() => onPlay(t)} title="Play this throw">
                     {formatTime(t.startSec)}
                   </button>
                   <span className="min-w-0 flex-1">
-                    <span className={t.thrower.playerId ? "font-medium" : "text-soft"}>{end(t.thrower)}</span>
+                    <span className={t.thrower.playerId ? "font-medium" : "text-muted-foreground"}>{end(t.thrower)}</span>
                     <span aria-hidden> → </span>
                     <span className="sr-only"> to </span>
-                    <span className={t.receiver.playerId ? "font-medium" : "text-soft"}>
+                    <span className={t.receiver.playerId ? "font-medium" : "text-muted-foreground"}>
                       {t.incomplete ? "incomplete" : end(t.receiver)}
                     </span>
                   </span>
-                  <span className={`text-xs ${status === "ready" ? "text-accent" : "text-soft"}`}>{status === "needs-names" && canNameBoxes ? "Name the players" : STATUS_TEXT[status]}</span>
+                  <span className={`text-xs ${status === "ready" ? "text-primary" : "text-muted-foreground"}`}>{status === "needs-names" && canNameBoxes ? "Name the players" : STATUS_TEXT[status]}</span>
                   {status === "needs-names" && (
-                    <button type="button" className={`${btn} min-h-9`} onClick={() => onGo(t)}>
+                    <Button variant="outline" type="button" className="min-h-9" onClick={() => onGo(t)}>
                       {canNameBoxes ? "Name" : "Show"}
-                    </button>
+                    </Button>
                   )}
-                  {status !== "drafted" && (
-                    <label className="flex items-center gap-1 text-xs text-soft">
+                  {status !== "drafted" && canNameBoxes && (
+                    <label className="flex items-center gap-1 text-xs text-muted-foreground">
                       <span>Thrown by</span>
-                      <select
-                        className="min-h-9 field w-auto px-2 text-base sm:text-sm"
+                      <NativeSelect
+                        className="w-auto px-2"
                         disabled={busy}
                         // A roster pick has no track; a candidate pick shows under "Or was it".
                         value={t.throwerPicked && t.thrower.trackId === null ? (t.thrower.playerId ?? "") : ""}
@@ -104,14 +108,14 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                             {p.name}
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                     </label>
                   )}
-                  {status !== "drafted" && (
-                    <label className="flex items-center gap-1 text-xs text-soft">
+                  {status !== "drafted" && canNameBoxes && (
+                    <label className="flex items-center gap-1 text-xs text-muted-foreground">
                       <span>Caught by</span>
-                      <select
-                        className="min-h-9 field w-auto px-2 text-base sm:text-sm"
+                      <NativeSelect
+                        className="w-auto px-2"
                         disabled={busy}
                         value={t.incomplete ? "incomplete" : t.receiverPicked ? (t.receiver.playerId ?? "") : ""}
                         onChange={(e) => {
@@ -126,41 +130,42 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                             {p.name}
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                     </label>
                   )}
                   {status !== "drafted" &&
+                    canNameBoxes &&
                     t.nextThrower &&
                     !t.receiverPicked &&
                     t.receiver.playerId !== t.nextThrower &&
                     names.has(t.nextThrower) && (
-                      <span className="flex basis-full items-center gap-2 text-xs text-soft">
+                      <span className="flex basis-full items-center gap-2 text-xs text-muted-foreground">
                         {names.get(t.nextThrower)} threw next, so probably caught it.
-                        <button
+                        <Button variant="outline"
                           type="button"
-                          className={`${btn} min-h-9 px-2.5`}
+                          className="min-h-9 px-2.5"
                           disabled={busy}
                           onClick={() => onPickReceiver(t, { playerId: t.nextThrower! })}
                           title={`Set ${names.get(t.nextThrower)} as the receiver`}
                         >
                           {names.get(t.nextThrower)}?
-                        </button>
+                        </Button>
                       </span>
                     )}
                   {alternatives.length > 0 && (
-                    <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-soft">
+                    <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                       {t.throwerPicked ? "You picked the thrower. The tracker also considered" : "Or was it"}
                       {alternatives.map((c) => (
-                        <button
+                        <Button variant="outline"
                           key={c.trackId}
                           type="button"
-                          className={`${btn} min-h-9 px-2.5`}
+                          className="min-h-9 px-2.5"
                           disabled={busy}
                           onClick={() => onPickThrower(t, c.trackId)}
                           title={`Use ${candidate(c)} as the thrower (${Math.round(c.p * 100)}% likely)`}
                         >
                           {candidate(c)}?
-                        </button>
+                        </Button>
                       ))}
                     </span>
                   )}

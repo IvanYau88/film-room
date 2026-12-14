@@ -31,30 +31,35 @@ vi.mock("@/db", () => ({ getRepo: () => state.repo }));
 const SECRET = "test-secret-test-secret-test-secret-0123";
 const HELPER_TOKEN = "helper-token-helper-token-helper-token-0123";
 
-/** Routes anyone may call: making an account, signing in and out. */
-const PUBLIC_ROUTES = new Set(["auth/sign-up", "auth/sign-in", "auth/dev", "auth/sign-out"]);
-/** Routes any signed-in account may call, on the team or not: joining it, changing your password. */
-const ACCOUNT_ROUTES = new Set(["auth/join", "account/password"]);
-const PUBLIC_PAGES = new Set(["sign-in", "join/[code]"]);
+/**
+ * Routes anyone may call: making an account, signing in and out, password reset links and confirming an
+ * email (each opened by its emailed link), and the development mock mailbox (404 outside development).
+ */
+const PUBLIC_ROUTES = new Set(["auth/sign-up", "auth/sign-in", "auth/dev", "auth/sign-out", "auth/forgot-password", "auth/reset-password", "auth/verify-email", "auth/dev/mail"]);
+/** Routes any signed-in account may call, on the team or not: joining it, changing your password and email. */
+const ACCOUNT_ROUTES = new Set(["auth/join", "account/password", "account/email"]);
+const PUBLIC_PAGES = new Set(["sign-in", "join/[code]", "forgot-password", "reset-password", "verify-email"]);
 /** Pages any signed-in account sees, on the team or not. */
 const ACCOUNT_PAGES = new Set(["waiting", "account"]);
 /** Reads a player may make for their own clips; for anything else (here a random id) they get 404. */
 const PLAYER_READS = new Set(["GET clips/[id]/strokes", "GET clips/[id]/follow"]);
 /**
  * What a coach who is not an admin uses of tracking: the names on the video, the map, the stats and the
- * throws. Every other tracking route, and choosing admins, is an admin's (403 for a coach).
+ * throws. Every other tracking route, the helper keys and choosing admins, is an admin's (403 for a coach).
  */
 const COACH_TRACKING = new Set([
   "GET films/[id]/tracking/frames",
   "GET films/[id]/tracking/field",
   "GET films/[id]/tracking/field/map",
   "GET films/[id]/tracking/field/metrics",
+  "GET films/[id]/tracking/stats-so-far",
   "GET films/[id]/tracking/throws",
   "POST films/[id]/tracking/throws",
-  "PUT films/[id]/tracking/throws",
 ]);
-const ADMIN_ROUTES = new Set(["team/accounts/[id]/admin", "auth/view"]);
-const adminOnly = (method: string, path: string) => ADMIN_ROUTES.has(path) || (path.includes("/tracking") && !COACH_TRACKING.has(`${method} ${path}`));
+const ADMIN_ROUTES = new Set(["team/accounts/[id]/admin", "team/helper-keys", "team/helper-keys/[id]", "auth/view"]);
+/** Routes a coach reads but only an admin changes. */
+const ADMIN_WRITES = new Set(["PUT films/[id]/goals", "DELETE films/[id]/goals"]);
+const adminOnly = (method: string, path: string) => ADMIN_ROUTES.has(path) || ADMIN_WRITES.has(`${method} ${path}`) || (path.includes("/tracking") && !COACH_TRACKING.has(`${method} ${path}`));
 /** The tracking helper's routes: not session routes at all, opened by `TRACKER_HELPER_TOKEN` and nothing else. */
 const HELPER_PREFIX = "tracker-helper/";
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
@@ -220,7 +225,8 @@ describe("API routes", () => {
   it("let an admin looking at the coach's view do only what a coach does", async () => {
     signIn(coach);
     state.jar.set(VIEW_COOKIE, "coach");
-    for (const r of guarded().filter((x) => isTracking(x.path) || ADMIN_ROUTES.has(x.path))) {
+    const writes = [...ADMIN_WRITES].map((w) => w.split(" ")[1]);
+    for (const r of guarded().filter((x) => isTracking(x.path) || ADMIN_ROUTES.has(x.path) || writes.includes(x.path))) {
       const mod = await routeModules[r.file]!();
       for (const method of METHODS.filter((m) => m in mod)) {
         const res = await callRoute(r.file, method, r.params);
@@ -339,7 +345,7 @@ describe("the tracking helper's routes", () => {
     });
   });
 
-  it("let a helper key from the Team page through, until the coach removes it", async () => {
+  it("let a helper key from the Team page through, until an admin removes it", async () => {
     signIn(null);
     const key = newHelperKey();
     const [made] = (await repo.addHelperKey("Laptop", helperKeyHash(key))).slice(-1);
@@ -396,7 +402,7 @@ describe("pages", () => {
   });
 
   it("finds the pages", () => {
-    expect(pages.map((p) => p.path).sort()).toEqual(["", "account", "films/[id]", "join/[code]", "players", "players/[slug]", "players/[slug]/print", "roster", "sign-in", "waiting"]);
+    expect(pages.map((p) => p.path).sort()).toEqual(["", "account", "films/[id]", "forgot-password", "join/[code]", "players", "players/[slug]", "players/[slug]/print", "reset-password", "roster", "sign-in", "verify-email", "waiting"]);
   });
 
   it("send a signed-out visitor to sign in, and back afterwards", async () => {
@@ -538,5 +544,15 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
     const asJosh = { role: "player" as const, accountId: null, username: "joel", player: (await repo.getPlayer(joel.id))! };
     expect((await loadPlayerPage(asJosh, "joel", repo, { tracking: true }))!.followClipIds).toEqual([clipId]);
     expect((await loadPlayerPage(asJosh, "joel", repo))!.followClipIds).toEqual([]);
+  });
+
+  it("gives the coach a player's numbers from the names so far, and the player none", async () => {
+    const asCoach = { role: "coach" as const, admin: false, viewingAsCoach: false, accountId: null, username: "coach" };
+    const soFar = (await loadPlayerPage(asCoach, "joel", repo, { tracking: true }))!.soFar!;
+    expect(soFar).toHaveLength(1);
+    expect(soFar[0]!.clips).toBeGreaterThan(0);
+    expect(soFar[0]!.namedPct).toBeGreaterThan(0);
+    const asJoel = { role: "player" as const, accountId: null, username: "joel", player: (await repo.getPlayer(joel.id))! };
+    expect(JSON.stringify(await loadPlayerPage(asJoel, "joel", repo, { tracking: true }))).not.toContain("namedPct");
   });
 });

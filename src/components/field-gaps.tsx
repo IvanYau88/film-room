@@ -30,10 +30,10 @@ export function FieldGaps({ filmId, anchorsKey, onGo }: { filmId: string; anchor
   const unmapped = byLength.reduce((s, g) => s + g.end - g.start, 0);
 
   return (
-    <div className="mt-3 border-t border-line pt-2 text-sm">
+    <div className="mt-3 border-t border-border pt-2 text-sm">
       <div className="flex flex-wrap items-baseline gap-2">
         <span className="font-semibold">Gaps</span>
-        <span className="text-xs text-soft">
+        <span className="text-xs text-muted-foreground">
           {loading
             ? "Finding the stretches with no field lines..."
             : gaps.error
@@ -46,25 +46,25 @@ export function FieldGaps({ filmId, anchorsKey, onGo }: { filmId: string; anchor
         </span>
       </div>
       {shown.length > 0 && (
-        <ul className="mt-1 max-h-48 divide-y divide-line overflow-y-auto">
+        <ul className="mt-1 max-h-48 divide-y divide-border overflow-y-auto">
           {shown.map((g) => (
             <li key={g.start} className="flex items-center gap-3 py-1">
               <button
                 type="button"
-                className="tnum font-mono text-accent underline"
+                className="tnum font-mono text-primary underline"
                 onClick={() => onGo((g.start + g.end) / 2)}
                 title="Go to the middle of this stretch"
               >
                 {formatTime(g.start)} - {formatTime(g.end)}
               </button>
-              <span className="tnum text-soft">{Math.round(g.end - g.start)} s</span>
-              {g.proposed && <span className="text-xs text-accent">proposal waiting</span>}
+              <span className="tnum text-muted-foreground">{Math.round(g.end - g.start)} s</span>
+              {g.proposed && <span className="text-xs text-primary">proposal waiting</span>}
             </li>
           ))}
         </ul>
       )}
       {byLength.length > 6 && (
-        <button type="button" className="mt-1 text-xs text-soft underline" onClick={() => setShowAll((s) => !s)}>
+        <button type="button" className="mt-1 text-xs text-muted-foreground underline" onClick={() => setShowAll((s) => !s)}>
           {showAll ? "Show the 6 longest" : `Show all ${byLength.length}`}
         </button>
       )}

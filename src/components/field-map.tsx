@@ -33,7 +33,8 @@ import type { Player } from "@/lib/types";
 import type { PlayerHandle } from "./youtube-player";
 import { storedSetting, useStoredSetting } from "./stored-setting";
 import { saveFile, textDataUrl } from "./save-file";
-import { btn, field as fieldClass } from "./ui";
+import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/input";
 
 /** Seconds of positions per request (the route allows 30). */
 const WINDOW_SEC = 20;
@@ -226,7 +227,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   const found = discOnMap(flights, placed, t);
 
   if (!current) {
-    return <p className="text-sm text-soft">{error ? "Could not load the field map." : "Loading the field map…"}</p>;
+    return <p className="text-sm text-muted-foreground">{error ? "Could not load the field map." : "Loading the field map…"}</p>;
   }
   const { field } = current;
   const { rotation } = mapView;
@@ -409,7 +410,7 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
           </g>
         )}
       </svg>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-soft">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {(["A", "B"] as const).filter((team) => show[team === "A" ? "teamA" : "teamB"]).map((team) => (
           <span key={team} className="inline-flex items-center gap-1.5">
             <span aria-hidden className="inline-block size-2.5 rounded-full ring-1 ring-white/80" style={{ background: colours[team] }} />
@@ -434,26 +435,26 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
             Open space from the disc
           </span>
         )}
-        <button
+        <Button variant="outline"
           type="button"
           onClick={() => setView({ ...mapView, rotation: nextRotation(rotation) })}
-          className={`${btn} ml-auto px-2 py-0.5 text-xs`}
+          className="ml-auto px-2 py-0.5 text-xs"
           title="Turn the map a quarter turn clockwise, to match the camera"
         >
-          Rotate 90° <span className="text-soft">({rotation}°)</span>
-        </button>
+          Rotate 90° <span className="text-muted-foreground">({rotation}°)</span>
+        </Button>
       </div>
       <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Map controls">
         {STEPS.map((sec) => (
-          <button key={sec} type="button" className={`${btn} px-2 py-0.5 text-xs`} onClick={() => step(sec)} title={`${sec < 0 ? "Back" : "Forward"} ${Math.abs(sec)} s`}>
+          <Button variant="outline" key={sec} type="button" className="px-2 py-0.5 text-xs" onClick={() => step(sec)} title={`${sec < 0 ? "Back" : "Forward"} ${Math.abs(sec)} s`}>
             {sec < 0 ? `−${-sec} s` : `+${sec} s`}
-          </button>
+          </Button>
         ))}
-        <button type="button" className={`${btn} px-2 py-0.5 text-xs`} onClick={() => player.current?.toggle()}>
+        <Button variant="outline" type="button" className="px-2 py-0.5 text-xs" onClick={() => player.current?.toggle()}>
           Play / pause
-        </button>
-        <select
-          className={`${fieldClass} min-w-40 flex-1 !py-1 !text-xs`}
+        </Button>
+        <NativeSelect
+          className="min-w-40 flex-1 !py-1 !text-xs"
           aria-label="Follow a player on the map"
           value={follow ? ("playerId" in follow ? follow.playerId : `track:${follow.trackId}`) : ""}
           onChange={(e) => {
@@ -468,20 +469,20 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
               {p.name}
             </option>
           ))}
-        </select>
-        <button type="button" className={`${btn} px-2 py-0.5 text-xs`} disabled={saving} onClick={() => void save()} title="Download the map as it is now, as a picture">
+        </NativeSelect>
+        <Button variant="outline" type="button" className="px-2 py-0.5 text-xs" disabled={saving} onClick={() => void save()} title="Download the map as it is now, as a picture">
           {saving ? "Saving…" : "Save image"}
-        </button>
+        </Button>
       </div>
       <details className="text-xs">
-        <summary className="cursor-pointer text-soft">Colours</summary>
+        <summary className="cursor-pointer text-muted-foreground">Colours</summary>
         <div className="mt-2 space-y-2">
           {COLOUR_PARTS.map((part) => (
             <label key={part} className="flex items-center gap-2">
               <span aria-hidden className="inline-block size-3 shrink-0 rounded-full ring-1 ring-white/70" style={{ background: part === "A" ? colours.A : part === "B" ? colours.B : part === "disc" ? discColour : spaceColour }} />
               <span className="w-24 shrink-0">{part === "A" || part === "B" ? teamLabel(part) : PART_LABELS[part]}</span>
-              <select
-                className={`${fieldClass} min-w-0 flex-1 !py-1 !text-xs`}
+              <NativeSelect
+                className="min-w-0 flex-1 !py-1 !text-xs"
                 aria-label={`${PART_LABELS[part]} colour`}
                 value={mapView.colours[part] ?? ""}
                 onChange={(e) => {
@@ -497,13 +498,13 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
                     {PALETTE[name].label}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           ))}
         </div>
       </details>
       <details className="text-xs" data-map-layers>
-        <summary className="cursor-pointer text-soft">Show on the map</summary>
+        <summary className="cursor-pointer text-muted-foreground">Show on the map</summary>
         <div className="mt-2 space-y-2">
           <div className="grid grid-cols-2 gap-x-4 gap-y-1">
             {(Object.keys(LAYER_LABELS) as Layer[]).map((l) => (
@@ -515,8 +516,8 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
           </div>
           <label className="flex items-center gap-2">
             <span className="w-40 shrink-0">Others while following</span>
-            <select
-              className={`${fieldClass} min-w-0 flex-1 !py-1 !text-xs`}
+            <NativeSelect
+              className="min-w-0 flex-1 !py-1 !text-xs"
               value={layers.others}
               onChange={(e) => setLayers({ ...layers, others: e.target.value as Others })}
             >
@@ -525,12 +526,12 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
                   {OTHERS_LABELS[o]}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <label className="flex items-center gap-2">
             <span className="w-40 shrink-0">Dot size</span>
-            <select
-              className={`${fieldClass} min-w-0 flex-1 !py-1 !text-xs`}
+            <NativeSelect
+              className="min-w-0 flex-1 !py-1 !text-xs"
               value={layers.dotSize}
               onChange={(e) => setLayers({ ...layers, dotSize: e.target.value as DotSize })}
             >
@@ -539,14 +540,14 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
                   {DOT_LABELS[d]}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
-          <button type="button" className={`${btn} px-2 py-0.5 text-xs`} onClick={() => setLayers(DEFAULT_LAYERS)}>
+          <Button variant="outline" type="button" className="px-2 py-0.5 text-xs" onClick={() => setLayers(DEFAULT_LAYERS)}>
             Show everything
-          </button>
+          </Button>
         </div>
       </details>
-      <p className="text-xs text-soft">
+      <p className="text-xs text-muted-foreground">
         From the field mapping and shirt colours: an estimate. Rotation and colours are kept for this film in this browser, what the map shows for every film. Click a dot (or pick a name) to draw where that player ran over the last {FOLLOW_TRAIL_SEC} s, with everyone else faded. Mapped moments only. Between throws the disc is shown with
         the catcher or the next thrower, whoever is nearer in time. Open space is where a throw from the disc gets before
         a defender is in the way, shaded in the colour of the team with the disc.

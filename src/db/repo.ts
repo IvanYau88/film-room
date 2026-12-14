@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, not, or, sql } from "drizzle-orm";
 import type { Account, AccountRole } from "@/auth/viewer";
+import type { FilmGoal } from "@/lib/goals";
 import type { Section } from "@/lib/sections";
 import { filmName } from "@/lib/film-title";
 import { uniqueSlug } from "@/lib/slug";
@@ -27,6 +28,7 @@ import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
 import { anchorField, checkAnchor, type FieldAnchor, type FieldId, type Mat3, type PitchSize, type VenueMatch } from "@/tracking/field";
 import type { AppearanceLinks, TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
+import type { SavedLog } from "@/tracking/stat-log";
 import type { RunSummary, TrackingRequestKind } from "@/tracking/types";
 
 /** A film already has an active helper request of the other kind (Track this film or Fill in this film). */
@@ -54,11 +56,14 @@ import type { Db } from "./connect";
 import {
   accounts,
   authRateLimits,
+  passwordResets,
   clipPlayers,
   clips,
   clipStrokes,
   fieldAnchors,
   filmSections,
+  filmGoals,
+  filmStatLogs,
   detectorChecks,
   films,
   playerSummaries,
@@ -102,6 +107,12 @@ const toAccount = (r: AccountRow): Account => ({
   admin: r.admin,
   sessionVersion: r.sessionVersion,
 });
+
+/** A Postgres unique violation, also when wrapped by Drizzle. */
+function isUniqueViolation(error: unknown): boolean {
+  const e = error as { code?: string; cause?: { code?: string } };
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
 
 /** Chunks are inserted a few at a time: a 60-minute game is about 360 chunks of 30 to 60 kB. */
 const CHUNK_INSERT_BATCH = 20;
@@ -465,14 +476,12 @@ export function createRepo(db: Db) {
     return rows.map((r) => toClip(r, byClip.get(r.id) ?? []));
   }
 
-  async function setClipPlayers(clipId: string, playerIds: string[]) {
-    await db.delete(clipPlayers).where(eq(clipPlayers.clipId, clipId));
-    if (playerIds.length) {
-      await db
-        .insert(clipPlayers)
-        .values([...new Set(playerIds)].map((playerId) => ({ clipId, playerId })))
-        .onConflictDoNothing();
-    }
+  /** Inside the clip's own transaction, so a failed save never leaves a clip without its players. */
+  async function setClipPlayers(tx: Tx, clipId: string, playerIds: string[]) {
+    await tx.delete(clipPlayers).where(eq(clipPlayers.clipId, clipId));
+    // A screen opened before a player was taken off the roster still sends them: they are left out.
+    const onRoster = await tx.select({ id: players.id }).from(players).where(inArray(players.id, playerIds));
+    if (onRoster.length) await tx.insert(clipPlayers).values(onRoster.map((p) => ({ clipId, playerId: p.id })));
   }
 
   const repo = {
@@ -601,34 +610,38 @@ export function createRepo(db: Db) {
     },
 
     async createClip(filmId: string, data: NewClip): Promise<Clip> {
-      const [row] = await db
-        .insert(clips)
-        .values({
-          filmId,
-          startSec: data.startSec,
-          endSec: data.endSec,
-          tag: data.tag,
-          note: data.note ?? "",
-          coachNote: data.coachNote ?? "",
-          status: data.status ?? "accepted",
-          source: data.source ?? "manual",
-          transcript: data.transcript ?? null,
-          unresolved: data.unresolved ?? [],
-        })
-        .returning();
-      await setClipPlayers(row!.id, data.playerIds ?? []);
-      return (await repo.getClip(row!.id))!;
+      const id = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(clips)
+          .values({
+            filmId,
+            startSec: data.startSec,
+            endSec: data.endSec,
+            tag: data.tag,
+            note: data.note ?? "",
+            coachNote: data.coachNote ?? "",
+            status: data.status ?? "accepted",
+            source: data.source ?? "manual",
+            transcript: data.transcript ?? null,
+            unresolved: data.unresolved ?? [],
+          })
+          .returning({ id: clips.id });
+        await setClipPlayers(tx, row!.id, data.playerIds ?? []);
+        return row!.id;
+      });
+      return (await repo.getClip(id))!;
     },
 
     async updateClip(id: string, patch: ClipPatch): Promise<Clip | null> {
       const { playerIds, ...fields } = patch;
-      const [row] = await db
-        .update(clips)
-        .set({ ...fields, updatedAt: new Date() })
-        .where(eq(clips.id, id))
-        .returning();
-      if (!row) return null;
-      if (playerIds) await setClipPlayers(id, playerIds);
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(clips)
+          .set({ ...fields, updatedAt: new Date() })
+          .where(eq(clips.id, id))
+          .returning({ id: clips.id });
+        if (row && playerIds) await setClipPlayers(tx, id, playerIds);
+      });
       return repo.getClip(id);
     },
 
@@ -1348,6 +1361,52 @@ export function createRepo(db: Db) {
       return rows.map(({ startSec, endSec, kind }) => ({ startSec, endSec, kind }));
     },
 
+    async listGoals(filmId: string): Promise<FilmGoal[]> {
+      const rows = await db.select().from(filmGoals).where(eq(filmGoals.filmId, filmId)).orderBy(asc(filmGoals.atSec));
+      return rows.map(({ id, atSec, verdict, source, scorerId, assistId, team }) => ({ id, atSec, verdict, source, scorerId, assistId, team }));
+    },
+
+    /** Mark a goal (or a stretch that held none), or change one the coach marked before, by its id. */
+    async saveGoal(filmId: string, goal: Omit<FilmGoal, "id"> & { id?: string }): Promise<FilmGoal[] | false> {
+      const { id, ...values } = goal;
+      if (id) {
+        const changed = await db
+          .update(filmGoals)
+          .set(values)
+          .where(and(eq(filmGoals.filmId, filmId), eq(filmGoals.id, id)))
+          .returning({ id: filmGoals.id });
+        if (!changed.length) return false;
+      } else {
+        await db.insert(filmGoals).values({ filmId, ...values });
+      }
+      return repo.listGoals(filmId);
+    },
+
+    async deleteGoal(filmId: string, id: string): Promise<boolean> {
+      const gone = await db
+        .delete(filmGoals)
+        .where(and(eq(filmGoals.filmId, filmId), eq(filmGoals.id, id)))
+        .returning({ id: filmGoals.id });
+      return gone.length > 0;
+    },
+
+    /** The film's UltiAnalytics log as the admin lined it up, if any (`src/tracking/stat-log.ts`). */
+    async getStatLog(filmId: string): Promise<SavedLog | null> {
+      const [row] = await db.select().from(filmStatLogs).where(eq(filmStatLogs.filmId, filmId));
+      return row ? { game: row.game, team: row.team, names: row.names, spans: row.spans } : null;
+    },
+
+    async saveStatLog(filmId: string, log: SavedLog): Promise<void> {
+      await db
+        .insert(filmStatLogs)
+        .values({ filmId, ...log })
+        .onConflictDoUpdate({ target: filmStatLogs.filmId, set: { ...log, updatedAt: new Date() } });
+    },
+
+    async deleteStatLog(filmId: string): Promise<void> {
+      await db.delete(filmStatLogs).where(eq(filmStatLogs.filmId, filmId));
+    },
+
     async listDetectorChecks(filmId: string): Promise<DetectorCheck[]> {
       const rows = await db.select().from(detectorChecks).where(eq(detectorChecks.filmId, filmId)).orderBy(asc(detectorChecks.t));
       return rows.map(({ id, t, boxes, unsure, added, removed }) => ({ id, t, boxes, unsure, added, removed }));
@@ -1601,6 +1660,89 @@ export function createRepo(db: Db) {
           .where(and(eq(accounts.id, accountId), eq(accounts.role, "coach")))
           .returning();
         return row ? toAccount(row) : null;
+      });
+    },
+
+    // ---- the account's own email and password reset links (src/auth/email.ts, password-reset.ts) ----
+    /** The account's email, for the account itself only (never part of `Account` or the Team page). */
+    async getOwnEmail(accountId: string): Promise<{ email: string | null; verified: boolean } | null> {
+      const [row] = await db.select({ email: accounts.email, at: accounts.emailVerifiedAt }).from(accounts).where(eq(accounts.id, accountId));
+      return row ? { email: row.email, verified: row.at !== null } : null;
+    },
+
+    /**
+     * Save a new (normalized) email, unconfirmed, or none. The account's reset links in flight are dropped,
+     * since they went to the old address. Saving the address it already has changes nothing.
+     */
+    async setEmail(accountId: string, email: string | null): Promise<"saved" | "same" | null> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.select({ email: accounts.email }).from(accounts).where(eq(accounts.id, accountId)).for("update");
+        if (!row) return null;
+        if (row.email === email) return "same";
+        await tx.update(accounts).set({ email, emailVerifiedAt: null }).where(eq(accounts.id, accountId));
+        await tx.delete(passwordResets).where(eq(passwordResets.accountId, accountId));
+        return "saved";
+      });
+    },
+
+    /**
+     * Confirm `email` for the account, if it is still the account's email. "taken" when another account
+     * confirmed the same address first (only whoever reads that inbox gets this far).
+     */
+    async confirmEmail(accountId: string, email: string, now: Date = new Date()): Promise<"confirmed" | "already" | "changed" | "taken"> {
+      const [row] = await db.select({ email: accounts.email, at: accounts.emailVerifiedAt }).from(accounts).where(eq(accounts.id, accountId));
+      if (!row || row.email !== email) return "changed";
+      if (row.at) return "already";
+      try {
+        const [done] = await db
+          .update(accounts)
+          .set({ emailVerifiedAt: now })
+          .where(and(eq(accounts.id, accountId), eq(accounts.email, email)))
+          .returning({ id: accounts.id });
+        return done ? "confirmed" : "changed";
+      } catch (error) {
+        if (isUniqueViolation(error)) return "taken";
+        throw error;
+      }
+    },
+
+    async findResetTargets(identifier: string): Promise<Array<{ id: string; username: string; email: string }>> {
+      const rows = await db
+        .select({ id: accounts.id, username: accounts.username, email: accounts.email })
+        .from(accounts)
+        .where(and(isNotNull(accounts.emailVerifiedAt), or(eq(accounts.username, identifier), eq(accounts.email, identifier))));
+      return rows.flatMap((r) => (r.email ? [{ id: r.id, username: r.username, email: r.email }] : []));
+    },
+
+    /** A new reset link; the account's expired ones go, so links never asked for again do not pile up. */
+    async createPasswordReset(accountId: string, tokenHash: string, expiresAt: Date, now: Date = new Date()): Promise<void> {
+      await db.delete(passwordResets).where(and(eq(passwordResets.accountId, accountId), lte(passwordResets.expiresAt, now)));
+      await db.insert(passwordResets).values({ accountId, tokenHash, expiresAt });
+    },
+
+    /** Whether a reset link would still work: known, unused and unexpired. */
+    async passwordResetUsable(tokenHash: string, now: Date = new Date()): Promise<boolean> {
+      const [row] = await db
+        .select({ id: passwordResets.id })
+        .from(passwordResets)
+        .where(and(eq(passwordResets.tokenHash, tokenHash), isNull(passwordResets.usedAt), gt(passwordResets.expiresAt, now)));
+      return Boolean(row);
+    },
+
+    /**
+     * Use a reset link: marks it used in one statement, so two tabs cannot both use it, and drops the
+     * account's other links. The account it resets, or null for an unknown, used or expired link.
+     */
+    async usePasswordReset(tokenHash: string, now: Date = new Date()): Promise<string | null> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(passwordResets)
+          .set({ usedAt: now })
+          .where(and(eq(passwordResets.tokenHash, tokenHash), isNull(passwordResets.usedAt), gt(passwordResets.expiresAt, now)))
+          .returning({ id: passwordResets.id, accountId: passwordResets.accountId });
+        if (!row) return null;
+        await tx.delete(passwordResets).where(and(eq(passwordResets.accountId, row.accountId), ne(passwordResets.id, row.id)));
+        return row.accountId;
       });
     },
 

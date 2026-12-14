@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useId, useState } from "react";
 import { api } from "@/lib/api";
-import { btn, btnPrimary, field } from "./ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 /**
  * A full load, so the header and every server-rendered page pick up the new session. Returned from a
@@ -14,7 +16,7 @@ export function go(next: string): "leaving" {
 }
 
 const tab = (on: boolean) =>
-  `min-h-10 rounded-lg px-3 text-sm font-medium transition-colors ${on ? "bg-surface text-ink shadow-sm ring-1 ring-line" : "text-soft hover:text-ink"}`;
+  `min-h-10 rounded-lg px-3 text-sm font-medium transition-colors ${on ? "bg-card text-foreground shadow-sm ring-1 ring-border" : "text-muted-foreground hover:text-foreground"}`;
 
 export function ErrorNote({ error, className = "" }: { error: string | null; className?: string }) {
   if (!error) return null;
@@ -66,10 +68,10 @@ export function PasswordField({
         {label}
       </label>
       <div className="relative mt-1">
-        <input
+        <Input
           id={id}
           type={shown ? "text" : "password"}
-          className={`${field} pr-16`}
+          className="pr-16"
           autoComplete={autoComplete}
           autoFocus={autoFocus}
           required
@@ -80,7 +82,7 @@ export function PasswordField({
         />
         <button
           type="button"
-          className="absolute inset-y-0 right-0 rounded-r-lg px-3 text-sm font-medium text-soft hover:text-ink"
+          className="absolute inset-y-0 right-0 rounded-r-lg px-3 text-sm font-medium text-muted-foreground hover:text-foreground"
           aria-pressed={shown}
           aria-label={shown ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
           onClick={() => setShown((s) => !s)}
@@ -89,7 +91,7 @@ export function PasswordField({
         </button>
       </div>
       {hint && (
-        <p id={`${id}-hint`} className="mt-1 text-sm text-soft">
+        <p id={`${id}-hint`} className="mt-1 text-sm text-muted-foreground">
           {hint}
         </p>
       )}
@@ -100,12 +102,25 @@ export function PasswordField({
 /**
  * Sign in, or create an account. `code` is the team invite from an invite link: it goes along either way,
  * so the account joins the team as it signs in. Without one, a new account can type an invite code.
+ * `canEmail`: the site can send email, so a new account may give one and a forgotten password is reset by
+ * email; without it, nothing on the form promises an email.
  */
-export function SignInForm({ next, code, initialMode = "sign-in" }: { next: string; code?: string; initialMode?: "sign-in" | "sign-up" }) {
+export function SignInForm({
+  next,
+  code,
+  initialMode = "sign-in",
+  canEmail = false,
+}: {
+  next: string;
+  code?: string;
+  initialMode?: "sign-in" | "sign-up";
+  canEmail?: boolean;
+}) {
   const [mode, setMode] = useState(initialMode);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [typedCode, setTypedCode] = useState("");
+  const [email, setEmail] = useState("");
   const { busy, error, setError, run } = useSubmit();
   const creating = mode === "sign-up";
 
@@ -113,14 +128,14 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
     run(async () => {
       const teamCode = code ?? (creating ? typedCode.trim() : "");
       await api(creating ? "/api/auth/sign-up" : "/api/auth/sign-in", {
-        body: { username, password, ...(teamCode ? { code: teamCode } : {}) },
+        body: { username, password, ...(teamCode ? { code: teamCode } : {}), ...(creating && canEmail && email.trim() ? { email } : {}) },
       });
       return go(next);
     });
 
   return (
     <div className="panel rounded-2xl p-4">
-      <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1">
+      <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">
         {(["sign-in", "sign-up"] as const).map((m) => (
           <button
             key={m}
@@ -147,9 +162,9 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
           <label className="block text-sm font-medium" htmlFor="sign-in-username">
             Username or email
           </label>
-          <input
+          <Input
             id="sign-in-username"
-            className={`${field} mt-1`}
+            className="mt-1"
             autoComplete="username"
             autoCapitalize="none"
             autoCorrect="off"
@@ -161,8 +176,8 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
             aria-describedby={creating ? "sign-in-username-hint" : undefined}
           />
           {creating && (
-            <p id="sign-in-username-hint" className="mt-1 text-sm text-soft">
-              Anything your coach will recognise. An email works too; nothing is ever sent to it.
+            <p id="sign-in-username-hint" className="mt-1 text-sm text-muted-foreground">
+              Anything your coach will recognise.
             </p>
           )}
         </div>
@@ -173,14 +188,36 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
           autoComplete={creating ? "new-password" : "current-password"}
           hint={creating ? "At least 8 characters." : undefined}
         />
+        {creating && canEmail && (
+          <div>
+            <label className="block text-sm font-medium" htmlFor="sign-in-email">
+              Email <span className="font-normal text-muted-foreground">(optional)</span>
+            </label>
+            <Input
+              id="sign-in-email"
+              type="email"
+              className="mt-1"
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={254}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              aria-describedby="sign-in-email-hint"
+            />
+            <p id="sign-in-email-hint" className="mt-1 text-sm text-muted-foreground">
+              Only for resetting your password. We send a link to confirm it; nobody else sees it.
+            </p>
+          </div>
+        )}
         {creating && !code && (
           <div>
             <label className="block text-sm font-medium" htmlFor="sign-in-code">
-              Invite code <span className="font-normal text-soft">(if your coach gave you one)</span>
+              Invite code <span className="font-normal text-muted-foreground">(if your coach gave you one)</span>
             </label>
-            <input
+            <Input
               id="sign-in-code"
-              className={`${field} mt-1 font-mono uppercase tracking-wider`}
+              className="mt-1 font-mono uppercase tracking-wider"
               autoComplete="off"
               autoCapitalize="characters"
               spellCheck={false}
@@ -190,12 +227,21 @@ export function SignInForm({ next, code, initialMode = "sign-in" }: { next: stri
             />
           </div>
         )}
-        <button type="submit" className={`${btnPrimary} w-full`} disabled={busy || !username.trim() || !password}>
+        <Button type="submit" className="w-full" disabled={busy || !username.trim() || !password}>
           {busy ? (creating ? "Creating..." : "Signing in...") : creating ? (code ? "Create account and join" : "Create account") : code ? "Sign in and join" : "Sign in"}
-        </button>
+        </Button>
       </form>
       <ErrorNote error={error} className="mt-3" />
-      {!creating && <p className="mt-3 text-sm text-soft">Forgot your password? Ask your coach to reset it.</p>}
+      {!creating &&
+        (canEmail ? (
+          <p className="mt-3 text-sm">
+            <Link href="/forgot-password" className="font-medium text-primary underline-offset-4 hover:underline">
+              Forgot password?
+            </Link>
+          </p>
+        ) : (
+          <p className="mt-3 text-sm text-muted-foreground">Forgot your password? Ask your coach to reset it.</p>
+        ))}
     </div>
   );
 }
@@ -211,23 +257,23 @@ export function DevSignIn({ next, players }: { next: string; players: Array<{ id
 
   return (
     <div className="panel space-y-4 rounded-2xl p-4">
-      <p className="text-sm text-soft">Local development: AUTH_SECRET is not set, so you can also pick who to sign in as. This never appears in production.</p>
+      <p className="text-sm text-muted-foreground">Local development: AUTH_SECRET is not set, so you can also pick who to sign in as. This never appears in production.</p>
       <div className="grid gap-2 sm:grid-cols-2">
-        <button type="button" className={`${btnPrimary} w-full`} disabled={busy} onClick={() => void signIn({ as: "admin" })}>
+        <Button type="button" className="w-full" disabled={busy} onClick={() => void signIn({ as: "admin" })}>
           Sign in as the admin
-        </button>
-        <button type="button" className={`${btn} w-full`} disabled={busy} onClick={() => void signIn({ as: "coach" })}>
+        </Button>
+        <Button variant="outline" type="button" className="w-full" disabled={busy} onClick={() => void signIn({ as: "coach" })}>
           Sign in as a coach
-        </button>
+        </Button>
       </div>
       <div>
         <p className="mb-2 text-sm font-medium">Or as a player</p>
         <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {players.map((p) => (
             <li key={p.id}>
-              <button type="button" className={`${btn} w-full`} disabled={busy} onClick={() => void signIn({ as: "player", playerId: p.id })}>
+              <Button variant="outline" type="button" className="w-full" disabled={busy} onClick={() => void signIn({ as: "player", playerId: p.id })}>
                 {p.name}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>

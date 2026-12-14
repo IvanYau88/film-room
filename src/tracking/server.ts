@@ -40,7 +40,7 @@ export async function requireAdmin(): Promise<TrackingConfig> {
 
 /**
  * For the tracking helper's routes (`/api/tracker-helper/...`), before anything else. The helper on the
- * coach's PC is not signed in: it sends `TRACKER_HELPER_TOKEN`, or a helper key the coach made on the Team
+ * coach's PC is not signed in: it sends `TRACKER_HELPER_TOKEN`, or a helper key an admin made on the Team
  * page, as a Bearer token, and that opens these routes and no others. A session cookie opens none of them. 404 while tracking or the helper is off
  * (so nothing says the helper exists), 401 for a missing or wrong token. Every call it makes, asking for
  * work or reporting on it, shows the coach it is running.
@@ -51,7 +51,7 @@ export async function requireHelper(req: Request): Promise<TrackingConfig & { he
   const authorization = req.headers.get("authorization");
   const repo = await getRepo();
   if (!helperTokenMatches(config.helperToken, authorization)) {
-    // Or a helper key the coach made on the Team page (only its hash is stored, so a lookup by hash).
+    // Or a helper key an admin made on the Team page (only its hash is stored, so a lookup by hash).
     const given = bearerToken(authorization);
     const keyed = given?.startsWith(HELPER_KEY_PREFIX) && (await repo.useHelperKey(helperKeyHash(given)));
     if (!keyed) throw new HttpError(401, "Missing or wrong helper token");

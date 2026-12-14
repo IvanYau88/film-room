@@ -11,8 +11,9 @@ import { boxOnPath, cropTransform, EMBED_SCALE, FollowCamera, FULL_FRAME, intoPl
 import { contentRect } from "@/tracking/overlay";
 import { discAt, type Throw } from "@/tracking/throws";
 import type { OverlayFrame, TrackingRunInfo } from "@/tracking/types";
-import { btn, btnPrimary } from "./ui";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
+import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/input";
 
 /** The frames API serves at most 30 s per request. */
 const FETCH_SEC = 25;
@@ -241,9 +242,9 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
     <section aria-label="Follow player" className="panel panel-focus rounded-xl p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
-          Follow player <span className="font-normal text-soft">{formatRange({ start: clip.startSec, end: clip.endSec })}</span>
+          Follow player <span className="font-normal text-muted-foreground">{formatRange({ start: clip.startSec, end: clip.endSec })}</span>
         </h2>
-        <button type="button" className="text-sm font-medium text-soft hover:text-ink" onClick={onClose}>
+        <button type="button" className="text-sm font-medium text-muted-foreground hover:text-foreground" onClick={onClose}>
           Close
         </button>
       </div>
@@ -290,16 +291,16 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-        <button type="button" className={btnPrimary} onClick={toggle} disabled={!frames}>
+        <Button type="button" onClick={toggle} disabled={!frames}>
           {playing ? "Pause" : "Play"}
-        </button>
-        <button type="button" className={btn} onClick={restart} disabled={!frames}>
+        </Button>
+        <Button variant="outline" type="button" onClick={restart} disabled={!frames}>
           Restart
-        </button>
+        </Button>
         <label className="inline-flex items-center gap-1.5">
           <span className="sr-only">Player to follow</span>
-          <select
-            className="min-h-10 field w-auto px-2 text-base sm:text-sm"
+          <NativeSelect
+            className="w-auto px-2"
             value={playerId ?? ""}
             onChange={(e) => setPlayerId(e.target.value || null)}
             disabled={options.length === 0}
@@ -310,7 +311,7 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
                 {names.get(id) ?? "Unknown"}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </label>
         <label className="inline-flex items-center gap-1.5">
           <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
@@ -322,13 +323,13 @@ export function FollowView({ filmId, youtubeId, run, clip, roster, file, onPickF
         </label>
       </div>
 
-      <div className="mt-2 text-xs text-soft">
+      <div className="mt-2 text-xs text-muted-foreground">
         {url ? (
           <>Playing {file?.name} from this device. </>
         ) : (
           <>Playing from YouTube. For a sharper picture, choose your copy of {run.sourceName}; it stays on this device. </>
         )}
-        <label className="cursor-pointer font-medium text-accent underline">
+        <label className="cursor-pointer font-medium text-primary underline">
           {url ? "Choose another file" : "Choose the video file"}
           <input
             type="file"

@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
 import type { Player } from "@/lib/types";
 import type { FindCandidate, FindList } from "@/tracking/types";
-import { btn, btnPrimary } from "./ui";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   filmId: string;
@@ -90,13 +90,13 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
         <h2 className="text-base font-semibold">
           Find all of {name}
           {list && (
-            <span className="font-normal text-soft">
+            <span className="font-normal text-muted-foreground">
               {" "}
               {list.namedTracks} track{list.namedTracks === 1 ? "" : "s"} named{found ? `, ${found} just now` : ""}
             </span>
           )}
         </h2>
-        <button type="button" className="text-sm font-medium text-soft hover:text-ink" onClick={onClose}>
+        <button type="button" className="text-sm font-medium text-muted-foreground hover:text-foreground" onClick={onClose}>
           Close
         </button>
       </div>
@@ -106,24 +106,24 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
           {shownError}
         </p>
       )}
-      {!list && !shownError && <p className="text-sm text-soft">Looking through the film…</p>}
+      {!list && !shownError && <p className="text-sm text-muted-foreground">Looking through the film…</p>}
 
       {list && (
         <>
           {list.noLook && (
-            <p className="mb-2 text-sm text-soft">
+            <p className="mb-2 text-sm text-muted-foreground">
               This film&apos;s tracking does not say how players look, so only tracks right after {name}&apos;s named ones can be
               found. Tracking the film again adds it.
             </p>
           )}
           {likely.length === 0 ? (
-            <p className="text-sm text-soft">
+            <p className="text-sm text-muted-foreground">
               No more likely tracks of {name}.{" "}
               {maybe.length > 0 ? "Check the less likely ones below." : "Name another of their tracks to find more."}
             </p>
           ) : (
             <>
-              <p className="mb-2 text-sm text-soft">
+              <p className="mb-2 text-sm text-muted-foreground">
                 Most likely first. Reject any that are not {name}, or pick who it is under Someone else; then accept the rest, or
                 use Yes to here on the last row you checked.
               </p>
@@ -153,9 +153,9 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
                 ))}
               </ul>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button
+                <Button
                   type="button"
-                  className={btnPrimary}
+                 
                   disabled={busy}
                   onClick={() =>
                     void answer(
@@ -165,15 +165,15 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
                   }
                 >
                   Accept all {likely.length}
-                </button>
-                <span className="text-sm text-soft">Names every track in the list as {name}.</span>
+                </Button>
+                <span className="text-sm text-muted-foreground">Names every track in the list as {name}.</span>
               </div>
             </>
           )}
           {maybe.length > 0 && (
             <div className="mt-4">
               <h3 className="mb-1 text-sm font-semibold">Less likely</h3>
-              <p className="mb-2 text-sm text-soft">
+              <p className="mb-2 text-sm text-muted-foreground">
                 Not in Accept all. Each Yes shows the site more of how {name} looks, and the list above is found again.
               </p>
               <ul className="@container max-h-72 space-y-1.5 overflow-y-auto pr-1">
@@ -197,7 +197,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
             <div className="mt-3 text-sm">
               <button
                 type="button"
-                className="font-medium text-accent underline"
+                className="font-medium text-primary underline"
                 aria-expanded={showConflicts}
                 onClick={() => setShowConflicts((s) => !s)}
               >
@@ -255,7 +255,7 @@ export function FindRow({
 }) {
   const [missing, setMissing] = useState(false);
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface/70 p-1.5 @2xl:flex-nowrap @2xl:pr-2">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-card/70 p-1.5 @2xl:flex-nowrap @2xl:pr-2">
       <button
         type="button"
         className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-md bg-black/80 @2xl:w-36"
@@ -285,9 +285,9 @@ export function FindRow({
         >
           {formatTime(c.firstT)} to {formatTime(c.lastT)}
         </button>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-soft">
-          <span className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-2" aria-hidden>
-            <span className="block h-full rounded-full bg-accent" style={{ width: percent(c.score) }} />
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+          <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted" aria-hidden>
+            <span className="block h-full rounded-full bg-primary" style={{ width: percent(c.score) }} />
           </span>
           <span className="tabular-nums">{percent(c.score)}</span>
           <span>
@@ -301,7 +301,7 @@ export function FindRow({
       </div>
       <div className="flex w-full flex-wrap gap-1.5 @2xl:w-auto @2xl:shrink-0 [&>button]:flex-1 @2xl:[&>button]:flex-none">
         <select
-          className="min-h-9 rounded-lg border border-line bg-surface px-2 text-sm text-ink"
+          className="min-h-9 rounded-lg border border-border bg-card px-2 text-sm text-foreground"
           disabled={busy}
           aria-label={`Someone else: name track ${c.trackId} as`}
           value=""
@@ -314,35 +314,35 @@ export function FindRow({
             </option>
           ))}
         </select>
-        <button
+        <Button variant="outline"
           type="button"
-          className={btn}
+         
           disabled={busy}
           aria-label={`Not them: track ${c.trackId}`}
           onClick={() => void onAnswer([], [c.trackId])}
         >
           Not them
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className={btnPrimary}
+         
           disabled={busy}
           aria-label={`Yes: track ${c.trackId}`}
           onClick={() => void onAnswer([c.trackId], [])}
         >
           Yes
-        </button>
+        </Button>
         {onUpTo && (
-          <button
+          <Button variant="outline"
             type="button"
-            className={btn}
+           
             disabled={busy}
             title={`Name this row and the ${upToCount - 1} above it`}
             aria-label={`Yes to here: the top ${upToCount} rows`}
             onClick={onUpTo}
           >
             Yes to here ({upToCount})
-          </button>
+          </Button>
         )}
       </div>
     </li>

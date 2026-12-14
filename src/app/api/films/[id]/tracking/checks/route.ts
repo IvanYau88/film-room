@@ -42,6 +42,6 @@ export const DELETE = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const checkId = new URL(req.url).searchParams.get("id") ?? "";
   const repo = await film(id);
-  if (!(await repo.deleteDetectorCheck(id, checkId))) throw new HttpError(404, "No such check");
+  if (!z.uuid().safeParse(checkId).success || !(await repo.deleteDetectorCheck(id, checkId))) throw new HttpError(404, "No such check");
   return NextResponse.json({ checks: await repo.listDetectorChecks(id) });
 });

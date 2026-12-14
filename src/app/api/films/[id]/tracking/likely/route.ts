@@ -5,6 +5,7 @@ import { linkParamsFor, shortlist } from "@/tracking/links";
 import { requireAdmin } from "@/tracking/server";
 import { cachedLinks } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
+import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
 /** Most tracks one request may ask about (?tracks=): everyone on screen in a paused frame. */
 const MAX_TRACKS = 40;
@@ -26,11 +27,12 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
-  const [labels, tracks, rejected] = await Promise.all([
+  const [labels, tracks, coachRejected] = await Promise.all([
     repo.listTrackLabels(run.id),
     repo.getTrackEnds(run.id),
     repo.listTrackRejections(run.id),
   ]);
+  const rejected = await rejectionsWithLines(repo, id, run, tracks, coachRejected);
   const hidden = notToName(run);
   const { ctx } = cachedLinks({
     runId: run.id,

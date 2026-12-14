@@ -7,6 +7,7 @@ import { isInviteCode } from "@/auth/team-codes";
 import { JoinTeamForm } from "@/components/account-forms";
 import { SignInForm } from "@/components/sign-in-form";
 import { getRepo } from "@/db";
+import { emailConfig } from "@/email";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Join the team" };
@@ -40,8 +41,8 @@ export default async function JoinPage({ params }: Props) {
         </>
       ) : signedIn ? (
         <>
-          <p className="mt-1 text-soft">
-            You are signed in as <span className="font-medium text-ink">{signedIn.account?.username}</span>. Join to see your clips once your coach links you to
+          <p className="mt-1 text-muted-foreground">
+            You are signed in as <span className="font-medium text-foreground">{signedIn.account?.username}</span>. Join to see your clips once your coach links you to
             your name.
           </p>
           <div className="mt-5 panel rounded-2xl p-4">
@@ -50,9 +51,9 @@ export default async function JoinPage({ params }: Props) {
         </>
       ) : (
         <>
-          <p className="mt-1 text-soft">Make an account with a username and password, or sign in if you have one. No email needed.</p>
+          <p className="mt-1 text-muted-foreground">Make an account with a username and password, or sign in if you have one. No email needed.</p>
           <div className="mt-5">
-            <SignInForm next="/" code={code} initialMode="sign-up" />
+            <SignInForm next="/" code={code} initialMode="sign-up" canEmail={emailConfig().ready} />
           </div>
         </>
       )}

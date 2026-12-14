@@ -6,7 +6,9 @@ import { nameMatches, orderTeam, TEAM_ORDERS, TEAM_SEARCH_FROM, type TeamOrder }
 import { CLIP_TAGS, TAG_LABELS, type ClipMix } from "@/lib/types";
 import { needsPositive } from "@/lib/feedback-balance";
 import { storedSetting, useStoredSetting } from "./stored-setting";
-import { field, TAG_STYLES } from "./ui";
+import { TAG_STYLES } from "@/components/tags";
+import { Input } from "@/components/ui/input";
+import { segmentGroupClass, segmentItemClass } from "@/components/ui/segmented";
 
 const ORDER_LABELS: Record<TeamOrder, string> = { name: "Name", most: "Most clips", oldest: "Longest without" };
 
@@ -31,9 +33,9 @@ export function TeamGrid({ players, mix }: { players: { id: string; name: string
   const shown = orderTeam(players, mix, order).filter((p) => nameMatches(p.name, query));
   if (players.length === 0) {
     return (
-      <p className="empty mb-6 rounded-xl p-5 text-soft">
+      <p className="empty mb-6 rounded-xl p-5 text-muted-foreground">
         No players yet.{" "}
-        <Link href="/roster" className="underline underline-offset-2 hover:text-ink">
+        <Link href="/roster" className="underline underline-offset-2 hover:text-foreground">
           Add your roster
         </Link>{" "}
         to tag clips by name and give each player their own page.
@@ -44,30 +46,30 @@ export function TeamGrid({ players, mix }: { players: { id: string; name: string
     <>
       <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
         {players.length >= TEAM_SEARCH_FROM && (
-          <input
+          <Input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Find a player"
             aria-label="Find a player"
-            className={`${field} min-w-0 flex-1`}
+            className="min-w-0 flex-1"
           />
         )}
-        <div className="flex items-center gap-1 rounded-lg border border-line p-0.5" role="group" aria-label="Order players by">
+        <div className={segmentGroupClass} role="group" aria-label="Order players by">
           {TEAM_ORDERS.map((o) => (
             <button
               key={o}
               type="button"
               aria-pressed={order === o}
               onClick={() => setOrder(o)}
-              className={`rounded-md px-2.5 py-1 text-sm font-medium transition-colors ${order === o ? "bg-accent text-accent-ink" : "text-soft hover:text-ink"}`}
+              className={segmentItemClass(order === o)}
             >
               {ORDER_LABELS[o]}
             </button>
           ))}
         </div>
       </div>
-      {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-soft">No players match “{query}”.</p>}
+      {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-muted-foreground">No players match “{query}”.</p>}
       <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
         {shown.map((p) => {
           const m = mix[p.id];
@@ -76,13 +78,13 @@ export function TeamGrid({ players, mix }: { players: { id: string; name: string
             <li key={p.id}>
               <Link href={`/players/${p.slug}`} className="flex min-h-16 flex-col justify-center gap-1 panel panel-link rounded-xl px-3.5 py-2.5">
                 <span className="text-lg font-semibold tracking-tight">{p.name}</span>
-                <span className={`text-sm ${n ? "text-soft" : "text-soft/70"}`}>
+                <span className={`text-sm ${n ? "text-muted-foreground" : "text-muted-foreground/70"}`}>
                   {n} {n === 1 ? "clip" : "clips"}
-                  {m?.lastFilmedOn && <span className="text-soft/80"> · last {shortDate(m.lastFilmedOn)}</span>}
+                  {m?.lastFilmedOn && <span className="text-muted-foreground/80"> · last {shortDate(m.lastFilmedOn)}</span>}
                 </span>
                 {m && n > 0 && (
                   <span
-                    className="flex h-1.5 overflow-hidden rounded-full bg-surface-2"
+                    className="flex h-1.5 overflow-hidden rounded-full bg-muted"
                     role="img"
                     aria-label={CLIP_TAGS.map((t) => `${m[t]} ${TAG_LABELS[t].toLowerCase()}`).join(", ")}
                     data-clip-mix

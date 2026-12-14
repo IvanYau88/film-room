@@ -5,6 +5,7 @@
 #   tracker/scripts/cuda.sh train-setup  # after setup, only to run `tracker finetune`
 #   tracker/scripts/cuda.sh setup-clip   # after setup, only for `tracker reid-train --backbone clip`
 #   tracker/scripts/cuda.sh setup-trt    # optional, after setup: TensorRT for --device tensorrt
+#   tracker/scripts/cuda.sh setup-masks  # optional, after setup: SAM 2 for `tracker masks`
 #   tracker/scripts/cuda.sh doctor       # any tracker command, run without re-syncing
 # TORCH_CUDA picks the wheel variant and must suit the driver (the "CUDA Version" nvidia-smi shows):
 # cu128 (default) needs driver 570 or newer, cu130 needs 580. Each variant only carries some PyTorch
@@ -33,6 +34,15 @@ if [[ "${1:-}" == "train-setup" ]]; then
   "$uv" pip install "rfdetr[train,loggers]==1.11.2" "albumentations==2.0.8"
   exec "$uv" run --no-sync python -c \
     'import pytorch_lightning as pl, albumentations as a, torch; print("lightning", pl.__version__, "albumentations", a.__version__, "cuda", torch.cuda.is_available())'
+fi
+
+if [[ "${1:-}" == "setup-masks" ]]; then
+  # Optional, after `setup`: SAM 2.1 for `tracker masks`. Built against the CUDA torch already installed (no
+  # build isolation, no deps, so it cannot swap torch), without its optional CUDA extension.
+  "$uv" pip install setuptools wheel "hydra-core>=1.3.2" "iopath>=0.1.10" "tqdm>=4.66.1" "pillow>=9.4.0"
+  SAM2_BUILD_CUDA=0 "$uv" pip install --no-build-isolation --no-deps "sam2==1.1.0"
+  exec "$uv" run --no-sync python -c \
+    'import sam2, torch; from sam2.build_sam import build_sam2_video_predictor; print("sam2 ok", "cuda", torch.cuda.is_available())'
 fi
 
 if [[ "${1:-}" == "setup-clip" ]]; then

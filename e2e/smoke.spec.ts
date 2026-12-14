@@ -119,6 +119,29 @@ test("review screen and every tab", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("an admin finds the goals, marks one, and it counts in Stats", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const goals = page.locator('[data-fold="goals"]');
+  await goals.getByRole("button", { name: "Find goals" }).click();
+  await expect(goals.getByRole("button", { name: "Find goals again" })).toBeVisible();
+  await expect(goals.getByRole("alert")).toHaveCount(0);
+  await goals.getByRole("button", { name: /^Add a goal at / }).click();
+  await goals.getByLabel("Scored by").selectOption({ label: "Adeola" });
+  await goals.getByRole("button", { name: "Mark goal" }).click();
+  await expect(goals.getByRole("listitem").filter({ hasText: "Adeola" })).toHaveCount(1);
+  await checkPage(page, "admin-goals");
+  await page.getByRole("tab", { name: /^Stats/ }).click();
+  await expect(page.locator('[data-fold="scoring"]').getByRole("row", { name: /Adeola\s*1\s*0/ })).toBeVisible();
+  await checkPage(page, "admin-scoring");
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  await goals.getByRole("listitem").filter({ hasText: "Adeola" }).getByRole("button", { name: "Remove" }).click();
+  await expect(goals.getByText("Adeola")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("review layout: panels beside the video, theater puts them below, the divider resizes", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
@@ -289,14 +312,15 @@ test("mark end is the highlighted step only after a start is marked", async ({ p
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
   const end = page.getByRole("button", { name: /^Mark end/ });
-  await expect(end).not.toHaveClass(/\bbtn-primary\b/);
+  await expect(end).not.toHaveAttribute("data-variant", "default");
   await page.getByRole("button", { name: /^Mark start/ }).click();
-  await expect(end).toHaveClass(/\bbtn-primary\b/);
+  await expect(end).toHaveAttribute("data-variant", "default");
 });
 
 test("team page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/players");
+  await expect(page.getByRole("heading", { name: "Tracking helpers" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   // Each card: clips, the latest film with one, and the mix of kinds (one positive, one coaching point).
   const cards = page.getByRole("listitem");
@@ -464,6 +488,18 @@ test("player page keys: N and P move through the clips", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("the tab icon is there for every visitor, so no page logs a missing favicon", async ({ page, context }) => {
+  await context.clearCookies();
+  await page.goto("/sign-in");
+  const icons = await page.locator('head link[rel="icon"], head link[rel="apple-touch-icon"]').evaluateAll((links) => links.map((l) => (l as HTMLLinkElement).href));
+  expect(icons.some((href) => href.includes("/icon.svg"))).toBe(true);
+  // Browsers that skip the link tags still ask for /favicon.ico.
+  for (const href of [...icons, "/favicon.ico"]) {
+    const res = await page.request.get(href);
+    expect(res.status(), href).toBe(200);
+  }
+});
+
 test("theme switch survives a reload", async ({ page }) => {
   await page.goto("/players");
   await settle(page);
@@ -511,7 +547,7 @@ test("name a track with the keyboard only: S skips, Enter takes the first name",
     await page.keyboard.press("s");
   }
   await expect(panel.getByRole("heading")).toContainText(`Track ${items[skips]!.trackId},`);
-  await expect(page.getByRole("button", { name: /^Mark end/ })).not.toHaveClass(/\bbtn-primary\b/);
+  await expect(page.getByRole("button", { name: /^Mark end/ })).not.toHaveAttribute("data-variant", "default");
 
   // Enter names them with the first name offered.
   await expect(panel.getByRole("group", { name: /Suggested names|Likely players/ })).toBeVisible();
@@ -753,6 +789,48 @@ test("a slip of Not a player is undone in one click, or turned into the other te
   await checkPage(page, "not-a-player-undo");
   await notice.getByRole("button", { name: "Other team instead" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Back on screen, marked as the other team." })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+/** The film's Name tab with its "Stats so far" panel open. */
+async function openStatsSoFar(page: Page) {
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const panel = page.locator("[data-fold=stats-so-far]");
+  await panel.evaluate((d) => ((d as HTMLDetailsElement).open = true));
+  return panel;
+}
+
+test("stats from the names so far on the film's Name tab", async ({ page }) => {
+  const errors = watchErrors(page);
+  const panel = await openStatsSoFar(page);
+  await expect(panel).toContainText(/from the names so far \((\d+%|under 1%) named\)/);
+  await expect(panel.getByRole("row", { name: /Player Clips Throws Catches/ })).toBeVisible();
+  await expect(panel.getByRole("row")).not.toHaveCount(1);
+  await checkPage(page, "stats-so-far");
+  await panel.screenshot({ path: "test-results/e2e/shots/stats-so-far-panel.png" });
+  expect(errors).toEqual([]);
+});
+
+test("stats from the names so far before anything is named", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.route(`**/api/films/${seed.filmId}/tracking/stats-so-far`, (route) => route.fulfill({ json: { namedPct: 0, players: [] } }));
+  const empty = await openStatsSoFar(page);
+  await expect(empty).toContainText("from the names so far (0% named)");
+  await expect(empty).toContainText("Nothing named yet.");
+  await checkPage(page, "stats-so-far-empty");
+  await empty.screenshot({ path: "test-results/e2e/shots/stats-so-far-empty-panel.png" });
+  expect(errors).toEqual([]);
+});
+
+test("stats from the names so far on the coach's view of a player page", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/players/${seed.playerSlug}`);
+  const mine = page.getByRole("region", { name: "Stats so far" });
+  await expect(mine).toContainText(/\d+ clips?, \d+ throws?, \d+ catch(es)?/);
+  await expect(mine).toContainText("from the names so far");
+  await checkPage(page, "player-stats-so-far");
   expect(errors).toEqual([]);
 });
 
@@ -1193,7 +1271,7 @@ test("on a phone the top bar fits: nothing overlaps", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto("/");
   const boxes = await Promise.all(
-    [page.getByRole("link", { name: "Film Room" }), page.getByRole("link", { name: "Films" }), page.getByRole("link", { name: "Team" }), page.getByRole("button", { name: "Sign out" }), page.getByRole("button", { name: /theme/i })].map(
+    [page.getByRole("link", { name: "Film Room" }), page.getByRole("link", { name: "Films" }), page.getByRole("link", { name: "Team" }), page.getByRole("link", { name: "Account" }), page.getByRole("button", { name: /theme/i })].map(
       async (l) => (await l.first().boundingBox())!,
     ),
   );
@@ -1207,6 +1285,33 @@ test("on a phone the top bar fits: nothing overlaps", async ({ page }) => {
   }
   await expect(page.getByRole("group", { name: "Units" })).toBeHidden();
   await checkPage(page, "header-phone");
+  // The account page is where a password is changed, so a phone reaches it from the header; signing out is
+  // there too, since the bar has room for only one of them.
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeHidden();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" }).click();
+  await expect(page).toHaveURL("/account");
+  await expect(page.getByRole("heading", { name: "Your account" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await checkPage(page, "account-phone");
+});
+
+test("the top bar names the account page at phone and desktop width, in both themes", async ({ page }) => {
+  const errors = watchErrors(page);
+  for (const theme of ["dark", "light"] as const) {
+    await page.addInitScript((t) => localStorage.setItem("film-room-theme", t), theme);
+    for (const [label, width] of [["phone", 360], ["desktop", 1440]] as const) {
+      await page.setViewportSize({ width, height: 780 });
+      await page.goto("/players");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const account = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" });
+      await expect(account).toBeVisible();
+      await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible({ visible: label === "desktop" });
+      await settle(page);
+      await page.locator("header").screenshot({ path: `test-results/e2e/shots/header-${label}-${theme}.png` });
+    }
+  }
+  expect(errors).toEqual([]);
 });
 
 test("a film added with tracking ticked is queued for the helper right away", async ({ page }) => {
@@ -1276,10 +1381,24 @@ test("a coach sees the film, names, map, stats and throws, without the tracking'
   }
   await page.getByRole("tab", { name: /^Map/ }).click();
   await expect(page.locator("[data-field-map]").getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
+  // Correcting who threw and caught each throw is getting the film ready too: a coach reads the throws.
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const throwList = page.locator('[data-fold="throws"]');
+  await expect(throwList.getByRole("listitem").first()).toBeVisible();
+  await expect(throwList.getByRole("combobox")).toHaveCount(0);
+  await expect(throwList.getByRole("button", { name: /\?$/ })).toHaveCount(0);
+  // Goals: a coach reads them; finding and marking them is getting the film ready, an admin's work.
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const goals = page.locator('[data-fold="goals"]');
+  await expect(goals).toContainText("No goals marked in this film yet.");
+  await expect(goals.getByRole("button")).toHaveCount(0);
+  await page.getByRole("tab", { name: /^Stats/ }).click();
+  await expect(page.locator('[data-fold="scoring"]')).toContainText("Goals show here once an admin marks them.");
   // The Team page: the admins are marked, and a coach cannot reset or remove one.
   await page.goto("/players");
   const admin = page.getByRole("listitem").filter({ hasText: "Admin" });
   await expect(page.getByRole("button", { name: "Make admin" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Tracking helpers" })).toHaveCount(0);
   if ((await admin.count()) > 0) await expect(admin.getByRole("button", { name: "Reset password" })).toHaveCount(0);
   await checkPage(page, "coach-team");
   expect(refused).toEqual([]);
@@ -1354,5 +1473,195 @@ test("signed out: the sign-in page and an invite link that no longer works", asy
   await expect(page.getByRole("heading", { name: "Join the team" })).toBeVisible();
   await expect(page.getByText("This invite link is not working any more. Ask your coach for the current one.")).toBeVisible();
   await checkPage(page, "join-old-link");
+  expect(errors).toEqual([]);
+});
+
+test("an admin loads a game's stat log, lines it up with the film and removes it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const panel = page.locator("[data-fold=stat-log]");
+  await panel.evaluate((d) => ((d as HTMLDetailsElement).open = true));
+  await checkPage(page, "stat-log-empty");
+  await panel.screenshot({ path: "test-results/e2e/shots/stat-log-empty-panel.png" });
+  // A game logged with seven of the roster's first names, two points, the first with two throws.
+  const { players } = (await (await page.request.get("/api/players")).json()) as { players: { name: string; team?: string | null }[] };
+  const line = players.filter((p) => !p.team).slice(0, 7).map((p) => p.name.split(" ")[0]!);
+  const cols = "Date/Time,Tournamemnt,Opponent,Point Elapsed Seconds,Line,Our Score - End of Point,Their Score - End of Point,Event Type,Action,Passer,Receiver,Defender,Hang Time (secs),Player 0,Player 1,Player 2,Player 3,Player 4,Player 5,Player 6,Elapsed Time (secs)";
+  const row = (secs: number, o: string, ours: number, theirs: number, action: string, passer: string, receiver: string, t: number) =>
+    `2026-10-10 10:59,Fall,Rivals,${secs},${o},${ours},${theirs},Offense,${action},${passer},${receiver},,,${line.join(",")},${t}`;
+  const csv = [cols, row(20, "O", 1, 0, "Catch", line[0]!, line[1]!, 3), row(20, "O", 1, 0, "Goal", line[1]!, line[2]!, 6), row(15, "D", 1, 1, "Throwaway", line[3]!, "Anonymous", 40)].join("\n");
+  await panel.getByLabel("Stats file").setInputFiles({ name: "stats.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await expect(panel.getByRole("region", { name: "Names" })).toBeVisible();
+  await expect(panel.getByLabel(`${line[0]} on the roster`)).not.toHaveValue("");
+  await panel.getByRole("listitem").filter({ hasText: "1. 1-0" }).getByRole("button", { name: "Starts here" }).click();
+  await expect(panel.getByRole("listitem").filter({ hasText: "1. 1-0" }).getByRole("button", { name: /^0:00–/ })).toBeVisible();
+  await checkPage(page, "stat-log-draft");
+  await panel.screenshot({ path: "test-results/e2e/shots/stat-log-draft-panel.png" });
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(panel.getByRole("heading", { name: /Stat log \(2026-10-10 vs Rivals \(Fall\), 1 of 2 points on the film\)/ })).toBeVisible();
+  await expect(panel.getByRole("region", { name: "Not on the line" })).toBeVisible();
+  await checkPage(page, "stat-log-saved");
+  await panel.screenshot({ path: "test-results/e2e/shots/stat-log-saved-panel.png" });
+  await panel.getByRole("button", { name: "Remove" }).click();
+  await expect(panel.getByLabel("UltiAnalytics team link")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("an admin meets the team: the film's looks in groups, named a group at a time", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const panel = page.locator("[data-fold=meet-team]");
+  await panel.evaluate((d) => ((d as HTMLDetailsElement).open = true));
+  await panel.getByRole("spinbutton").fill("3");
+  await panel.getByRole("button", { name: "Show the groups" }).click();
+  const group = panel.getByRole("group", { name: "Group" });
+  await expect(group.or(panel.getByText(/Nothing to group|Every group answered/))).toBeVisible();
+  await panel.screenshot({ path: "test-results/e2e/shots/meet-team-empty-panel.png" });
+  // The seed's tracking has no looks to group: a group as a film with looks gives one.
+  const at = (trackId: number, firstT: number) => ({ trackId, firstT, lastT: firstT + 12 });
+  await page.route(`**/api/films/${seed.filmId}/tracking/meet?groups=*`, (route) =>
+    route.fulfill({ json: { runId: "r", groups: [[at(2, 1), at(3, 14), at(4, 30)], [at(5, 2)]] } }),
+  );
+  await panel.getByRole("button", { name: "Group again" }).click();
+  await expect(group).toBeVisible();
+  await expect(group.getByRole("button", { name: "Name 3" })).toBeDisabled();
+  await group.getByLabel("Track 3 is them").uncheck();
+  await group.getByLabel("Who most of them are").selectOption({ index: 1 });
+  await expect(group.getByRole("button", { name: "Name 2" })).toBeEnabled();
+  await checkPage(page, "meet-team");
+  await panel.screenshot({ path: "test-results/e2e/shots/meet-team-panel.png" });
+  await group.getByRole("button", { name: "Skip this group" }).click();
+  await expect(panel.getByText(/group 2 of 2/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+/** The last email the mock mailer "sent" to `to` about `subject`, once it has gone out (after the answer). */
+async function mailTo(page: Page, to: string, subject: RegExp): Promise<string> {
+  let text = "";
+  await expect
+    .poll(async () => {
+      const res = await page.request.get("/api/auth/dev/mail");
+      const mail = res.ok() ? ((await res.json()) as { to: string; subject: string; text: string }) : null;
+      text = mail && mail.to === to && subject.test(mail.subject) ? mail.text : "";
+      return text;
+    })
+    .not.toBe("");
+  return text;
+}
+
+const tokenIn = (text: string, path: string) => new RegExp(`/${path}\\?token=([\\w.-]+)`).exec(text)![1]!;
+
+test("forgot password: confirm an email, get a reset link, set a new password and sign in with it", async ({ page, context }) => {
+  const errors = watchErrors(page);
+  const username = `reset-${Date.now()}`;
+  const firstEmail = `${username}@old.example.com`;
+  const email = `${username}@example.com`;
+  await context.clearCookies();
+
+  // A new account with an email: it waits for an invite, and its email waits to be confirmed.
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByLabel("Username or email").fill(username);
+  await page.getByLabel("Password", { exact: true }).fill("first password");
+  await page.getByLabel(/^Email/).fill(firstEmail);
+  await checkPage(page, "sign-up-email");
+  await page.getByRole("button", { name: "Create account", exact: true }).last().click();
+  await expect(page).toHaveURL("/waiting");
+  await checkPage(page, "waiting");
+  const firstConfirm = tokenIn(await mailTo(page, firstEmail, /Confirm your email/), "verify-email");
+
+  // On the account page the email is changed, with the account's password; the new one needs confirming.
+  await page.goto("/account");
+  await expect(page.getByText("Not confirmed yet: open the link we emailed to confirm it.")).toBeVisible();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Your password", { exact: true }).fill("first password");
+  await page.getByRole("button", { name: "Save email" }).click();
+  await expect(page.getByRole("status")).toHaveText("We emailed a link to confirm it. Open it within a day.");
+  await expect(page.getByRole("button", { name: "Send the link again" })).toBeVisible();
+  await checkPage(page, "account-email-sent");
+
+  const confirm = tokenIn(await mailTo(page, email, /Confirm your email/), "verify-email");
+  await page.goto(`/verify-email?token=${firstConfirm}`);
+  await expect(page.getByText("This link is for an email the account no longer uses.")).toBeVisible();
+  await page.goto(`/verify-email?token=${confirm}`);
+  await expect(page.getByText(`Use ${email} for password reset links?`)).toBeVisible();
+  await checkPage(page, "verify-email");
+  await page.getByRole("button", { name: "Confirm email" }).click();
+  await expect(page.getByRole("status")).toHaveText(/Email confirmed/);
+  await page.reload();
+  await expect(page.getByText(`${email} is confirmed.`)).toBeVisible();
+
+  await page.goto("/account");
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue(email);
+  await expect(page.getByText("Confirmed: a forgotten password can be reset by email.")).toBeVisible();
+  await checkPage(page, "account-email");
+
+  // Signed out, the account asks for a reset by its username.
+  await context.clearCookies();
+  await page.goto("/sign-in");
+  await page.getByRole("link", { name: "Forgot password?" }).click();
+  await expect(page).toHaveURL("/forgot-password");
+  await checkPage(page, "forgot-password");
+  await page.getByLabel("Username or email").fill(username);
+  await page.getByRole("button", { name: "Send a reset link" }).click();
+  await expect(page.getByRole("status")).toHaveText("If that account has a confirmed email, a reset link is on its way. It works for 30 minutes.");
+  await checkPage(page, "forgot-password-sent");
+
+  const reset = tokenIn(await mailTo(page, email, /Reset your Film Room password/), "reset-password");
+  await page.goto(`/reset-password?token=${reset}`);
+  await checkPage(page, "reset-password");
+  await page.getByLabel("New password", { exact: true }).fill("second password");
+  await page.getByRole("button", { name: "Set new password" }).click();
+  await expect(page.getByRole("status")).toHaveText(/Password changed/);
+  await page.getByRole("link", { name: "Sign in" }).last().click();
+  await expect(page).toHaveURL("/sign-in");
+
+  await page.getByLabel("Username or email").fill(username);
+  await page.getByLabel("Password", { exact: true }).fill("first password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
+  await expect(page.getByRole("alert").filter({ hasText: "Wrong username or password" })).toBeVisible();
+  await page.getByLabel("Password", { exact: true }).fill("second password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
+  await expect(page).toHaveURL("/waiting");
+
+  // The used link only offers a new one.
+  await page.goto(`/reset-password?token=${reset}`);
+  await expect(page.getByText("This link has expired or was already used.")).toBeVisible();
+  await expect(page.getByLabel("New password")).toHaveCount(0);
+  await checkPage(page, "reset-password-used");
+
+  // The same pages in the light theme.
+  await page.addInitScript(() => localStorage.setItem("film-room-theme", "light"));
+  for (const [path, name] of [
+    ["/account", "account-email"],
+    [`/verify-email?token=${confirm}`, "verify-email-done"],
+    [`/reset-password?token=${reset}`, "reset-password-used"],
+  ] as const) {
+    await page.goto(path);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await checkPage(page, `${name}-light`);
+  }
+  await context.clearCookies();
+  await page.goto("/forgot-password");
+  await checkPage(page, "forgot-password-light");
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await checkPage(page, "sign-up-email-light");
+
+  // Taking the email off: reset links stop, and the account page says how to add one.
+  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
+  await page.getByLabel("Username or email").fill(username);
+  await page.getByLabel("Password", { exact: true }).fill("second password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
+  await expect(page).toHaveURL("/waiting");
+  await page.goto("/account");
+  await page.getByLabel("Your password", { exact: true }).fill("second password");
+  await page.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("");
+  await expect(page.getByText("Add one to reset your password by email if you forget it. Nobody else sees it.")).toBeVisible();
   expect(errors).toEqual([]);
 });

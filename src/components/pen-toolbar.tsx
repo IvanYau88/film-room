@@ -2,11 +2,9 @@
 
 import type { ReactNode } from "react";
 import { PEN_COLOR_NAMES, PEN_COLORS, type PenColor, type PenTool } from "@/pen/strokes";
-import { btn } from "./ui";
+import { Button } from "@/components/ui/button";
 
 const icon = "size-5";
-const iconBtn =
-  "btn size-10 shrink-0 px-0";
 
 export function PenIcon({ className = icon }: { className?: string }) {
   return (
@@ -89,7 +87,7 @@ export function PenToolbar({ tool, color, playing, count, status, canDraw, onToo
       aria-label={label}
       onClick={() => onTool(value)}
       className={`inline-flex size-10 items-center justify-center rounded-md transition-colors ${
-        tool === value ? "bg-accent text-accent-ink" : "text-ink hover:bg-surface-2"
+        tool === value ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-muted"
       }`}
     >
       {glyph}
@@ -99,10 +97,10 @@ export function PenToolbar({ tool, color, playing, count, status, canDraw, onToo
   return (
     <div role="toolbar" aria-label="Drawing tools" className="space-y-1.5 panel rounded-xl p-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-        <button type="button" className={iconBtn} onClick={onTogglePlay} aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause (Space)" : "Play (Space)"}>
+        <Button variant="outline" size="icon" type="button" className="size-10" onClick={onTogglePlay} aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause (Space)" : "Play (Space)"}>
           <PlayPauseIcon playing={playing} />
-        </button>
-        <div className="inline-flex rounded-lg border border-line p-px">
+        </Button>
+        <div className="inline-flex rounded-lg border border-border p-px">
           {segment("pen", "Pen", <PenIcon />)}
           {segment("highlighter", "Highlighter", <HighlighterIcon />)}
         </div>
@@ -117,7 +115,7 @@ export function PenToolbar({ tool, color, playing, count, status, canDraw, onToo
               title={COLOR_LABELS[c]}
               onClick={() => onColor(c)}
               className={`inline-flex size-9 items-center justify-center rounded-full transition-shadow ${
-                color === c ? "ring-2 ring-ink ring-offset-2 ring-offset-surface" : "hover:ring-2 hover:ring-line"
+                color === c ? "ring-2 ring-foreground ring-offset-2 ring-offset-card" : "hover:ring-2 hover:ring-border"
               }`}
             >
               <span className="size-6 rounded-full border border-black/25" style={{ background: PEN_COLORS[c] }} />
@@ -125,18 +123,18 @@ export function PenToolbar({ tool, color, playing, count, status, canDraw, onToo
           ))}
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <button type="button" className={iconBtn} onClick={onUndo} disabled={count === 0} aria-label="Undo the last drawing" title="Undo (Ctrl+Z)">
+          <Button variant="outline" size="icon" type="button" className="size-10" onClick={onUndo} disabled={count === 0} aria-label="Undo the last drawing" title="Undo (Ctrl+Z)">
             <UndoIcon />
-          </button>
-          <button type="button" className={`${iconBtn} text-negative`} onClick={onClear} disabled={count === 0} aria-label="Clear the clip's drawings" title="Clear the clip's drawings">
+          </Button>
+          <Button variant="destructive" size="icon" type="button" className="size-10" onClick={onClear} disabled={count === 0} aria-label="Clear the clip's drawings" title="Clear the clip's drawings">
             <TrashIcon />
-          </button>
-          <button type="button" className={btn} onClick={onDone} title="Stop drawing (D)">
+          </Button>
+          <Button variant="outline" type="button" onClick={onDone} title="Stop drawing (D)">
             Done
-          </button>
+          </Button>
         </div>
       </div>
-      <p className={`px-1 text-sm ${canDraw ? "text-soft" : "font-medium text-coaching"}`} aria-live="polite">
+      <p className={`px-1 text-sm ${canDraw ? "text-muted-foreground" : "font-medium text-coaching"}`} aria-live="polite">
         {status}
       </p>
     </div>

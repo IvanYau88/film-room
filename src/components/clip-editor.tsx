@@ -4,7 +4,9 @@ import { useState } from "react";
 import { formatTime, parseTime } from "@/lib/clip-range";
 import { CLIP_TAGS, TAG_LABELS, type ClipStatus, type ClipTag, type Player, type UnresolvedMention } from "@/lib/types";
 import { PlayerPicker } from "./player-picker";
-import { btn, btnPrimary, field, TAG_STYLES } from "./ui";
+import { TAG_STYLES } from "@/components/tags";
+import { Button } from "@/components/ui/button";
+import { Input, Textarea } from "@/components/ui/input";
 
 export interface ClipFormValue {
   startSec: number;
@@ -59,8 +61,8 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
           <label key={label} className="block text-sm font-medium">
             {label}
             <div className="mt-1 flex gap-1.5">
-              <input
-                className={`${field} tnum font-mono`}
+              <Input
+                className="tnum font-mono"
                 inputMode="numeric"
                 value={value}
                 onChange={(e) => set(e.target.value)}
@@ -68,21 +70,21 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
               />
               {/* Nudge by a second without retyping; nothing below 0:00. */}
               {([-1, 1] as const).map((d) => (
-                <button
+                <Button variant="outline"
                   key={d}
                   type="button"
-                  className={`${btn} px-2 tabular-nums`}
+                  className="px-2 tabular-nums"
                   aria-label={`${label} 1 second ${d < 0 ? "earlier" : "later"}`}
                   disabled={parseTime(value) === null}
                   onClick={() => set(formatTime(Math.max(0, (parseTime(value) ?? 0) + d)))}
                 >
                   {d < 0 ? "−1" : "+1"}
-                </button>
+                </Button>
               ))}
               {getTime && (
-                <button type="button" className={`${btn} px-2.5`} title={`Use current video time for ${label.toLowerCase()}`} onClick={() => set(formatTime(getTime()))}>
+                <Button variant="outline" type="button" className="px-2.5" title={`Use current video time for ${label.toLowerCase()}`} onClick={() => set(formatTime(getTime()))}>
                   Now
-                </button>
+                </Button>
               )}
             </div>
           </label>
@@ -100,7 +102,7 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
               aria-pressed={tag === t}
               onClick={() => setTag(t)}
               className={`min-h-10 rounded-lg border px-2 text-sm font-medium transition-colors ${
-                tag === t ? `border-transparent ${TAG_STYLES[t].bg} ${TAG_STYLES[t].text} ring-2 ring-current` : "border-line bg-surface hover:bg-surface-2"
+                tag === t ? `border-transparent ${TAG_STYLES[t].bg} ${TAG_STYLES[t].text} ring-2 ring-current` : "border-border bg-card hover:bg-muted"
               }`}
             >
               {TAG_LABELS[t]}
@@ -111,8 +113,8 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
 
       <label className="block text-sm font-medium">
         Note
-        <textarea
-          className={`${field} mt-1 min-h-20 py-2`}
+        <Textarea
+          className="mt-1 min-h-20 py-2"
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="What should the player take from this?"
@@ -121,9 +123,9 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
       </label>
 
       <label className="block text-sm font-medium">
-        Coach note <span className="font-normal text-soft">(players never see this)</span>
-        <textarea
-          className={`${field} mt-1 min-h-14 border-dashed py-2`}
+        Coach note <span className="font-normal text-muted-foreground">(players never see this)</span>
+        <Textarea
+          className="mt-1 min-h-14 border-dashed py-2"
           value={coachNote}
           onChange={(e) => setCoachNote(e.target.value)}
           placeholder="Private: for you and other coaches"
@@ -137,12 +139,12 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
       </div>
 
       <div className="flex gap-2">
-        <button type="submit" className={btnPrimary} disabled={!timesValid || busy}>
+        <Button type="submit" disabled={!timesValid || busy}>
           {saveLabel}
-        </button>
-        <button type="button" className={btn} onClick={onCancel}>
+        </Button>
+        <Button variant="outline" type="button" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   );

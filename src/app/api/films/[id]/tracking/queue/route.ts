@@ -11,6 +11,7 @@ import { namingQueue } from "@/tracking/queue";
 import { requireAdmin } from "@/tracking/server";
 import { cachedSuggestions } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
+import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
 /** Most skipped tracks one request may pass (?skip=). */
 const MAX_SKIP = 500;
@@ -34,13 +35,14 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
-  const [tracks, labels, rejected, confirmed, players] = await Promise.all([
+  const [tracks, labels, coachRejected, confirmed, players] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),
     repo.listTrackRejections(run.id),
     repo.getNameChecks(run.id),
     repo.listPlayers(),
   ]);
+  const rejected = await rejectionsWithLines(repo, id, run, tracks, coachRejected, players);
   const hidden = notToName(run);
   const unnamed = new Set(hidden);
   const named = visibleLabels(labels, hidden);

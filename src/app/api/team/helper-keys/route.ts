@@ -1,21 +1,21 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { coachOnly } from "@/auth/server";
+import { adminOnly } from "@/auth/server";
 import { getRepo } from "@/db";
 import { helperKeyHash, newHelperKey } from "@/tracking/helper-auth";
 import { HttpError, parseBody, route } from "../../_lib";
 
-/** Coach: the tracking helper keys (names and when each was last used; never the keys). */
+/** Admin: the tracking helper keys (names and when each was last used; never the keys). */
 export const GET = route(async () => {
-  await coachOnly();
+  await adminOnly();
   return NextResponse.json({ keys: await (await getRepo()).listHelperKeys() });
 });
 
 const MAX_KEYS = 20;
 
-/** Coach: make a helper key. The key is in this answer only; just its hash is kept. */
+/** Admin: make a helper key. The key is in this answer only; just its hash is kept. */
 export const POST = route(async (req: Request) => {
-  await coachOnly();
+  await adminOnly();
   const { name } = await parseBody(req, z.object({ name: z.string().trim().min(1).max(60) }));
   const repo = await getRepo();
   if ((await repo.listHelperKeys()).length >= MAX_KEYS) {

@@ -37,7 +37,7 @@ describe("OutlineLayer", () => {
     const d = html.match(/ d="([^"]*)"/)![1]!;
     expect(d.startsWith("M") && d.endsWith("Z")).toBe(true);
     expect(d.split("C")).toHaveLength(33);
-    expect(html).toContain("stroke-accent");
+    expect(html).toContain("stroke-primary");
     expect(html).toContain("stroke-white/85");
     expect(html).toContain("stroke-white/35");
   });

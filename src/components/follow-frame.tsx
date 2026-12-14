@@ -7,8 +7,8 @@ import type { PenView } from "@/pen/render";
 import type { Stroke } from "@/pen/strokes";
 import { boxOnPath, cropTransform, EMBED_SCALE, FollowCamera, FULL_FRAME, type PathPoint } from "@/tracking/follow";
 import { StrokeLayer } from "./stroke-layer";
-import { btn, btnPrimary } from "./ui";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   videoId: string;
@@ -89,12 +89,12 @@ export function FollowFrame({ videoId, range, path, strokes = [], pass = 0 }: Pr
         <StrokeLayer player={player} strokes={strokes} pass={pass} view={view} />
       </div>
       <div className="mt-2 flex gap-2">
-        <button type="button" className={btnPrimary} onClick={toggle}>
+        <Button type="button" onClick={toggle}>
           {playing ? "Pause" : "Play"}
-        </button>
-        <button type="button" className={btn} onClick={restart}>
+        </Button>
+        <Button variant="outline" type="button" onClick={restart}>
           Restart
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -19,16 +19,18 @@ export async function Header() {
         ? [{ href: `/players/${viewer.player.slug}`, label: "My clips", match: ["/players"] }]
         : [];
   const coach = viewer?.role === "coach" ? viewer : null;
-  // The divider separates the name from the nav links, so it goes when there are none (/waiting).
-  const nameClass = `hidden max-w-48 truncate text-sm text-soft sm:inline${links.length > 0 ? " ml-2 border-l border-line pl-3" : ""}`;
+  // The divider separates the name from the nav links, so it goes when there are none (/waiting). Each class
+  // stands alone in the source: Tailwind finds classes by scanning it, and missed `sm:inline${...}`.
+  const nameClass = ["hidden max-w-48 truncate text-sm text-muted-foreground sm:mr-1 sm:inline", links.length > 0 ? "ml-2 border-l border-border pl-3" : ""].join(" ").trim();
+  const name = viewer?.role === "player" ? viewer.player.name : (account?.username ?? (coach?.admin ? "Admin" : "Coach"));
 
   return (
     // Sticks on desktop only: on phones the video is what sticks to the top (review and player pages).
     <header className="float-bar z-30 lg:sticky lg:top-0 print:hidden">
       <div className="flex h-14 w-full items-center justify-between gap-2 px-4 sm:px-6">
         <Link href="/" aria-label="Film Room" className="flex shrink-0 items-center gap-2 text-lg font-semibold tracking-tight">
-          <span aria-hidden className="grid size-6 place-items-center rounded-full bg-accent text-accent-ink">
-            <span className="size-2 rounded-full border-2 border-accent-ink" />
+          <span aria-hidden className="grid size-6 place-items-center rounded-full bg-primary text-primary-foreground">
+            <span className="size-2 rounded-full border-2 border-primary-foreground" />
           </span>
           {/* The mark alone on the narrowest phones, so the nav and toggles fit beside it. */}
           <span className="hidden min-[420px]:inline">Film Room</span>
@@ -41,19 +43,15 @@ export async function Header() {
                   {l.label}
                 </NavLink>
               ))}
-              {account ? (
-                <Link
-                  href="/account"
-                  className={`${nameClass} hover:text-ink hover:underline`}
-                  title={`Signed in as ${account.username}. Change password.`}
-                >
-                  {viewer?.role === "player" ? viewer.player.name : account.username}
-                </Link>
-              ) : (
-                <span className={nameClass}>{viewer?.role === "player" ? viewer.player.name : coach?.admin ? "Admin" : "Coach"}</span>
-              )}
+              <span className={nameClass} title={account ? `Signed in as ${account.username}` : undefined}>
+                {name}
+              </span>
+              <NavLink href="/account" match={["/account"]}>
+                Account
+              </NavLink>
               {coach?.admin && <ViewAsCoach />}
-              <form action="/api/auth/sign-out" method="post">
+              {/* A phone has room for Account or Sign out, not both: there, signing out is on the account page. */}
+              <form action="/api/auth/sign-out" method="post" className="hidden sm:block">
                 <button type="submit" className="nav-link whitespace-nowrap">
                   Sign out
                 </button>

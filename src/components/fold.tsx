@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { storedSetting, useStoredSetting, type StoredSetting } from "./stored-setting";
 
@@ -29,9 +30,7 @@ export function Fold({
     <details open data-fold={id} aria-label={label} className={`panel group/fold rounded-xl p-3 ${className}`}>
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
         <span className="flex min-w-0 items-baseline gap-2">
-          <span aria-hidden className="inline-block w-3 shrink-0 text-[0.6875rem] text-soft transition-transform group-open/fold:rotate-90">
-            ▶
-          </span>
+          <ChevronRight aria-hidden className="size-4 shrink-0 self-center text-muted-foreground transition-transform group-open/fold:rotate-90" />
           {title}
         </span>
         {actions && <span className="flex flex-wrap items-center gap-2">{actions}</span>}
@@ -160,7 +159,7 @@ export function ResizableList({ id, label, children }: { id: string; label: stri
         <span
           aria-hidden
           className={`block h-1 w-12 rounded-full transition-colors ${
-            dragging ? "bg-accent" : "bg-line group-hover/grip:bg-accent group-focus-visible/grip:bg-accent"
+            dragging ? "bg-primary" : "bg-border group-hover/grip:bg-primary group-focus-visible/grip:bg-primary"
           }`}
         />
       </div>

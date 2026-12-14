@@ -42,7 +42,7 @@ export function OutlineLayer({
           : twice
             ? "stroke-negative fill-negative/20"
             : name
-              ? "stroke-accent fill-accent/15"
+              ? "stroke-primary fill-primary/15"
               : guess
                 ? "stroke-coaching fill-coaching/10"
                 : b.opponent

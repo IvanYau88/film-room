@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { formatTime } from "@/lib/clip-range";
 import { placeSection, SECTION_KINDS, SECTION_LABELS, type Section, type SectionKind } from "@/lib/sections";
-import { btn, btnPrimary } from "./ui";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   sections: Section[];
@@ -32,20 +32,20 @@ export function SectionsPanel({ sections, nowSec, durationSec, busy, onSave, onG
 
   return (
     <details data-fold="practice-sections" className="panel rounded-xl p-3 text-sm">
-      <summary className="cursor-pointer font-semibold text-ink">
+      <summary className="cursor-pointer font-semibold text-foreground">
         Practice sections{" "}
-        <span className="font-normal text-soft">
+        <span className="font-normal text-muted-foreground">
           ({sections.length ? sections.map((s) => SECTION_LABELS[s.kind]).join(", ") : "none yet"})
         </span>
       </summary>
       <div className="mt-2 space-y-2">
-        <p className="text-xs text-soft">
+        <p className="text-xs text-muted-foreground">
           Label what each stretch of practice was. Workload leaves breaks out and shows each shot&apos;s section; the labels also
           teach stack and zone tagging later.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <select
-            className="min-h-9 rounded-lg border border-line bg-surface px-2 text-sm text-ink"
+            className="min-h-9 rounded-lg border border-border bg-card px-2 text-sm text-foreground"
             aria-label="Section type"
             value={kind}
             onChange={(e) => setKind(e.target.value as SectionKind)}
@@ -57,23 +57,23 @@ export function SectionsPanel({ sections, nowSec, durationSec, busy, onSave, onG
             ))}
           </select>
           {start === null ? (
-            <button type="button" className={btn} disabled={busy} onClick={() => setStart(nowSec)}>
+            <Button variant="outline" type="button" disabled={busy} onClick={() => setStart(nowSec)}>
               Start here ({formatTime(nowSec)})
-            </button>
+            </Button>
           ) : (
             <>
-              <span className="tnum text-soft">From {formatTime(start)}</span>
-              <button type="button" className={btnPrimary} disabled={busy || nowSec <= start} onClick={() => void place(nowSec)}>
+              <span className="tnum text-muted-foreground">From {formatTime(start)}</span>
+              <Button type="button" disabled={busy || nowSec <= start} onClick={() => void place(nowSec)}>
                 End here ({formatTime(nowSec)})
-              </button>
+              </Button>
               {durationSec !== null && (
-                <button type="button" className={btn} disabled={busy} onClick={() => void place(durationSec)}>
+                <Button variant="outline" type="button" disabled={busy} onClick={() => void place(durationSec)}>
                   To the end
-                </button>
+                </Button>
               )}
-              <button type="button" className={btn} onClick={() => setStart(null)}>
+              <Button variant="outline" type="button" onClick={() => setStart(null)}>
                 Cancel
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -81,13 +81,13 @@ export function SectionsPanel({ sections, nowSec, durationSec, busy, onSave, onG
           <ul aria-label="Sections" className="space-y-1">
             {sections.map((s) => (
               <li key={`${s.startSec}-${s.kind}`} className="flex items-center gap-2">
-                <button type="button" className="tnum font-mono text-accent underline" onClick={() => onGo(s.startSec)}>
+                <button type="button" className="tnum font-mono text-primary underline" onClick={() => onGo(s.startSec)}>
                   {formatTime(s.startSec)}–{formatTime(s.endSec)}
                 </button>
                 <span>{SECTION_LABELS[s.kind]}</span>
                 <button
                   type="button"
-                  className="ml-auto text-xs text-soft underline"
+                  className="ml-auto text-xs text-muted-foreground underline"
                   disabled={busy}
                   aria-label={`Remove ${SECTION_LABELS[s.kind]} ${formatTime(s.startSec)}`}
                   onClick={() => void onSave(sections.filter((x) => x !== s))}

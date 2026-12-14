@@ -6,7 +6,7 @@ import { formatTime } from "@/lib/clip-range";
 import { SECTION_KINDS, SECTION_LABELS, sectionOver, type Section, type SectionKind } from "@/lib/sections";
 import type { Player } from "@/lib/types";
 import { INTO_SHOT_SEC, MIN_SHOT_SEC, nextShotToName, type NamingProgress } from "@/tracking/progress";
-import { btnPrimary } from "./ui";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   filmId: string;
@@ -50,8 +50,8 @@ export function NamingProgressPanel({ filmId, roster, version, sections = [], on
 
   return (
     <details data-fold="naming-progress" className="panel rounded-xl p-3 text-sm">
-      <summary className="cursor-pointer font-semibold text-ink">
-        Naming progress <span className="font-normal text-soft">({pct(data.namedSec, data.trackedSec)}% of tracked time named)</span>
+      <summary className="cursor-pointer font-semibold text-foreground">
+        Naming progress <span className="font-normal text-muted-foreground">({pct(data.namedSec, data.trackedSec)}% of tracked time named)</span>
       </summary>
       <div className="mt-2 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -60,27 +60,27 @@ export function NamingProgressPanel({ filmId, roster, version, sections = [], on
               const shot = data.shots[next]!;
               const at = shot.busiest?.t ?? shot.start + INTO_SHOT_SEC;
               return (
-                <button
+                <Button
                   type="button"
-                  className={btnPrimary}
+                 
                   onClick={() => onGo(at)}
                   title="Pauses where this shot has the most people still unnamed"
                 >
                   Next to name: {formatTime(at)}
                   {shot.busiest && ` (${shot.busiest.unnamed} unnamed)`}
-                </button>
+                </Button>
               );
             })()
           ) : (
-            <span className="text-soft">
+            <span className="text-muted-foreground">
               No shot of {MIN_SHOT_SEC} s or more {only === "all" ? "" : `in ${SECTION_LABELS[only]} `}is left to name.
             </span>
           )}
           {kinds.length > 0 && (
-            <label className="flex items-center gap-1 text-xs text-soft">
+            <label className="flex items-center gap-1 text-xs text-muted-foreground">
               in
               <select
-                className="rounded-md border border-line bg-surface-2 px-1 py-0.5 text-ink"
+                className="rounded-md border border-border bg-muted px-1 py-0.5 text-foreground"
                 value={only}
                 onChange={(e) => setOnly(e.target.value as SectionKind | "all")}
                 aria-label="Section to name"
@@ -94,7 +94,7 @@ export function NamingProgressPanel({ filmId, roster, version, sections = [], on
               </select>
             </label>
           )}
-          <span className="text-xs text-soft">
+          <span className="text-xs text-muted-foreground">
             Tracked time counts everyone the tracker kept, so a shot rarely reaches 100%.
           </span>
         </div>
@@ -104,22 +104,22 @@ export function NamingProgressPanel({ filmId, roster, version, sections = [], on
             const share = pct(s.namedSec, s.trackedSec);
             const short = s.end - s.start < MIN_SHOT_SEC;
             return (
-              <li key={k} className={`contents ${short ? "text-soft" : ""}`}>
+              <li key={k} className={`contents ${short ? "text-muted-foreground" : ""}`}>
                 <button
                   type="button"
-                  className="tnum text-left font-mono text-accent underline"
+                  className="tnum text-left font-mono text-primary underline"
                   onClick={() => onGo(s.start + INTO_SHOT_SEC)}
                   title="Go to this shot"
                 >
                   {formatTime(s.start)}
                 </button>
-                <span className="tnum text-soft">{formatTime(s.end - s.start)}</span>
-                <span className="text-soft">{(() => {
+                <span className="tnum text-muted-foreground">{formatTime(s.end - s.start)}</span>
+                <span className="text-muted-foreground">{(() => {
                   const sec = sectionOver(sections, s.start, s.end);
                   return sec ? SECTION_LABELS[sec.kind] : "";
                 })()}</span>
-                <span className="h-1.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
-                  <span className={`block h-full rounded-full ${k === next ? "bg-coaching" : "bg-accent"}`} style={{ width: `${share}%` }} />
+                <span className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+                  <span className={`block h-full rounded-full ${k === next ? "bg-coaching" : "bg-primary"}`} style={{ width: `${share}%` }} />
                 </span>
                 <span className="tnum">{share}%</span>
               </li>
@@ -131,13 +131,13 @@ export function NamingProgressPanel({ filmId, roster, version, sections = [], on
           <h3 className="text-sm font-semibold">Players</h3>
           <ul className="mt-1 flex flex-wrap gap-1.5 text-xs">
             {data.players.map((p) => (
-              <li key={p.playerId} className="rounded-md border border-line px-1.5 py-1">
-                {names.get(p.playerId) ?? "Unknown"} <span className="tnum text-soft">{minutes(p.namedSec)}, {p.shots} shot{p.shots === 1 ? "" : "s"}</span>
+              <li key={p.playerId} className="rounded-md border border-border px-1.5 py-1">
+                {names.get(p.playerId) ?? "Unknown"} <span className="tnum text-muted-foreground">{minutes(p.namedSec)}, {p.shots} shot{p.shots === 1 ? "" : "s"}</span>
               </li>
             ))}
           </ul>
           {unnamed.length > 0 && (
-            <p className="mt-1 text-xs text-soft">Not named in this film: {unnamed.map((p) => p.name).join(", ")}.</p>
+            <p className="mt-1 text-xs text-muted-foreground">Not named in this film: {unnamed.map((p) => p.name).join(", ")}.</p>
           )}
         </div>
       </div>

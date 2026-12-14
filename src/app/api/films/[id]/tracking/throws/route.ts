@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
-import { requireCoach } from "@/tracking/server";
+import { requireAdmin, requireCoach } from "@/tracking/server";
 import { resolveThrows, throwDraft, type ThrowDraft } from "@/tracking/throws";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
@@ -66,10 +66,10 @@ const pickSchema = z.union([
 
 /**
  * Choose who threw a flight from the tracker's candidates or the roster (never applied by the tracker itself),
- * or set who caught it from the roster.
+ * or set who caught it from the roster. Correcting the throws gets the film ready, an admin's work.
  */
 export const PUT = route(async (req: Request, { params }: Ctx) => {
-  await requireCoach();
+  await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, pickSchema);
   const { repo, run, throws, drafted } = await load(id);

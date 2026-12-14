@@ -5,7 +5,8 @@ import { LocalTime } from "./local-time";
 import { formatTime } from "@/lib/clip-range";
 import { api } from "@/lib/api";
 import type { ClipWithFilm, Player, PlayerSummary, SummaryPoint } from "@/lib/types";
-import { btn, btnPrimary, PlayIcon } from "./ui";
+import { PlayIcon } from "@/components/tags";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   player: Player;
@@ -34,12 +35,12 @@ function Section({ title, points, clips, onCite }: { title: string; points: Summ
                     key={id}
                     type="button"
                     onClick={() => onCite(clip)}
-                    className="tnum inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 font-mono text-xs hover:border-accent"
+                    className="tnum inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 font-mono text-xs hover:border-primary"
                     title={`${clip.film.title} at ${formatTime(clip.startSec)}`}
                   >
                     <PlayIcon className="size-2.5" />
                     {formatTime(clip.startSec)}
-                    <span className="max-w-32 truncate font-sans text-soft">{clip.film.title}</span>
+                    <span className="max-w-32 truncate font-sans text-muted-foreground">{clip.film.title}</span>
                   </button>
                 );
               })}
@@ -85,14 +86,14 @@ export function SummaryPanel({ player, clips, initial, canWrite, onCite }: Props
           <h2 id="summary-heading" className="text-lg font-semibold tracking-tight">
             Summary
           </h2>
-          <p className="text-sm text-soft">
+          <p className="text-sm text-muted-foreground">
             Based on {clips.length} {clips.length === 1 ? "clip" : "clips"}: {counts.positive} positive, {counts.negative} negative, {counts.coaching} coaching.
           </p>
         </div>
         {canWrite && (
-          <button type="button" className={summary && !stale ? btn : btnPrimary} onClick={summarize} disabled={busy || clips.length === 0}>
+          <Button variant={summary && !stale ? "outline" : "default"} type="button" onClick={summarize} disabled={busy || clips.length === 0}>
             {busy ? "Reading clips..." : summary ? "Summarize again" : "Summarize"}
-          </button>
+          </Button>
         )}
       </div>
 
@@ -115,8 +116,8 @@ export function SummaryPanel({ player, clips, initial, canWrite, onCite }: Props
           <Section title="Strengths" points={summary.content.strengths} clips={clips} onCite={onCite} />
           <Section title="Recurring issues" points={summary.content.recurringIssues} clips={clips} onCite={onCite} />
           <Section title="Coaching points" points={summary.content.coachingPoints} clips={clips} onCite={onCite} />
-          {empty && <p className="text-sm text-soft">The notes did not support any firm points yet. Add more detail to the clips and try again.</p>}
-          <p className="text-xs text-soft">
+          {empty && <p className="text-sm text-muted-foreground">The notes did not support any firm points yet. Add more detail to the clips and try again.</p>}
+          <p className="text-xs text-muted-foreground">
             Written from the reviewer&rsquo;s notes only, not the video, by {summary.model} on{" "}
             <LocalTime iso={summary.generatedAt} />.
           </p>

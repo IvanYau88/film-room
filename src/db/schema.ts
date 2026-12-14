@@ -19,10 +19,12 @@ import {
 } from "drizzle-orm/pg-core";
 import type { SummaryContent, UnresolvedMention } from "@/lib/types";
 import type { SectionKind } from "@/lib/sections";
+import type { GoalSource, GoalVerdict } from "@/lib/goals";
 import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
 import type { AnchorPoint, FieldId, Mat3, PitchSize, VenueMatch } from "@/tracking/field";
 import type { AnchorTrace } from "@/tracking/field-fit";
 import type { TrackEnds } from "@/tracking/labels";
+import type { LogGame, PointSpan } from "@/tracking/stat-log";
 import { TRACKING_REQUEST_STATUSES } from "@/tracking/types";
 
 export const clipTagEnum = pgEnum("clip_tag", ["positive", "negative", "coaching"]);
@@ -73,6 +75,43 @@ export const filmSections = pgTable(
   },
   (t) => [index("film_sections_film_idx").on(t.filmId, t.startSec)],
 ).enableRLS();
+
+/** Goals the coach marked on a film, and stretches they said held none, in YouTube seconds (`src/lib/goals.ts`). Coach-only. */
+export const filmGoals = pgTable(
+  "film_goals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    filmId: uuid("film_id")
+      .notNull()
+      .references(() => films.id, { onDelete: "cascade" }),
+    atSec: doublePrecision("at_sec").notNull(),
+    verdict: text("verdict").$type<GoalVerdict>().notNull(),
+    source: text("source").$type<GoalSource>().notNull(),
+    // A player taken off the roster leaves the goal standing: it still counts in the score.
+    scorerId: uuid("scorer_id").references(() => players.id, { onDelete: "set null" }),
+    assistId: uuid("assist_id").references(() => players.id, { onDelete: "set null" }),
+    /** The team that scored ("" for our own), on film with two teams; null in practice. */
+    team: text("team"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("film_goals_film_idx").on(t.filmId, t.atSec)],
+).enableRLS();
+
+/**
+ * A game's stat log from UltiAnalytics, lined up with the film (README "Stat log", `src/tracking/stat-log.ts`):
+ * the parsed game, the admin's roster player for each name in it, and where each point is on the film (YouTube
+ * time, so it outlives a new tracking run). One per film.
+ */
+export const filmStatLogs = pgTable("film_stat_logs", {
+  filmId: uuid("film_id")
+    .primaryKey()
+    .references(() => films.id, { onDelete: "cascade" }),
+  game: jsonb("game").$type<LogGame>().notNull(),
+  team: text("team").notNull().default(""),
+  names: jsonb("names").$type<Record<string, string | null>>().notNull(),
+  spans: jsonb("spans").$type<PointSpan[]>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();
 
 /**
  * Frames the coach checked for training the person detector: every person in the frame boxed, the tracker's
@@ -459,7 +498,7 @@ export const accounts = pgTable(
     /** Stored lowercased (`normalizeUsername`). */
     username: text("username").notNull().unique(),
     passwordHash: text("password_hash").notNull(),
-    /** Set by the coach's password reset: the account is asked to choose its own password. */
+    /** Null until the account joins the team: a player through the coach's invite, a coach with `COACH_SETUP_CODE`. */
     role: accountRoleEnum("role"),
     admin: boolean("admin").notNull().default(false),
     playerId: uuid("player_id")
@@ -467,12 +506,43 @@ export const accounts = pgTable(
       .references(() => players.id, { onDelete: "set null" }),
     /** Carried in every session cookie; raising it signs the account out everywhere. */
     sessionVersion: integer("session_version").notNull().default(1),
+    /**
+     * The account's own email, stored lowercased (`normalizeEmail`), for password reset links. Only the
+     * account itself ever sees it. Reset links go only to a confirmed one (`emailVerifiedAt`).
+     */
+    email: text("email"),
+    /** When the account confirmed `email` from the link sent to it; null while unconfirmed. */
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check("accounts_player_is_player", sql`${t.playerId} is null or ${t.role} = 'player'`),
     check("accounts_admin_is_coach", sql`not ${t.admin} or ${t.role} = 'coach'`),
+    check("accounts_email_lowercase", sql`${t.email} = lower(${t.email})`),
+    check("accounts_verified_has_email", sql`${t.emailVerifiedAt} is null or ${t.email} is not null`),
+    // Unique among confirmed emails only: a typed but unconfirmed address must neither block its real owner
+    // nor tell whoever typed it that another account already has it.
+    uniqueIndex("accounts_verified_email_idx").on(t.email).where(sql`${t.emailVerifiedAt} is not null`),
   ],
+).enableRLS();
+
+/**
+ * Emailed password reset links (`src/auth/password-reset.ts`). Only the SHA-256 of each token is kept, so
+ * the table alone opens nothing. A link works once, until `expiresAt`.
+ */
+export const passwordResets = pgTable(
+  "password_resets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+  },
+  (t) => [index("password_resets_account_idx").on(t.accountId)],
 ).enableRLS();
 
 /**

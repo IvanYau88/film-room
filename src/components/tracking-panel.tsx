@@ -11,7 +11,8 @@ import { throwsMissing, trackingSummary } from "./tracking-summary";
 import { TrackingUpload } from "./tracking-upload";
 import { overlayShapeSetting, type OverlayShape } from "./overlay-shape";
 import { useStoredSetting } from "./stored-setting";
-import { btn, btnDanger, field } from "./ui";
+import { Button } from "@/components/ui/button";
+import { Input, NativeSelect } from "@/components/ui/input";
 
 export interface TrackingState {
   /** Whether the server can import from the tracker service (TRACKER_URL and TRACKER_API_TOKEN set). */
@@ -124,9 +125,9 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
 
   return (
     <details data-fold="player-tracking" className="panel rounded-xl p-3 text-sm" open={!state.run || requestActive || helperState.request?.status === "failed" || throwsMissing(helperState.request, state.run)}>
-      <summary className="cursor-pointer font-semibold text-ink">
+      <summary className="cursor-pointer font-semibold text-foreground">
         Player tracking
-        <span className="ml-2 font-normal text-soft">
+        <span className="ml-2 font-normal text-muted-foreground">
           {trackingSummary(state.run, helperState.request, deliveredRunId)}
         </span>
       </summary>
@@ -175,19 +176,19 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
                   void importJob();
                 }}
               >
-                <label className="text-soft" htmlFor="tracker-job">
+                <label className="text-muted-foreground" htmlFor="tracker-job">
                   Or by job id from the tracker service
                 </label>
-                <input
+                <Input
                   id="tracker-job"
-                  className={`${field} max-w-72 font-mono`}
+                  className="max-w-72 font-mono"
                   placeholder="trk_..."
                   value={jobId}
                   onChange={(e) => setJobId(e.target.value)}
                 />
-                <button type="submit" className={btn} disabled={busy || !jobId.trim()}>
+                <Button variant="outline" type="submit" disabled={busy || !jobId.trim()}>
                   {importing ? "Importing..." : "Import from tracker"}
-                </button>
+                </Button>
               </form>
             )}
           </div>
@@ -195,7 +196,7 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
 
         {state.run && (
           <div className="space-y-3">
-            <p className="text-soft">
+            <p className="text-muted-foreground">
               {state.run.sourceName}, job <span className="font-mono">{state.run.jobId}</span>
               {state.run.sceneCuts.length > 0 && `, ${state.run.sceneCuts.length + 1} drone flights`}. Pause the video and click a box
               to name the player.
@@ -216,14 +217,14 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
               title="Outlines follow each person's shape. Films tracked before outlines existed show boxes until they are tracked again."
             >
               Draw players as
-              <select
-                className={`${field} w-auto`}
+              <NativeSelect
+                className="w-auto"
                 value={shape}
                 onChange={(e) => setShape(e.target.value as OverlayShape)}
               >
                 <option value="outlines">Outlines</option>
                 <option value="boxes">Boxes</option>
-              </select>
+              </NativeSelect>
             </label>
             {onShowOffField && (
               <label className="flex items-center gap-2" title="Where the field is mapped, people off it (sideline, bench, the next line) are left off the video and out of the numbers">
@@ -240,23 +241,23 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
                 {showHidden && (
                   <>
                     {suggested > 0 && (
-                      <button type="button" className={btn} disabled={busy} onClick={() => void restoreAllSuggested()}>
+                      <Button variant="outline" type="button" disabled={busy} onClick={() => void restoreAllSuggested()}>
                         Restore all {suggested} the tracker tagged
-                      </button>
+                      </Button>
                     )}
                     <ul className="max-h-72 space-y-1 overflow-y-auto" aria-label="Hidden tracks">
                       {hidden.map((h) => (
-                        <li key={h.trackId} className="flex items-center justify-between gap-2 rounded-lg bg-surface-2 px-2 py-1">
+                        <li key={h.trackId} className="flex items-center justify-between gap-2 rounded-lg bg-muted px-2 py-1">
                           <span>
                             Box at
-                            <span className="ml-1 text-soft">
+                            <span className="ml-1 text-muted-foreground">
                               {formatTime(h.startSec)} - {formatTime(h.endSec)}
                             </span>
-                            <span className="block text-xs text-soft">{hiddenReasonText(h.reason)}</span>
+                            <span className="block text-xs text-muted-foreground">{hiddenReasonText(h.reason)}</span>
                           </span>
-                          <button type="button" className={btn} disabled={busy} onClick={() => void restore(h.trackId)}>
+                          <Button variant="outline" type="button" disabled={busy} onClick={() => void restore(h.trackId)}>
                             Restore
-                          </button>
+                          </Button>
                         </li>
                       ))}
                     </ul>
@@ -275,41 +276,41 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
               <label htmlFor="tracking-offset" className="font-medium">
                 Sync offset
               </label>
-              <input
+              <Input
                 id="tracking-offset"
                 inputMode="decimal"
-                className={`${field} max-w-28 font-mono`}
+                className="max-w-28 font-mono"
                 value={offset}
                 onChange={(e) => setOffset(e.target.value)}
                 aria-describedby="tracking-offset-help"
               />
-              <span className="text-soft">s</span>
-              <button type="submit" className={btn} disabled={busy}>
+              <span className="text-muted-foreground">s</span>
+              <Button variant="outline" type="submit" disabled={busy}>
                 Save
-              </button>
-              <span id="tracking-offset-help" className="basis-full text-xs text-soft">
+              </Button>
+              <span id="tracking-offset-help" className="basis-full text-xs text-muted-foreground">
                 YouTube time = file time + offset. If boxes trail the players, nudge it until they sit on them.
               </span>
             </form>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={btn} disabled={busy} onClick={() => void saveOffset(Number(offset) - 1 / state.run!.processFps)}>
+              <Button variant="outline" type="button" disabled={busy} onClick={() => void saveOffset(Number(offset) - 1 / state.run!.processFps)}>
                 Boxes earlier
-              </button>
-              <button type="button" className={btn} disabled={busy} onClick={() => void saveOffset(Number(offset) + 1 / state.run!.processFps)}>
+              </Button>
+              <Button variant="outline" type="button" disabled={busy} onClick={() => void saveOffset(Number(offset) + 1 / state.run!.processFps)}>
                 Boxes later
-              </button>
-              <button
+              </Button>
+              <Button variant="destructive"
                 type="button"
-                className={btnDanger}
+               
                 disabled={busy || requestActive}
                 title={requestActive ? "Cancel the tracking request first" : undefined}
                 onClick={remove}
               >
                 Remove tracking
-              </button>
+              </Button>
             </div>
             {carried && (
-              <p role="status" className="rounded-lg bg-surface-2 p-2">
+              <p role="status" className="rounded-lg bg-muted p-2">
                 Names moved to the new tracking where the boxes match: {carried.carried} named stretches
                 {carried.unmatched > 0 && `; ${carried.unmatched} earlier names had no matching box and were left out, so check those players`}.
               </p>
@@ -317,7 +318,7 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
             {!requestActive && (
               <div className="space-y-1">
                 <p className="font-medium">Replace with a newer tracking of this film</p>
-                <p className="text-xs text-soft">
+                <p className="text-xs text-muted-foreground">
                   Names, &ldquo;Not them&rdquo; answers and &ldquo;Not a player&rdquo; marks move to the new boxes where they overlap the old ones.
                 </p>
                 <TrackingUpload

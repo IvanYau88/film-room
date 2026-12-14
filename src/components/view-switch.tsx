@@ -40,10 +40,10 @@ export function ViewAsCoach() {
 export function CoachViewBanner() {
   const { busy, go } = useViewSwitch("admin");
   return (
-    <div role="status" className="border-b border-line bg-coaching-bg print:hidden">
+    <div role="status" className="border-b border-border bg-coaching-bg print:hidden">
       <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 text-sm sm:px-6">
         <p>You are seeing Film Room as a coach sees it.</p>
-        <button type="button" className="font-medium underline underline-offset-2 hover:text-ink" disabled={busy} onClick={go}>
+        <button type="button" className="font-medium underline underline-offset-2 hover:text-foreground" disabled={busy} onClick={go}>
           Back to admin view
         </button>
       </div>
