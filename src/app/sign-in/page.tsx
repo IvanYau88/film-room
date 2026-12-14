@@ -4,6 +4,7 @@ import { safeNext } from "@/auth/config";
 import { authConfig, getSignedIn } from "@/auth/server";
 import { DevSignIn, SignInForm } from "@/components/sign-in-form";
 import { getRepo } from "@/db";
+import { emailConfig } from "@/email";
 import { isOurs } from "@/lib/teams";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,7 @@ export default async function SignInPage({ searchParams }: Props) {
         </div>
       )}
       <div className="mt-5 space-y-5">
-        <SignInForm next={next} />
+        <SignInForm next={next} canEmail={emailConfig().ready} />
         {config.devSignIn && <DevSignIn next={next} players={(await (await getRepo()).listPlayers()).filter(isOurs).map(({ id, name }) => ({ id, name }))} />}
       </div>
     </div>

@@ -1526,3 +1526,130 @@ test("an admin meets the team: the film's looks in groups, named a group at a ti
   await expect(panel.getByText(/group 2 of 2/)).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+/** The last email the mock mailer "sent" to `to` about `subject`, once it has gone out (after the answer). */
+async function mailTo(page: Page, to: string, subject: RegExp): Promise<string> {
+  let text = "";
+  await expect
+    .poll(async () => {
+      const res = await page.request.get("/api/auth/dev/mail");
+      const mail = res.ok() ? ((await res.json()) as { to: string; subject: string; text: string }) : null;
+      text = mail && mail.to === to && subject.test(mail.subject) ? mail.text : "";
+      return text;
+    })
+    .not.toBe("");
+  return text;
+}
+
+const tokenIn = (text: string, path: string) => new RegExp(`/${path}\\?token=([\\w.-]+)`).exec(text)![1]!;
+
+test("forgot password: confirm an email, get a reset link, set a new password and sign in with it", async ({ page, context }) => {
+  const errors = watchErrors(page);
+  const username = `reset-${Date.now()}`;
+  const firstEmail = `${username}@old.example.com`;
+  const email = `${username}@example.com`;
+  await context.clearCookies();
+
+  // A new account with an email: it waits for an invite, and its email waits to be confirmed.
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByLabel("Username or email").fill(username);
+  await page.getByLabel("Password", { exact: true }).fill("first password");
+  await page.getByLabel(/^Email/).fill(firstEmail);
+  await checkPage(page, "sign-up-email");
+  await page.getByRole("button", { name: "Create account", exact: true }).last().click();
+  await expect(page).toHaveURL("/waiting");
+  await checkPage(page, "waiting");
+  const firstConfirm = tokenIn(await mailTo(page, firstEmail, /Confirm your email/), "verify-email");
+
+  // On the account page the email is changed, with the account's password; the new one needs confirming.
+  await page.goto("/account");
+  await expect(page.getByText("Not confirmed yet: open the link we emailed to confirm it.")).toBeVisible();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Your password", { exact: true }).fill("first password");
+  await page.getByRole("button", { name: "Save email" }).click();
+  await expect(page.getByRole("status")).toHaveText("We emailed a link to confirm it. Open it within a day.");
+  await expect(page.getByRole("button", { name: "Send the link again" })).toBeVisible();
+  await checkPage(page, "account-email-sent");
+
+  const confirm = tokenIn(await mailTo(page, email, /Confirm your email/), "verify-email");
+  await page.goto(`/verify-email?token=${firstConfirm}`);
+  await expect(page.getByText("This link is for an email the account no longer uses.")).toBeVisible();
+  await page.goto(`/verify-email?token=${confirm}`);
+  await expect(page.getByText(`Use ${email} for password reset links?`)).toBeVisible();
+  await checkPage(page, "verify-email");
+  await page.getByRole("button", { name: "Confirm email" }).click();
+  await expect(page.getByRole("status")).toHaveText(/Email confirmed/);
+  await page.reload();
+  await expect(page.getByText(`${email} is confirmed.`)).toBeVisible();
+
+  await page.goto("/account");
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue(email);
+  await expect(page.getByText("Confirmed: a forgotten password can be reset by email.")).toBeVisible();
+  await checkPage(page, "account-email");
+
+  // Signed out, the account asks for a reset by its username.
+  await context.clearCookies();
+  await page.goto("/sign-in");
+  await page.getByRole("link", { name: "Forgot password?" }).click();
+  await expect(page).toHaveURL("/forgot-password");
+  await checkPage(page, "forgot-password");
+  await page.getByLabel("Username or email").fill(username);
+  await page.getByRole("button", { name: "Send a reset link" }).click();
+  await expect(page.getByRole("status")).toHaveText("If that account has a confirmed email, a reset link is on its way. It works for 30 minutes.");
+  await checkPage(page, "forgot-password-sent");
+
+  const reset = tokenIn(await mailTo(page, email, /Reset your Film Room password/), "reset-password");
+  await page.goto(`/reset-password?token=${reset}`);
+  await checkPage(page, "reset-password");
+  await page.getByLabel("New password", { exact: true }).fill("second password");
+  await page.getByRole("button", { name: "Set new password" }).click();
+  await expect(page.getByRole("status")).toHaveText(/Password changed/);
+  await page.getByRole("link", { name: "Sign in" }).last().click();
+  await expect(page).toHaveURL("/sign-in");
+
+  await page.getByLabel("Username or email").fill(username);
+  await page.getByLabel("Password", { exact: true }).fill("first password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
+  await expect(page.getByRole("alert").filter({ hasText: "Wrong username or password" })).toBeVisible();
+  await page.getByLabel("Password", { exact: true }).fill("second password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
+  await expect(page).toHaveURL("/waiting");
+
+  // The used link only offers a new one.
+  await page.goto(`/reset-password?token=${reset}`);
+  await expect(page.getByText("This link has expired or was already used.")).toBeVisible();
+  await expect(page.getByLabel("New password")).toHaveCount(0);
+  await checkPage(page, "reset-password-used");
+
+  // The same pages in the light theme.
+  await page.addInitScript(() => localStorage.setItem("film-room-theme", "light"));
+  for (const [path, name] of [
+    ["/account", "account-email"],
+    [`/verify-email?token=${confirm}`, "verify-email-done"],
+    [`/reset-password?token=${reset}`, "reset-password-used"],
+  ] as const) {
+    await page.goto(path);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await checkPage(page, `${name}-light`);
+  }
+  await context.clearCookies();
+  await page.goto("/forgot-password");
+  await checkPage(page, "forgot-password-light");
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await checkPage(page, "sign-up-email-light");
+
+  // Taking the email off: reset links stop, and the account page says how to add one.
+  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
+  await page.getByLabel("Username or email").fill(username);
+  await page.getByLabel("Password", { exact: true }).fill("second password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
+  await expect(page).toHaveURL("/waiting");
+  await page.goto("/account");
+  await page.getByLabel("Your password", { exact: true }).fill("second password");
+  await page.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("");
+  await expect(page.getByText("Add one to reset your password by email if you forget it. Nobody else sees it.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
