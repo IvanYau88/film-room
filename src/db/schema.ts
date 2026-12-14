@@ -498,7 +498,7 @@ export const accounts = pgTable(
     /** Stored lowercased (`normalizeUsername`). */
     username: text("username").notNull().unique(),
     passwordHash: text("password_hash").notNull(),
-    /** Set by the coach's password reset: the account is asked to choose its own password. */
+    /** Null until the account joins the team: a player through the coach's invite, a coach with `COACH_SETUP_CODE`. */
     role: accountRoleEnum("role"),
     admin: boolean("admin").notNull().default(false),
     playerId: uuid("player_id")
