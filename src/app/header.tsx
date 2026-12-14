@@ -19,8 +19,9 @@ export async function Header() {
         ? [{ href: `/players/${viewer.player.slug}`, label: "My clips", match: ["/players"] }]
         : [];
   const coach = viewer?.role === "coach" ? viewer : null;
-  // The divider separates the name from the nav links, so it goes when there are none (/waiting).
-  const nameClass = `hidden max-w-48 truncate text-sm text-muted-foreground sm:inline${links.length > 0 ? " ml-2 border-l border-border pl-3" : ""}`;
+  // The divider separates the name from the nav links, so it goes when there are none (/waiting). Each class
+  // stands alone in the source: Tailwind finds classes by scanning it, and missed `sm:inline${...}`.
+  const nameClass = ["hidden max-w-48 truncate text-sm text-muted-foreground sm:inline", links.length > 0 ? "ml-2 border-l border-border pl-3" : ""].join(" ").trim();
 
   return (
     // Sticks on desktop only: on phones the video is what sticks to the top (review and player pages).
