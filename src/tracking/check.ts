@@ -117,6 +117,11 @@ export interface CheckOptions {
    * track in the point is then offered only them.
    */
   pointPlayers?: boolean;
+  /**
+   * "Name everyone here" sets its own bar on each film from the coach's answers to its picks: up `step` when fewer
+   * than half the picks just above the bar were right, down `step` (not below `floor`) when nearly all were.
+   */
+  setCalibrate?: { step: number; floor: number } | null;
 }
 
 export { lookGroups } from "./meet";
@@ -236,7 +241,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -287,6 +292,16 @@ export function simulateNaming(
   const coachLines = pointPlayers ? linesFromNames(truthLabels, cuts) : null;
   const everyone = [...new Set([...roster.map((p) => p.id), ...truthLabels.map((l) => l.playerId)])];
   const lineOffered = new Map<number, Set<string>>();
+  let bar = setMinLogOdds;
+  const answered: { logOdds: number; right: boolean }[] = [];
+  const recalibrate = () => {
+    if (!setCalibrate || bar === null) return;
+    const near = answered.filter((a) => a.logOdds >= bar! && a.logOdds < bar! + 2 * setCalibrate.step).slice(-8);
+    if (near.length < 4) return;
+    const rate = near.filter((a) => a.right).length / near.length;
+    if (rate < 0.5) bar += setCalibrate.step;
+    else if (rate >= 0.85) bar = Math.max(setCalibrate.floor, bar - setCalibrate.step);
+  };
   const spentAll = () => clicks.suggest + clicks.set + clicks.hand + clicks.find + clicks.line;
   const name = (t: TrackEnds, playerId: string) => {
     given.push({ id: `g${t.trackId}`, trackId: t.trackId, playerId, startT: t.firstT, endT: t.lastT });
@@ -329,7 +344,8 @@ export function simulateNaming(
     };
     /** "Name everyone here" at the busiest moment of everyone unnamed in the point; whether it named anyone. */
     const set = () => {
-      if (setMinLogOdds === null) return false;
+      if (bar === null) return false;
+      const setMinLogOdds = bar;
       const ctx = linkContext(pool, given, cuts, aspect, learned.params, rejected);
       const { here, picks: all } = proposeMoment({
         tracks: pool,
@@ -362,6 +378,8 @@ export function simulateNaming(
       const cost = picks.length ? picks.length - rightPicks.length - unknown.length + 1 : 0;
       if (rightPicks.length + rightMaybes.length === 0 || cost + (rightMaybes.length ? 1 : 0) > left()) return false;
       clicks.set += cost;
+      for (const p of picks) if (unknownPicks === "wrong" || truth.has(p.trackId)) answered.push({ logOdds: p.logOdds, right: truth.get(p.trackId) === p.playerId });
+      recalibrate();
       for (const p of rightMaybes) {
         if (left() <= 0) break;
         clicks.set++;
