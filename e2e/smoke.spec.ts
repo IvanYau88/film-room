@@ -597,10 +597,10 @@ test("name a track with the keyboard only: S skips, Enter takes the first name",
 
   // S skips to the next person, and is not the review screen's "Mark start".
   for (let k = 0; k < skips; k++) {
-    await expect(panel.getByRole("heading")).toContainText(`Track ${items[k]!.trackId},`);
+    await expect(panel).toHaveAttribute("data-track", String(items[k]!.trackId));
     await page.keyboard.press("s");
   }
-  await expect(panel.getByRole("heading")).toContainText(`Track ${items[skips]!.trackId},`);
+  await expect(panel).toHaveAttribute("data-track", String(items[skips]!.trackId));
   await expect(page.getByRole("button", { name: /^Mark end/ })).not.toHaveAttribute("data-variant", "default");
 
   // Enter names them with the first name offered.

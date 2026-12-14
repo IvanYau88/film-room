@@ -379,8 +379,8 @@ export function TrackingOverlay({
                 twice
                   ? `${name} is on two boxes here. Name the right box ${name} again to take it off the other.`
                   : name
-                  ? `${name} (track ${b.trackId})`
-                  : b.opponent ? `Opponent (track ${b.trackId})` : `Who is this? (track ${b.trackId})`}
+                  ? name
+                  : b.opponent ? "Opponent" : "Who is this?"}
               aria-label={name ? `${name}, track ${b.trackId}` : b.opponent ? `Opponent, track ${b.trackId}` : `Unnamed player, track ${b.trackId}`}
               aria-pressed={selected}
               className={`pointer-events-auto absolute rounded-[3px] border-2 ${tone} ${

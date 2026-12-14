@@ -503,7 +503,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     setPicked(null);
     const name = playerId ? names.get(playerId) : null;
     setNotice({
-      text: name ? `Track ${box.trackId} is ${name}${addToClip ? ", added to the clip" : ""}.` : `Cleared track ${box.trackId}.`,
+      text: name ? `Named ${name} at ${formatTime(atSec)}${addToClip ? ", added to the clip" : ""}.` : `Cleared the name at ${formatTime(atSec)}.`,
       findPlayerId: playerId ?? undefined,
     });
     // "Name players": naming the item's box answers it; once the name is saved, the queue moves on.
