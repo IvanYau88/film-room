@@ -111,6 +111,12 @@ export interface CheckOptions {
   setMoment?: "busiest" | "gain";
   /** "Not them" answers the app adds on its own, as the stat log's lines (`lineRejections`) do. */
   seedRejected?: ReadonlyMap<string, ReadonlySet<number>> | null;
+  /**
+   * "Only these players this point": once a moment in the point has every track on the field named, the app offers
+   * those names as the point's players. The coach says Yes (a click) when nobody else played the point, and every
+   * track in the point is then offered only them.
+   */
+  pointPlayers?: boolean;
 }
 
 export { lookGroups } from "./meet";
@@ -230,7 +236,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -276,8 +282,12 @@ export function simulateNaming(
     }
   }
   for (const [p, ts] of seedRejected ?? []) for (const t of ts) reject(p, t);
-  const clicks = { suggest: 0, set: 0, hand: 0, find: 0 };
-  const spentAll = () => clicks.suggest + clicks.set + clicks.hand + clicks.find;
+  const clicks = { suggest: 0, set: 0, hand: 0, find: 0, line: 0 };
+  // Who the coach knows played each point: what decides a Yes to "Only these players this point".
+  const coachLines = pointPlayers ? linesFromNames(truthLabels, cuts) : null;
+  const everyone = [...new Set([...roster.map((p) => p.id), ...truthLabels.map((l) => l.playerId)])];
+  const lineOffered = new Map<number, Set<string>>();
+  const spentAll = () => clicks.suggest + clicks.set + clicks.hand + clicks.find + clicks.line;
   const name = (t: TrackEnds, playerId: string) => {
     given.push({ id: `g${t.trackId}`, trackId: t.trackId, playerId, startT: t.firstT, endT: t.lastT });
     named.add(t.trackId);
@@ -391,7 +401,27 @@ export function simulateNaming(
       return true;
     };
 
+    /** Offer "Only these players this point" at the first moment with the whole field named. */
+    const onlyThese = () => {
+      if (!coachLines || lineOffered.has(shot) || left() <= 0) return;
+      const field = inShot.filter((t) => !offField.has(t.trackId));
+      const times = [...new Set(field.flatMap((t) => [t.firstT, t.lastT]))].sort((a, b) => a - b);
+      for (const at of times) {
+        const alive = field.filter((t) => t.firstT <= at && at <= t.lastT);
+        if (alive.length < 2 || !alive.every((t) => named.has(t.trackId))) continue;
+        const names = new Set(given.filter((g) => alive.some((t) => t.trackId === g.trackId)).map((g) => g.playerId));
+        lineOffered.set(shot, names);
+        const played = coachLines.get(shot) ?? new Set<string>();
+        if (![...played].every((p) => names.has(p))) return;
+        clicks.line++;
+        for (const t of inShot) for (const p of everyone) if (!names.has(p)) reject(p, t.trackId);
+        return;
+      }
+    };
+
     while (todo.size > 0 && left() > 0) {
+      onlyThese();
+      if (todo.size === 0 || left() <= 0) break;
       if (order === "set-first") {
         if (set()) continue;
         if (suggest() > 0) continue;
@@ -466,7 +496,7 @@ export function simulateNaming(
   } else {
     for (const shot of shots) pointPass(shot, budget);
   }
-  return { given, points, suggestClicks: clicks.suggest, setClicks: clicks.set, handClicks: clicks.hand, findClicks: clicks.find };
+  return { given, points, suggestClicks: clicks.suggest, setClicks: clicks.set, handClicks: clicks.hand + clicks.line, findClicks: clicks.find };
 }
 
 /** Run the check: simulate the coach within the budget and score the names it gave. */

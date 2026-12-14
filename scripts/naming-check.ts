@@ -90,6 +90,7 @@ const { values } = parseArgs({
     json: { type: "string" },
     // "Name everyone here" with maybes: "FLOOR,MAX" (log-odds above FLOOR, up to MAX a set, each its own Yes).
     "set-maybe": { type: "string", default: "off" },
+    "point-players": { type: "boolean", default: false },
     // How "Name everyone here" picks its moment: "busiest" (the app's) or "gain".
     "set-moment": { type: "string", default: "busiest" },
   },
@@ -204,6 +205,7 @@ const run = (budget: number) =>
     seedRejected,
     unknownPicks: values.unknown === "skip" ? "skip" : "wrong",
     setMoment: values["set-moment"] === "gain" ? "gain" : "busiest",
+    pointPlayers: values["point-players"],
     setMaybe: values["set-maybe"] === "off" ? null : (([floor, max]) => ({ floor: Number(floor), max: Number(max ?? 4) }))(values["set-maybe"].split(",")),
     lookMetric: { ...DEFAULT_LOOK_METRIC, ...(values["look-metric"] ? (JSON.parse(values["look-metric"]) as Partial<LookMetricParams>) : {}) },
     setMargin: values["set-margin"] === "off" ? null : Number(values["set-margin"]),
