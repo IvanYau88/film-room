@@ -488,6 +488,18 @@ test("player page keys: N and P move through the clips", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("the tab icon is there for every visitor, so no page logs a missing favicon", async ({ page, context }) => {
+  await context.clearCookies();
+  await page.goto("/sign-in");
+  const icons = await page.locator('head link[rel="icon"], head link[rel="apple-touch-icon"]').evaluateAll((links) => links.map((l) => (l as HTMLLinkElement).href));
+  expect(icons.some((href) => href.includes("/icon.svg"))).toBe(true);
+  // Browsers that skip the link tags still ask for /favicon.ico.
+  for (const href of [...icons, "/favicon.ico"]) {
+    const res = await page.request.get(href);
+    expect(res.status(), href).toBe(200);
+  }
+});
+
 test("theme switch survives a reload", async ({ page }) => {
   await page.goto("/players");
   await settle(page);
