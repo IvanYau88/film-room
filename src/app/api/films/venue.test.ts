@@ -7,6 +7,7 @@ import { createRepo, type Repo } from "@/db/repo";
 import { makeAccount, sessionToken } from "@/test/accounts";
 import { FIELDS, landmarks, type AnchorPoint, type FieldAnchor, type Mat3 } from "@/tracking/field";
 import { loadFieldWindow } from "@/tracking/field-load";
+import { unpackOverlayFrames } from "@/tracking/overlay";
 import { prepareRun } from "@/tracking/import";
 
 /** Venue matching in the app: proposals uploaded, checked by their lines, accepted or rejected. */
@@ -120,6 +121,22 @@ describe("adjusting an anchor", () => {
 });
 
 describe("venue matching", () => {
+  it("packs just the requested rings alongside mappings, with no names guessed or proposed anchors used", async () => {
+    await proposalsRoute.POST(req("POST", doc([proposal(1)])), params());
+    const read = (query: string) => mappingsRoute.GET(req("GET", undefined, query), params());
+    const ordinary = await (await read("?from=1&to=3")).json();
+    expect(ordinary.overlay).toBeUndefined();
+    const { runId, overlay, ...live } = await (await read("?from=1&to=3&rings=1")).json();
+    expect(live).toEqual(ordinary);
+    expect(live.anchors).toEqual([]);
+    expect(runId).toBe((await repo.getTrackingRun(filmId))!.id);
+    const frames = unpackOverlayFrames(overlay);
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.map((f) => Math.round(f.t * 1000) / 1000)).toEqual(live.t);
+    expect(frames.flatMap((f) => f.boxes).every((b) => !b.suggestion)).toBe(true);
+    expect((await read("?from=0&to=31&rings=1")).status).toBe(400);
+  });
+
   it("keeps proposals out of the mapping until the coach accepts them", async () => {
     const res = await proposalsRoute.POST(req("POST", doc([proposal(1), proposal(5, 0.35)])), params());
     expect(res.status).toBe(200);

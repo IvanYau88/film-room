@@ -10,19 +10,18 @@ import { PlaybackClock } from "@/lib/playback-clock";
 import type { Section } from "@/lib/sections";
 import { filmTeams } from "@/lib/teams";
 import type { Film, Player } from "@/lib/types";
-import { formatDistance, formatSpeed } from "@/lib/units";
+import { formatDistance, formatSpeed, toMetres } from "@/lib/units";
 import { cn } from "@/lib/utils";
-import { summarize, type AnalyticsData } from "@/tracking/analytics";
+import type { AnalyticsData } from "@/tracking/analytics";
 import { feet, fieldLines, FIELDS, invert, type Vec2 } from "@/tracking/field";
 import { frameIndexAt, type LiveMappings } from "@/tracking/field-live";
 import { isFollowed, type Followed } from "@/tracking/field-map";
-import { HEAT_COLS, HEAT_ROWS, heatPixels, playerTotals, ringFromBox, ringOnGrass, throwsOf } from "@/tracking/game-view";
-import { boxesAt, contentRect } from "@/tracking/overlay";
+import { HEAT_COLS, HEAT_ROWS, heatPixels, playerReadings, playerTotals, playsThrough, ringFromBox, ringOnGrass, throwsOf } from "@/tracking/game-view";
+import { boxesAt, contentRect, unpackOverlayFrames, type PackedOverlay } from "@/tracking/overlay";
 import { discAt, type Throw } from "@/tracking/throws";
 import type { OverlayBox, OverlayFrame, TrackingRunInfo } from "@/tracking/types";
 import { filmEntries, measure } from "./analysis-field";
 import { FieldMap, teamColours, useMapView } from "./field-map";
-import { loadOverlayFrames } from "./overlay-frames";
 import { useUnits } from "./units";
 import type { PlayerHandle } from "./youtube-player";
 import { Button } from "./ui/button";
@@ -74,13 +73,13 @@ export function GameRings({ filmId, run, roster, player, throws, version, chosen
       if (asked.has(start)) return;
       asked.add(start);
       const range = `?from=${start}&to=${start + WINDOW_SEC}`;
-      Promise.all([
-        loadOverlayFrames(`/api/films/${filmId}/tracking/frames${range}`, { signal: ctrl.signal }),
-        api<LiveMappings>(`/api/films/${filmId}/tracking/field/mappings${range}`, { signal: ctrl.signal }),
-      ])
-        .then(([{ frames }, live]) => {
-          got.set(start, { frames, live });
-          for (const k of [...got.keys()].sort((a, b) => Math.abs(a - start) - Math.abs(b - start)).slice(KEEP_WINDOWS)) {
+      api<LiveMappings & { runId: string; overlay: PackedOverlay }>(
+        `/api/films/${filmId}/tracking/field/mappings${range}&rings=1`, { signal: ctrl.signal },
+      )
+        .then(({ runId, overlay, ...live }) => {
+          if (ctrl.signal.aborted || runId !== run.id) return;
+          got.set(start, { frames: unpackOverlayFrames(overlay), live });
+          for (const k of [...got.keys()].sort((a, b) => Math.abs(a - at) - Math.abs(b - at)).slice(KEEP_WINDOWS)) {
             got.delete(k);
             asked.delete(k);
           }
@@ -108,7 +107,7 @@ export function GameRings({ filmId, run, roster, player, throws, version, chosen
       },
       stop: () => ctrl.abort(),
     };
-  }, [key, filmId, player]);
+  }, [key, filmId, player, run.id]);
 
   const { width: W, height: H } = run;
   const rect = contentRect(W, H);
@@ -198,9 +197,14 @@ export function GameHud({ filmId, film, run, roster, player, throws, version, ch
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => closeRef.current?.focus(), []);
   const teams = filmTeams(film);
-  const score = runningScore(goals.filter((g) => g.atSec <= nowSec), sections, teams).at(-1)?.score ?? teams.map(() => 0);
-  const field = useLoad(anchored && book ? [run.id, version, book.review.start, run.youtubeOffsetSec].join("/") : null, (signal) =>
-    measure(film.id, run, book!.review.start, throws, book!.kits, signal),
+  const start = book?.review.start ?? 0;
+  const score = runningScore(goals.filter((g) => g.atSec >= start && g.atSec <= nowSec), sections, teams).at(-1)?.score ?? teams.map(() => 0);
+  // Delay the full film scan until the first pick. Keep it across picks and seeks.
+  const [opened, setOpened] = useState(false);
+  if (chosen && !opened) setOpened(true);
+  const [live, setLive] = useState(true);
+  const field = useLoad(opened && anchored && book ? [run.id, version, book.review.start, run.youtubeOffsetSec].join("/") : null, (signal) =>
+    measure(film.id, run, book!.review.start, throws, book!.kits, signal, true),
   );
   return (
     <div data-game-hud className="pointer-events-none flex flex-col gap-2 p-2 text-sm lg:absolute lg:inset-0 lg:p-4">
@@ -251,6 +255,8 @@ export function GameHud({ filmId, film, run, roster, player, throws, version, ch
             sections={sections}
             anchored={anchored}
             field={field}
+            through={live ? nowSec : Infinity}
+            setLive={setLive}
             onClose={() => onChoose(null)}
           />
         ) : (
@@ -274,21 +280,26 @@ function PlayerCard({
   sections,
   anchored,
   field,
+  through,
+  setLive,
   onClose,
 }: Pick<HudProps, "film" | "run" | "roster" | "book" | "throws" | "goals" | "sections" | "anchored"> & {
   who: Followed;
+  through: number;
+  setLive: (live: boolean) => void;
   field: { data: Measured | undefined; error: string | null };
   onClose: () => void;
 }) {
   const [units] = useUnits();
   const [tab, setTab] = useState<"heat" | "throws">("heat");
   const m = field.data;
-  const plays = useMemo(() => {
-    if (!book) return null;
-    const { cuts, entries } = filmEntries(run, book, throws, goals, sections, m ?? null);
-    return { entries, players: summarize(entries, cuts).players };
-  }, [run, book, throws, goals, sections, m]);
-  const totals = useMemo(() => m && playerTotals(m.parts, who), [m, who]);
+  const live = Number.isFinite(through);
+  const log = useMemo(() => book && filmEntries(run, book, throws, goals, sections, m ?? null), [run, book, throws, goals, sections, m]);
+  // Recount only when a throw has ended or the coach seeks across one.
+  const lastEnd = log?.entries.reduce((end, e) => e.end <= through ? Math.max(end, e.end) : end, -Infinity) ?? -Infinity;
+  const plays = useMemo(() => log && playsThrough(log, lastEnd), [log, lastEnd]);
+  const readings = useMemo(() => m && playerReadings(m.runs, who), [m, who]);
+  const totals = useMemo(() => readings && playerTotals(readings, through), [readings, through]);
   // An unnamed player's plays are kept under the code their track has until it is named.
   const id = "playerId" in who ? who.playerId : book?.kits[who.trackId]?.code;
   const line = id ? plays?.players.get(id) : undefined;
@@ -300,40 +311,52 @@ function PlayerCard({
   const stats: [string, string][] = [
     ["Distance", ran ? formatDistance(ran.distanceM, units) : "–"],
     ["Top speed", ran && ran.topSpeedMs !== null ? formatSpeed(ran.topSpeedMs, units) : "–"],
-    ["Time on field", minutes ?? "–"],
+    ["Mapped time", minutes ?? "–"],
     ["Throws caught", plays ? `${line?.completed ?? 0}/${line?.attempts ?? 0}` : "–"],
     ["Catches", count(line?.catches)],
-    ["Blocks", count(line?.ds)],
+    ["Ds", count(line?.ds)],
     ["Goals", count(line?.goals)],
     ["Assists", count(line?.assists)],
     ["Turnovers", count(line?.turnovers)],
+    ["Net thrown", line?.mapped ? formatDistance(toMetres(line.net, "us"), units) : "–"],
+    ["Receiving", line?.receptions ? formatDistance(toMetres(line.receiving, "us"), units) : "–"],
+    ["Drops", count(line?.drops)],
   ];
   return (
     <section aria-label="Player card" data-player-card className={cn(panelClass, "w-full space-y-3 lg:w-80")}>
       <div className="flex items-center gap-2">
         <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: CHOSEN }} />
         <h2 className="min-w-0 flex-1 truncate text-base font-semibold">{name}</h2>
-        <span className="text-xs text-muted-foreground">Whole film</span>
+        <div role="group" aria-label="Stats range" className={segmentGroupClass}>
+          {[true, false].map((v) => (
+            <button key={String(v)} type="button" aria-pressed={live === v} onClick={() => setLive(v)} className={segmentItemClass(live === v, "px-2 text-xs")}>
+              {v ? "So far" : "Whole film"}
+            </button>
+          ))}
+        </div>
         <Button type="button" variant="ghost" size="icon" className="-my-2 -mr-2" aria-label="Close player card" onClick={onClose}>
           <X aria-hidden />
         </Button>
       </div>
-      <dl className="grid grid-cols-3 gap-x-2 gap-y-3">
+      <dl className="grid grid-cols-3 gap-x-2 gap-y-2">
         {stats.map(([label, value]) => (
           <div key={label} className="flex flex-col-reverse">
             <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="tnum text-base font-semibold leading-tight">{value}</dd>
+            <dd className="tnum whitespace-nowrap text-base font-semibold leading-tight">{value}</dd>
           </div>
         ))}
       </dl>
+      {plays?.entries.some((e) => !e.checked && (e.from === id || e.to === id || e.defender === id)) && (
+        <p className="text-xs text-muted-foreground">Includes unreviewed plays</p>
+      )}
       {!anchored ? (
         <p className="text-xs text-muted-foreground">Running and the heat map need the field mapped, which this film does not have yet.</p>
       ) : field.error ? (
         <p role="alert" className="text-xs text-negative">Could not measure running for this film.</p>
       ) : !m || !totals ? (
-        <p role="status" className="text-xs text-muted-foreground">Measuring running over the whole film…</p>
-      ) : !ran ? (
-        <p className="text-xs text-muted-foreground">This player was never on a mapped part of the film.</p>
+        <p role="status" className="text-xs text-muted-foreground">Measuring runs and throws…</p>
+      ) : !m.cardField || !readings?.length || readings[0]![0] > through ? (
+        <p className="text-xs text-muted-foreground">{live ? "No mapped positions for this player yet." : "No mapped positions for this player."}</p>
       ) : (
         <div className="space-y-2">
           <div role="group" aria-label="Card map" className={segmentGroupClass}>
@@ -343,7 +366,7 @@ function PlayerCard({
               </button>
             ))}
           </div>
-          <CardMap filmId={film.id} field={FIELDS[m.parts[0]!.field]} heat={tab === "heat" ? totals.heat : null} throws={tab === "throws" ? thrown : []} />
+          <CardMap filmId={film.id} field={FIELDS[m.cardField]} heat={tab === "heat" ? totals.heat : null} throws={tab === "throws" ? thrown : []} />
           {tab === "throws" && (
             <p className="text-xs text-muted-foreground">
               {thrown.length ? "Yellow arrows were caught, gray ones were not. Only throws on a mapped part of the film." : "No throws by this player on a mapped part of the film."}

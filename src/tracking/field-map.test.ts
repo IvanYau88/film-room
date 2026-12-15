@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIELDS, mirrors, type FrameMapping } from "./field";
-import { fullyMapped, buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, throwsOnField, markPairs, openLanes, playersAt, zones, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
+import { fullyMapped, buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, throwsOnField, markPairs, openLanes, playersAt, teamShape, zones, zoneShares, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
 import { hullArea, spaceControl } from "./field-metrics";
 import type { TrackingFrame } from "./schema";
 
@@ -236,6 +236,21 @@ describe("zones", () => {
     const area = (team: string) => cells.filter((c) => c.player.team === team).reduce((s, c) => s + hullArea(c.shape), 0);
     expect(area("A") + area("B")).toBeCloseTo(3700);
     expect(area("A") / 3700).toBeCloseTo(spaceControl(field, players)!.A, 1);
+  });
+
+  it("uses exact areas for the live shares and only counts coincident positions once", () => {
+    const a = { ...at(20, 10), team: "A" as const };
+    const b = { ...at(61, 10), team: "B" as const };
+    expect(zoneShares(zones([a, b, { ...a }], size))).toEqual({ A: .405, B: .595 });
+    expect(zoneShares(zones([b], size))).toBeNull();
+    expect(zoneShares([])).toBeNull();
+  });
+
+  it("reads width across and depth downfield, clipping the sideline and leaving unknown shirts out", () => {
+    const players = [{ ...at(20, -1), team: "A" as const }, { ...at(44, 16), team: "A" as const }, { ...at(75, 22), team: null }];
+    expect(teamShape(players, "A", size)).toEqual({ width: 16, depth: 24 });
+    expect(teamShape(players, "B", size)).toBeNull();
+    expect(teamShape(players.slice(1), "A", size)).toBeNull();
   });
 
   it("gives one player the whole field, and nobody none", () => {

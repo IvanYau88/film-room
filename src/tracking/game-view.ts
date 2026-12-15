@@ -3,18 +3,66 @@
  * over the film, and the ring drawn at their feet. Pure. The screen is modelled on SoccerMap by
  * Ivan Chong (github.com/ivan-chongmx/SoccerMap), used with his permission; the heat map's blending is his.
  */
-import { apply, FIELDS, type FieldId, type Mat3, type Vec2 } from "./field";
-import type { Entry } from "./analytics";
+import { apply, type Mat3, type Vec2 } from "./field";
+import { doubtfulThrow, summarize, type Entry } from "./analytics";
 import { isFollowed, type Followed, type ThrowOnField } from "./field-map";
-import type { FieldSample } from "./field-metrics";
-import type { ShotPart } from "./workload";
+import { fieldPaths, playerStats, SAMPLE_HZ, type MetricsInput } from "./field-metrics";
 
 /** The heat map's cells along and across the field. */
 export const HEAT_COLS = 32;
 export const HEAT_ROWS = 12;
 
-/** One part of the film as the field metrics route measured it. */
-export type FilmPart = ShotPart & { samples: FieldSample[]; field: FieldId };
+/** At most two readings per second per player. Each carries increments, so a seek never needs a new request. */
+type Reading = [atSec: number, distanceM: number, mappedSec: number, speedMs: number | null, heatCell: number | null];
+export interface CardRun {
+  trackId: number;
+  playerId: string | null;
+  readings: Reading[];
+}
+
+/** Server side. Split a path when the coach corrected an identity, before smoothing or crediting a run. */
+export function cardRuns(input: MetricsInput, nameAt: (track: number, t: number) => string | null, offset: number): CardRun[] {
+  const { paths, sampled } = fieldPaths(input);
+  const { length, width } = input.field;
+  const heat = new Map(sampled.map((s) => [s.t, s.at]));
+  const runs: CardRun[] = [];
+  for (const [trackId, path] of paths) {
+    for (let start = 0; start < path.length;) {
+      const playerId = nameAt(trackId, path[start]!.t);
+      let end = start + 1;
+      while (end < path.length && nameAt(trackId, path[end]!.t) === playerId) end++;
+      const segment = path.slice(start, end);
+      const buckets = new Map<number, Reading>();
+      const at = (t: number) => {
+        const k = Math.floor(t * SAMPLE_HZ);
+        let r = buckets.get(k);
+        if (!r) {
+          r = [t + offset, 0, 0, null, null];
+          buckets.set(k, r);
+        }
+        // Never show a partial bucket before the last measurement in it.
+        r[0] = Math.max(r[0], t + offset);
+        return r;
+      };
+      for (const { t } of segment) {
+        const p = heat.get(t)?.get(trackId);
+        if (!p) continue;
+        const x = Math.floor(p[0] / length * HEAT_COLS), y = Math.floor(p[1] / width * HEAT_ROWS);
+        if (x >= 0 && x < HEAT_COLS && y >= 0 && y < HEAT_ROWS) at(t)[4] = y * HEAT_COLS + x;
+      }
+      playerStats(segment, (t, metres, seconds, speed) => {
+        const r = at(t);
+        r[1] += metres;
+        r[2] += seconds;
+        if (speed !== null) r[3] = Math.max(r[3] ?? 0, speed);
+      });
+      const readings = [...buckets.values()].sort((a, b) => a[0] - b[0]);
+      runs.push({ trackId, playerId, readings });
+      start = end;
+    }
+  }
+  return runs;
+}
 
 export interface PlayerTotals {
   distanceM: number;
@@ -25,27 +73,19 @@ export interface PlayerTotals {
   heat: number[];
 }
 
-/** One player's (or one unnamed track's) numbers added up over the parts of the film. */
-export function playerTotals(parts: readonly FilmPart[], who: Followed): PlayerTotals {
+/** Index the selected player's samples once, then read the timeline in either direction. */
+export function playerReadings(runs: readonly CardRun[], who: Followed) {
+  return runs.filter((r) => isFollowed(r, who)).flatMap((r) => r.readings).sort((a, b) => a[0] - b[0]);
+}
+
+export function playerTotals(readings: readonly Reading[], through = Infinity): PlayerTotals {
   const out: PlayerTotals = { distanceM: 0, topSpeedMs: null, mappedSec: 0, heat: Array<number>(HEAT_COLS * HEAT_ROWS).fill(0) };
-  for (const part of parts) {
-    const field = FIELDS[part.field];
-    const tracks = new Set<number>();
-    for (const p of part.players) {
-      if (!isFollowed(p, who)) continue;
-      tracks.add(p.trackId);
-      out.distanceM += p.distanceM;
-      out.mappedSec += p.mappedSec;
-      if (p.topSpeedMs !== null) out.topSpeedMs = Math.max(out.topSpeedMs ?? 0, p.topSpeedMs);
-    }
-    for (const s of part.samples) {
-      for (const { trackId, at } of s.positions) {
-        if (!tracks.has(trackId)) continue;
-        const x = Math.floor((at[0] / field.length) * HEAT_COLS);
-        const y = Math.floor((at[1] / field.width) * HEAT_ROWS);
-        if (x >= 0 && x < HEAT_COLS && y >= 0 && y < HEAT_ROWS) out.heat[y * HEAT_COLS + x]! += 1;
-      }
-    }
+  for (const [t, metres, seconds, speed, cell] of readings) {
+    if (t > through) break;
+    out.distanceM += metres;
+    out.mappedSec += seconds;
+    if (speed !== null) out.topSpeedMs = Math.max(out.topSpeedMs ?? 0, speed);
+    if (cell !== null) out.heat[cell]!++;
   }
   return out;
 }
@@ -68,10 +108,17 @@ export function heatPixels(heat: readonly number[]): Uint8ClampedArray<ArrayBuff
   return px;
 }
 
+/** Count a catch or turnover only when it happens, including after a seek back into a flight. */
+export function playsThrough({ entries, cuts }: { entries: Entry[]; cuts: number[] }, through: number) {
+  const ended = entries.filter((e) => e.end <= through);
+  return { entries: ended, players: summarize(ended, cuts).players };
+}
+
 /** The throws a player made that the field mapping covers, for drawing them. */
-export function throwsOf(entries: readonly Pick<Entry, "from" | "kind" | "flight">[], id: string, mapped: ReadonlyMap<number, ThrowOnField>): { from: Vec2; to: Vec2; caught: boolean }[] {
+export function throwsOf(entries: readonly (Pick<Entry, "from" | "kind" | "flight"> & { reason?: string })[], id: string, mapped: ReadonlyMap<number, ThrowOnField>): { from: Vec2; to: Vec2; caught: boolean }[] {
   return entries.flatMap((e) => {
-    const t = e.from === id && e.flight !== undefined && e.kind !== "pull" && e.kind !== "ignore" ? mapped.get(e.flight) : undefined;
+    const t = e.from === id && e.flight !== undefined && !["pull", "ignore", "pickup", "stall"].includes(e.kind) && !doubtfulThrow(e.reason)
+      ? mapped.get(e.flight) : undefined;
     return t ? [{ from: t.from, to: t.to, caught: e.kind === "complete" || e.kind === "goal" }] : [];
   });
 }

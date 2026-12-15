@@ -34,7 +34,7 @@ export async function loadFieldWindow(repo: Repo, run: TrackingRunInfo, fromT: n
 }
 
 /** Seconds of film read either side of a window to judge who is in play at its edges and who has played longest. */
-const IN_PLAY_CONTEXT_SEC = 30;
+export const IN_PLAY_CONTEXT_SEC = 30;
 
 /**
  * Who is in play in each frame between fromT and toT (file time), by frame time (`inPlayByFrame`). Null when
