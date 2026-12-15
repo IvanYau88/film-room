@@ -95,6 +95,32 @@ def _write_clip_result(directory: Path) -> None:
             "first": [1.0] + [0.0] * 63,
             "last": [1.0] + [0.0] * 63,
         }
+    header["disc"] = {
+        "method": "motion",
+        "version": 1,
+        "params": {},
+        "candidates": 2,
+        "flights": [
+            {
+                "flight_id": 1,
+                "first_t": 2.6,
+                "last_t": 3.0,
+                "points": [
+                    {"t": 2.6, "xy": [0.5, 0.5]},
+                    {"t": 3.0, "xy": [0.6, 0.5]},
+                ],
+                "speed": 0.2,
+                "thrower_track_id": 2,
+                "receiver_track_id": 2,
+                "estimate": True,
+                "thrower_candidates": [
+                    {"track_id": 2, "p": 0.6},
+                    {"track_id": 1, "p": 0.3},
+                ],
+            }
+        ],
+    }
+    header["swap_checks"] = [{"a": 1, "b": 2, "start_t": 2.6, "end_t": 3.0, "ratio": 0.7}]
     write_result(directory, header, build_frames([a, b], 1920, 1080))
 
 
@@ -111,6 +137,10 @@ def test_link_result_writes_new_ids_and_a_source_to_output_map(tmp_path: Path) -
     assert doc["tracks"][0]["track_id"] == 1
     assert doc["stats"]["stitched_joins"] == 1
     assert {d["track_id"] for f in doc["frames"] for d in f["dets"]} == {1}
+    flight = doc["disc"]["flights"][0]
+    assert flight["thrower_track_id"] == flight["receiver_track_id"] == 1
+    assert flight["thrower_candidates"] == [{"track_id": 1, "p": 0.9}]
+    assert doc["swap_checks"] == []
     id_map = json.loads((destination / "track-id-map.json").read_text())
     assert id_map["track_id_map"] == {"1": 1, "2": 1}
     assert (source / "header.json").exists()

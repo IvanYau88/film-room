@@ -135,6 +135,42 @@ def _merged_team(members: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {"label": label, "color_rgb": color, "confidence": round(confidence, 3), "estimate": True}
 
 
+def _remap_header_track_ids(header: dict[str, Any], id_map: dict[str, int]) -> None:
+    """Keep track references in header metadata aligned with the linked frames."""
+
+    def mapped(track_id: int) -> int:
+        try:
+            return id_map[str(track_id)]
+        except KeyError as error:
+            raise ValueError(f"header metadata refers to unmapped track {track_id}") from error
+
+    disc = header.get("disc") or {}
+    for flight in disc.get("flights", []):
+        for key in ("thrower_track_id", "receiver_track_id"):
+            track_id = flight.get(key)
+            if track_id is not None:
+                flight[key] = mapped(int(track_id))
+
+        candidates = flight.get("thrower_candidates")
+        if candidates:
+            probabilities: dict[int, float] = defaultdict(float)
+            for candidate in candidates:
+                track_id = mapped(int(candidate["track_id"]))
+                probabilities[track_id] += float(candidate["p"])
+            flight["thrower_candidates"] = [
+                {"track_id": track_id, "p": round(min(1.0, probability), 3)}
+                for track_id, probability in sorted(probabilities.items(), key=lambda item: -item[1])
+            ]
+            flight["thrower_track_id"] = flight["thrower_candidates"][0]["track_id"]
+
+    checks = []
+    for check in header.get("swap_checks", []):
+        remapped = {**check, "a": mapped(int(check["a"])), "b": mapped(int(check["b"]))}
+        if remapped["a"] != remapped["b"]:
+            checks.append(remapped)
+    header["swap_checks"] = checks
+
+
 def link_result(
     source: Path,
     destination: Path,
@@ -239,6 +275,7 @@ def link_result(
 
     linked_header = {key: value for key, value in header.items() if key != "chunks"}
     linked_header["tracks"] = sorted(linked_summaries, key=lambda row: (row["first_t"], row["track_id"]))
+    _remap_header_track_ids(linked_header, id_map)
     linked_header["stats"] = dict(header["stats"])
     linked_header["stats"]["stitched_joins"] += joins
     output.write_result(
