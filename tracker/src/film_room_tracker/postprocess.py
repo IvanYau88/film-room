@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import bisect
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -161,7 +162,11 @@ def _join_cost(a: RawTrack, b: RawTrack, p: StitchParams) -> float | None:
     return float(dist + gap / max(p.max_gap_sec, 1e-6))
 
 
-def stitch(tracks: list[RawTrack], p: StitchParams) -> tuple[list[RawTrack], int]:
+def stitch(
+    tracks: list[RawTrack],
+    p: StitchParams,
+    join_cost: Callable[[RawTrack, RawTrack, StitchParams], float | None] = _join_cost,
+) -> tuple[list[RawTrack], int]:
     """Join unambiguous track pairs; returns the new list and how many joins were made."""
     if p.max_gap_sec <= 0:
         return tracks, 0
@@ -179,7 +184,7 @@ def stitch(tracks: list[RawTrack], p: StitchParams) -> tuple[list[RawTrack], int
             for bi in range(lo, hi):
                 if bi == ai:
                     continue
-                c = _join_cost(a, tracks[bi], p)
+                c = join_cost(a, tracks[bi], p)
                 if c is not None:
                     costs[(ai, bi)] = c
         if not costs:
