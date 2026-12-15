@@ -25,6 +25,7 @@ describe("linesAt", () => {
     h: [TOP_DOWN, null, TOP_DOWN],
     a: [0, -1, 0],
     anchors: [{ id: "a", field: "wfdf", size: null }],
+    colors: {},
   };
   it("projects the field where the frame is mapped", () => {
     const lines = linesAt(m, 1.01, 0.1)!;

@@ -6,7 +6,7 @@
  * The server sends a window of mapped positions in field metres (`buildFieldMap`), the page draws them at
  * the playing time (`playersAt`, `markPairs`, `discOnMap`).
  */
-import { apply, feet, type FieldSpec, type FrameMapping, type Mat3, type Vec2 } from "./field";
+import { feet, mirrors, onMapPoint, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
 import type { Team } from "./field-metrics";
 import { MATCHUP_MAX_M } from "./matchups";
 import type { TrackingFrame } from "./schema";
@@ -205,32 +205,6 @@ function nearestMapped(frames: readonly TrackingFrame[], mappings: readonly (Fra
     if (best < 0 || Math.abs(f.t - t) < Math.abs(frames[best]!.t - t)) best = k;
   }
   return best >= 0 && Math.abs(frames[best]!.t - t) <= 0.5 ? best : -1;
-}
-
-/**
- * Whether a picture-to-field mapping turns the picture over: which sideline is "sideline 1" depends on how
- * the anchor was clicked, so some mappings are mirror images of what the camera sees. Read from the sign of
- * the mapping's local area change at the middle of the picture (picture and map both run x right, y down).
- */
-export function mirrors(h: Mat3, at: Vec2 = [0.5, 0.6]): boolean {
-  const e = 0.01;
-  const o = apply(h, at);
-  const dx = apply(h, [at[0] + e, at[1]]);
-  const dy = apply(h, [at[0], at[1] + e]);
-  if (!o || !dx || !dy) return false;
-  const a = [dx[0] - o[0], dx[1] - o[1]];
-  const b = [dy[0] - o[0], dy[1] - o[1]];
-  return a[0]! * b[1]! - a[1]! * b[0]! < 0;
-}
-
-/**
- * A picture point on the map: the field point, turned back over (across the field) when the mapping mirrors
- * the picture, so the map always has the camera's left on the left.
- */
-export function onMapPoint(h: Mat3, xy: Vec2, field: FieldSpec, mirrored: boolean): Vec2 | null {
-  const at = apply(h, xy);
-  if (!at) return null;
-  return mirrored ? [at[0], field.width - at[1]] : at;
 }
 
 /** Positions in field metres of everyone in play, at most MAP_HZ a second, and the disc flights in the window. */
@@ -463,4 +437,29 @@ function toEdge(from: Vec2, a: number, { length, width }: Pick<FieldSpec, "lengt
   const tx = dx > 1e-9 ? (length - x) / dx : dx < -1e-9 ? -x / dx : Infinity;
   const ty = dy > 1e-9 ? (width - y) / dy : dy < -1e-9 ? -y / dy : Infinity;
   return Math.min(tx, ty);
+}
+
+/**
+ * Each player's zone: the part of the field nearer to them than to anyone else, as a polygon (the Voronoi cells
+ * the space control numbers count on a grid, `spaceControl`). The field is cut, for every other player, along the
+ * line halfway between the two. Distance only: how fast anyone is running is left out.
+ */
+export function zones<P extends { at: Vec2 }>(players: readonly P[], { length, width }: Pick<FieldSpec, "length" | "width">): { player: P; shape: Vec2[] }[] {
+  return players.map((player) => {
+    const [x, y] = player.at;
+    let shape: Vec2[] = [[0, 0], [length, 0], [length, width], [0, width]];
+    for (const o of players) {
+      const [nx, ny] = [o.at[0] - x, o.at[1] - y];
+      if (o === player || (nx === 0 && ny === 0)) continue;
+      // Below zero on this player's side of the halfway line.
+      const past = (p: Vec2) => (p[0] - x - nx / 2) * nx + (p[1] - y - ny / 2) * ny;
+      shape = shape.flatMap((p, k) => {
+        const q = shape[(k + 1) % shape.length]!;
+        const [a, b] = [past(p), past(q)];
+        const keep: Vec2[] = a <= 0 ? [p] : [];
+        return a <= 0 === b <= 0 ? keep : [...keep, [p[0] + ((q[0] - p[0]) * a) / (a - b), p[1] + ((q[1] - p[1]) * a) / (a - b)] as Vec2];
+      });
+    }
+    return { player, shape };
+  });
 }

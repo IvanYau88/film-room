@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { FIELDS, type FrameMapping } from "./field";
-import { fullyMapped, buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, throwsOnField, markPairs, mirrors, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
+import { FIELDS, mirrors, type FrameMapping } from "./field";
+import { fullyMapped, buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, throwsOnField, markPairs, openLanes, playersAt, zones, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
+import { hullArea, spaceControl } from "./field-metrics";
 import type { TrackingFrame } from "./schema";
 
 const field = FIELDS.wfdf;
@@ -216,5 +217,29 @@ describe("throws on the field", () => {
     expect(long!.nearLanding).toBeCloseTo(2 / 6);
     const [short] = throwsOnField([flight(2, 1, 2, 0.1, 0.3)], lined, lined.map(() => mapping), field);
     expect(short!.nearLanding).toBeNull();
+  });
+});
+
+describe("zones", () => {
+  const at = (x: number, y: number) => ({ at: [x, y] as [number, number] });
+  const size = { length: 100, width: 37 };
+
+  it("splits the field halfway between two players", () => {
+    const [a, b] = zones([at(20, 10), at(60, 10)], size);
+    expect(hullArea(a!.shape)).toBeCloseTo(40 * 37);
+    expect(hullArea(b!.shape)).toBeCloseTo(60 * 37);
+  });
+
+  it("covers the whole field once, and agrees with the space control numbers", () => {
+    const players = [[10, 5], [35, 30], [50, 18], [72, 8], [90, 33]].map(([x, y], k) => ({ ...at(x!, y!), team: k % 2 ? ("B" as const) : ("A" as const) }));
+    const cells = zones(players, size);
+    const area = (team: string) => cells.filter((c) => c.player.team === team).reduce((s, c) => s + hullArea(c.shape), 0);
+    expect(area("A") + area("B")).toBeCloseTo(3700);
+    expect(area("A") / 3700).toBeCloseTo(spaceControl(field, players)!.A, 1);
+  });
+
+  it("gives one player the whole field, and nobody none", () => {
+    expect(hullArea(zones([at(5, 5)], size)[0]!.shape)).toBeCloseTo(3700);
+    expect(zones([], size)).toEqual([]);
   });
 });

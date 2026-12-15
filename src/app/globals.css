@@ -7,7 +7,8 @@
  * blue (`--primary`) marks the primary action, the selection and focus. Blue also stays clear of the three tag
  * colours (green, red, amber), so a primary button never reads as a tag.
  * The theme is `data-theme` on <html>, set before first paint by the script in `layout.tsx` (`src/lib/theme.ts`)
- * and changed by the header toggle; `dark:` follows that attribute, not the system.
+ * and changed by the header toggle; `dark:` follows that attribute, not the system. The Game view sets it on its own
+ * container, since its panels sit over the film and are dark in either theme.
  */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
@@ -52,7 +53,7 @@
 }
 
 /* Dark: zinc-950 page, cards one step up, hairline borders, a lighter blue. */
-:root[data-theme="dark"] {
+[data-theme="dark"] {
   --background: oklch(0.145 0.004 285.8);
   --foreground: oklch(0.975 0 0);
   --card: oklch(0.185 0.005 285.8);

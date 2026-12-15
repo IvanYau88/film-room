@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useApi } from "@/hooks/use-load";
 import type { AgentEvent } from "@/agent/types";
 import { api } from "@/lib/api";
@@ -40,6 +40,8 @@ import { TrackingPanel, type TrackingState } from "./tracking-panel";
 import { useClipStrokes } from "@/hooks/use-clip-strokes";
 import { WorkloadPanel } from "./workload-panel";
 import { FieldMap } from "./field-map";
+import { GameHud, GameRings } from "./game-view";
+import type { Followed } from "@/tracking/field-map";
 import { NamingProgressPanel } from "./naming-progress";
 import { Analytics } from "./analytics";
 import type { AnalyticsData } from "@/tracking/analytics";
@@ -79,6 +81,7 @@ import { saveFile, textDataUrl } from "./save-file";
 import { MicButton, VoicePanel } from "./voice-panel";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 interface Props {
   film: Film;
@@ -98,6 +101,7 @@ interface Props {
 
 const NO_STROKES: Stroke[] = [];
 const NO_SECTIONS: Section[] = [];
+const NO_THROWS: Throw[] = [];
 const NO_GOALS: FilmGoal[] = [];
 const NO_CHECKS: DetectorCheck[] = [];
 
@@ -861,6 +865,37 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     failure: "Could not load the field",
   });
   const field = fieldLoad.data ?? null;
+  const anchored = !!field?.anchors.some((a) => !a.proposed);
+  // Placing field marks or checking a frame is its own work on the video.
+  const canGame = coachRun !== null && !anchorDraft && !checkDraft;
+  // The Game view: the same player over the whole screen, with rings, the live map and a player's card.
+  const [gameView, setGameView] = useState(false);
+  const [gameRings, setGameRings] = useState(true);
+  const [gamePlayer, setGamePlayer] = useState<Followed | null>(null);
+  const gameRef = useRef<HTMLDivElement>(null);
+  const openGame = () => {
+    setDrawing(false);
+    setFollowId(null);
+    setGameView(true);
+    // Where the browser refuses (an iPhone), the view still fills the window.
+    gameRef.current?.requestFullscreen?.().catch(() => undefined);
+  };
+  const closeGame = () => {
+    setGameView(false);
+    if (document.fullscreenElement === gameRef.current) void document.exitFullscreen();
+  };
+  useEffect(() => {
+    // Esc leaves full screen without a key press reaching the page.
+    const onChange = () => {
+      if (!document.fullscreenElement) setGameView(false);
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+  const gameKey = useEffectEvent(() => {
+    if (gameView) closeGame();
+    else if (canGame) openGame();
+  });
   // The banner shows an action's error, else a failed load's.
   const shownError = error ?? throwsLoad.error ?? fieldLoad.error;
   const landmarkLabels = useMemo(
@@ -983,6 +1018,12 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       // The timeline handles its own arrow keys when focused.
       if (el.getAttribute("role") === "slider" && e.key.startsWith("Arrow")) return;
+      if (e.key === "g" || e.key === "G" || (gameView && e.key === "Escape")) {
+        gameKey();
+        return;
+      }
+      // Marking, drawing and the layout are out of sight in the Game view; playing and seeking still work.
+      if (gameView && /^[semdt]$/i.test(e.key)) return;
       if (e.key === "s" || e.key === "S") markIn();
       else if (e.key === "e" || e.key === "E") markOut();
       else if (e.key === "m" || e.key === "M") toggleVoice();
@@ -999,7 +1040,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [markIn, markOut, toggleVoice, toggleDrawing, getTime, shots, jumpShot, toggleTheater]);
+  }, [markIn, markOut, toggleVoice, toggleDrawing, getTime, shots, jumpShot, toggleTheater, gameView]);
 
   const onReady = useCallback(
     (duration: number) => {
@@ -1487,7 +1528,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             <Analytics key={coachRun.id} run={coachRun} film={film} roster={rosterFor(roster,film)} data={book.data}
               onSave={book.set} reload={book.reload} admin={admin} throws={throws?.throws ?? []} goals={goals}
               sections={sections} version={fieldVersion + ":" + labelVersion}
-              anchored={!!field?.anchors.some(a => !a.proposed)} now={nowSec}
+              anchored={anchored} now={nowSec}
               onPlay={(start,end) => {setShowTracking(true); playerRef.current?.playClip({start,end});}}
               onTab={setTab} onNamed={() => setLabelVersion((v) => v + 1)}
               onThrows={throwsLoad.set} onGoals={(g) => goalsLoad.set({ goals: g })} />}
@@ -1602,18 +1643,24 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       <div className="min-w-0 space-y-4">
         <FilmHeader film={film} teams={teams} onChange={setFilm} />
 
-        <div className="sticky top-0 z-20 -mx-4 space-y-2 sticky-bar px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0">
+        <div className={cn("sticky top-0 -mx-4 space-y-2 px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0", gameView ? "z-50" : "sticky-bar z-20")}>
           {/* Pinned, the video stays at most half the window tall, so the naming panel and clips below it
               still scroll into view on a short window. */}
           <div
+            ref={gameRef}
+            role={gameView ? "region" : undefined}
+            aria-label={gameView ? "Game view" : undefined}
+            data-theme={gameView ? "dark" : undefined}
             className={
-              theater
+              gameView
+                ? "fixed inset-0 z-50 m-0! flex flex-col overflow-y-auto bg-black text-foreground lg:justify-center"
+                : theater
                 ? // Out of the page column to (nearly) the window's width, on black like YouTube's theater mode.
                   "mx-auto max-w-[calc(50vh*16/9)] lg:mx-[calc(50%-50vw+0.5rem)] lg:max-w-none lg:rounded-xl lg:bg-black"
                 : "mx-auto max-w-[calc(50vh*16/9)] lg:max-w-none"
             }
           >
-            <div className={theater ? "lg:mx-auto lg:max-w-[calc((100dvh-10rem)*16/9)]" : undefined}>
+            <div className={gameView ? "mx-auto w-full shrink-0 lg:max-w-[calc(100dvh*16/9)]" : theater ? "lg:mx-auto lg:max-w-[calc((100dvh-10rem)*16/9)]" : undefined}>
             <YouTubePlayer
               ref={playerRef}
               videoId={film.youtubeId}
@@ -1623,7 +1670,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 // Placing a field anchor: zoom in on the marks (`VideoZoom`); it takes over from following.
                 anchorDraft ? (
                   <VideoZoom key="anchor" getStage={getStage} hint="Scroll to zoom in on the marks" />
-                ) : followId && tracking?.run ? (
+                ) : gameView ? null : followId && tracking?.run ? (
                   <MainFollow
                     filmId={film.id}
                     run={tracking.run}
@@ -1673,7 +1720,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   }}
                 />
               )}
-              {admin && tracking?.run && field && started && !drawing && !checkDraft && (
+              {admin && tracking?.run && field && started && !drawing && !checkDraft && !gameView && (
                 <FieldOverlay
                   filmId={film.id}
                   run={tracking.run}
@@ -1689,7 +1736,19 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   onMove={moveMark}
                 />
               )}
-              {tracking?.run && showTracking && started && !drawing && !anchorDraft && !checkDraft && (
+              {gameView && gameRings && coachRun && started && (
+                <GameRings
+                  filmId={film.id}
+                  run={coachRun}
+                  roster={roster}
+                  player={playerRef}
+                  throws={throws?.throws ?? NO_THROWS}
+                  version={`${labelVersion}:${fieldVersion}`}
+                  chosen={gamePlayer}
+                  onChoose={setGamePlayer}
+                />
+              )}
+              {tracking?.run && showTracking && started && !drawing && !anchorDraft && !checkDraft && !gameView && (
                 <TrackingOverlay
                   tags={tags}
                   showOffField={showOffField}
@@ -1720,6 +1779,27 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               />
             </YouTubePlayer>
           </div>
+          {gameView && coachRun && (
+            <GameHud
+              filmId={film.id}
+              film={film}
+              run={coachRun}
+              roster={rosterFor(roster, film)}
+              player={playerRef}
+              throws={throws?.throws ?? NO_THROWS}
+              version={`${labelVersion}:${fieldVersion}`}
+              chosen={gamePlayer}
+              onChoose={setGamePlayer}
+              goals={goals}
+              sections={sections}
+              book={book.data?.runId === coachRun.id ? book.data : undefined}
+              anchored={anchored}
+              nowSec={nowSec}
+              rings={gameRings}
+              onRings={setGameRings}
+              onClose={closeGame}
+            />
+          )}
           </div>
           {/* A map of the clips; YouTube's own bar does the seeking, so it shows only once there is a clip or a start mark. */}
           {(clips.length > 0 || markStart !== null) && (
@@ -1770,6 +1850,12 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               Theater
               <kbd className="hidden h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground sm:inline-flex">T</kbd>
             </Button>
+            {coachRun && (
+              <Button variant="outline" type="button" disabled={!canGame} onClick={openGame} title="Game view: full screen, with rings under the players, a live map and player cards (G)">
+                Game view
+                <kbd className="hidden h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground sm:inline-flex">G</kbd>
+              </Button>
+            )}
             <SpeedControl />
             {tracking?.run && (
               // Follow a player on the main video; in a game, only our team is offered.

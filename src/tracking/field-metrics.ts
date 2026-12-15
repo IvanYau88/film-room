@@ -5,7 +5,7 @@
  * estimate; positions are smoothed on the field, not in the picture, before speeds are read.
  */
 
-import { apply, feet, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
+import { apply, feet, mirrors, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
 import type { TrackingFrame } from "./schema";
 
 export type Team = "A" | "B";
@@ -313,12 +313,14 @@ export function fieldMetrics({ frames, mappings, field, teams, hidden, frameSize
     if (!m) continue;
     mapped++;
     const here = new Map<number, Vec2>();
+    const mirrored = mirrors(m.homography);
     for (const det of frame.dets) {
       if (hidden?.has(det.track_id)) continue;
       const at = feet(det.box);
       const p = apply(m.homography, at);
       if (!p || !onField(field, p)) continue;
-      here.set(det.track_id, p);
+      // The way round the Map draws it (`onMapPoint`), so places add up across anchors clicked either way.
+      here.set(det.track_id, mirrored ? [p[0], field.width - p[1]] : p);
       const path = paths.get(det.track_id) ?? [];
       const res = frameSize ? groundPerPixel(m.homography, at, frameSize) : null;
       path.push(res === null ? { t: frame.t, p } : { t: frame.t, p, res });

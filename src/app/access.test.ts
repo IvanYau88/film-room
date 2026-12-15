@@ -51,6 +51,7 @@ const COACH_TRACKING = new Set([
   "GET films/[id]/tracking/frames",
   "GET films/[id]/tracking/field",
   "GET films/[id]/tracking/field/map",
+  "GET films/[id]/tracking/field/mappings",
   "GET films/[id]/tracking/field/metrics",
   "GET films/[id]/tracking/stats-so-far",
   "GET films/[id]/tracking/analytics",

@@ -1,5 +1,6 @@
 import { anchorField, type FieldAnchor, type Mat3, type Vec2 } from "./field";
 import { projectFieldLines } from "./field-load";
+import type { Team } from "./field-metrics";
 
 /**
  * Field mappings of a stretch of video for drawing the lines while it plays (`.../field/mappings`): each
@@ -11,6 +12,8 @@ export interface LiveMappings {
   h: (Mat3 | null)[];
   a: number[];
   anchors: Pick<FieldAnchor, "id" | "field" | "size">[];
+  /** The film's two shirt colours as the tracker read them (the Game view's rings). */
+  colors: Partial<Record<Team, [number, number, number]>>;
 }
 
 /** The processed frame nearest `at`, within `maxGapSec`; -1 when none is that close. */

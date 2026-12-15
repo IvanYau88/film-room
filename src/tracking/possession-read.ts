@@ -2,8 +2,8 @@
  * Reads a film's throws the way `possession.ts` needs them: where each went on the field, who stood where, who
  * moved first, and which player of each team was at either end of it.
  */
-import { feet, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
-import { mirrors, onMapPoint, type FlightIn, throwsOnField } from "./field-map";
+import { feet, type FieldSpec, type FrameMapping, mirrors, onMapPoint, type Vec2 } from "./field";
+import { type FlightIn, throwsOnField } from "./field-map";
 import { dropSinglePointSpikes, smoothPath, splitAtJumps, type Team } from "./field-metrics";
 import type { Paths, TimedPoint } from "./cut-timing";
 import { pullFrom } from "./goals";
