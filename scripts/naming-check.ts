@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { lineRejections } from "../src/tracking/stat-log";
 import { swapChecksOf, type SwapCheck } from "../src/tracking/swaps";
-import { linesFromNames, runCheck, scoreThrows, type CheckScore, type CheckThrow } from "../src/tracking/check";
+import { linesFromNames, runCheck, scoreThrows, type CheckOptions, type CheckScore, type CheckThrow, type CheckTraceEvent } from "../src/tracking/check";
 import type { TrackEnds, TrackLabel } from "../src/tracking/labels";
 import { linkParamsFor, type LinkParams } from "../src/tracking/links";
 import { MOMENT_MAX_PICKS, MOMENT_MIN_LOG_ODDS, NUMBER_LOG_ODDS } from "../src/tracking/moment";
@@ -96,6 +96,10 @@ const { values } = parseArgs({
     "swaps-dir": { type: "string" },
     // How "Name everyone here" picks its moment: "busiest" (the app's) or "gain".
     "set-moment": { type: "string", default: "busiest" },
+    // ORACLE upper bounds (`CheckOptions.oracle`), never the app: "carry-cut", "carry-first", "carry-shot", "split", joined by "+".
+    oracle: { type: "string", default: "off" },
+    // Write every click and name of the budgeted run to this file, for scripts/cut-diag.py.
+    trace: { type: "string" },
   },
 });
 const baselinePath = values.baseline ?? (values.film === "bbq" ? "scripts/naming-check.baseline.json" : `scripts/naming-check.baseline-${values.film}.json`);
@@ -195,7 +199,9 @@ const seedRejected = logPoints.length
       offField,
     )
   : null;
-const run = (budget: number) =>
+const oracle = oracleOf(values.oracle);
+const traceEvents: CheckTraceEvent[] = [];
+const run = (budget: number, trace: ((e: CheckTraceEvent) => void) | null = null) =>
   runCheck(naming.tracks, truth, naming.sceneCuts, aspect, checkThrows, params, {
     budget,
     setMinLogOdds: sets,
@@ -221,10 +227,12 @@ const run = (budget: number) =>
     lookMetric: { ...DEFAULT_LOOK_METRIC, ...(values["look-metric"] ? (JSON.parse(values["look-metric"]) as Partial<LookMetricParams>) : {}) },
     setMargin: values["set-margin"] === "off" ? null : Number(values["set-margin"]),
     meetTeam: meetTeam(values["meet-team"]),
+    oracle,
+    trace,
   });
 
 const started = Date.now();
-const budgeted = run(Number(values.budget));
+const budgeted = run(Number(values.budget), values.trace ? (e) => traceEvents.push(e) : null);
 const full = run(Infinity);
 
 interface Board {
@@ -293,6 +301,8 @@ console.log(Object.entries(now.detail).map(([k, v]) => `${k} ${v}`).join(", "));
 console.log(`points (right s / named s): ${budgeted.byPoint.map((p) => `${Math.round(p.rightSec)}/${Math.round(p.truthSec)}`).join(" ")}`);
 console.log("goal: (a) >= 90% at <= 5 clicks a point, (c) <= 2%");
 if (values.json) writeFileSync(values.json, JSON.stringify({ film: values.film, board: now, byPoint: budgeted.byPoint }));
+if (values.trace)
+  writeFileSync(values.trace, JSON.stringify({ film: values.film, oracle: values.oracle, sceneCuts: naming.sceneCuts, events: traceEvents, given: budgeted.given }));
 
 if (values.save) {
   writeFileSync(
@@ -312,6 +322,15 @@ function meetTeam(v: string): { groups: number; shown: number } | null {
   const times = /^([\d.]*)players$/.exec(g);
   const groups = times ? Math.round((times[1] ? Number(times[1]) : 1) * players) : Number(g);
   return { groups, shown: Number(shown) };
+}
+
+function oracleOf(v: string): CheckOptions["oracle"] {
+  if (v === "off") return null;
+  const parts = new Set(v.split("+"));
+  for (const p of parts) if (!["carry-cut", "carry-first", "carry-shot", "split"].includes(p)) bad(`--oracle takes carry-cut, carry-shot or split joined by +, got ${p}`);
+  const carry = (["cut", "first", "shot"] as const).filter((c) => parts.has(`carry-${c}`));
+  if (carry.length > 1) bad("--oracle: one carry at a time");
+  return { carry: carry[0] ?? null, split: parts.has("split") };
 }
 
 function bad(message: string): never {

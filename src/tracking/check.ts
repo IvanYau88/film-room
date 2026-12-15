@@ -128,7 +128,31 @@ export interface CheckOptions {
    * tracker probably carried the box onto someone else, instead of running to the end of the track.
    */
   swapStops?: readonly SwapCheck[] | null;
+  /**
+   * ORACLE upper bounds that read the answer key to decide what the app names; never shipped, only to size a lever.
+   * `carry` "cut": every track starting within `CARRY_CUT_SEC` of a scene cut whose player was named before the
+   * cut gets that name free; "first": each such player's first track in the later shot, wherever it starts (who
+   * a player is carries over the cut, later fragments are left to the app); "shot": every such player's tracks
+   * anywhere in the later shot. `split`: every name
+   * ends where the coach's name on that track ends (perfect drift and swap splitting), so no wrong seconds.
+   */
+  oracle?: { carry?: "cut" | "first" | "shot" | null; split?: boolean } | null;
+  /** Every click the simulated coach spends and every name given, for diagnostics (`scripts/cut-diag.py`). */
+  trace?: ((e: CheckTraceEvent) => void) | null;
 }
+
+export interface CheckTraceEvent {
+  shot: number;
+  kind: "suggest" | "set" | "hand" | "meet" | "line" | "find" | "carry";
+  clicks: number;
+  /** Tracks named by this event. */
+  named: number[];
+  /** Proposals turned down (wrong) by this event. */
+  rejected: number;
+}
+
+/** How soon after a scene cut a track must start to count as carried over it, for the carry oracle. */
+export const CARRY_CUT_SEC = 1.0;
 
 export { lookGroups } from "./meet";
 
@@ -149,6 +173,8 @@ export interface CheckScore {
   throws: { thrower: Tally; receiver: Tally; picked: Tally };
   /** Player-seconds named right in each point (by `shotIndex`), to see which points a change moves. */
   byPoint: { shot: number; truthSec: number; rightSec: number }[];
+  /** The names the simulated coach gave. */
+  given: TrackLabel[];
 }
 
 export interface Tally {
@@ -247,7 +273,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null, swapStops = null }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null, swapStops = null, oracle = null, trace = null }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -314,13 +340,48 @@ export function simulateNaming(
     for (const id of [c.a, c.b]) stopAt.set(id, Math.min(stopAt.get(id) ?? Infinity, c.start_t));
   const name = (t: TrackEnds, playerId: string) => {
     const stop = stopAt.get(t.trackId);
-    const endT = stop !== undefined && stop > t.firstT ? Math.min(stop, t.lastT) : t.lastT;
+    let endT = stop !== undefined && stop > t.firstT ? Math.min(stop, t.lastT) : t.lastT;
+    if (oracle?.split) endT = Math.min(endT, coachEnd(t, playerId));
     given.push({ id: `g${t.trackId}`, trackId: t.trackId, playerId, startT: t.firstT, endT });
     named.add(t.trackId);
   };
 
+  // The coach's name on a track runs on through pieces that touch (a fix split it, nothing changed hands).
+  const coachEnd = (t: TrackEnds, playerId: string) => {
+    const mine = (truthBy.get(t.trackId) ?? []).filter((l) => l.playerId === playerId).sort((a, b) => a.startT - b.startT);
+    let end = -Infinity;
+    for (const l of mine) {
+      if (end === -Infinity ? l.startT <= t.firstT + 1e-6 && t.firstT <= l.endT : l.startT <= end + 0.1) end = Math.max(end, l.endT);
+      else if (end !== -Infinity) break;
+    }
+    return end === -Infinity ? t.lastT : end;
+  };
+  let traceShot = -1;
+  const emit = (kind: CheckTraceEvent["kind"], clicksSpent: number, namedIds: number[], rejectedCount = 0) =>
+    trace?.({ shot: traceShot, kind, clicks: clicksSpent, named: namedIds, rejected: rejectedCount });
+
+  /** The carry oracle: names a player named before this shot gets free in it. */
+  const carryInto = (shot: number) => {
+    if (!oracle?.carry || shot === 0) return;
+    const cutT = cuts[shot - 1]!;
+    const before = new Set(given.map((g) => g.playerId));
+    const carried: number[] = [];
+    const seen = new Set<string>();
+    for (const t of [...(byShot.get(shot) ?? [])].sort((a, b) => a.firstT - b.firstT)) {
+      const p = truth.get(t.trackId);
+      if (!p || !before.has(p)) continue;
+      if (oracle.carry === "first" && seen.has(p)) continue;
+      seen.add(p);
+      if (named.has(t.trackId) || (oracle.carry === "cut" && t.firstT > cutT + CARRY_CUT_SEC)) continue;
+      name(t, p);
+      carried.push(t.trackId);
+    }
+    if (carried.length) emit("carry", 0, carried);
+  };
+
   /** Name in one point with at most `limit` clicks (and what the film has left). */
   const pointPass = (shot: number, limit: number) => {
+    traceShot = shot;
     const inShot = byShot.get(shot)!;
     const todo = new Set(inShot.filter((t) => truth.has(t.trackId) && !named.has(t.trackId)).map((t) => t.trackId));
     if (todo.size === 0) return;
@@ -346,7 +407,9 @@ export function simulateNaming(
           name(byId.get(id)!, want);
           todo.delete(id);
           right++;
+          emit("suggest", 1, [id]);
         } else {
+          emit("suggest", 1, [], 1);
           reject(s.playerId, id);
           if (s.alternative) reject(s.alternative.playerId, id);
         }
@@ -398,6 +461,7 @@ export function simulateNaming(
         todo.delete(p.trackId);
       }
       const picked = new Set([...picks, ...maybes].map((p) => p.trackId));
+      emit("set", cost + rightMaybes.length, [...rightPicks, ...rightMaybes].map((p) => p.trackId), Math.max(0, cost - 1));
       for (const p of picks) {
         if (unknownPicks === "skip" && !truth.has(p.trackId)) {
           later.add(p.trackId);
@@ -427,6 +491,7 @@ export function simulateNaming(
       clicks.hand += HAND_CLICKS;
       name(t, truth.get(t.trackId)!);
       todo.delete(t.trackId);
+      emit("hand", HAND_CLICKS, [t.trackId]);
       return true;
     };
 
@@ -443,6 +508,7 @@ export function simulateNaming(
         const played = coachLines.get(shot) ?? new Set<string>();
         if (![...played].every((p) => names.has(p))) return;
         clicks.line++;
+        emit("line", 1, []);
         for (const t of inShot) for (const p of everyone) if (!names.has(p)) reject(p, t.trackId);
         return;
       }
@@ -509,13 +575,16 @@ export function simulateNaming(
       const [player, n] = [...votes].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
       if (!player || n < shown.length / 2) {
         clicks.hand += 1;
+        emit("meet", 1, []);
         continue;
       }
       const wrong = shown.filter((t) => truth.get(t.trackId) !== player);
       if (filmBudget - spentAll() < HAND_CLICKS + wrong.length) break;
       clicks.hand += HAND_CLICKS + wrong.length;
       for (const t of wrong) reject(player, t.trackId);
-      for (const t of shown) if (truth.get(t.trackId) === player && !named.has(t.trackId)) name(t, player);
+      const met = shown.filter((t) => truth.get(t.trackId) === player && !named.has(t.trackId));
+      for (const t of met) name(t, player);
+      emit("meet", HAND_CLICKS + wrong.length, met.map((t) => t.trackId), wrong.length);
     }
   }
   if (find) {
@@ -523,7 +592,11 @@ export function simulateNaming(
     findPass(find.rounds);
     for (const shot of shots) pointPass(shot, Infinity);
   } else {
-    for (const shot of shots) pointPass(shot, budget);
+    for (const shot of shots) {
+      traceShot = shot;
+      carryInto(shot);
+      pointPass(shot, budget);
+    }
   }
   return { given, points, suggestClicks: clicks.suggest, setClicks: clicks.set, handClicks: clicks.hand + clicks.line, findClicks: clicks.find };
 }
@@ -559,6 +632,7 @@ export function runCheck(
     findClicks: sim.findClicks,
     throws: scoreThrows(throws, sim.given),
     byPoint: scoreByPoint(truth, sim.given, sceneCuts),
+    given: sim.given,
   };
 }
 
