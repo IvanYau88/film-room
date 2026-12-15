@@ -27,14 +27,16 @@ import {
   type Others,
   type PaletteName,
 } from "./map-view";
-import { spaceControl, type Team } from "@/tracking/field-metrics";
-import { discOnMap, FOLLOW_TRAIL_SEC, followPath, isFollowed, markPairs, openLanes, playersAt, zones, type FieldMapWindow, type Followed, type MapPlayer } from "@/tracking/field-map";
+import type { Team } from "@/tracking/field-metrics";
+import { discOnMap, FOLLOW_TRAIL_SEC, followPath, isFollowed, markPairs, openLanes, playersAt, teamShape, zones, zoneShares, type FieldMapWindow, type Followed, type MapPlayer } from "@/tracking/field-map";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
 import type { PlayerHandle } from "./youtube-player";
 import { storedSetting, useStoredSetting } from "./stored-setting";
 import { saveFile, textDataUrl } from "./save-file";
 import { Button } from "@/components/ui/button";
+import { useUnits } from "./units";
+import { formatDistance } from "@/lib/units";
 import { NativeSelect } from "@/components/ui/input";
 
 /** Seconds of positions per request (the route allows 30). */
@@ -184,6 +186,7 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
   const [saving, setSaving] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
+  const [units] = useUnits();
   const [mapView, setView] = useMapView(filmId);
   const [ownLayers, setLayers] = useStoredSetting(layersSetting, DEFAULT_LAYERS);
   const layers = game ? GAME_LAYERS : ownLayers;
@@ -247,6 +250,10 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
     for (const w of windows.values()) for (const f of w.flights) if (!seen.has(f.flightId)) seen.set(f.flightId, f);
     return [...seen.values()];
   }, [windows]);
+  // The follow menu only changes when a window or roster changes, never on a playback tick.
+  const followable = useMemo(() => game ? [] : [...new Set(frames.flatMap((f) => f.players.map((p) => p.playerId)).filter((id): id is string => id !== null))]
+    .map((id) => ({ id, name: names.get(id) ?? "Unknown" }))
+    .sort((a, b) => a.name.localeCompare(b.name)), [frames, names, game]);
   const glow = `map-glow-${useId().replace(/:/g, "")}`;
   const placed = playersAt(frames, t);
   const found = discOnMap(flights, placed, t);
@@ -268,10 +275,7 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
   const inTeams = placed.flatMap((p) => (p.team ? [{ ...p, team: p.team }] : []));
   const followed = follow ? placed.find((p) => isFollowed(p, follow)) : undefined;
   const trail = follow && show.trail ? followPath(frames, follow, t).map((piece) => piece.map(turn)) : [];
-  // Named players on the loaded stretch of map, for the follow list.
-  const followable = [...new Set(frames.flatMap((f) => f.players.map((p) => p.playerId)).filter((id): id is string => id !== null))]
-    .map((id) => ({ id, name: names.get(id) ?? "Unknown" }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const cells = show.zones ? zones(inTeams, field) : [];
   const step = (sec: number) => {
     const p = player.current;
     if (!p) return;
@@ -348,8 +352,7 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
       {show.lines && fieldLines(field).map(([a, b]) => [turn(a), turn(b)] as const).map(([a, b], k) => (
         <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={COLOURS.chalk} strokeWidth={0.25} />
       ))}
-      {show.zones &&
-        zones(inTeams, field).map(({ player: p, shape }) => (
+      {cells.map(({ player: p, shape }) => (
           <polygon
             key={p.trackId}
             data-zone={p.team}
@@ -446,7 +449,8 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
   );
 
   if (game) {
-    const control = spaceControl(field, inTeams);
+    const control = zoneShares(cells);
+    const shape = { A: teamShape(placed, "A", field), B: teamShape(placed, "B", field) };
     return (
       <div className="space-y-2" data-field-map>
         {drawing}
@@ -462,6 +466,22 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
           </span>
           <ControlSide label={teamLabel("B")} share={control?.B} colour={colours.B} />
         </div>
+        {(shape.A || shape.B) && (
+          <table aria-label="Team shape" className="tnum w-full text-xs">
+            <thead className="text-muted-foreground">
+              <tr><th className="text-left font-normal">In view</th><th className="text-right font-normal">Width</th><th className="text-right font-normal">Depth</th></tr>
+            </thead>
+            <tbody>
+              {(["A", "B"] as const).map((team) => (
+                <tr key={team}>
+                  <th scope="row" className="text-left font-medium">{teamLabel(team)} · {counts[team]}</th>
+                  <td className="text-right">{shape[team] ? formatDistance(shape[team].width, units) : "–"}</td>
+                  <td className="text-right">{shape[team] ? formatDistance(shape[team].depth, units) : "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
         <p className="text-xs text-muted-foreground">
           {players.length === 0 ? "The field is not mapped at this moment." : holder?.team ? `${teamLabel(holder.team)} ${teamLabel(holder.team) === "Us" || teamLabel(holder.team) === "Them" ? "have" : "has"} the disc` : "Colored by who is nearest"}
         </p>

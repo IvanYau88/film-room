@@ -142,6 +142,11 @@ function line() {
     receiving:0, receptions:0, possessions:0, holds:0, breaks:0, offensivePoints:0, defensivePoints:0 };
 }
 export type Line = ReturnType<typeof line>;
+/** The map and counts must skip the same uncertain or repeated throws. */
+export function doubtfulThrow(reason: unknown) {
+  return reason === "Check who threw" || reason === "Same throw twice?";
+}
+
 export function summarize(entries: Play[], cuts: number[] = []) {
   const teams = { A:line(), B:line() }, players = new Map<string,Line>();
   const links = new Map<string, { from:string; to:string; count:number; gain:number; mapped:number }>();
@@ -154,7 +159,7 @@ export function summarize(entries: Play[], cuts: number[] = []) {
   for (const e of [...entries].sort((a,b) => a.start-b.start)) {
     if (e.kind === "ignore") continue;
     const { team, kind } = e;
-    if (!team || ("reason" in e && (e.reason === "Check who threw" || e.reason === "Same throw twice?"))) {
+    if (!team || ("reason" in e && doubtfulThrow(e.reason))) {
       last = possession = receiving = null;
       continue;
     }

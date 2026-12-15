@@ -7,7 +7,7 @@
  * the playing time (`playersAt`, `markPairs`, `discOnMap`).
  */
 import { feet, mirrors, onMapPoint, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
-import type { Team } from "./field-metrics";
+import { polygonArea, type Team } from "./field-metrics";
 import { MATCHUP_MAX_M } from "./matchups";
 import type { TrackingFrame } from "./schema";
 
@@ -439,14 +439,39 @@ function toEdge(from: Vec2, a: number, { length, width }: Pick<FieldSpec, "lengt
   return Math.min(tx, ty);
 }
 
+/** Live field control from the exact polygons already drawn on the map. */
+export function zoneShares(cells: readonly { player: { team: Team }; shape: Vec2[] }[]): Record<Team, number> | null {
+  const area = { A: 0, B: 0 };
+  const seen = new Set<Team>();
+  for (const { player, shape } of cells) {
+    seen.add(player.team);
+    area[player.team] += polygonArea(shape);
+  }
+  const total = area.A + area.B;
+  return seen.size === 2 && total > 0 ? { A: area.A / total, B: area.B / total } : null;
+}
+
+/** SoccerMap's team width and length, on the unrotated field, for the players visible in each shirt group. */
+export function teamShape(players: readonly Pick<MapPlayer, "at" | "team">[], team: Team, field: Pick<FieldSpec, "length" | "width">) {
+  const points = players.filter((p) => p.team === team);
+  if (points.length < 2) return null;
+  const span = (axis: 0 | 1, limit: number) => {
+    const values = points.map(({ at }) => Math.min(limit, Math.max(0, at[axis])));
+    return Math.max(...values) - Math.min(...values);
+  };
+  return { width: span(1, field.width), depth: span(0, field.length) };
+}
+
 /**
  * Each player's zone: the part of the field nearer to them than to anyone else, as a polygon (the Voronoi cells
  * the space control numbers count on a grid, `spaceControl`). The field is cut, for every other player, along the
  * line halfway between the two. Distance only: how fast anyone is running is left out.
  */
 export function zones<P extends { at: Vec2 }>(players: readonly P[], { length, width }: Pick<FieldSpec, "length" | "width">): { player: P; shape: Vec2[] }[] {
-  return players.map((player) => {
+  // Coincident detections tie everywhere. Give the first one the zone, just as spaceControl does.
+  return players.map((player, index) => {
     const [x, y] = player.at;
+    if (players.some((p, k) => k < index && p.at[0] === x && p.at[1] === y)) return { player, shape: [] };
     let shape: Vec2[] = [[0, 0], [length, 0], [length, width], [0, width]];
     for (const o of players) {
       const [nx, ny] = [o.at[0] - x, o.at[1] - y];

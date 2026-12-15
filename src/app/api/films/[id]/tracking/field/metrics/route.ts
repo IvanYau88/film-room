@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { detectCuts, possessionFromFlights } from "@/tracking/cuts";
 import { fullyMapped, throwsOnField } from "@/tracking/field-map";
+import { cardRuns } from "@/tracking/game-view";
 import { fieldMetrics } from "@/tracking/field-metrics";
 import { matchups, namer } from "@/tracking/matchups";
 import { loadFieldWindow, windowField } from "@/tracking/field-load";
@@ -56,15 +57,23 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   );
   const field = windowField(window);
   const hidden = new Set(run.hiddenTracks);
-  const metrics = fieldMetrics({
+  const input = {
     frames: playing,
     mappings: window.mappings,
     field,
     teams,
     hidden,
     frameSize: { width: run.width, height: run.height },
-  });
+  };
   const nameAt = namer(labels);
+  const cards = url.searchParams.get("cards") === "1";
+  const fieldThrows = throwsOnField(cards || url.searchParams.has("analytics") ? disc.flights.filter(f =>
+    f.first_t >= fromT && f.last_t <= toT && !run.sceneCuts.some(t=>t>f.first_t && t<=f.last_t) &&
+    fullyMapped(f,playing,window.mappings,field)
+  ) : disc.flights, playing, window.mappings, field);
+  // Cards need no matchups, cut detection or team control grids.
+  if (cards) return NextResponse.json({ runId: run.id, field: field.id, fieldThrows, runs: cardRuns(input, nameAt, offset) });
+  const metrics = fieldMetrics(input);
   const cuts = new Map<string, { n: number; graded: number; onTime: number }>();
   for (const c of detectCuts({
     frames: playing,
@@ -86,10 +95,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     matchups: matchups(metrics.samples, nameAt),
     cuts: [...cuts].map(([playerId, count]) => ({ playerId, ...count })),
     runId: run.id,
-    fieldThrows: throwsOnField(url.searchParams.has("analytics") ? disc.flights.filter(f =>
-      f.first_t >= fromT && f.last_t <= toT && !run.sceneCuts.some(t=>t>f.first_t && t<=f.last_t) &&
-      fullyMapped(f,playing,window.mappings,field)
-    ) : disc.flights, playing, window.mappings, field),
+    fieldThrows,
     field: field.id,
     ...metrics,
     players: metrics.players.map((p) => ({ ...p, playerId: namedOver(labels, p.trackId, fromT, toT) })),

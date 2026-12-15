@@ -975,6 +975,8 @@ test("the map shows everyone on a diagram of the field, in their team's colours"
 test("the Game view puts rings, the live map and a player's card over the film", async ({ page }) => {
   const errors = watchErrors(page);
   await fakeYouTube(page);
+  const cards: string[] = [];
+  page.on("request", (r) => { if (r.url().includes("/field/metrics?cards=1")) cards.push(r.url()); });
   // A game for this test, so the score shows; a practice again at the end.
   const setTeams = async (teams: string[]) => expect((await page.request.patch(`/api/films/${seed.filmId}`, { data: { teams } })).ok()).toBe(true);
   await setTeams(["", "Zoo"]);
@@ -993,19 +995,31 @@ test("the Game view puts rings, the live map and a player's card over the film",
   // Everyone's part of the field is coloured on the live map.
   await expect(game.locator("[data-zone]").first()).toBeVisible();
   await expect(game.getByLabel("Field control")).toContainText(/\d+%/);
+  await expect(game.getByRole("table", { name: "Team shape" })).toContainText("Width");
   await expect(game.getByLabel("Score")).toHaveText(/Our team 0\s*–\s*Zoo 0/);
+  expect(cards).toHaveLength(0);
   await checkPage(page, "game-view");
   // Clicking a player on the video opens their card, and marks them on the map too.
   await rings.filter({ has: page.locator("text") }).first().locator("rect").click();
   const card = game.getByRole("region", { name: "Player card" });
   await expect(card).toContainText("Distance");
   await expect(card).not.toContainText(/track/i);
+  await expect(card.getByRole("button", { name: "So far" })).toHaveAttribute("aria-pressed", "true");
+  await expect(card).toContainText("Net thrown");
+  await card.getByRole("button", { name: "Whole film" }).click();
   await expect(card.getByRole("img", { name: /^Heat map/ })).toBeVisible();
   await expect(game.locator("[data-field-map] [data-followed]")).toHaveCount(1);
   await checkPage(page, "game-view-card");
   await card.getByRole("button", { name: "Throws" }).click();
   await expect(card.getByRole("img", { name: /throws on the field$/ })).toBeVisible();
   await checkPage(page, "game-view-card-throws");
+  expect(cards.length).toBeGreaterThan(0);
+  const requests = cards.length;
+  await card.getByRole("button", { name: "So far" }).click();
+  await page.keyboard.press("ArrowRight");
+  await expect(card.getByRole("button", { name: "So far" })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("ArrowLeft");
+  expect(cards).toHaveLength(requests);
   await game.getByRole("button", { name: "Hide rings" }).click();
   await expect(rings).toHaveCount(0);
   await game.getByRole("button", { name: "Hide map" }).click();

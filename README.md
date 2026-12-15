@@ -617,10 +617,13 @@ In a game each side keeps its own seven places on the field (`sides`, `inPlayByF
 Everyone in play gets a ring in their shirt colour, lying flat on the grass where the field is mapped (`ringOnGrass`, through `.../field/mappings`) and a plain oval where it is not.
 The live map is the Map tab's drawing with **Field control** on: each player's zone, the ground nearer to them than to anyone else (`zones`), in their team's colour, with each team's share.
 **Field control** can also be switched on for the Map tab under "Show on the map"; distance is all it counts, not how fast anyone is running.
-Click a player on the video or the map for their card: running, throws, catches, blocks and goals over the whole film (the same counts as the Stats tab), a heat map of where they were, and their throws.
-In a game the score from the marked goals runs along with the film.
+The map also shows each team's width across the field and depth downfield, estimated from the players in view. The count beside each team helps spot missing players. Fewer than two gives no measurement.
+Click a player on the video or map for their card. **So far** follows playback and seeking, including the heat map, throws, catches, Ds, goals, drops and signed throwing and receiving distance. **Whole film** shows the totals from the selected game start.
+As on the Stats tab, unreviewed plays are estimates. Yardage needs a known attacking direction and mapped throws or a manually entered gain. Only marked goals change the game score.
+The rings and their field mappings travel together. The first player selection loads compact running totals in four-minute windows, skipping team control grids, matchups and cut detection. Picking another player or rewinding reuses those results.
+Running uses the Stats speed and gap filters. The card splits runs at identity corrections, so the numbers can differ from the Stats tab's longest label per window. Readings update in half-second buckets and smoothed positions can include nearby frames.
 Coaches and admins have it; players never do.
-The design, the rings and the heat map's blending are adapted from [SoccerMap](https://github.com/ivan-chongmx/SoccerMap) by Ivan Chong, with his permission.
+The design, rings, heat map blending, playback totals and team shape are adapted from [SoccerMap](https://github.com/ivan-chongmx/SoccerMap) by Ivan Chong, with his permission.
 
 **Stats so far** (`src/tracking/stats-so-far.ts`, coach-only `GET .../tracking/stats-so-far`): on the film's Name tab, each named player's clips (the film's saved clips with a track named as them on screen), throws and catches (from the Throws panel, where the thrower or receiver is named), marked "from the names so far (X% named)", X being the Naming progress share. The coach's view of a player's page lists the same for each tracked film they are named in. Unnamed time counts for nobody, so the numbers only grow as the coach names more. A player's own page never shows them: it is built by `src/auth/viewer.ts` from their accepted clips only.
 
