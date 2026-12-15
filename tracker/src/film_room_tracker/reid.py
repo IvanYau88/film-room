@@ -1459,6 +1459,7 @@ def embed(
     flush()
 
     if samples_path is not None:
+        samples_path.parent.mkdir(parents=True, exist_ok=True)
         rows = [
             (tid, t, ov, v) for tid, g in samples.items() for (t, v), ov in zip(g, covered[tid], strict=True)
         ]
