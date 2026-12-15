@@ -92,7 +92,7 @@ export function rotatePoint([x, y]: Vec2, length: number, width: number, rotatio
 }
 
 /** The parts of the map the coach can switch off. */
-export const LAYERS = ["teamA", "teamB", "unknown", "names", "marking", "disc", "discTrail", "space", "trail", "lines"] as const;
+export const LAYERS = ["teamA", "teamB", "unknown", "names", "marking", "disc", "discTrail", "space", "zones", "trail", "lines"] as const;
 export type Layer = (typeof LAYERS)[number];
 
 /** While following a player: everyone else drawn as normal, faded or left out. */
@@ -110,7 +110,8 @@ export interface MapLayers {
 }
 
 export const DEFAULT_LAYERS: MapLayers = {
-  show: Object.fromEntries(LAYERS.map((l) => [l, true])) as Record<Layer, boolean>,
+  // Field control colours the whole field, so it is the coach's to switch on (the Game view always has it).
+  show: Object.fromEntries(LAYERS.map((l) => [l, l !== "zones"])) as Record<Layer, boolean>,
   others: "fade",
   dotSize: "medium",
 };
@@ -144,7 +145,7 @@ export function parseLayers(raw: string | null): MapLayers {
 
 /** The layers to store, or null when they are all the defaults. */
 export function serializeLayers(v: MapLayers): string | null {
-  const same = v.others === DEFAULT_LAYERS.others && v.dotSize === DEFAULT_LAYERS.dotSize && LAYERS.every((l) => v.show[l]);
+  const same = v.others === DEFAULT_LAYERS.others && v.dotSize === DEFAULT_LAYERS.dotSize && LAYERS.every((l) => v.show[l] === DEFAULT_LAYERS.show[l]);
   return same ? null : JSON.stringify(v);
 }
 

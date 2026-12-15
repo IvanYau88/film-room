@@ -972,6 +972,75 @@ test("the map shows everyone on a diagram of the field, in their team's colours"
   expect(errors).toEqual([]);
 });
 
+test("the Game view puts rings, the live map and a player's card over the film", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  // A game for this test, so the score shows; a practice again at the end.
+  const setTeams = async (teams: string[]) => expect((await page.request.patch(`/api/films/${seed.filmId}`, { data: { teams } })).ok()).toBe(true);
+  await setTeams(["", "Zoo"]);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  // Space plays and pauses, so the video shows a frame of its own.
+  await page.keyboard.press(" ");
+  await expect.poll(async () => (await fakePlayers(page))[0]?.state).toBe(1);
+  await page.keyboard.press(" ");
+  await page.getByRole("button", { name: /^Game view/ }).click();
+  const game = page.getByRole("region", { name: "Game view" });
+  await expect(game).toBeVisible();
+  await settle(page);
+  const rings = game.locator("[data-ring]");
+  await expect(rings.first()).toBeVisible();
+  // Everyone's part of the field is coloured on the live map.
+  await expect(game.locator("[data-zone]").first()).toBeVisible();
+  await expect(game.getByLabel("Field control")).toContainText(/\d+%/);
+  await expect(game.getByLabel("Score")).toHaveText(/Our team 0\s*–\s*Zoo 0/);
+  await checkPage(page, "game-view");
+  // Clicking a player on the video opens their card, and marks them on the map too.
+  await rings.filter({ has: page.locator("text") }).first().locator("rect").click();
+  const card = game.getByRole("region", { name: "Player card" });
+  await expect(card).toContainText("Distance");
+  await expect(card).not.toContainText(/track/i);
+  await expect(card.getByRole("img", { name: /^Heat map/ })).toBeVisible();
+  await expect(game.locator("[data-field-map] [data-followed]")).toHaveCount(1);
+  await checkPage(page, "game-view-card");
+  await card.getByRole("button", { name: "Throws" }).click();
+  await expect(card.getByRole("img", { name: /throws on the field$/ })).toBeVisible();
+  await checkPage(page, "game-view-card-throws");
+  await game.getByRole("button", { name: "Hide rings" }).click();
+  await expect(rings).toHaveCount(0);
+  await game.getByRole("button", { name: "Hide map" }).click();
+  await expect(game.locator("[data-field-map]")).toHaveCount(0);
+  await game.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(game).toHaveCount(0);
+  // The film is as it was: the same player, not loaded again.
+  expect((await fakePlayers(page)).filter((p) => !p.muted)).toHaveLength(1);
+  await page.keyboard.press("g");
+  await expect(game).toBeVisible();
+  await page.keyboard.press("g");
+  await expect(game).toHaveCount(0);
+  await setTeams([]);
+  expect(errors).toEqual([]);
+});
+
+test("on a phone with no full screen the Game view still fills the window, its panels under the video", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  // As on an iPhone, where only a video itself can go full screen.
+  await page.addInitScript(() => Object.defineProperty(Element.prototype, "requestFullscreen", { value: undefined }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("button", { name: /^Game view/ }).click();
+  const game = page.getByRole("region", { name: "Game view" });
+  await settle(page);
+  await expect(game.locator("[data-zone]").first()).toBeVisible();
+  expect(await game.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+  await game.locator("[data-field-map] [data-player]").first().click();
+  await expect(game.getByRole("region", { name: "Player card" })).toContainText("Distance");
+  await checkPage(page, "game-view-phone");
+  expect(errors).toEqual([]);
+});
+
 test("following a player on the map fades everyone else, and the map's parts switch on and off", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
@@ -1475,6 +1544,10 @@ test("a coach sees the film, names, map, stats and throws, without the tracking'
   }
   await page.getByRole("tab", { name: /^Map/ }).click();
   await expect(page.locator("[data-field-map]").getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
+  // The Game view is for watching, so a coach has it too.
+  await page.getByRole("button", { name: /^Game view/ }).click();
+  await expect(page.getByRole("region", { name: "Game view" }).locator("[data-zone]").first()).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   // Correcting who threw and caught each throw is getting the film ready too: a coach reads the throws.
   await page.getByRole("tab", { name: /^Throws/ }).click();
   const throwList = page.locator('[data-fold="throws"]');

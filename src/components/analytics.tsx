@@ -4,15 +4,15 @@ import { useState } from "react";
 import { useLoad } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
-import { countedGoals, type FilmGoal } from "@/lib/goals";
+import type { FilmGoal } from "@/lib/goals";
 import type { Film, Player } from "@/lib/types";
 import type { Section } from "@/lib/sections";
 import type { Throw } from "@/tracking/throws";
 import type { TrackingRunInfo } from "@/tracking/types";
 import {
-  blankPlay, gameEntries, outcomes, summarize, teamName, type AnalyticsData, type Entry, type Play, type Review,
+  blankPlay, outcomes, summarize, teamName, type AnalyticsData, type Entry, type Play, type Review,
 } from "@/tracking/analytics";
-import { measure } from "./analysis-field";
+import { filmEntries, measure } from "./analysis-field";
 import { BoxScore, Table, fixed, exportRows } from "./analytics-table";
 import { PlayEditor, selectClass } from "./play-editor";
 import { Button } from "./ui/button";
@@ -44,9 +44,7 @@ export function Analytics({run,film,roster,data,onSave,reload,admin,throws,goals
   const field=useLoad(anchored ? [run.id,version,review.start,run.youtubeOffsetSec].join("/") : null,
     signal=>measure(film.id,run,review.start,throws,kits,signal));
   const m=field.data;
-  const cuts=run.sceneCuts.map(t=>t+run.youtubeOffsetSec);
-  const marks=[...countedGoals(goals,sections),...goals.filter(g=>g.verdict==="not_goal")];
-  const entries=gameEntries(run.id,review,kits,throws,marks,m?.mapped??new Map(),m?.goals??new Set(),m?.pulls??new Set(),cuts);
+  const {cuts,entries}=filmEntries(run,data,throws,goals,sections,m??null);
   const active=entries.filter(e=>e.kind!=="ignore");
   const unresolved=(e:Entry)=>!e.checked && (e.reason!=="Receiver throws next" || !e.team);
   const pending=active.filter(unresolved);
