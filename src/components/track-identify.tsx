@@ -131,12 +131,12 @@ export function TrackIdentify({ filmId, likelyVersion = 0, runId, livePicture = 
   };
 
   return (
-    <section aria-label="Who is this?" className="panel panel-focus rounded-xl p-3">
+    <section aria-label="Who is this?" data-track={box.trackId} className="panel panel-focus rounded-xl p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">
-          {current ? `Track ${box.trackId}: ${current}` : box.opponent ? `Track ${box.trackId}: opponent` : "Who is this?"}{" "}
+          {current ?? (box.opponent ? "Opponent" : "Who is this?")}{" "}
           <span className="font-normal text-muted-foreground">
-            {current || box.opponent ? "" : `Track ${box.trackId}, `}at {formatTime(atSec)}
+            at {formatTime(atSec)}
           </span>
         </h2>
         <button type="button" className="text-sm font-medium text-muted-foreground hover:text-foreground" onClick={onCancel}>

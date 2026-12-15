@@ -599,7 +599,7 @@ function Dot({
       className="cursor-pointer"
       onClick={onPick}
     >
-      <title>{`${name ?? `Track ${p.trackId}`}: click to ${followed ? "stop following" : "follow"}`}</title>
+      <title>{`${name ?? "Unnamed player"}: click to ${followed ? "stop following" : "follow"}`}</title>
       {followed && <circle cx={p.at[0]} cy={p.at[1]} r={2.4 * scale} fill="none" stroke="#ffffff" strokeWidth={0.35} />}
       <circle cx={p.at[0]} cy={p.at[1]} r={1.4 * scale} fill={colour} stroke="#ffffff" strokeWidth={0.3} filter={`url(#${glow})`} />
       {first && (

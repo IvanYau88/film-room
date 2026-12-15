@@ -211,7 +211,7 @@ export function FieldPanel({
     }
   };
 
-  const who = (p: Metrics["players"][number]) => (p.playerId ? (names.get(p.playerId) ?? "Unknown") : `track ${p.trackId}`);
+  const who = (p: Metrics["players"][number]) => (p.playerId ? (names.get(p.playerId) ?? "Unknown") : "unnamed player");
 
   return (
     <Fold

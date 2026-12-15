@@ -40,10 +40,8 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
   const done = new Set(drafted);
   const statuses = throws.map((t) => throwStatus(t, names, done));
   const ready = statuses.filter((s) => s === "ready").length;
-  // A track number means something only to whoever can name that box on the video.
-  const unnamed = (trackId: number) => (canNameBoxes ? `track ${trackId}` : "unnamed player");
-  const end = (e: Throw["thrower"]) => (e.playerId ? (names.get(e.playerId) ?? "Unknown") : e.trackId ? unnamed(e.trackId) : "?");
-  const candidate = (c: ThrowCandidate) => (c.playerId ? (names.get(c.playerId) ?? "Unknown") : unnamed(c.trackId));
+  const end = (e: Throw["thrower"]) => (e.playerId ? (names.get(e.playerId) ?? "Unknown") : e.trackId ? "unnamed player" : "?");
+  const candidate = (c: ThrowCandidate) => (c.playerId ? (names.get(c.playerId) ?? "Unknown") : "unnamed player");
 
   return (
     <Fold
