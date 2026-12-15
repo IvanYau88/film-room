@@ -321,8 +321,10 @@ function meetTeam(v: string): { groups: number; shown: number } | null {
 
 function cutCarry(v: string): CutCarryParams | null {
   if (v === "off") return null;
-  const [w, c, max] = v.split(",");
-  return { windowSec: Number(w ?? DEFAULT_CUT_CARRY.windowSec), minConfidence: Number(c ?? DEFAULT_CUT_CARRY.minConfidence), maxPicks: max ? Number(max) : null };
+  const [w, c, max, st] = v.split(",");
+  // "m1.5" in place of a confidence chooses by the look margin.
+  const margin = c?.startsWith("m") ? Number(c.slice(1)) : null;
+  return { windowSec: Number(w ?? DEFAULT_CUT_CARRY.windowSec), minConfidence: margin ? 0 : Number(c ?? DEFAULT_CUT_CARRY.minConfidence), maxPicks: max && max !== "-" ? Number(max) : null, margin, strangerSec: st ? Number(st) : null };
 }
 
 function bad(message: string): never {

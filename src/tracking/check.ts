@@ -32,7 +32,7 @@ import { findNumbers } from "./numbers";
 import { proposeMoment } from "./moment";
 import { namingGains } from "./gain";
 import type { MomentNumbers, SolverParams } from "./solver";
-import { cutCarryPicks, type CutCarryParams } from "./cut-carry";
+import { cutCarryByMargin, cutCarryPicks, type CutCarryParams } from "./cut-carry";
 
 /** One throw: the tracker's tracks at both ends and the coach's players there. */
 export interface CheckThrow {
@@ -461,16 +461,19 @@ export function simulateNaming(
      */
     const carry = () => {
       if (!cutCarry || shot === 0) return;
-      const suggestions = suggestLabels(pool, given, cuts, aspect, learned.params, rejected);
       const skip = new Set([...named, ...later, ...(setsSkipOffField ? offField : [])]);
-      const picks = cutCarryPicks(cuts[shot - 1]!, inShot, suggestions, skip, cutCarry);
-      if (picks.length < 2) return;
-      const right = picks.filter((p) => truth.get(p.trackId) === p.playerId);
-      const unknown = unknownPicks === "skip" ? picks.filter((p) => !truth.has(p.trackId)) : [];
-      const cost = picks.length - right.length - unknown.length + (right.length ? 1 : 0);
+      const cutT = cuts[shot - 1]!;
+      const picks = cutCarry.margin
+        ? cutCarryByMargin(cutT, inShot, given, cutCarry.strangerSec ? learnLooks(visible.filter((t) => t.firstT < cutT + cutCarry.windowSec || shotOf(t.firstT) === shot), given, cuts, params, lookMetric).tracks : pool, skip, cutCarry.windowSec, cutCarry.margin, cutCarry.strangerSec ?? Infinity).filter((p) => !rejected.get(p.playerId)?.has(p.trackId))
+        : cutCarryPicks(cutT, inShot, suggestLabels(pool, given, cuts, aspect, learned.params, rejected), skip, cutCarry);
+      const capped = cutCarry.maxPicks === null ? picks : picks.slice(0, cutCarry.maxPicks);
+      if (capped.length < 2) return;
+      const right = capped.filter((p) => truth.get(p.trackId) === p.playerId);
+      const unknown = unknownPicks === "skip" ? capped.filter((p) => !truth.has(p.trackId)) : [];
+      const cost = capped.length - right.length - unknown.length + (right.length ? 1 : 0);
       if (cost > left()) return;
       clicks.set += cost;
-      for (const p of picks) {
+      for (const p of capped) {
         if (truth.get(p.trackId) === p.playerId) {
           name(byId.get(p.trackId)!, p.playerId);
           todo.delete(p.trackId);
