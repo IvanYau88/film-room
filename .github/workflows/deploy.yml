@@ -144,9 +144,17 @@ jobs:
         run: |
           set -euo pipefail
           for _ in $(seq 1 90); do
-            d=$(curl -sS "https://api.vercel.com/v13/deployments/$DEPLOYMENT_ID?teamId=$VERCEL_TEAM_ID" \
-              -H "Authorization: Bearer $VERCEL_TOKEN")
-            state=$(echo "$d" | jq -r '.readyState')
+            # The deployment already exists and builds on Vercel whether or not this check gets an answer, so a
+            # call that fails or comes back unreadable is asked again rather than failing the job: on 12-08 and
+            # 12-14 one call that could not reach api.vercel.com (curl exit 28) turned a building deploy red.
+            if ! d=$(curl -sS --max-time 30 --retry 3 --retry-all-errors --retry-delay 5 \
+              "https://api.vercel.com/v13/deployments/$DEPLOYMENT_ID?teamId=$VERCEL_TEAM_ID" \
+              -H "Authorization: Bearer $VERCEL_TOKEN"); then
+              echo "state: no answer from Vercel, asking again"
+              sleep 10
+              continue
+            fi
+            state=$(echo "$d" | jq -r '.readyState // empty' 2>/dev/null || true)
             echo "state: $state"
             case "$state" in
               READY)
