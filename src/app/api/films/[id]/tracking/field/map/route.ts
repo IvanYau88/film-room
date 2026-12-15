@@ -7,7 +7,7 @@ import { anchorField } from "@/tracking/field";
 import { shirtGroups } from "@/tracking/game-setup";
 import { namer } from "@/tracking/matchups";
 import { requireCoach } from "@/tracking/server";
-import { trackTeams } from "@/tracking/teams";
+import { sides, trackTeams } from "@/tracking/teams";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
 
@@ -41,16 +41,18 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   ]);
   const hidden = new Set(run.hiddenTracks);
   const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
+  const teams = trackTeams(tracks, labels, run.opponentTracks);
   const map = buildFieldMap({
     frames: window.frames,
     mappings: window.mappings,
     field: windowField(window),
-    teams: trackTeams(tracks, labels, run.opponentTracks),
+    teams,
     nameAt: namer(labels),
     inPlay: inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {
       hidden,
       named: new Set(labels.map((l) => l.trackId)),
       sceneCuts: run.sceneCuts,
+      teams: sides(teams, run.opponentTracks),
     }),
     hidden,
     flights: disc.flights,

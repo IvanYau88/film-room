@@ -45,6 +45,7 @@ import { Analytics } from "./analytics";
 import type { AnalyticsData } from "@/tracking/analytics";
 import { StatsSoFarPanel } from "./stats-so-far";
 import { CutsPanel, type CutDraft } from "./cuts-panel";
+import { TacticsPanel } from "./tactics-panel";
 import { CrossingsPanel } from "./crossings-panel";
 import { SectionsPanel } from "./sections-panel";
 import { ReviewTabs, type ReviewTab, type TabInfo } from "./review-tabs";
@@ -1451,6 +1452,17 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             names={names}
             onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
             onDraft={draftCut}
+          />
+        )}
+        {tracking?.run && admin && (
+          <TacticsPanel
+            key={tracking.run.id}
+            filmId={film.id}
+            shots={shotsOf(tracking.run.sceneCuts, tracking.run.trackedSpan, tracking.run.youtubeOffsetSec, 0)}
+            shot={currentShot}
+            names={names}
+            twoTeams={tracking.run.opponentTracks.length > 0}
+            onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
           />
         )}
       </div>

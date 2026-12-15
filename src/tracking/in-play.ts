@@ -14,7 +14,7 @@
  * no field mapping cannot be judged: everyone there counts (`null`).
  *
  * At most `MAX_ON_FIELD` people are in play at once (7 a side): above that, named players first, then the
- * people in play the longest in that drone shot (`sceneCuts`).
+ * people in play the longest in that drone shot (`sceneCuts`), each side on its own when shirts are known.
  */
 import { apply, feet, type FieldSpec, type FrameMapping } from "./field";
 import type { TrackingFrame } from "./schema";
@@ -42,6 +42,11 @@ export interface InPlayOptions {
   /** Scene cuts (file time): the time in play that decides who is kept is counted per shot. */
   sceneCuts?: readonly number[];
   maxOnField?: number;
+  /**
+   * Each track's shirt team. With it each team keeps its own half of the places: only our players are named, so
+   * without it our named players on the sideline take the places of the other team's players on the field.
+   */
+  teams?: ReadonlyMap<number, string | null>;
 }
 
 /** How far inside the field's lines a point is, to the nearest line, metres; negative outside. */
@@ -80,7 +85,7 @@ export function inPlayByFrame(
   frames: readonly TrackingFrame[],
   mappings: readonly (FrameMapping | null)[],
   fieldFor: (mapping: FrameMapping) => FieldSpec | null,
-  { hidden, named, sceneCuts = [], maxOnField = MAX_ON_FIELD }: InPlayOptions = {},
+  { hidden, named, sceneCuts = [], maxOnField = MAX_ON_FIELD, teams }: InPlayOptions = {},
 ): (Set<number> | null)[] {
   // Each track's mapped samples, in time order.
   const samples = new Map<number, Sample[]>();
@@ -150,9 +155,19 @@ export function inPlayByFrame(
     if (here.size <= maxOnField) return here;
     const shot = shotOf(sceneCuts, frame.t);
     const rank = (id: number) => playedSec.get(`${id}:${shot}`) ?? 0;
-    const keep = [...here]
-      .sort((a, b) => Number(named?.has(b) ?? false) - Number(named?.has(a) ?? false) || rank(b) - rank(a) || a - b)
-      .slice(0, maxOnField);
+    const ranked = [...here].sort((a, b) => Number(named?.has(b) ?? false) - Number(named?.has(a) ?? false) || rank(b) - rank(a) || a - b);
+    if (!teams) return new Set(ranked.slice(0, maxOnField));
+    const kept = new Map<string, number>();
+    const keep = ranked.filter((id) => {
+      const team = teams.get(id);
+      if (!team) return false;
+      const n = kept.get(team) ?? 0;
+      kept.set(team, n + 1);
+      return n < maxOnField / 2;
+    });
+    // Places left over go to people whose shirt could not be read.
+    const unread = ranked.filter((id) => !teams.get(id));
+    keep.push(...unread.slice(0, Math.max(0, maxOnField - keep.length)));
     return new Set(keep);
   });
 }
