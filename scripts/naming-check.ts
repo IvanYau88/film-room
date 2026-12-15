@@ -102,6 +102,7 @@ const { values } = parseArgs({
     "set-fix": { type: "boolean", default: false },
     // Leave tracks whose ends look this many times the end-look bound apart out of sets and "Yes to all".
     "drift-guard": { type: "string", default: "off" },
+    "drift-review": { type: "string", default: "off" },
   },
 });
 const baselinePath = values.baseline ?? (values.film === "bbq" ? "scripts/naming-check.baseline.json" : `scripts/naming-check.baseline-${values.film}.json`);
@@ -217,6 +218,7 @@ const run = (budget: number) =>
     suggestBatch: values["suggest-batch"],
     setFix: values["set-fix"],
     driftGuard: values["drift-guard"] === "off" ? null : Number(values["drift-guard"]),
+    driftReview: values["drift-review"] === "off" ? null : (([c, b]) => ({ clicks: Number(c), bar: Number(b ?? 1) }))(values["drift-review"].split(",")),
     setMaxPicks: setPicks,
     present,
     lines,

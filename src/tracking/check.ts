@@ -147,6 +147,12 @@ export interface CheckOptions {
    */
   driftGuard?: number | null;
   /**
+   * Each point keeps up to `clicks` for a review of its named tracks whose look changes most from start to end
+   * (beyond `bar` times the look a track may drift): "Looks right" is a click, and ending the name where the box
+   * left the player is two (find the moment, then "from here on").
+   */
+  driftReview?: { clicks: number; bar: number } | null;
+  /**
    * The tracker's likely swaps (`swap_checks`): a name given to a track ends at the first one on it, where the
    * tracker probably carried the box onto someone else, instead of running to the end of the track.
    */
@@ -270,7 +276,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null, swapStops = null, suggestBatch = false, setFix = false, driftGuard = null }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null, swapStops = null, suggestBatch = false, setFix = false, driftGuard = null, driftReview = null }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -324,7 +330,7 @@ export function simulateNaming(
     }
   }
   for (const [p, ts] of seedRejected ?? []) for (const t of ts) reject(p, t);
-  const clicks = { suggest: 0, set: 0, hand: 0, find: 0, line: 0 };
+  const clicks = { suggest: 0, set: 0, hand: 0, find: 0, line: 0, review: 0 };
   // Who the coach knows played each point: what decides a Yes to "Only these players this point".
   const coachLines = pointPlayers ? linesFromNames(truthLabels, cuts) : null;
   const everyone = [...new Set([...roster.map((p) => p.id), ...truthLabels.map((l) => l.playerId)])];
@@ -339,10 +345,11 @@ export function simulateNaming(
     if (rate < 0.5) bar += setCalibrate.step;
     else if (rate >= 0.85) bar = Math.max(setCalibrate.floor, bar - setCalibrate.step);
   };
-  const spentAll = () => clicks.suggest + clicks.set + clicks.hand + clicks.find + clicks.line;
+  const spentAll = () => clicks.suggest + clicks.set + clicks.hand + clicks.find + clicks.line + clicks.review;
   const stopAt = new Map<number, number>();
   for (const c of swapStops ?? [])
     for (const id of [c.a, c.b]) stopAt.set(id, Math.min(stopAt.get(id) ?? Infinity, c.start_t));
+  const reviewed = new Set<number>();
   // The track named last: "Name players" puts its continuations first.
   let lastNamed: number | undefined;
   const name = (t: TrackEnds, playerId: string) => {
@@ -573,7 +580,12 @@ export function simulateNaming(
       }
     };
 
+    let reviews = 0;
     while (todo.size > 0 && left() > 0) {
+      if (driftReview && reviews < driftReview.clicks && review(left)) {
+        reviews++;
+        continue;
+      }
       onlyThese();
       if (todo.size === 0 || left() <= 0) break;
       if (order === "set-first") {
@@ -589,6 +601,39 @@ export function simulateNaming(
       if (todo.size === 0 || left() <= 0) continue;
       if (!hand()) break;
     }
+  };
+
+  /** The coach checks the named track that drifts most, and ends its name where the box stops being that player. */
+  const review = (left: () => number) => {
+    const here = new Map(visible.map((t) => [t.trackId, t]));
+    const drift = (g: TrackLabel) => {
+      const t = here.get(g.trackId);
+      return t ? lookDistance(t.firstLook, t.lastLook) : null;
+    };
+    const queue = given
+      .filter((g) => !reviewed.has(g.trackId) && (drift(g) ?? 0) > driftReview!.bar * params.endLookMaxDistance)
+      .sort((a, b) => drift(b)! - drift(a)!);
+    const g = queue[0];
+    if (!g || left() < 2) return false;
+    const end = rightUntil(g);
+    if (end >= g.endT - 0.5) {
+      clicks.review++;
+    } else {
+      clicks.review += 2;
+      g.endT = end;
+    }
+    reviewed.add(g.trackId);
+    return true;
+  };
+  /** How long the coach's names keep the same player on this track from where the name starts. */
+  const rightUntil = (g: TrackLabel) => {
+    let end = g.startT;
+    for (const l of [...(truthBy.get(g.trackId) ?? [])].sort((a, b) => a.startT - b.startT)) {
+      if (l.endT <= end) continue;
+      if (l.startT > end + 0.05 || l.playerId !== g.playerId) break;
+      end = l.endT;
+    }
+    return Math.min(end, g.endT);
   };
 
   /** "Find all" for every named player, round after round, until a round names nothing. */
