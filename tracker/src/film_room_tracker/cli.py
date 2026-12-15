@@ -748,7 +748,8 @@ def cmd_reid(args: argparse.Namespace) -> int:
         return 2
     src = Path(args.result)
     out = Path(args.output) if args.output else src
-    header = reid.embed(src, Path(args.video), embedder, out, model_id=model_id)
+    samples = Path(args.samples) if args.samples else None
+    header = reid.embed(src, Path(args.video), embedder, out, model_id=model_id, samples_path=samples)
     looked = sum(1 for t in header["tracks"] if t.get("appearance"))
     # A film the model learned from scores too well: say so, so a held-out test film is never one.
     seen = header["video"]["sha256"] in reid.trained_on(Path(args.model))
@@ -1173,6 +1174,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video", required=True, help="the video file the result was tracked from")
     p.add_argument("--model", required=True, help="model file from reid-train")
     p.add_argument("-o", "--output", help="write here instead of over the result directory")
+    p.add_argument("--samples", help="also save every crop's look (every 0.5 s of each track) to this .npz")
     p.set_defaults(func=cmd_reid)
 
     p = sub.add_parser(
