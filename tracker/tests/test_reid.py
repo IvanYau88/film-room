@@ -69,8 +69,8 @@ def test_embed_saves_every_crops_look_when_asked(
 ) -> None:
     out = tmp_path / "old"
     run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), out)
-    header = reid.embed(out, synthetic_video, _mean_colour, tmp_path / "new", samples_path=tmp_path / "s.npz")
-    z = np.load(tmp_path / "s.npz")
+    header = reid.embed(out, synthetic_video, _mean_colour, tmp_path / "new", samples_path=tmp_path / "new" / "s.npz")
+    z = np.load(tmp_path / "new" / "s.npz")
     assert len(z["track"]) == len(z["t"]) == len(z["overlap"]) == len(z["vector"]) > 0
     assert z["vector"].shape[1] == reid.DIMS
     # Every sampled crop is kept, not just the pooled look: a track with a look has at least MIN_SAMPLES rows.
