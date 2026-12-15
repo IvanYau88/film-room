@@ -768,6 +768,18 @@ def cmd_reid(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_stitch_looks(args: argparse.Namespace) -> int:
+    from film_room_tracker.look_stitch import LookStitchParams, link_result
+
+    params = LookStitchParams(
+        max_gap_sec=args.max_gap_sec,
+        max_dist_box_h=args.max_dist_box_h,
+        max_look_distance=args.max_look_distance,
+    )
+    print(json.dumps(link_result(Path(args.result), Path(args.output), params)))
+    return 0
+
+
 def cmd_throws(args: argparse.Namespace) -> int:
     from film_room_tracker.rethrow import add_throws
 
@@ -1162,6 +1174,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", required=True, help="model file from reid-train")
     p.add_argument("-o", "--output", help="write here instead of over the result directory")
     p.set_defaults(func=cmd_reid)
+
+    p = sub.add_parser(
+        "stitch-looks",
+        help="conservatively link nearby fragments in a reid-clip result; writes new IDs and a remap file",
+    )
+    p.add_argument("result", help="result directory with reid-clip endpoint looks")
+    p.add_argument("-o", "--output", required=True, help="new output folder; the source is left unchanged")
+    p.add_argument("--max-gap-sec", type=float, default=3.0)
+    p.add_argument("--max-dist-box-h", type=float, default=1.5)
+    p.add_argument("--max-look-distance", type=float, default=0.35)
+    p.set_defaults(func=cmd_stitch_looks)
 
     p = sub.add_parser(
         "throws",
