@@ -1425,8 +1425,13 @@ def embed(
     out_dir: Path,
     model_id: str = "",
     check_video: bool = True,
+    samples_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Write `result_dir` again to `out_dir` (may be the same folder), each track's look from `embedder`."""
+    """Write `result_dir` again to `out_dir` (may be the same folder), each track's look from `embedder`.
+
+    With `samples_path`, every crop's look is saved there too (npz: track, t, overlap, vector), so a test can
+    ask where along a track its look stops matching one player, which the pooled look and its ends cannot say.
+    """
     header = json.loads((result_dir / "header.json").read_text(encoding="utf-8"))
     output.validate("header", header)
     if check_video:
@@ -1453,6 +1458,19 @@ def embed(
             flush()
     flush()
 
+    if samples_path is not None:
+        rows = [
+            (tid, t, ov, v) for tid, g in samples.items() for (t, v), ov in zip(g, covered[tid], strict=True)
+        ]
+        np.savez_compressed(
+            samples_path,
+            track=np.array([r[0] for r in rows], dtype=np.int64),
+            t=np.array([r[1] for r in rows], dtype=np.float64),
+            overlap=np.array([r[2] for r in rows], dtype=np.float32),
+            vector=np.stack([r[3] for r in rows]).astype(np.float16)
+            if rows
+            else np.zeros((0, DIMS), np.float16),
+        )
     for track in header["tracks"]:
         got = samples.get(track["track_id"], [])
         if len(got) < MIN_SAMPLES:

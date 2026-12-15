@@ -81,5 +81,6 @@ tracker reid-train --backbone clip --recipe v1 --seed 0 --cache "$D/crops" "${ar
   --holdout "$D/runs/run$H-reid" "$D/videos/$H.webm" "$D/names-$H.json" \
   -o "$D/models/holdout-$H.pt" > "results/holdout-$H.json" || { log "training failed"; exit 1; }
 python3 -c "import json;h=json.load(open('results/holdout-$H.json'))['holdout'];print('RESULT', h['tracks'], 'tracks, right first', h['right_first'], 'surest 90%:', h['right_at']['90'])"
-tracker reid "$D/runs/run$H-reid" --video "$D/videos/$H.webm" --model "$D/models/holdout-$H.pt" -o "$D/looks-$H" || exit 1
+tracker reid "$D/runs/run$H-reid" --video "$D/videos/$H.webm" --model "$D/models/holdout-$H.pt" -o "$D/looks-$H" \
+  --samples "$D/looks-$H/samples.npz" || exit 1
 log "DONE: $D/looks-$H/header.json"
