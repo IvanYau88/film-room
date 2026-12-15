@@ -12,6 +12,7 @@ import { DEFAULT_LOOK_METRIC, type LookMetricParams } from "../src/tracking/look
 import { withJersey } from "../src/tracking/numbers";
 import { anchorField, carryAnchors, type FieldAnchor } from "../src/tracking/field";
 import { readChunk } from "../src/tracking/import";
+import { DEFAULT_CUT_CARRY, type CutCarryParams } from "../src/tracking/cut-carry";
 import { inPlayByFrame, offFieldTracks, trackInPlay } from "../src/tracking/in-play";
 import type { TrackingFrame } from "../src/tracking/schema";
 
@@ -96,6 +97,9 @@ const { values } = parseArgs({
     "swaps-dir": { type: "string" },
     // How "Name everyone here" picks its moment: "busiest" (the app's) or "gain".
     "set-moment": { type: "string", default: "busiest" },
+    // "Same players as before the cut?" first in each point: "WINDOW,CONFIDENCE[,MAX]" (tracks starting within
+    // WINDOW s of the cut, sure suggestions at CONFIDENCE or more, at most MAX rows); "off" leaves it out.
+    "cut-carry": { type: "string", default: "off" },
   },
 });
 const baselinePath = values.baseline ?? (values.film === "bbq" ? "scripts/naming-check.baseline.json" : `scripts/naming-check.baseline-${values.film}.json`);
@@ -221,6 +225,7 @@ const run = (budget: number) =>
     lookMetric: { ...DEFAULT_LOOK_METRIC, ...(values["look-metric"] ? (JSON.parse(values["look-metric"]) as Partial<LookMetricParams>) : {}) },
     setMargin: values["set-margin"] === "off" ? null : Number(values["set-margin"]),
     meetTeam: meetTeam(values["meet-team"]),
+    cutCarry: cutCarry(values["cut-carry"]),
   });
 
 const started = Date.now();
@@ -312,6 +317,12 @@ function meetTeam(v: string): { groups: number; shown: number } | null {
   const times = /^([\d.]*)players$/.exec(g);
   const groups = times ? Math.round((times[1] ? Number(times[1]) : 1) * players) : Number(g);
   return { groups, shown: Number(shown) };
+}
+
+function cutCarry(v: string): CutCarryParams | null {
+  if (v === "off") return null;
+  const [w, c, max] = v.split(",");
+  return { windowSec: Number(w ?? DEFAULT_CUT_CARRY.windowSec), minConfidence: Number(c ?? DEFAULT_CUT_CARRY.minConfidence), maxPicks: max ? Number(max) : null };
 }
 
 function bad(message: string): never {

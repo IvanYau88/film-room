@@ -32,6 +32,7 @@ import { findNumbers } from "./numbers";
 import { proposeMoment } from "./moment";
 import { namingGains } from "./gain";
 import type { MomentNumbers, SolverParams } from "./solver";
+import { cutCarryPicks, type CutCarryParams } from "./cut-carry";
 
 /** One throw: the tracker's tracks at both ends and the coach's players there. */
 export interface CheckThrow {
@@ -110,6 +111,11 @@ export interface CheckOptions {
   setMaybe?: { floor: number; max: number } | null;
   /** How "Name everyone here" picks its moment (`proposeMoment` `choose`). */
   setMoment?: "busiest" | "gain";
+  /**
+   * "Same players as before the cut?" first in each point after the first: the sure suggestions on tracks starting
+   * just after the cut, confirmed together (`cut-carry.ts`); null leaves it out.
+   */
+  cutCarry?: CutCarryParams | null;
   /** "Not them" answers the app adds on its own, as the stat log's lines (`lineRejections`) do. */
   seedRejected?: ReadonlyMap<string, ReadonlySet<number>> | null;
   /**
@@ -247,7 +253,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null, swapStops = null }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null, swapStops = null, cutCarry = null }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -447,6 +453,35 @@ export function simulateNaming(
         return;
       }
     };
+
+    /**
+     * The cut's group, offered once per point: one click confirms it, one more per row turned down (a pick on a
+     * track the coach never named is a "Not them" too, or with `unknownPicks` "skip" left for later). As with a
+     * set, the coach takes it on only when the clicks it needs are left.
+     */
+    const carry = () => {
+      if (!cutCarry || shot === 0) return;
+      const suggestions = suggestLabels(pool, given, cuts, aspect, learned.params, rejected);
+      const skip = new Set([...named, ...later, ...(setsSkipOffField ? offField : [])]);
+      const picks = cutCarryPicks(cuts[shot - 1]!, inShot, suggestions, skip, cutCarry);
+      if (picks.length < 2) return;
+      const right = picks.filter((p) => truth.get(p.trackId) === p.playerId);
+      const unknown = unknownPicks === "skip" ? picks.filter((p) => !truth.has(p.trackId)) : [];
+      const cost = picks.length - right.length - unknown.length + (right.length ? 1 : 0);
+      if (cost > left()) return;
+      clicks.set += cost;
+      for (const p of picks) {
+        if (truth.get(p.trackId) === p.playerId) {
+          name(byId.get(p.trackId)!, p.playerId);
+          todo.delete(p.trackId);
+        } else if (unknownPicks === "skip" && !truth.has(p.trackId)) {
+          later.add(p.trackId);
+        } else {
+          reject(p.playerId, p.trackId);
+        }
+      }
+    };
+    carry();
 
     while (todo.size > 0 && left() > 0) {
       onlyThese();
