@@ -914,6 +914,20 @@ test("stats from the names so far on the coach's view of a player page", async (
   expect(errors).toEqual([]);
 });
 
+test("tactics: a shot's stacks, lanes and open players on the Throws tab", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const panel = page.locator('details[data-fold="tactics"]');
+  await panel.getByRole("button", { name: "Whole film" }).click();
+  // The practice fixture has few throws, so either answer is right; what matters is that it answers.
+  await expect(panel.getByRole("list", { name: "Tactics" }).or(panel.getByText("Nothing to show:"))).toBeVisible();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await checkPage(page, "tactics");
+  expect(errors).toEqual([]);
+});
+
 test("the map shows everyone on a diagram of the field, in their team's colours", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);

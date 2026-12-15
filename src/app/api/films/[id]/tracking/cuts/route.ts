@@ -5,7 +5,7 @@ import { loadFieldWindow, windowField } from "@/tracking/field-load";
 import { inPlayByFrame, onlyInPlay } from "@/tracking/in-play";
 import { anchorField } from "@/tracking/field";
 import { requireAdmin } from "@/tracking/server";
-import { trackTeams } from "@/tracking/teams";
+import { sides, trackTeams } from "@/tracking/teams";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 
@@ -47,6 +47,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
       hidden: new Set(run.hiddenTracks),
       named: new Set(labels.map((l) => l.trackId)),
       sceneCuts: run.sceneCuts,
+      teams: sides(teams, run.opponentTracks),
     }),
   );
   const cuts = detectCuts({

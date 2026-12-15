@@ -181,3 +181,25 @@ describe("trackInPlay and offFieldTracks", () => {
     expect([...offFieldTracks(trackInPlay(frames, run(frames)))]).toEqual([2]);
   });
 });
+
+describe("two teams", () => {
+  it("keeps seven a side, so our named players on the sideline never push out the other team", () => {
+    const field = { ...FIELDS.wfdf };
+    const identity = { homography: [field.length, 0, 0, 0, field.width, 0, 0, 0, 1] as const, anchorId: "a" };
+    // Nine named players of ours and seven of theirs, all inside the lines.
+    const ids = Array.from({ length: 16 }, (_, k) => k + 1);
+    const frames = Array.from({ length: 60 }, (_, i) => ({
+      i,
+      t: i / 10,
+      dets: ids.map((id) => ({ track_id: id, box: [0.1 + id * 0.04, 0.4, 0.01, 0.05] as [number, number, number, number], conf: 1 })),
+    }));
+    const mappings = frames.map(() => identity as never);
+    const named = new Set(ids.slice(0, 9));
+    const teams = new Map(ids.map((id) => [id, id <= 9 ? "A" : "B"]));
+    const theirs = (set: Set<number> | null) => [...set!].filter((id) => id > 9).length;
+    expect(theirs(inPlayByFrame(frames, mappings, () => field, { named })[30]!)).toBe(5);
+    const split = inPlayByFrame(frames, mappings, () => field, { named, teams })[30]!;
+    expect(theirs(split)).toBe(7);
+    expect(split!.size).toBe(14);
+  });
+});

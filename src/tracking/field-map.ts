@@ -227,7 +227,7 @@ export function mirrors(h: Mat3, at: Vec2 = [0.5, 0.6]): boolean {
  * A picture point on the map: the field point, turned back over (across the field) when the mapping mirrors
  * the picture, so the map always has the camera's left on the left.
  */
-function onMapPoint(h: Mat3, xy: Vec2, field: FieldSpec, mirrored: boolean): Vec2 | null {
+export function onMapPoint(h: Mat3, xy: Vec2, field: FieldSpec, mirrored: boolean): Vec2 | null {
   const at = apply(h, xy);
   if (!at) return null;
   return mirrored ? [at[0], field.width - at[1]] : at;

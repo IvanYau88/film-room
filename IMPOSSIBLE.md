@@ -146,3 +146,16 @@ Cuts are real camera cuts: no track runs through any of the 169, 162 jump the bo
 | `swap_checks`, first per track, same scoring | 94 | 25.5% | 26 of 159 |
 
 Fails: it finds more fixes than the swap checks but is right less often, and ending names at swap checks already failed at a higher rate. The bar set before the run was about 50% right, what carrying names across cuts would need. The player's whole-film look does not tell same-shirt teammates apart second by second any better than the crossing check does. Rerun with a look model that separates teammates (held-out right-first well above 74%), or daylight film.
+
+## Tactics not in the app (2026-12-15)
+
+Tried on BBQ v Dreadnought with the Tactics panel's possession (`scripts/eval/tactics-unproven.ts`, run by `tactics-survey.ts`). Not failures: nothing shows yet that they are right, or the film cannot say.
+
+| Idea | Result | What it needs |
+|---|---|---|
+| Cup and umbrella from how many defenders are round the disc with nobody of their own there | flags a few moments of 14 of 125 holds in a game that looked like person defence throughout | film of a real zone, and labels |
+| Force side from where the mark stands, then defenders on or off it | readable for 36% of guarded moments; 63% on the open side | the mark's stance; feet alone are too rough at 1 to 2 m |
+| Cuts grouped by shape (under, deep, up-line, across, clear) and whether more room at the start leaves a cutter more open | 160 cuts; with 6 m+ of room 41 of 94 ended open, with less 27 of 52 | more games; the groups are too small to compare |
+| Players left alone (nobody within 6 m for 1 s) | not checked by eye | labels |
+| Expected completion (xCP) | not fitted: about 185 throws on the field and no outcomes | a few hundred throws with outcomes, or the public UFA throws as a start |
+
