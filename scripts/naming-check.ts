@@ -12,6 +12,8 @@ import { DEFAULT_LOOK_METRIC, type LookMetricParams } from "../src/tracking/look
 import { withJersey } from "../src/tracking/numbers";
 import { anchorField, carryAnchors, type FieldAnchor } from "../src/tracking/field";
 import { readChunk } from "../src/tracking/import";
+import { findCrossings } from "../src/tracking/crossings";
+import type { CrossingSpan } from "../src/tracking/name-guard";
 import { inPlayByFrame, offFieldTracks, trackInPlay } from "../src/tracking/in-play";
 import type { TrackingFrame } from "../src/tracking/schema";
 
@@ -89,6 +91,9 @@ const { values } = parseArgs({
     "off-share": { type: "string" },
     // Write the scores (budgeted, full, and each point's) to this file, for scripts/naming-fair.ts.
     json: { type: "string" },
+    "given-out": { type: "string" },
+    exclusive: { type: "string", default: "off" },
+    "frames-dir": { type: "string" },
     // "Name everyone here" with maybes: "FLOOR,MAX" (log-odds above FLOOR, up to MAX a set, each its own Yes).
     "set-maybe": { type: "string", default: "off" },
     "point-players": { type: "boolean", default: false },
@@ -216,6 +221,8 @@ const run = (budget: number) =>
     setMoment: values["set-moment"] === "gain" ? "gain" : "busiest",
     pointPlayers: values["point-players"],
     swapStops: swapStops(),
+    exclusive: values.exclusive === "off" ? null : values.exclusive === "app" || values.exclusive === "cross" ? values.exclusive : bad("--exclusive takes off, app or cross"),
+    crossings: values.exclusive === "cross" ? allCrossings() : null,
     setCalibrate: values["set-calibrate"] === "off" ? null : (([step, floor]) => ({ step: Number(step), floor: Number(floor ?? 0) }))(values["set-calibrate"].split(",")),
     setMaybe: values["set-maybe"] === "off" ? null : (([floor, max]) => ({ floor: Number(floor), max: Number(max ?? 4) }))(values["set-maybe"].split(",")),
     lookMetric: { ...DEFAULT_LOOK_METRIC, ...(values["look-metric"] ? (JSON.parse(values["look-metric"]) as Partial<LookMetricParams>) : {}) },
@@ -292,6 +299,7 @@ console.log(row("now", now));
 console.log(Object.entries(now.detail).map(([k, v]) => `${k} ${v}`).join(", "));
 console.log(`points (right s / named s): ${budgeted.byPoint.map((p) => `${Math.round(p.rightSec)}/${Math.round(p.truthSec)}`).join(" ")}`);
 console.log("goal: (a) >= 90% at <= 5 clicks a point, (c) <= 2%");
+if (values["given-out"]) writeFileSync(values["given-out"], JSON.stringify(budgeted.given));
 if (values.json) writeFileSync(values.json, JSON.stringify({ film: values.film, board: now, byPoint: budgeted.byPoint }));
 
 if (values.save) {
@@ -312,6 +320,24 @@ function meetTeam(v: string): { groups: number; shown: number } | null {
   const times = /^([\d.]*)players$/.exec(g);
   const groups = times ? Math.round((times[1] ? Number(times[1]) : 1) * players) : Number(g);
   return { groups, shown: Number(shown) };
+}
+
+/**
+ * Every crossing of two visible boxes, named or not, from the run's frames: `--frames-dir`/run<film>-clip, or the
+ * `--result` folder (BBQ).
+ */
+function allCrossings(): CrossingSpan[] {
+  const dir = values["frames-dir"] && existsSync(join(values["frames-dir"], `run${values.film}-clip`))
+    ? join(values["frames-dir"], `run${values.film}-clip`)
+    : (values.result ?? bad("--exclusive cross needs --frames-dir (or --result) for the run's frames"));
+  const chunkDir = join(dir, "chunks");
+  const frames: TrackingFrame[] = readdirSync(chunkDir)
+    .filter((f) => f.endsWith(".json.gz"))
+    .sort()
+    .flatMap((f) => readChunk(readFileSync(join(chunkDir, f))));
+  // findCrossings keeps only pairs with a name; every track carries a stand-in name so none is dropped.
+  const everyone: TrackLabel[] = naming.tracks.map((t) => ({ id: String(t.trackId), trackId: t.trackId, playerId: "-", startT: t.firstT, endT: t.lastT }));
+  return findCrossings(frames, everyone, hidden).map(({ a, b, startT, endT }) => ({ a, b, startT, endT }));
 }
 
 function bad(message: string): never {

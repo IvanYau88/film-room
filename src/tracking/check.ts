@@ -32,6 +32,8 @@ import { findNumbers } from "./numbers";
 import { proposeMoment } from "./moment";
 import { namingGains } from "./gain";
 import type { MomentNumbers, SolverParams } from "./solver";
+import { exclusiveName } from "./conflict-fix";
+import { applyClears, crossingsByTrack, exclusiveNameAtCrossing, type CrossingSpan } from "./name-guard";
 
 /** One throw: the tracker's tracks at both ends and the coach's players there. */
 export interface CheckThrow {
@@ -128,6 +130,14 @@ export interface CheckOptions {
    * tracker probably carried the box onto someone else, instead of running to the end of the track.
    */
   swapStops?: readonly SwapCheck[] | null;
+  /**
+   * A player on one box at a time, as the labels PUT keeps it: "app" is `exclusiveName` (the other box loses the
+   * name over the clash); "cross" also clears it back to that box's last crossing before the clash and on to the
+   * end of its name (`exclusiveNameAtCrossing`, from `crossings`). Off by default, as the check always ran.
+   */
+  exclusive?: "app" | "cross" | null;
+  /** Every crossing of two visible boxes (`findCrossings` over all tracks), for `exclusive` "cross". */
+  crossings?: readonly CrossingSpan[] | null;
 }
 
 export { lookGroups } from "./meet";
@@ -149,6 +159,8 @@ export interface CheckScore {
   throws: { thrower: Tally; receiver: Tally; picked: Tally };
   /** Player-seconds named right in each point (by `shotIndex`), to see which points a change moves. */
   byPoint: { shot: number; truthSec: number; rightSec: number }[];
+  /** The names the simulated coach ended with, to study where the wrong seconds come from. */
+  given: TrackLabel[];
 }
 
 export interface Tally {
@@ -247,7 +259,7 @@ export function simulateNaming(
   sceneCuts: readonly number[],
   aspect: number,
   params: LinkParams = DEFAULT_LINKS,
-  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null, swapStops = null }: CheckOptions,
+  { budget, setMinLogOdds, hidden = new Set(), find = null, roster = [], numberLogOdds = null, order = "suggest-first", offField = new Set(), setsSkipOffField = true, opponentTracks = [], handPick = "longest", setMaxPicks, present = null, lines = null, seedRejected = null, setMargin = null, meetTeam = null, unknownPicks = "wrong", lookMetric = DEFAULT_LOOK_METRIC, setMoment = "busiest", setMaybe = null, pointPlayers = false, setCalibrate = null, swapStops = null, exclusive = null, crossings = null }: CheckOptions,
 ) {
   const visible = tracks.filter((t) => !hidden.has(t.trackId));
   // What the opponent guess reads: every track not hidden as "Not a player", the other team's included.
@@ -312,10 +324,21 @@ export function simulateNaming(
   const stopAt = new Map<number, number>();
   for (const c of swapStops ?? [])
     for (const id of [c.a, c.b]) stopAt.set(id, Math.min(stopAt.get(id) ?? Infinity, c.start_t));
-  const name = (t: TrackEnds, playerId: string) => {
+  const crossed = crossingsByTrack(crossings ?? []);
+  /** Name a whole track; `at` is where the coach looked (its start, or the moment of a set). */
+  const name = (t: TrackEnds, playerId: string, at = t.firstT) => {
     const stop = stopAt.get(t.trackId);
-    const endT = stop !== undefined && stop > t.firstT ? Math.min(stop, t.lastT) : t.lastT;
-    given.push({ id: `g${t.trackId}`, trackId: t.trackId, playerId, startT: t.firstT, endT });
+    let range = { startT: t.firstT, endT: stop !== undefined && stop > t.firstT ? Math.min(stop, t.lastT) : t.lastT };
+    if (exclusive) {
+      const r =
+        exclusive === "cross"
+          ? exclusiveNameAtCrossing(given, hidden, t.trackId, playerId, range, at, crossed)
+          : exclusiveName(given, hidden, t.trackId, playerId, range, at);
+      const kept = applyClears(given, r.clears, playerId).filter((l) => l.endT - l.startT > 0);
+      given.splice(0, given.length, ...kept);
+      range = r.range;
+    }
+    if (range.endT > range.startT) given.push({ id: `g${t.trackId}`, trackId: t.trackId, playerId, startT: range.startT, endT: range.endT });
     named.add(t.trackId);
   };
 
@@ -358,7 +381,7 @@ export function simulateNaming(
       if (bar === null) return false;
       const setMinLogOdds = bar;
       const ctx = linkContext(pool, given, cuts, aspect, learned.params, rejected);
-      const { here, picks: all } = proposeMoment({
+      const { at: momentAt, here, picks: all } = proposeMoment({
         tracks: pool,
         allTracks: guessTracks,
         named: given,
@@ -394,7 +417,7 @@ export function simulateNaming(
       for (const p of rightMaybes) {
         if (left() <= 0) break;
         clicks.set++;
-        name(byId.get(p.trackId)!, p.playerId);
+        name(byId.get(p.trackId)!, p.playerId, momentAt ?? undefined);
         todo.delete(p.trackId);
       }
       const picked = new Set([...picks, ...maybes].map((p) => p.trackId));
@@ -404,7 +427,7 @@ export function simulateNaming(
           continue;
         }
         if (truth.get(p.trackId) === p.playerId) {
-          name(byId.get(p.trackId)!, p.playerId);
+          name(byId.get(p.trackId)!, p.playerId, momentAt ?? undefined);
           todo.delete(p.trackId);
         } else {
           // Turned down: "Not them", and left unnamed for the rest of the sitting, as the panel does.
@@ -559,6 +582,7 @@ export function runCheck(
     findClicks: sim.findClicks,
     throws: scoreThrows(throws, sim.given),
     byPoint: scoreByPoint(truth, sim.given, sceneCuts),
+    given: sim.given,
   };
 }
 
