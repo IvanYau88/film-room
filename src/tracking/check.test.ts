@@ -83,6 +83,36 @@ describe("runCheck", () => {
     expect(s.handClicks).toBe(4);
   });
 
+  // The same, with looks: Ana's pieces alike, Bo's alike, the stranger unlike both.
+  const lookOf = (id: number) => (id <= 3 ? [0, 0, 0, 0] : id <= 6 ? [3, 0, 0, 0] : [0, 3, 0, 0]);
+  const looked = tracks.map((t) => ({ ...t, look: lookOf(t.trackId), firstLook: lookOf(t.trackId), lastLook: lookOf(t.trackId) }));
+
+  it("accepts the point's suggestions together with Yes to all", () => {
+    const opts = { budget: Infinity, setMinLogOdds: null };
+    const one = runCheck(looked, truth, [], ASPECT, [], DEFAULT_LINKS, opts);
+    const all = runCheck(looked, truth, [], ASPECT, [], DEFAULT_LINKS, { ...opts, suggestBatch: true });
+    expect(all.suggestClicks).toBeLessThan(one.suggestClicks);
+    expect(all.rightSec).toBeCloseTo(all.truthSec);
+    expect(all.wrongSec).toBeCloseTo(0);
+  });
+
+  it("leaves a track whose ends look like two people out of Yes to all", () => {
+    const drifting = looked.map((t) => (t.trackId === 2 ? { ...t, lastLook: [0, 0, 9, 0] } : t));
+    const opts = { budget: Infinity, setMinLogOdds: null, suggestBatch: true };
+    const all = runCheck(drifting, truth, [], ASPECT, [], DEFAULT_LINKS, opts);
+    const guarded = runCheck(drifting, truth, [], ASPECT, [], DEFAULT_LINKS, { ...opts, driftGuard: 1 });
+    expect(guarded.suggestClicks).toBeGreaterThan(all.suggestClicks);
+    expect(guarded.rightSec).toBeCloseTo(guarded.truthSec);
+  });
+
+  it("charges a skip for each track Name players offers that the coach would not name", () => {
+    const s = runCheck(tracks, truth, [], ASPECT, [], DEFAULT_LINKS, { budget: Infinity, setMinLogOdds: null, handPick: "queue" });
+    expect(s.rightSec).toBeCloseTo(s.truthSec);
+    expect(s.wrongSec).toBeCloseTo(0);
+    // The stranger (the longest track) skipped, then Ana and Bo from the roster, two clicks each.
+    expect(s.handClicks).toBe(5);
+  });
+
   it("stops at the budget", () => {
     const s = run(2);
     expect(s.clicks).toBeLessThanOrEqual(2);
