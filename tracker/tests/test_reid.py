@@ -64,6 +64,24 @@ def test_embed_writes_unit_looks_and_keeps_tracks_boxes_and_thumbnails(
     assert thumbs(tmp_path / "new") == thumbs(out)
 
 
+def test_embed_saves_every_crops_look_when_asked(
+    synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
+) -> None:
+    out = tmp_path / "old"
+    run_pipeline(_spec(synthetic_video, fake_profile, tmp_path), out)
+    header = reid.embed(out, synthetic_video, _mean_colour, tmp_path / "new", samples_path=tmp_path / "s.npz")
+    z = np.load(tmp_path / "s.npz")
+    assert len(z["track"]) == len(z["t"]) == len(z["overlap"]) == len(z["vector"]) > 0
+    assert z["vector"].shape[1] == reid.DIMS
+    # Every sampled crop is kept, not just the pooled look: a track with a look has at least MIN_SAMPLES rows.
+    for t in header["tracks"]:
+        if t["appearance"]:
+            assert (z["track"] == t["track_id"]).sum() >= reid.MIN_SAMPLES
+    spans = {t["track_id"]: (t["first_t"], t["last_t"]) for t in header["tracks"]}
+    for k, tt in zip(z["track"], z["t"], strict=True):
+        assert spans[int(k)][0] - 1e-6 <= tt <= spans[int(k)][1] + 1e-6
+
+
 def test_names_must_be_from_the_same_tracking(
     synthetic_video: Path, fake_profile: FootageProfile, tmp_path: Path
 ) -> None:
