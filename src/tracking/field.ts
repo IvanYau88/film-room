@@ -647,6 +647,16 @@ export function blendMappings(early: FrameMapping, late: FrameMapping, field: Fi
   return H && sameOrientation(H, from) ? H : null;
 }
 
+/** Whether the chain of camera motion breaks between two frames in a row: a scene cut, or a motion that is not known. */
+export function chainBreaks(
+  prev: Pick<TrackingFrame, "t">,
+  frame: Pick<TrackingFrame, "t" | "cam">,
+  { sceneCuts, assumeStill }: Pick<CarryOptions, "sceneCuts" | "assumeStill">,
+): boolean {
+  const sceneOf = (t: number) => sceneCuts.filter((c) => c <= t).length;
+  return sceneOf(frame.t) !== sceneOf(prev.t) || (frame.cam == null && !assumeStill);
+}
+
 /**
  * The field mapping of every frame, carried from the nearest anchor in the same unbroken stretch of the shot.
  * `frames` must be in time order and include every processed frame of the stretches asked about (frames
@@ -657,18 +667,12 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
   // Per frame, the nearest anchor at or before it and the nearest one after it.
   const early: (FrameMapping | null)[] = frames.map(() => null);
   const late: (FrameMapping | null)[] = frames.map(() => null);
-  const cuts = [...options.sceneCuts].sort((a, b) => a - b);
-  const sceneOf = (t: number) => cuts.filter((c) => c <= t).length;
 
   // Stretches: runs of frames in one shot where each frame's motion from the one before is known.
   const stretches: [number, number][] = [];
   let start = 0;
   for (let k = 1; k <= frames.length; k++) {
-    const broken =
-      k === frames.length ||
-      sceneOf(frames[k]!.t) !== sceneOf(frames[k - 1]!.t) ||
-      (frames[k]!.cam == null && !options.assumeStill);
-    if (broken) {
+    if (k === frames.length || chainBreaks(frames[k - 1]!, frames[k]!, options)) {
       stretches.push([start, k - 1]);
       start = k;
     }
@@ -760,3 +764,56 @@ export function onMapPoint(h: Mat3, xy: Vec2, field: FieldSpec, mirrored: boolea
   if (!at) return null;
   return mirrored ? [at[0], field.width - at[1]] : at;
 }
+
+// ---- drawing a mapping on the picture ----
+
+/** Steps along each field line, so a line that leaves the picture or bends at the horizon is cut cleanly. */
+const LINE_STEPS = 24;
+
+/**
+ * The field's lines as they should appear in the frame, normalized, for checking a mapping by eye: if they
+ * no longer sit on the painted lines, the drone's motion has drifted and the coach should anchor again.
+ */
+export function projectFieldLines(mapping: FrameMapping, field: FieldSpec): [Vec2, Vec2][] {
+  const toImage = invert(mapping.homography);
+  if (!toImage) return [];
+  const out: [Vec2, Vec2][] = [];
+  // A homography's overall sign is arbitrary: the side the picture's centre is on is the side in front.
+  const centre = apply(mapping.homography, [0.5, 0.5]);
+  if (!centre) return [];
+  const front = Math.sign(toImage[6] * centre[0] + toImage[7] * centre[1] + toImage[8]);
+  const inView = ([x, y]: Vec2) => x >= -0.5 && x <= 1.5 && y >= -0.5 && y <= 1.5;
+  for (const [a, b] of fieldLines(field)) {
+    let prev: Vec2 | null = null;
+    for (let s = 0; s <= LINE_STEPS; s++) {
+      const f: Vec2 = [a[0] + ((b[0] - a[0]) * s) / LINE_STEPS, a[1] + ((b[1] - a[1]) * s) / LINE_STEPS];
+      // Points behind the camera project with a flipped sign: drop them rather than draw across the picture.
+      const w = toImage[6] * f[0] + toImage[7] * f[1] + toImage[8];
+      const p = w * front > 0 ? apply(toImage, f) : null;
+      const cur = p && inView(p) ? p : null;
+      if (prev && cur) out.push([round(prev), round(cur)]);
+      prev = cur;
+    }
+  }
+  return out;
+}
+
+/**
+ * Where the mapping puts each of the field's marks in the frame (normalized), for the marks in the picture:
+ * "Adjust here" starts an anchor with them placed, so the coach drags only the one that is off its cone.
+ */
+export function projectLandmarks(mapping: FrameMapping, field: FieldSpec): AnchorPoint[] {
+  const toImage = invert(mapping.homography);
+  const centre = apply(mapping.homography, [0.5, 0.5]);
+  if (!toImage || !centre) return [];
+  const front = Math.sign(toImage[6] * centre[0] + toImage[7] * centre[1] + toImage[8]);
+  const out: AnchorPoint[] = [];
+  for (const l of landmarks(field)) {
+    const w = toImage[6] * l.at[0] + toImage[7] * l.at[1] + toImage[8];
+    const p = w * front > 0 ? apply(toImage, l.at) : null;
+    if (p && p[0] >= 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1) out.push({ landmark: l.id, image: round(p) });
+  }
+  return out;
+}
+
+const round = ([x, y]: Vec2): Vec2 => [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4];

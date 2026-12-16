@@ -22,6 +22,7 @@ import type { SectionKind } from "@/lib/sections";
 import type { GoalSource, GoalVerdict } from "@/lib/goals";
 import { PEN_TOOLS, type PenColor, type StrokePoint } from "@/pen/strokes";
 import type { AnchorPoint, FieldId, Mat3, PitchSize, VenueMatch } from "@/tracking/field";
+import type { RunTimeline } from "@/tracking/field-cache";
 import type { AnchorTrace } from "@/tracking/field-fit";
 import type { TrackEnds } from "@/tracking/labels";
 import type { LogGame, PointSpan } from "@/tracking/stat-log";
@@ -304,6 +305,38 @@ export const trackingChunks = pgTable(
   },
   (t) => [primaryKey({ columns: [t.runId, t.index] })],
 ).enableRLS();
+
+/**
+ * A chunk's field chunk (`src/tracking/field-cache.ts`): each frame's field mapping and each box's code against
+ * the lines, worked out once so a field request reads the stretch it shows. `key` says what it was worked out
+ * from (the anchors that reach the chunk); a row whose key is not the one asked for is worked out again.
+ * Coach-only, and dropped with the run.
+ */
+export const trackingFieldChunks = pgTable(
+  "tracking_field_chunks",
+  {
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => trackingRuns.id, { onDelete: "cascade" }),
+    index: integer("idx").notNull(),
+    key: text("key").notNull(),
+    maps: bytea("maps").notNull(),
+    feet: bytea("feet").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.index] })],
+).enableRLS();
+
+/** What is kept per run for the field routes: facts about its frames, and who is off the field for naming. */
+export const trackingFieldRuns = pgTable("tracking_field_runs", {
+  runId: uuid("run_id")
+    .primaryKey()
+    .references(() => trackingRuns.id, { onDelete: "cascade" }),
+  /** Read from the run's frames at import, or on first use for runs imported before this table or under other code. */
+  timeline: jsonb("timeline").$type<RunTimeline>().notNull(),
+  /** What `off_field` was worked out from (`loadOffField`): the anchors, the hidden tracks and the rules. */
+  offFieldKey: text("off_field_key"),
+  offField: jsonb("off_field").$type<number[]>(),
+}).enableRLS();
 
 /** A small picture strip of each track (JPEG, from the worker's chunks), for checking names by eye. */
 export const trackingThumbs = pgTable(
