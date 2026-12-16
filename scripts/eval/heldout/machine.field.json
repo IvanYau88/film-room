@@ -1,0 +1,403 @@
+{
+ "anchors": [
+  {
+   "id": "a0",
+   "t": 3.002,
+   "field": "usau",
+   "points": [
+    {
+     "landmark": "B-goal-1",
+     "image": [
+      0.132,
+      0.4613
+     ]
+    },
+    {
+     "landmark": "B-goal-2",
+     "image": [
+      0.9715,
+      0.4607
+     ]
+    },
+    {
+     "landmark": "B-back-1",
+     "image": [
+      0.2508,
+      0.3113
+     ]
+    },
+    {
+     "landmark": "B-back-2",
+     "image": [
+      0.8222,
+      0.3113
+     ]
+    },
+    {
+     "landmark": "B-brick",
+     "image": [
+      0.5978,
+      0.864
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a1",
+   "t": 45.018,
+   "field": "usau",
+   "points": [
+    {
+     "landmark": "A-goal-1",
+     "image": [
+      -0.0982,
+      0.8978
+     ]
+    },
+    {
+     "landmark": "A-goal-2",
+     "image": [
+      1.4579,
+      0.9016
+     ]
+    },
+    {
+     "landmark": "B-goal-1",
+     "image": [
+      0.352,
+      0.2156
+     ]
+    },
+    {
+     "landmark": "B-goal-2",
+     "image": [
+      0.74,
+      0.2173
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a2",
+   "t": 62.044,
+   "field": "usau",
+   "points": [
+    {
+     "landmark": "A-goal-1",
+     "image": [
+      0.0687,
+      0.45
+     ]
+    },
+    {
+     "landmark": "A-goal-2",
+     "image": [
+      0.8425,
+      0.4555
+     ]
+    },
+    {
+     "landmark": "A-back-1",
+     "image": [
+      -0.2617,
+      0.7963
+     ]
+    },
+    {
+     "landmark": "A-back-2",
+     "image": [
+      1.1058,
+      0.8052
+     ]
+    },
+    {
+     "landmark": "mid-centre",
+     "image": [
+      0.4738,
+      0.2567
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a3",
+   "t": 105.002,
+   "field": "usau",
+   "points": [
+    {
+     "landmark": "B-goal-1",
+     "image": [
+      0.3095,
+      0.262
+     ]
+    },
+    {
+     "landmark": "B-goal-2",
+     "image": [
+      0.7773,
+      0.258
+     ]
+    },
+    {
+     "landmark": "B-back-1",
+     "image": [
+      0.35,
+      0.2047
+     ]
+    },
+    {
+     "landmark": "B-back-2",
+     "image": [
+      0.7195,
+      0.2033
+     ]
+    },
+    {
+     "landmark": "A-brick",
+     "image": [
+      0.6388,
+      0.7489
+     ]
+    },
+    {
+     "landmark": "mid-centre",
+     "image": [
+      0.5875,
+      0.4822
+     ]
+    },
+    {
+     "landmark": "B-brick",
+     "image": [
+      0.5625,
+      0.3533
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a4",
+   "t": 150.02,
+   "field": "usau",
+   "points": [
+    {
+     "landmark": "A-goal-1",
+     "image": [
+      -0.1676,
+      0.599
+     ]
+    },
+    {
+     "landmark": "A-goal-2",
+     "image": [
+      0.8876,
+      0.5927
+     ]
+    },
+    {
+     "landmark": "B-goal-1",
+     "image": [
+      0.2765,
+      0.1907
+     ]
+    },
+    {
+     "landmark": "B-goal-2",
+     "image": [
+      0.6228,
+      0.1893
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a5",
+   "t": 195.375,
+   "field": "usau",
+   "points": [
+    {
+     "landmark": "B-goal-1",
+     "image": [
+      0.2193,
+      0.286
+     ]
+    },
+    {
+     "landmark": "B-goal-2",
+     "image": [
+      0.735,
+      0.2847
+     ]
+    },
+    {
+     "landmark": "B-back-1",
+     "image": [
+      0.2808,
+      0.2153
+     ]
+    },
+    {
+     "landmark": "B-back-2",
+     "image": [
+      0.6818,
+      0.2167
+     ]
+    },
+    {
+     "landmark": "B-brick",
+     "image": [
+      0.4745,
+      0.4007
+     ]
+    },
+    {
+     "landmark": "mid-centre",
+     "image": [
+      0.4678,
+      0.574
+     ]
+    },
+    {
+     "landmark": "A-brick",
+     "image": [
+      0.4513,
+      0.99
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a6",
+   "t": 225.038,
+   "field": "usau",
+   "points": [
+    {
+     "landmark": "B-goal-1",
+     "image": [
+      0.223,
+      0.2927
+     ]
+    },
+    {
+     "landmark": "B-goal-2",
+     "image": [
+      0.759,
+      0.29
+     ]
+    },
+    {
+     "landmark": "B-back-1",
+     "image": [
+      0.2658,
+      0.2193
+     ]
+    },
+    {
+     "landmark": "B-back-2",
+     "image": [
+      0.6983,
+      0.2167
+     ]
+    },
+    {
+     "landmark": "mid-centre",
+     "image": [
+      0.4925,
+      0.6178
+     ]
+    },
+    {
+     "landmark": "B-brick",
+     "image": [
+      0.4913,
+      0.42
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a7",
+   "t": 274.283,
+   "field": "usau",
+   "points": [
+    {
+     "landmark": "A-goal-1",
+     "image": [
+      0.028,
+      0.4884
+     ]
+    },
+    {
+     "landmark": "A-goal-2",
+     "image": [
+      0.887,
+      0.4884
+     ]
+    },
+    {
+     "landmark": "A-back-1",
+     "image": [
+      -0.4054,
+      0.9456
+     ]
+    },
+    {
+     "landmark": "A-back-2",
+     "image": [
+      1.2363,
+      0.9391
+     ]
+    },
+    {
+     "landmark": "B-goal-1",
+     "image": [
+      0.3165,
+      0.176
+     ]
+    },
+    {
+     "landmark": "B-goal-2",
+     "image": [
+      0.6395,
+      0.176
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a8",
+   "t": 288.035,
+   "field": "usau",
+   "points": [
+    {
+     "landmark": "B-back-1",
+     "image": [
+      0.0437,
+      0.4578
+     ]
+    },
+    {
+     "landmark": "B-back-2",
+     "image": [
+      0.903,
+      0.4578
+     ]
+    },
+    {
+     "landmark": "B-goal-1",
+     "image": [
+      -0.3361,
+      0.9015
+     ]
+    },
+    {
+     "landmark": "B-goal-2",
+     "image": [
+      1.3203,
+      0.8941
+     ]
+    }
+   ]
+  }
+ ]
+}
