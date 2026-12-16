@@ -8,7 +8,7 @@
  */
 import { feet, mirrors, onMapPoint, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
 import { polygonArea, type Team } from "./field-metrics";
-import { MATCHUP_MAX_M } from "./matchups";
+import { MATCHUP_MAX_M, nearestOpponent } from "./matchups";
 import type { TrackingFrame } from "./schema";
 
 /** Positions are sent at most this often: smooth enough to draw, small enough to send 30 s at once. */
@@ -320,16 +320,7 @@ export function markPairs(players: readonly MapPlayer[], maxM = MATCHUP_MAX_M): 
   const seen = new Set<string>();
   const pairs: [MapPlayer, MapPlayer][] = [];
   for (const p of known) {
-    let best: MapPlayer | null = null;
-    let bestD = Infinity;
-    for (const q of known) {
-      if (q.team === p.team) continue;
-      const d = Math.hypot(p.at[0] - q.at[0], p.at[1] - q.at[1]);
-      if (d < bestD) {
-        bestD = d;
-        best = q;
-      }
-    }
+    const { player: best, distance: bestD } = nearestOpponent(p, known);
     if (!best || bestD > maxM) continue;
     const [x, y] = p.team === "A" ? [p, best] : [best, p];
     const key = `${x.trackId}:${y.trackId}`;

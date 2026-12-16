@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { carryAnchors } from "@/tracking/field";
 import { fieldGaps } from "@/tracking/field-gaps";
-import { requireAdmin } from "@/tracking/server";
-import { HttpError, route, type Ctx } from "../../../../../_lib";
+import { requireAdmin, trackedRun } from "@/tracking/server";
+import { route, type Ctx } from "../../../../../_lib";
 
 /**
  * The stretches of the film that no accepted anchor reaches (YouTube seconds), so the coach knows where to
@@ -14,8 +14,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const [all, frames] = await Promise.all([
     repo.listFieldAnchors(run.id),
     repo.trackingFrames(run.id, 0, Number.MAX_SAFE_INTEGER),

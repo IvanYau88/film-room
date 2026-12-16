@@ -1,6 +1,6 @@
 import type { Repo } from "@/db/repo";
 import { anchorField, apply, carryAnchors, DEFAULT_MAX_CARRY_SEC, FIELDS, fieldLines, invert, landmarks, type AnchorPoint, type FieldAnchor, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
-import { inPlayByFrame, offFieldTracks, trackInPlay } from "./in-play";
+import { inPlayByFrame, offFieldTracks, trackInPlay, type InPlayOptions } from "./in-play";
 import type { TrackingFrame } from "./schema";
 import type { TrackingRunInfo } from "./types";
 
@@ -33,6 +33,24 @@ export async function loadFieldWindow(repo: Repo, run: TrackingRunInfo, fromT: n
   return { frames, mappings, anchors };
 }
 
+/**
+ * Who is in play in each of a window's frames (`inPlayByFrame`), judged on the field each frame's anchor
+ * maps it to, never counting the tracks the coach hid. `named` and `teams` are passed on as given: with
+ * `teams` each side keeps its own seven places.
+ */
+export function windowInPlay(
+  window: FieldWindow,
+  run: Pick<TrackingRunInfo, "hiddenTracks" | "sceneCuts">,
+  options: Pick<InPlayOptions, "named" | "teams"> = {},
+): (Set<number> | null)[] {
+  const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
+  return inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {
+    hidden: new Set(run.hiddenTracks),
+    sceneCuts: run.sceneCuts,
+    ...options,
+  });
+}
+
 /** Seconds of film read either side of a window to judge who is in play at its edges and who has played longest. */
 export const IN_PLAY_CONTEXT_SEC = 30;
 
@@ -50,12 +68,7 @@ export async function loadInPlay(
   const anchors = (await repo.listFieldAnchors(run.id)).filter((a) => !a.proposed);
   if (!anchors.length) return null;
   const window = await loadFieldWindow(repo, run, Math.max(0, fromT - IN_PLAY_CONTEXT_SEC), toT + IN_PLAY_CONTEXT_SEC);
-  const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
-  const inPlay = inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {
-    hidden: new Set(run.hiddenTracks),
-    named,
-    sceneCuts: run.sceneCuts,
-  });
+  const inPlay = windowInPlay(window, run, { named });
   const out = new Map<number, Set<number>>();
   for (const [k, f] of window.frames.entries()) {
     const set = inPlay[k];
@@ -79,11 +92,7 @@ export async function loadOffField(repo: Repo, run: TrackingRunInfo): Promise<Se
   const hit = offFieldCache.get(run.id);
   if (hit?.key === key) return hit.tracks;
   const window = await loadFieldWindow(repo, run, 0, Number.MAX_SAFE_INTEGER);
-  const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
-  const inPlay = inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {
-    hidden: new Set(run.hiddenTracks),
-    sceneCuts: run.sceneCuts,
-  });
+  const inPlay = windowInPlay(window, run);
   const tracks = offFieldTracks(trackInPlay(window.frames, inPlay));
   offFieldCache.set(run.id, { key, tracks });
   return tracks;

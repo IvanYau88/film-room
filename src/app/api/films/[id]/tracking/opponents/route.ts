@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
 import { markedShirt, shirtGroups, shirtTracks } from "@/tracking/game-setup";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 const bodySchema = z.union([
@@ -26,8 +26,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const header = await repo.getTrackingHeader(run.id);
   return NextResponse.json({ groups: shirtGroups(header), marked: markedShirt(header, run.opponentTracks) });
 });
@@ -41,8 +40,7 @@ export const PUT = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const body = await parseBody(req, bodySchema);
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   if ("shirt" in body) {
     const named = body.opponent ? new Set((await repo.listTrackLabels(run.id)).map((l) => l.trackId)) : new Set<number>();
     const wanted = shirtTracks(await repo.getTrackingHeader(run.id), body.shirt, named);

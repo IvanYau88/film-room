@@ -8,7 +8,7 @@ import { isOurs } from "@/lib/teams";
 import { opponentScores } from "@/tracking/opponent-guess";
 import { GAIN_SHORTLIST, namingGains } from "@/tracking/gain";
 import { namingQueue } from "@/tracking/queue";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { cachedSuggestions } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
@@ -33,8 +33,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     throw new HttpError(400, "after and skip must be track ids");
   }
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const [tracks, labels, coachRejected, confirmed, players] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),

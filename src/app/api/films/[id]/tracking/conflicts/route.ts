@@ -5,13 +5,12 @@ import { clearSpans, proposeFix, type Span } from "@/tracking/conflict-fix";
 import { conflictKey, nameConflicts } from "@/tracking/conflicts";
 import { notToName } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 async function load(id: string) {
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const [tracks, labels] = await Promise.all([repo.getTrackEnds(run.id), repo.listTrackLabels(run.id)]);
   const hidden = new Set(notToName(run));
   const byId = new Map(tracks.map((t) => [t.trackId, t]));

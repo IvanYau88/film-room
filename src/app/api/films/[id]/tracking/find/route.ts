@@ -7,15 +7,14 @@ import { findNumbers, withJersey } from "@/tracking/numbers";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
 import { learnLooks } from "@/tracking/look-metric";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import type { FindList } from "@/tracking/types";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
 /** The film's run, or 404. */
 async function runOf(repo: Repo, filmId: string) {
-  const run = await repo.getTrackingRun(filmId);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, filmId);
   return run;
 }
 

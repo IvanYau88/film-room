@@ -1,15 +1,15 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { anchorField, type Mat3 } from "@/tracking/field";
-import { IN_PLAY_CONTEXT_SEC, loadFieldWindow } from "@/tracking/field-load";
+import type { Mat3 } from "@/tracking/field";
+import { IN_PLAY_CONTEXT_SEC, loadFieldWindow, windowInPlay } from "@/tracking/field-load";
 import type { LiveMappings } from "@/tracking/field-live";
 import { shirtGroups } from "@/tracking/game-setup";
-import { inPlayByFrame, onlyInPlay } from "@/tracking/in-play";
+import { onlyInPlay } from "@/tracking/in-play";
 import { buildOverlayFrames, packOverlayFrames } from "@/tracking/overlay";
 import { sides, trackTeams } from "@/tracking/teams";
-import { requireCoach } from "@/tracking/server";
+import { requireCoach, trackedRun } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
-import { HttpError, route, type Ctx } from "../../../../../_lib";
+import { HttpError, route, type Ctx, secondsWindow } from "../../../../../_lib";
 
 /** Longest stretch one request may ask for, in seconds. */
 const MAX_WINDOW_SEC = 60;
@@ -23,15 +23,10 @@ const round = (h: Mat3) => h.map((v) => Number(v.toPrecision(7))) as unknown as 
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
+  const { from, to } = secondsWindow(req, MAX_WINDOW_SEC);
   const url = new URL(req.url);
-  const from = Number(url.searchParams.get("from"));
-  const to = Number(url.searchParams.get("to"));
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > MAX_WINDOW_SEC) {
-    throw new HttpError(400, `from and to must be seconds, at most ${MAX_WINDOW_SEC} apart`);
-  }
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const offset = run.youtubeOffsetSec;
   const rings = url.searchParams.get("rings") === "1";
   if (rings && to - from > 30) throw new HttpError(400, "Rings need a window of at most 30 seconds.");
@@ -59,12 +54,9 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     colors: Object.fromEntries(shirtGroups(header).map((g) => [g.label, g.color])),
   };
   if (!rings) return NextResponse.json(body);
-  const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
   const teams = trackTeams(tracks, labels, run.opponentTracks);
-  const inPlay = inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {
-    hidden: new Set(run.hiddenTracks),
+  const inPlay = windowInPlay(window, run, {
     named: new Set(labels.map((l) => l.trackId)),
-    sceneCuts: run.sceneCuts,
     teams: sides(teams, run.opponentTracks),
   });
   const visible = onlyInPlay(frames, inPlay.slice(lo, hi));

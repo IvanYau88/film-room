@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { findCrossings } from "@/tracking/crossings";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
-import { HttpError, route, type Ctx } from "../../../../_lib";
+import { route, type Ctx, secondsWindow } from "../../../../_lib";
 
 /** Longest window one request may ask for, in seconds (about a long point). */
 const MAX_WINDOW_SEC = 300;
@@ -15,15 +15,9 @@ const MAX_WINDOW_SEC = 300;
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
-  const url = new URL(req.url);
-  const from = Number(url.searchParams.get("from"));
-  const to = Number(url.searchParams.get("to"));
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > MAX_WINDOW_SEC) {
-    throw new HttpError(400, `from and to must be seconds, at most ${MAX_WINDOW_SEC} apart`);
-  }
+  const { from, to } = secondsWindow(req, MAX_WINDOW_SEC);
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const offset = run.youtubeOffsetSec;
   const [frames, labels] = await Promise.all([
     repo.trackingFrames(run.id, toFileTime(from, offset), toFileTime(to, offset)),

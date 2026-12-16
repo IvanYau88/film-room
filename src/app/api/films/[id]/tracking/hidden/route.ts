@@ -5,14 +5,13 @@ import { tracksInArea } from "@/tracking/area-hide";
 import { anchorField, carryAnchors } from "@/tracking/field";
 import { offFieldTracks } from "@/tracking/game-setup";
 import { toFileTime } from "@/tracking/schema";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import type { HiddenTrack } from "@/tracking/types";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 async function load(filmId: string) {
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(filmId);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, filmId);
   return { repo, run };
 }
 

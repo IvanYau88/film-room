@@ -93,13 +93,6 @@ export async function coachPage(next: string): Promise<Viewer & { role: "coach" 
   return viewer;
 }
 
-/** Page: an admin only. A coach goes to the films, a player to their own page. */
-export async function adminPage(next: string): Promise<Viewer & { role: "coach"; admin: true }> {
-  const viewer = await coachPage(next);
-  if (!viewer.admin) redirect("/");
-  return viewer as Viewer & { role: "coach"; admin: true };
-}
-
 /** Where a team member starts: the films for the coach, their own page for a player. */
 export function homeFor(viewer: Viewer): string {
   return viewer.role === "coach" ? "/" : `/players/${viewer.player.slug}`;

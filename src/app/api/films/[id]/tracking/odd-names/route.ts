@@ -3,16 +3,15 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import { notToName } from "@/tracking/hidden";
 import { oddNames } from "@/tracking/odd-names";
-import { requireAdmin } from "@/tracking/server";
-import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
+import { requireAdmin, trackedRun } from "@/tracking/server";
+import { parseBody, route, type Ctx } from "../../../../_lib";
 
 /** Names to check: named tracks that look more like another player (`odd-names.ts`), oddest first, in YouTube time. */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const offset = run.youtubeOffsetSec;
   const [tracks, labels, confirmed] = await Promise.all([
     repo.getTrackEnds(run.id),
@@ -31,8 +30,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const body = await parseBody(req, confirmSchema);
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   await repo.addNameCheck(run.id, body);
   return NextResponse.json({ ok: true });
 });

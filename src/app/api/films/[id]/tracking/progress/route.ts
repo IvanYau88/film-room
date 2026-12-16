@@ -2,16 +2,15 @@ import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { notToName } from "@/tracking/hidden";
 import { namingProgress } from "@/tracking/progress";
-import { requireAdmin } from "@/tracking/server";
-import { HttpError, route, type Ctx } from "../../../../_lib";
+import { requireAdmin, trackedRun } from "@/tracking/server";
+import { route, type Ctx } from "../../../../_lib";
 
 /** How much of the film is named, per shot and per player (`progress.ts`), in YouTube time. */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const [tracks, labels] = await Promise.all([repo.getTrackEnds(run.id), repo.listTrackLabels(run.id)]);
   const p = namingProgress(tracks, labels, notToName(run), run.sceneCuts, run.trackedSpan);
   const offset = run.youtubeOffsetSec;

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import { exclusiveName } from "@/tracking/conflict-fix";
 import { notToName } from "@/tracking/hidden";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 const bodySchema = z.object({
@@ -28,8 +28,7 @@ export const PUT = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const body = await parseBody(req, bodySchema);
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const track = (await repo.getTrackEnds(run.id)).find((t) => t.trackId === body.trackId);
   if (!track) throw new HttpError(404, `Track ${body.trackId} is not in this film's tracking`);
   const offset = run.youtubeOffsetSec;

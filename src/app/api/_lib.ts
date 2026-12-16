@@ -16,6 +16,20 @@ export const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 
 export type Ctx<P extends string = "id"> = { params: Promise<Record<P, string>> };
 
+/**
+ * ?from and ?to of a request in YouTube seconds, at most `maxSec` apart. A missing one is an error rather than
+ * 0, so a request cut short never reads the film from its start.
+ */
+export function secondsWindow(req: Request, maxSec: number): { from: number; to: number } {
+  const url = new URL(req.url);
+  const from = Number(url.searchParams.get("from") ?? NaN);
+  const to = Number(url.searchParams.get("to") ?? NaN);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > maxSec) {
+    throw new HttpError(400, `from and to must be seconds, at most ${maxSec} apart`);
+  }
+  return { from, to };
+}
+
 export async function parseBody<T>(req: Request, schema: ZodType<T>): Promise<T> {
   let body: unknown;
   try {

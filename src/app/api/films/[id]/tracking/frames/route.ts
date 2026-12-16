@@ -4,9 +4,9 @@ import { loadInPlay } from "@/tracking/field-load";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
 import { buildOverlayFrames, packOverlayFrames } from "@/tracking/overlay";
-import { requireCoach } from "@/tracking/server";
+import { requireCoach, trackedRun } from "@/tracking/server";
 import { cachedSuggestions } from "@/tracking/suggest-cache";
-import { HttpError, route, type Ctx } from "../../../../_lib";
+import { route, type Ctx, secondsWindow } from "../../../../_lib";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
 /** Longest window one request may ask for, in seconds. */
@@ -16,15 +16,10 @@ const MAX_WINDOW_SEC = 30;
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
+  const { from, to } = secondsWindow(req, MAX_WINDOW_SEC);
   const url = new URL(req.url);
-  const from = Number(url.searchParams.get("from"));
-  const to = Number(url.searchParams.get("to"));
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > MAX_WINDOW_SEC) {
-    throw new HttpError(400, `from and to must be seconds, at most ${MAX_WINDOW_SEC} apart`);
-  }
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const offset = run.youtubeOffsetSec;
   const [frames, labels, tracks, coachRejected] = await Promise.all([
     repo.trackingFrames(run.id, from - offset, to - offset),

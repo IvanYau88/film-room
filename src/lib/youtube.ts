@@ -51,7 +51,3 @@ export function youtubeWatchUrl(videoId: string, startSec = 0): string {
   const t = startSec > 0 ? `&t=${Math.floor(startSec)}s` : "";
   return `https://www.youtube.com/watch?v=${videoId}${t}`;
 }
-
-export function youtubeThumbnailUrl(videoId: string): string {
-  return `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
-}

@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { loadOffField } from "@/tracking/field-load";
 import { notToName } from "@/tracking/hidden";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { filmPoints } from "@/tracking/stat-log";
-import { HttpError, route, type Ctx } from "../../../../_lib";
+import { route, type Ctx } from "../../../../_lib";
 
 /**
  * Everything the naming replay (`replay.ts`) and the naming check (`check.ts`) read, as one JSON file: track
@@ -16,8 +16,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const [tracks, labels, rejected, nameChecks, jerseyVotes, offField, statLog] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),

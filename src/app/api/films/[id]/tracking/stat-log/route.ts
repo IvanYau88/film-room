@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import { filmTeams, teamOf } from "@/lib/teams";
 import { visibleLabels } from "@/tracking/hidden";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { shotStarts } from "@/tracking/shots";
 import { offLineNames, statCheck, type Shot } from "@/tracking/stat-log";
 import { resolveThrows } from "@/tracking/throws";
@@ -56,8 +56,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const offset = run.youtubeOffsetSec;
   const [log, labels] = await Promise.all([repo.getStatLog(id), repo.listTrackLabels(run.id)]);
   const named = visibleLabels(labels, run.hiddenTracks);
