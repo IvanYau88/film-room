@@ -647,6 +647,16 @@ export function blendMappings(early: FrameMapping, late: FrameMapping, field: Fi
   return H && sameOrientation(H, from) ? H : null;
 }
 
+/** Whether the chain of camera motion breaks between two frames in a row: a scene cut, or a motion that is not known. */
+export function chainBreaks(
+  prev: Pick<TrackingFrame, "t">,
+  frame: Pick<TrackingFrame, "t" | "cam">,
+  { sceneCuts, assumeStill }: Pick<CarryOptions, "sceneCuts" | "assumeStill">,
+): boolean {
+  const sceneOf = (t: number) => sceneCuts.filter((c) => c <= t).length;
+  return sceneOf(frame.t) !== sceneOf(prev.t) || (frame.cam == null && !assumeStill);
+}
+
 /**
  * The field mapping of every frame, carried from the nearest anchor in the same unbroken stretch of the shot.
  * `frames` must be in time order and include every processed frame of the stretches asked about (frames
@@ -657,18 +667,12 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
   // Per frame, the nearest anchor at or before it and the nearest one after it.
   const early: (FrameMapping | null)[] = frames.map(() => null);
   const late: (FrameMapping | null)[] = frames.map(() => null);
-  const cuts = [...options.sceneCuts].sort((a, b) => a - b);
-  const sceneOf = (t: number) => cuts.filter((c) => c <= t).length;
 
   // Stretches: runs of frames in one shot where each frame's motion from the one before is known.
   const stretches: [number, number][] = [];
   let start = 0;
   for (let k = 1; k <= frames.length; k++) {
-    const broken =
-      k === frames.length ||
-      sceneOf(frames[k]!.t) !== sceneOf(frames[k - 1]!.t) ||
-      (frames[k]!.cam == null && !options.assumeStill);
-    if (broken) {
+    if (k === frames.length || chainBreaks(frames[k - 1]!, frames[k]!, options)) {
       stretches.push([start, k - 1]);
       start = k;
     }

@@ -23,7 +23,7 @@ import { createRepo, type Repo } from "../../src/db/repo";
 import * as schema from "../../src/db/schema";
 import { detectCuts, possessionFromFlights } from "../../src/tracking/cuts";
 import type { Mat3 } from "../../src/tracking/field";
-import { IN_PLAY_CONTEXT_SEC, loadFieldWindow, loadInPlay, loadOffField, windowField, windowInPlay } from "../../src/tracking/field-load";
+import { IN_PLAY_CONTEXT_SEC, loadFieldWindow, loadInPlay, loadOffField, loadPlayWindow, playIn, windowField, windowInPlay } from "../../src/tracking/field-load";
 import { buildFieldMap, fullyMapped, throwsOnField } from "../../src/tracking/field-map";
 import { fieldMetrics } from "../../src/tracking/field-metrics";
 import { shirtGroups } from "../../src/tracking/game-setup";
@@ -112,19 +112,14 @@ const round7 = (h: Mat3) => h.map((v) => Number(v.toPrecision(7))) as unknown as
 /** `.../field/mappings`: the field lines while the video plays, and with rings the Game view's boxes. */
 async function mappings(repo: Repo, run: TrackingRunInfo, start: number, end: number, rings: boolean) {
   const offset = run.youtubeOffsetSec;
-  const pad = rings ? IN_PLAY_CONTEXT_SEC : 0;
+  const playing = rings ? loadPlayWindow(repo, run, start, end, IN_PLAY_CONTEXT_SEC) : null;
   const [window, header, tracks, labels] = await Promise.all([
-    loadFieldWindow(repo, run, Math.max(0, start - pad), end + pad),
+    playing ?? loadFieldWindow(repo, run, Math.max(0, start), end),
     repo.getTrackingHeader(run.id),
     rings ? repo.getTrackEnds(run.id) : [],
     rings ? repo.listTrackLabels(run.id) : [],
   ]);
-  const first = window.frames.findIndex((f) => f.t >= start);
-  const past = window.frames.findIndex((f) => f.t > end);
-  const lo = first < 0 ? window.frames.length : first;
-  const hi = past < 0 ? window.frames.length : past;
-  const frames = window.frames.slice(lo, hi);
-  const maps = window.mappings.slice(lo, hi);
+  const { frames, mappings: maps } = window;
   const index = new Map(window.anchors.map((a, k) => [a.id, k]));
   const body = {
     t: frames.map((f) => Math.round((f.t + offset) * 1000) / 1000),
@@ -133,10 +128,11 @@ async function mappings(repo: Repo, run: TrackingRunInfo, start: number, end: nu
     anchors: window.anchors.map(({ id: anchorId, field, size }) => ({ id: anchorId, field, size })),
     colors: Object.fromEntries(shirtGroups(header).map((g) => [g.label, g.color])),
   };
-  if (!rings) return body;
+  const play = await playing;
+  if (!play) return body;
   const teams = trackTeams(tracks, labels, run.opponentTracks);
-  const inPlay = windowInPlay(window, run, { named: new Set(labels.map((l) => l.trackId)), teams: sides(teams, run.opponentTracks) });
-  const visible = onlyInPlay(frames, inPlay.slice(lo, hi));
+  const inPlay = playIn(play, run, { named: new Set(labels.map((l) => l.trackId)), teams: sides(teams, run.opponentTracks) });
+  const visible = onlyInPlay(frames, inPlay);
   const shirts = tracks.map((t) => ({ ...t, team: teams.get(t.trackId) ?? null }));
   const overlay = buildOverlayFrames(visible, offset, labels, new Map(), shirts, run.hiddenTracks, run.opponentTracks);
   return { ...body, runId: run.id, overlay: packOverlayFrames(overlay) };

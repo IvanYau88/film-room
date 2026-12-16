@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Repo } from "@/db/repo";
+import { fieldStore } from "@/test/field-store";
 import { apply, FIELDS, landmarkAt, type FieldAnchor, type LandmarkId, type Mat3 } from "./field";
 import { loadFieldWindow, windowField } from "./field-load";
 import type { TrackingFrame } from "./schema";
@@ -17,18 +17,16 @@ const anchor = (id: string, t: number, field: "wfdf" | "usau" = "wfdf"): FieldAn
 
 const frames: TrackingFrame[] = Array.from({ length: 300 }, (_, k) => ({ i: k, t: k / 15, dets: [], cam: k ? [1, 0, 0, 0, 1, 0, 0, 0] : null }));
 
-function fakeRepo(anchors: FieldAnchor[]): Repo {
-  return {
-    listFieldAnchors: async () => anchors,
-    trackingFrames: async (_run: string, from: number, to: number) => frames.filter((f) => f.t >= from && f.t <= to),
-  } as unknown as Repo;
+/** The frames above as a stored run with these anchors. */
+function stored(anchors: FieldAnchor[]) {
+  const store = fieldStore(frames, anchors);
+  return { repo: store.repo, run: { id: store.runId, sceneCuts: [10], cameraMotion: true } as TrackingRunInfo };
 }
-
-const run = { id: "run", sceneCuts: [10], cameraMotion: true } as TrackingRunInfo;
 
 describe("loadFieldWindow", () => {
   it("reaches into the window from an anchor outside it, and not across a cut", async () => {
-    const w = await loadFieldWindow(fakeRepo([anchor("a", 1)]), run, 5, 15);
+    const { repo, run } = stored([anchor("a", 1)]);
+    const w = await loadFieldWindow(repo, run, 5, 15);
     expect(w.frames[0]!.t).toBeGreaterThanOrEqual(5);
     expect(w.frames.at(-1)!.t).toBeLessThanOrEqual(15);
     const before = w.mappings.filter((_, k) => w.frames[k]!.t < 10);
@@ -38,7 +36,8 @@ describe("loadFieldWindow", () => {
   });
 
   it("picks the field the window was anchored on", async () => {
-    const w = await loadFieldWindow(fakeRepo([anchor("u", 12, "usau")]), run, 11, 13);
+    const { repo, run } = stored([anchor("u", 12, "usau")]);
+    const w = await loadFieldWindow(repo, run, 11, 13);
     expect(windowField(w).id).toBe("usau");
   });
 });

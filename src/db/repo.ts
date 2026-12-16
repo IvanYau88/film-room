@@ -23,6 +23,7 @@ import type {
 import { MAX_CLIP_STROKES, type Stroke } from "@/pen/strokes";
 import { clipsFingerprint } from "@/summary/fingerprint";
 import { carriedHidden, carryNames, sameTracking } from "@/tracking/carry";
+import type { ChunkFrames, RunTimeline, StoredFieldChunk } from "@/tracking/field-cache";
 import { readChunk, type PreparedRun } from "@/tracking/import";
 import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
 import { anchorField, checkAnchor, type FieldAnchor, type FieldId, type Mat3, type PitchSize, type VenueMatch } from "@/tracking/field";
@@ -71,6 +72,8 @@ import {
   players,
   teamInvite,
   trackingChunks,
+  trackingFieldChunks,
+  trackingFieldRuns,
   trackingHelper,
   helperKeys,
   trackingRequests,
@@ -113,6 +116,12 @@ const toAccount = (r: AccountRow): Account => ({
 function isUniqueViolation(error: unknown): boolean {
   const e = error as { code?: string; cause?: { code?: string } };
   return e?.code === "23505" || e?.cause?.code === "23505";
+}
+
+/** A Postgres foreign key violation, also when wrapped by Drizzle. */
+function isForeignKeyViolation(error: unknown): boolean {
+  const e = error as { code?: string; cause?: { code?: string } };
+  return e?.code === "23503" || e?.cause?.code === "23503";
 }
 
 /** Chunks are inserted a few at a time: a 60-minute game is about 360 chunks of 30 to 60 kB. */
@@ -242,7 +251,7 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
     ? await tx.select().from(fieldAnchors).where(eq(fieldAnchors.runId, old.id))
     : [];
   await tx.delete(trackingRuns).where(eq(trackingRuns.filmId, filmId));
-  const { chunks, thumbs, ...fields } = run;
+  const { chunks, thumbs, timeline, ...fields } = run;
   const kept = carry
     ? {
         youtubeOffsetSec: carry.youtubeOffsetSec,
@@ -317,6 +326,7 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
       })),
     );
   }
+  await tx.insert(trackingFieldRuns).values({ runId: row!.id, timeline });
   const info = toRunInfo(row!, summary);
   return moved ? { ...info, carriedNames: { carried: moved.labels.length, unmatched: moved.unmatched } } : info;
 }
@@ -1363,12 +1373,97 @@ export function createRepo(db: Db) {
 
     /** Frames with fromT <= t <= toT (file time), read from only the chunks that overlap. */
     async trackingFrames(runId: string, fromT: number, toT: number): Promise<TrackingFrame[]> {
+      const chunks = await repo.trackingChunkFrames(runId, fromT, toT);
+      return chunks.flatMap((c) => c.frames).filter((f) => f.t >= fromT && f.t <= toT);
+    },
+
+    /** The stored chunks that overlap fromT to toT (file time), each with all of its frames. */
+    async trackingChunkFrames(runId: string, fromT: number, toT: number): Promise<ChunkFrames[]> {
       const rows = await db
-        .select({ data: trackingChunks.data })
+        .select({ index: trackingChunks.index, startT: trackingChunks.startT, endT: trackingChunks.endT, data: trackingChunks.data })
         .from(trackingChunks)
         .where(and(eq(trackingChunks.runId, runId), gt(trackingChunks.endT, fromT), lte(trackingChunks.startT, toT)))
         .orderBy(asc(trackingChunks.index));
-      return rows.flatMap((r) => readChunk(r.data)).filter((f) => f.t >= fromT && f.t <= toT);
+      return rows.map(({ data, ...window }) => ({ ...window, frames: readChunk(data) }));
+    },
+
+    /** Every stored chunk of a run in order, a few at a time, so a whole film is never in memory at once. */
+    async eachTrackingChunk(runId: string, each: (chunk: ChunkFrames) => void): Promise<void> {
+      for (let after = -1; ; ) {
+        const rows = await db
+          .select({ index: trackingChunks.index, startT: trackingChunks.startT, endT: trackingChunks.endT, data: trackingChunks.data })
+          .from(trackingChunks)
+          .where(and(eq(trackingChunks.runId, runId), gt(trackingChunks.index, after)))
+          .orderBy(asc(trackingChunks.index))
+          .limit(CHUNK_INSERT_BATCH);
+        for (const { data, ...window } of rows) each({ ...window, frames: readChunk(data) });
+        if (rows.length < CHUNK_INSERT_BATCH) return;
+        after = rows.at(-1)!.index;
+      }
+    },
+
+    /**
+     * For every stored chunk that overlaps fromT to toT, its window and one part of its field chunk
+     * (`field-cache.ts`) with the key it was stored under; key and data are null where none is stored.
+     */
+    async fieldChunks(runId: string, fromT: number, toT: number, part: "maps" | "feet"): Promise<StoredFieldChunk[]> {
+      return db
+        .select({
+          index: trackingChunks.index,
+          startT: trackingChunks.startT,
+          endT: trackingChunks.endT,
+          key: trackingFieldChunks.key,
+          data: part === "maps" ? trackingFieldChunks.maps : trackingFieldChunks.feet,
+        })
+        .from(trackingChunks)
+        .leftJoin(trackingFieldChunks, and(eq(trackingFieldChunks.runId, trackingChunks.runId), eq(trackingFieldChunks.index, trackingChunks.index)))
+        .where(and(eq(trackingChunks.runId, runId), gt(trackingChunks.endT, fromT), lte(trackingChunks.startT, toT)))
+        .orderBy(asc(trackingChunks.index));
+    },
+
+    /** Store field chunks, each in place of the one its chunk had. Nothing is kept for a run that is gone. */
+    async saveFieldChunks(runId: string, chunks: ReadonlyArray<{ index: number; key: string; maps: Buffer; feet: Buffer }>): Promise<void> {
+      try {
+        for (let i = 0; i < chunks.length; i += CHUNK_INSERT_BATCH) {
+          await db
+            .insert(trackingFieldChunks)
+            .values(chunks.slice(i, i + CHUNK_INSERT_BATCH).map((c) => ({ runId, ...c })))
+            .onConflictDoUpdate({
+              target: [trackingFieldChunks.runId, trackingFieldChunks.index],
+              set: { key: sql`excluded.key`, maps: sql`excluded.maps`, feet: sql`excluded.feet` },
+            });
+        }
+      } catch (error) {
+        // The run was replaced or removed while its field chunks were being worked out.
+        if (!isForeignKeyViolation(error)) throw error;
+      }
+    },
+
+    /** What was read from a run's frames (`RunTimeline`), or null for a run imported before it was kept. */
+    async fieldTimeline(runId: string): Promise<RunTimeline | null> {
+      const [row] = await db.select({ timeline: trackingFieldRuns.timeline }).from(trackingFieldRuns).where(eq(trackingFieldRuns.runId, runId));
+      return row?.timeline ?? null;
+    },
+
+    async saveFieldTimeline(runId: string, timeline: RunTimeline): Promise<void> {
+      try {
+        await db.insert(trackingFieldRuns).values({ runId, timeline }).onConflictDoUpdate({ target: trackingFieldRuns.runId, set: { timeline } });
+      } catch (error) {
+        if (!isForeignKeyViolation(error)) throw error;
+      }
+    },
+
+    /** The run's off-field tracks as last worked out, with the key of what they were worked out from. */
+    async storedOffField(runId: string): Promise<{ key: string; tracks: number[] } | null> {
+      const [row] = await db
+        .select({ key: trackingFieldRuns.offFieldKey, tracks: trackingFieldRuns.offField })
+        .from(trackingFieldRuns)
+        .where(eq(trackingFieldRuns.runId, runId));
+      return row?.key && row.tracks ? { key: row.key, tracks: row.tracks } : null;
+    },
+
+    async saveOffField(runId: string, key: string, tracks: number[]): Promise<void> {
+      await db.update(trackingFieldRuns).set({ offFieldKey: key, offField: tracks }).where(eq(trackingFieldRuns.runId, runId));
     },
 
     async listSections(filmId: string): Promise<Section[]> {
