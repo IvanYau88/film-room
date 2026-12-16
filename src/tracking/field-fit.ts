@@ -470,16 +470,4 @@ export function fitAnchor(fieldId: FieldId, points: AnchorPoint[], traces: Ancho
   return { homography: H, pitch, rmsM: rms, maxErrorM: maxErr, problem: null };
 }
 
-export function traceFeature(field: FieldSpec, id: FeatureId): Feature | undefined {
-  return features(field).find((f) => f.id === id);
-}
-
-/** For tests and checks: where a field point shows up in the frame under a frame-to-field homography. */
-export function toImage(H: Mat3, at: Vec2): Vec2 | null {
-  const [a, b, c, d, e, f, g, h, i] = H;
-  // Inverse of H (adjugate; the scale does not matter for a homography).
-  const inv: Mat3 = [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d];
-  return mapPoint(inv, at);
-}
-
 export type { PitchSize };

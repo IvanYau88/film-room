@@ -1,8 +1,10 @@
 import { HttpError, isUuid } from "@/app/api/_lib";
 import { getSignedIn } from "@/auth/server";
 import { getRepo } from "@/db";
+import type { Repo } from "@/db/repo";
 import { resolveTrackingConfig, type TrackingConfig } from "./config";
 import { bearerToken, HELPER_KEY_PREFIX, helperKeyHash, helperTokenMatches } from "./helper-auth";
+import type { TrackingRunInfo } from "./types";
 
 export function trackingConfig(): TrackingConfig {
   return resolveTrackingConfig(process.env);
@@ -75,3 +77,10 @@ export function helperClaim(req: Request): string {
 
 const LOST = "This request was cancelled or taken over; stop working on it";
 export const lostRequest = () => new HttpError(409, LOST);
+
+/** The film's tracking run, or a 404 the page turns into "This film has no tracking". */
+export async function trackedRun(repo: Repo, filmId: string): Promise<TrackingRunInfo> {
+  const run = await repo.getTrackingRun(filmId);
+  if (!run) throw new HttpError(404, "This film has no tracking");
+  return run;
+}

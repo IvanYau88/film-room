@@ -12,7 +12,7 @@
  *
  * An estimate from positions and shirt colours: it proposes, the coach's answer wins.
  */
-import type { FieldSpec, Vec2 } from "./field";
+import type { Vec2 } from "./field";
 import { positionAt, type Paths } from "./cut-timing";
 import type { Team } from "./field-metrics";
 
@@ -269,11 +269,6 @@ export function holdsOf(throws: readonly PossessionThrow[], calls: ReadonlyMap<n
 /** Metres downfield of the disc: along the field toward the end being attacked. */
 export function downfield(attacks: End, disc: Vec2, at: Vec2): number {
   return attacks === "B" ? at[0] - disc[0] : disc[0] - at[0];
-}
-
-/** Whether a place is in the end zone being attacked. */
-export function inAttackedZone(field: Pick<FieldSpec, "length" | "endzone">, attacks: End, at: Vec2): boolean {
-  return attacks === "B" ? at[0] >= field.length - field.endzone : at[0] <= field.endzone;
 }
 
 export const defence = other;

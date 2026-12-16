@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor, shortlist } from "@/tracking/links";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { cachedLinks } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
@@ -25,8 +25,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     throw new HttpError(400, `track must be a track id, or tracks up to ${MAX_TRACKS} of them`);
   }
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const [labels, tracks, coachRejected] = await Promise.all([
     repo.listTrackLabels(run.id),
     repo.getTrackEnds(run.id),

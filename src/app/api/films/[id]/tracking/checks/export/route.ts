@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { trainingLabels } from "@/tracking/detector-checks";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
 
 /**
@@ -14,8 +14,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const film = await repo.getFilm(id);
   if (!film) throw new HttpError(404, "Film not found");
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const checks = await repo.listDetectorChecks(id);
   if (!checks.length) throw new HttpError(404, "No checked frames yet");
   const labels = trainingLabels(

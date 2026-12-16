@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { loadFieldWindow, projectFieldLines, projectLandmarks } from "@/tracking/field-load";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { anchorField, checkAnchor } from "@/tracking/field";
 import { HttpError, isUuid, route, type Ctx } from "../../../../../_lib";
@@ -20,8 +20,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const at = Number(url.searchParams.get("at"));
   if (!Number.isFinite(at) || at < 0) throw new HttpError(400, "at must be seconds");
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const only = url.searchParams.get("anchor");
   if (only !== null) {
     const anchor = isUuid(only) ? (await repo.listFieldAnchors(run.id)).find((a) => a.id === only) : undefined;

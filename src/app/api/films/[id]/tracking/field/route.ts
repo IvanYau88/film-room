@@ -3,14 +3,13 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import { checkAnchor, FIELD_IDS, FIELDS, fieldSpec, LANDMARK_IDS, landmarks, measurePitch, PITCH_LIMITS, type PitchFit } from "@/tracking/field";
 import { FEATURE_IDS, features, fitAnchor } from "@/tracking/field-fit";
-import { requireAdmin, requireCoach } from "@/tracking/server";
+import { requireAdmin, requireCoach, trackedRun } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
 
 async function load(filmId: string) {
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(filmId);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, filmId);
   return { repo, run };
 }
 

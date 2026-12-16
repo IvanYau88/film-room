@@ -7,7 +7,7 @@ import { linkParamsFor } from "@/tracking/links";
 import { loadOffField } from "@/tracking/field-load";
 import { NUMBER_LOG_ODDS, proposeMoment } from "@/tracking/moment";
 import { withJersey } from "@/tracking/numbers";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { cachedLinks } from "@/tracking/suggest-cache";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
@@ -20,8 +20,7 @@ const ids = (v: string | null) => (v ? v.split(",").filter(Boolean).map(Number) 
 
 async function load(id: string) {
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const [tracks, labels, rejected, players, votes] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),

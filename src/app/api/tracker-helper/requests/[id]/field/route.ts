@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepo } from "@/db";
-import { FIELD_IDS, PITCH_LIMITS, type Mat3 } from "@/tracking/field";
+import type { Mat3 } from "@/tracking/field";
+import { venueProposalSchema } from "@/tracking/venue-proposal";
 import { helperClaim, lostRequest, requireHelper } from "@/tracking/server";
 import { isUuid, parseBody, route, type Ctx } from "../../../../_lib";
 
@@ -10,25 +11,8 @@ const MAX_PROPOSALS = 1000;
 
 const resultSchema = z.object({
   stretches: z.int().min(0).max(100_000),
-  proposals: z
-    .array(
-      z.object({
-        /** YouTube seconds. */
-        t: z.number().min(0),
-        venue: z.string().trim().min(1).max(200),
-        field: z.enum(FIELD_IDS),
-        size: z
-          .object({
-            length: z.number().min(PITCH_LIMITS.length[0]).max(PITCH_LIMITS.length[1]),
-            width: z.number().min(PITCH_LIMITS.width[0]).max(PITCH_LIMITS.width[1]),
-          })
-          .nullish(),
-        homography: z.array(z.number().finite()).length(9),
-        inliers: z.int().min(0),
-        alignment: z.number().min(-1).max(1),
-      }),
-    )
-    .max(MAX_PROPOSALS),
+  /** Each `t` is in YouTube seconds. */
+  proposals: z.array(venueProposalSchema).max(MAX_PROPOSALS),
 });
 
 /**

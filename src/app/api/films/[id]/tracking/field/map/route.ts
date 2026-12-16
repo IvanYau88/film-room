@@ -1,15 +1,13 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { buildFieldMap } from "@/tracking/field-map";
-import { loadFieldWindow, windowField } from "@/tracking/field-load";
-import { inPlayByFrame } from "@/tracking/in-play";
-import { anchorField } from "@/tracking/field";
+import { loadFieldWindow, windowField, windowInPlay } from "@/tracking/field-load";
 import { shirtGroups } from "@/tracking/game-setup";
 import { namer } from "@/tracking/matchups";
-import { requireCoach } from "@/tracking/server";
+import { requireCoach, trackedRun } from "@/tracking/server";
 import { sides, trackTeams } from "@/tracking/teams";
 import { toFileTime } from "@/tracking/schema";
-import { HttpError, route, type Ctx } from "../../../../../_lib";
+import { route, type Ctx, secondsWindow } from "../../../../../_lib";
 
 /** Longest window one request may ask for, in seconds. */
 const MAX_WINDOW_SEC = 30;
@@ -22,15 +20,9 @@ const MAX_WINDOW_SEC = 30;
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
-  const url = new URL(req.url);
-  const from = Number(url.searchParams.get("from"));
-  const to = Number(url.searchParams.get("to"));
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > MAX_WINDOW_SEC) {
-    throw new HttpError(400, `from and to must be seconds, at most ${MAX_WINDOW_SEC} apart`);
-  }
+  const { from, to } = secondsWindow(req, MAX_WINDOW_SEC);
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const offset = run.youtubeOffsetSec;
   const [window, tracks, labels, disc, header] = await Promise.all([
     loadFieldWindow(repo, run, toFileTime(from, offset), toFileTime(to, offset)),
@@ -40,7 +32,6 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     repo.getTrackingHeader(run.id),
   ]);
   const hidden = new Set(run.hiddenTracks);
-  const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
   const teams = trackTeams(tracks, labels, run.opponentTracks);
   const map = buildFieldMap({
     frames: window.frames,
@@ -48,10 +39,8 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     field: windowField(window),
     teams,
     nameAt: namer(labels),
-    inPlay: inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {
-      hidden,
+    inPlay: windowInPlay(window, run, {
       named: new Set(labels.map((l) => l.trackId)),
-      sceneCuts: run.sceneCuts,
       teams: sides(teams, run.opponentTracks),
     }),
     hidden,

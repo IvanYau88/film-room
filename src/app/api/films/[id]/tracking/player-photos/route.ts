@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { requireAdmin } from "@/tracking/server";
-import { HttpError, route, type Ctx } from "../../../../_lib";
+import { requireAdmin, trackedRun } from "@/tracking/server";
+import { route, type Ctx } from "../../../../_lib";
 
 /**
  * For each player named on this film, the track to show as their picture (`.../thumbs/<track>`): the one
@@ -11,8 +11,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const hidden = new Set(run.hiddenTracks);
   const best = new Map<string, { trackId: number; sec: number }>();
   for (const l of await repo.listTrackLabels(run.id)) {

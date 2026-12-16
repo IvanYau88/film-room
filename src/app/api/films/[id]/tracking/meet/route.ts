@@ -5,7 +5,7 @@ import { loadOffField } from "@/tracking/field-load";
 import { acceptProblem } from "@/tracking/find";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { lookGroups, MEET_MIN_SEC, MEET_SHOWN } from "@/tracking/meet";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 /** More groups than this is not a team. */
@@ -13,8 +13,7 @@ const MAX_GROUPS = 60;
 
 async function runOf(filmId: string) {
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(filmId);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, filmId);
   return { repo, run };
 }
 

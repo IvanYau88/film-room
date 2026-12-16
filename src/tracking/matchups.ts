@@ -27,6 +27,24 @@ export function namer(labels: readonly TrackLabel[]): (trackId: number, t: numbe
   return (trackId, t) => byTrack.get(trackId)?.find((l) => l.startT <= t && t <= l.endT)?.playerId ?? null;
 }
 
+/** The nearest player on another team than `p` among `others`, and how far away, in field metres. */
+export function nearestOpponent<T extends { team: string | null; at: readonly [number, number] }>(
+  p: T,
+  others: readonly T[],
+): { player: T | null; distance: number } {
+  let player: T | null = null;
+  let distance = Infinity;
+  for (const q of others) {
+    if (q.team === p.team) continue;
+    const d = Math.hypot(p.at[0] - q.at[0], p.at[1] - q.at[1]);
+    if (d < distance) {
+      distance = d;
+      player = q;
+    }
+  }
+  return { player, distance };
+}
+
 /** Seconds each named player spent beside each named opponent over the samples, most first. */
 export function matchups(
   samples: readonly FieldSample[],
@@ -40,16 +58,7 @@ export function matchups(
       .map((p) => ({ ...p, playerId: nameAt(p.trackId, s.t) }));
     for (const p of known) {
       if (!p.playerId) continue;
-      let best: (typeof known)[number] | null = null;
-      let bestD = Infinity;
-      for (const q of known) {
-        if (q.team === p.team) continue;
-        const d = Math.hypot(p.at[0] - q.at[0], p.at[1] - q.at[1]);
-        if (d < bestD) {
-          bestD = d;
-          best = q;
-        }
-      }
+      const { player: best, distance: bestD } = nearestOpponent(p, known);
       // The nearest opponent, named or not: an unnamed one still means this player was not on anyone named.
       if (!best || bestD > maxM || !best.playerId || best.playerId === p.playerId) continue;
       const key = `${p.playerId}\u0000${best.playerId}`;

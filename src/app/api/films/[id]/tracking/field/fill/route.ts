@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { RequestBusyError } from "@/db/repo";
-import { requireAdmin } from "@/tracking/server";
+import { requireAdmin, trackedRun } from "@/tracking/server";
 import type { TrackingRequestState } from "@/tracking/types";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
 
@@ -25,8 +25,7 @@ export const POST = route(async (_req: Request, { params }: Ctx) => {
   }
   const { id } = await params;
   const repo = await getRepo();
-  const run = await repo.getTrackingRun(id);
-  if (!run) throw new HttpError(404, "This film has no tracking");
+  const run = await trackedRun(repo, id);
   const anchors = (await repo.listFieldAnchors(run.id)).filter((a) => !a.proposed);
   if (!anchors.length) throw new HttpError(422, "Anchor two or three frames first: the helper matches the rest of the film to them");
   try {
