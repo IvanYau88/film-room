@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Repo } from "@/db/repo";
 import { apply, FIELDS, invert, landmarkAt, type FieldAnchor, type LandmarkId, type Mat3 } from "./field";
-import { loadFieldWindow, projectFieldLines, windowField } from "./field-load";
+import { IN_PLAY_CONTEXT_SEC, loadFieldWindow, loadInPlay, projectFieldLines, windowField } from "./field-load";
 import type { TrackingFrame } from "./schema";
 import type { TrackingRunInfo } from "./types";
 
@@ -27,6 +27,28 @@ function fakeRepo(anchors: FieldAnchor[]): Repo {
 const run = { id: "run", sceneCuts: [10], cameraMotion: true } as TrackingRunInfo;
 
 describe("loadFieldWindow", () => {
+  it("reads just the requested frames for rings until an anchor is accepted", async () => {
+    const repo = fakeRepo([{ ...anchor("trial", 1), proposed: true }]);
+    const read = vi.spyOn(repo, "trackingFrames");
+    const w = await loadFieldWindow(repo, run, 5, 8, IN_PLAY_CONTEXT_SEC);
+    expect(read).toHaveBeenCalledExactlyOnceWith(run.id, 5, 8);
+    expect(w.anchors).toEqual([]);
+    expect(w.mappings.every((m) => m === null)).toBe(true);
+    expect(w.frames).toEqual(frames.filter((f) => f.t >= 5 && f.t <= 8));
+  });
+
+  it("uses a single read for both the overlay and the mapped sideline check", async () => {
+    const repo = fakeRepo([anchor("a", 1)]);
+    const read = vi.spyOn(repo, "trackingFrames");
+    const list = vi.spyOn(repo, "listFieldAnchors");
+    const view = await loadInPlay(repo, run, 5, 8, new Set());
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(view.frames).toEqual(frames.filter((f) => f.t >= 5 && f.t <= 8));
+    expect(view.inPlay?.has(5)).toBe(true);
+    expect(view.inPlay?.has(1)).toBe(false);
+  });
+
   it("reaches into the window from an anchor outside it, and not across a cut", async () => {
     const w = await loadFieldWindow(fakeRepo([anchor("a", 1)]), run, 5, 15);
     expect(w.frames[0]!.t).toBeGreaterThanOrEqual(5);

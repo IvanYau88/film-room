@@ -26,17 +26,22 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const run = await repo.getTrackingRun(id);
   if (!run) throw new HttpError(404, "This film has no tracking");
   const offset = run.youtubeOffsetSec;
-  const [frames, labels, tracks, coachRejected] = await Promise.all([
-    repo.trackingFrames(run.id, from - offset, to - offset),
+  const [labels, tracks, coachRejected] = await Promise.all([
     repo.listTrackLabels(run.id),
     repo.getTrackEnds(run.id),
     repo.listTrackRejections(run.id),
   ]);
-  const rejected = await rejectionsWithLines(repo, id, run, tracks, coachRejected);
   const hidden = run.hiddenTracks;
   // Opponents stay on the overlay but are never offered a name.
   const unnamed = notToName(run);
   const named = visibleLabels(labels, unnamed);
+  const all = url.searchParams.get("all") === "1";
+  const [rejected, { frames, inPlay }] = await Promise.all([
+    rejectionsWithLines(repo, id, run, tracks, coachRejected),
+    all
+      ? repo.trackingFrames(run.id, from - offset, to - offset).then((frames) => ({ frames, inPlay: undefined }))
+      : loadInPlay(repo, run, from - offset, to - offset, new Set(named.map((l) => l.trackId))),
+  ]);
   const suggestions = cachedSuggestions({
     runId: run.id,
     tracks: visibleTracks(tracks, unnamed),
@@ -47,13 +52,9 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     aspect: run.width / run.height,
     params: linkParamsFor(run.appearanceMethod, run.appearanceLinks),
   });
-  // ?all=1 keeps people the coach or the tracker hid (bench, sideline): for checking frames, every person counts.
-  const all = url.searchParams.get("all") === "1";
-  // Who is on the field at each moment, where the field is mapped: the overlay leaves the sideline out.
-  const inPlay = all ? null : await loadInPlay(repo, run, from - offset, to - offset, new Set(named.map((l) => l.trackId)));
   return NextResponse.json(
     packOverlayFrames(
-      buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden, run.opponentTracks, inPlay ?? undefined),
+      buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden, run.opponentTracks, inPlay),
       url.searchParams.get("outlines") === "1",
     ),
   );

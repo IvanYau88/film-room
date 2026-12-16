@@ -13,14 +13,17 @@ export interface FieldWindow {
 /**
  * Frames with fromT <= t <= toT (file time) and the field mapping of each. Frames up to the carry limit on
  * either side are read too, so an anchor outside the window still reaches into it.
+ * Only a mapped field needs extra context to decide who's on the sideline.
  */
-export async function loadFieldWindow(repo: Repo, run: TrackingRunInfo, fromT: number, toT: number): Promise<FieldWindow> {
-  const [allAnchors, padded] = await Promise.all([
-    repo.listFieldAnchors(run.id),
-    repo.trackingFrames(run.id, Math.max(0, fromT - DEFAULT_MAX_CARRY_SEC), toT + DEFAULT_MAX_CARRY_SEC),
-  ]);
-  // Proposed anchors (venue matching) count only once the coach accepts them.
-  const anchors = allAnchors.filter((a) => !a.proposed);
+export async function loadFieldWindow(repo: Repo, run: TrackingRunInfo, fromT: number, toT: number, contextSec = 0): Promise<FieldWindow> {
+  const anchors = (await repo.listFieldAnchors(run.id)).filter((a) => !a.proposed);
+  if (!anchors.length) {
+    const frames = await repo.trackingFrames(run.id, fromT, toT);
+    return { frames, mappings: frames.map(() => null), anchors };
+  }
+  fromT = Math.max(0, fromT - contextSec);
+  toT += contextSec;
+  const padded = await repo.trackingFrames(run.id, Math.max(0, fromT - DEFAULT_MAX_CARRY_SEC), toT + DEFAULT_MAX_CARRY_SEC);
   // Without recorded motion only the frames with boxes are stored, so a hovering drone is the only reading.
   const all = carryAnchors(padded, anchors, { sceneCuts: run.sceneCuts, assumeStill: !run.cameraMotion });
   const frames: TrackingFrame[] = [];
@@ -37,8 +40,8 @@ export async function loadFieldWindow(repo: Repo, run: TrackingRunInfo, fromT: n
 export const IN_PLAY_CONTEXT_SEC = 30;
 
 /**
- * Who is in play in each frame between fromT and toT (file time), by frame time (`inPlayByFrame`). Null when
- * the film has no field anchors yet: nobody can be judged. Frames with no mapping are left out of the map.
+ * Return the overlay boxes from the same frames used to judge who is in play.
+ * Frames with no mapping are left out of the in-play map.
  */
 export async function loadInPlay(
   repo: Repo,
@@ -46,10 +49,9 @@ export async function loadInPlay(
   fromT: number,
   toT: number,
   named: ReadonlySet<number>,
-): Promise<Map<number, Set<number>> | null> {
-  const anchors = (await repo.listFieldAnchors(run.id)).filter((a) => !a.proposed);
-  if (!anchors.length) return null;
-  const window = await loadFieldWindow(repo, run, Math.max(0, fromT - IN_PLAY_CONTEXT_SEC), toT + IN_PLAY_CONTEXT_SEC);
+) {
+  const window = await loadFieldWindow(repo, run, fromT, toT, IN_PLAY_CONTEXT_SEC);
+  if (!window.anchors.length) return { frames: window.frames, inPlay: undefined };
   const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
   const inPlay = inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {
     hidden: new Set(run.hiddenTracks),
@@ -57,11 +59,14 @@ export async function loadInPlay(
     sceneCuts: run.sceneCuts,
   });
   const out = new Map<number, Set<number>>();
+  const frames: TrackingFrame[] = [];
   for (const [k, f] of window.frames.entries()) {
+    if (f.t < fromT || f.t > toT) continue;
+    frames.push(f);
     const set = inPlay[k];
-    if (set && f.t >= fromT && f.t <= toT) out.set(f.t, set);
+    if (set) out.set(f.t, set);
   }
-  return out;
+  return { frames, inPlay: out };
 }
 
 /** Each run's off-field tracks, while its anchors and hidden tracks stay the same: reading every frame takes seconds. */

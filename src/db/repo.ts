@@ -53,6 +53,7 @@ import {
   type TrackingRunInfo,
 } from "@/tracking/types";
 import type { Db } from "./connect";
+import { createChunkReader } from "./tracking-chunks";
 import {
   accounts,
   authRateLimits,
@@ -181,12 +182,10 @@ const toRunInfo = (r: RunInfoRow, summary: RunSummary): TrackingRunInfo => ({
 });
 
 /**
- * A run's `tracks` and `header` never change after import (a new upload is a new row), so a warm server keeps
+ * Track ends, headers and chunk boundaries never change after import (a new upload is a new row), so a warm server keeps
  * the last few instead of reading megabytes of JSON on every request.
  */
 const RUN_CACHE_SIZE = 10;
-const tracksCache = new Map<string, Promise<TrackEnds[]>>();
-const headerCache = new Map<string, Promise<Record<string, unknown>>>();
 
 function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
@@ -197,7 +196,9 @@ function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Prom
   }
   const value = load();
   cache.set(key, value);
-  value.catch(() => cache.delete(key));
+  value.catch(() => {
+    if (cache.get(key) === value) cache.delete(key);
+  });
   while (cache.size > RUN_CACHE_SIZE) cache.delete(cache.keys().next().value!);
   return value;
 }
@@ -455,6 +456,16 @@ const toClip = (r: ClipRow, playerIds: string[]): Clip => ({
 });
 
 export function createRepo(db: Db) {
+  const tracksCache = new Map<string, Promise<TrackEnds[]>>();
+  const headerCache = new Map<string, Promise<Record<string, unknown>>>();
+  type ChunkRange = Pick<typeof trackingChunks.$inferSelect, "index" | "startT" | "endT">;
+  const ranges = new Map<string, Promise<ChunkRange[]>>();
+  const readChunks = createChunkReader(async (runId, indexes) =>
+    db.select({ index: trackingChunks.index, data: trackingChunks.data })
+      .from(trackingChunks)
+      .where(and(eq(trackingChunks.runId, runId), inArray(trackingChunks.index, indexes))),
+  );
+
   /** Work out and store the summary of a run imported before `tracking_runs.summary` existed. */
   async function fillSummary(runId: string): Promise<RunSummary> {
     const [row] = await db
@@ -848,17 +859,17 @@ export function createRepo(db: Db) {
       picks: Record<string, number | { playerId: string }>;
       receiverPicks: Record<string, string | null>;
     }> {
-      const [row] = await db
-        .select({
-          header: trackingRuns.header,
+      // The flights never change, but the coach can change the picks at any time.
+      const [header, [row]] = await Promise.all([
+        repo.getTrackingHeader(runId),
+        db.select({
           drafted: trackingRuns.draftedFlights,
           picks: trackingRuns.throwerPicks,
           receiverPicks: trackingRuns.receiverPicks,
-        })
-        .from(trackingRuns)
-        .where(eq(trackingRuns.id, runId));
+        }).from(trackingRuns).where(eq(trackingRuns.id, runId)),
+      ]);
       return row
-        ? { flights: discFlights(row.header), drafted: row.drafted, picks: row.picks, receiverPicks: row.receiverPicks }
+        ? { flights: discFlights(header), ...row }
         : { flights: [], drafted: [], picks: {}, receiverPicks: {} };
     },
 
@@ -1357,12 +1368,16 @@ export function createRepo(db: Db) {
 
     /** Frames with fromT <= t <= toT (file time), read from only the chunks that overlap. */
     async trackingFrames(runId: string, fromT: number, toT: number): Promise<TrackingFrame[]> {
-      const rows = await db
-        .select({ data: trackingChunks.data })
-        .from(trackingChunks)
-        .where(and(eq(trackingChunks.runId, runId), gt(trackingChunks.endT, fromT), lte(trackingChunks.startT, toT)))
-        .orderBy(asc(trackingChunks.index));
-      return rows.flatMap((r) => readChunk(r.data)).filter((f) => f.t >= fromT && f.t <= toT);
+      // Import windows can have gaps or a nonzero start. Use their actual boundaries, in index order.
+      const manifest = await cached(ranges, runId, async () =>
+        db.select({ index: trackingChunks.index, startT: trackingChunks.startT, endT: trackingChunks.endT })
+          .from(trackingChunks)
+          .where(eq(trackingChunks.runId, runId))
+          .orderBy(asc(trackingChunks.index)),
+      );
+      const indexes = manifest.filter((r) => r.endT > fromT && r.startT <= toT).map((r) => r.index);
+      const chunks = await readChunks(runId, indexes);
+      return chunks.flatMap((data) => data ? readChunk(data).filter((f) => f.t >= fromT && f.t <= toT) : []);
     },
 
     async listSections(filmId: string): Promise<Section[]> {

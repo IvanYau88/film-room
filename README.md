@@ -467,6 +467,11 @@ A run from either source is used the same way:
    Goals are kept per film in YouTube time (`film_goals`), so they survive a new tracking. A coach sees them read-only, and **Goals and assists** in Stats counts them per player with the score, leaving out End zone drill sections.
 
 Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player, `tracking_thumbs` with each track's picture strip, `track_rejections` with the coach's "Not them" answers; disc flights stay in the run's stored header). Importing again replaces the run; the coach's names move with it (below).
+
+To reduce Supabase traffic, each warm server reuses compressed tracking chunks across overlapping requests and shares reads already in progress (`src/db/tracking-chunks.ts`).
+The cache holds up to 32 MiB or 1,024 chunks per server, whichever comes first.
+A new run gets its own ID. Labels, field anchors and throw corrections are still read separately, and every request still checks access.
+A cold server or a jump to an evicted window reads the data again.
 An upload in progress is staged in `tracking_uploads` and `tracking_upload_chunks` and deleted once finished; one left unfinished is discarded when the film's next upload starts, or after a day when any upload starts.
 Not yet built: the vision hint provider.
 
