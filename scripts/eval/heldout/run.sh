@@ -17,10 +17,10 @@ if [ ! -s $W/clip.ok ]; then
   log "converted $(du -h $W/clip.mp4 | cut -f1)"
 fi
 if [ ! -f $W/track.ok ]; then
-  log "tracking"; rm -rf $W/out
+  log "tracking"; pkill -f "film_room_tracker|cuda.sh track"; sleep 5; nvidia-smi --query-gpu=memory.used --format=csv,noheader; rm -rf $W/out
   ( while sleep 60; do log "track: $(tr '\r' '\n' < $W/track.log | tail -1 | cut -c1-160)"; done ) & P=$!
   bash "$TRACKER/scripts/cuda.sh" track $W/clip.mp4 -o $W/out --youtube-id yv3wWQ39r0U --offset $START --profile drone-day --variant large \
-    --set tracker.process_fps=30 --set tiling.min_scale=1.0 --set disc.enabled=true --end 330 > $W/track.log 2>&1 && touch $W/track.ok
+    --set tracker.process_fps=30 --set tiling.min_scale=1.0 --set disc.enabled=true --end 300 --fresh > $W/track.log 2>&1 && touch $W/track.ok
   kill $P; tail -3 $W/track.log | cut -c1-300
 fi
 [ -f $W/track.ok ] || { log "tracking failed"; tail -15 $W/track.log | cut -c1-300; exit 1; }
