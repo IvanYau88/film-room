@@ -187,6 +187,7 @@ const toRunInfo = (r: RunInfoRow, summary: RunSummary): TrackingRunInfo => ({
 const RUN_CACHE_SIZE = 10;
 const tracksCache = new Map<string, Promise<TrackEnds[]>>();
 const headerCache = new Map<string, Promise<Record<string, unknown>>>();
+const flightsCache = new Map<string, Promise<TrackingDiscFlight[]>>();
 
 function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
@@ -848,17 +849,22 @@ export function createRepo(db: Db) {
       picks: Record<string, number | { playerId: string }>;
       receiverPicks: Record<string, string | null>;
     }> {
-      const [row] = await db
-        .select({
-          header: trackingRuns.header,
-          drafted: trackingRuns.draftedFlights,
-          picks: trackingRuns.throwerPicks,
-          receiverPicks: trackingRuns.receiverPicks,
-        })
-        .from(trackingRuns)
-        .where(eq(trackingRuns.id, runId));
+      // Only the flights are read out of the header, which holds every track's looks too (megabytes on a game).
+      const [flights, [row]] = await Promise.all([
+        cached(flightsCache, runId, async () => {
+          const [found] = await db
+            .select({ flights: sql<TrackingDiscFlight[] | null>`${trackingRuns.header}->'disc'->'flights'` })
+            .from(trackingRuns)
+            .where(eq(trackingRuns.id, runId));
+          return found?.flights ?? [];
+        }),
+        db
+          .select({ drafted: trackingRuns.draftedFlights, picks: trackingRuns.throwerPicks, receiverPicks: trackingRuns.receiverPicks })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId)),
+      ]);
       return row
-        ? { flights: discFlights(row.header), drafted: row.drafted, picks: row.picks, receiverPicks: row.receiverPicks }
+        ? { flights, drafted: row.drafted, picks: row.picks, receiverPicks: row.receiverPicks }
         : { flights: [], drafted: [], picks: {}, receiverPicks: {} };
     },
 
