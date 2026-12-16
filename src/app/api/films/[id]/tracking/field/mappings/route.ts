@@ -38,7 +38,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const start = toFileTime(from, offset), end = toFileTime(to, offset);
   const pad = rings ? IN_PLAY_CONTEXT_SEC : 0;
   const [window, header, tracks, labels] = await Promise.all([
-    loadFieldWindow(repo, run, Math.max(0, start - pad), end + pad),
+    loadFieldWindow(repo, run, start, end, pad),
     repo.getTrackingHeader(run.id),
     rings ? repo.getTrackEnds(run.id) : [],
     rings ? repo.listTrackLabels(run.id) : [],

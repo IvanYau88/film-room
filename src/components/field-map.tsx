@@ -202,6 +202,8 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
     let stopped = false;
     let lastDraw = -Infinity;
     let lastT = NaN;
+    let lastWindow = NaN;
+    let nextCheck = 0;
     const want = (start: number) => {
       if (start < 0 || got.has(start) || loading.has(start)) return;
       loading.add(start);
@@ -209,7 +211,7 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
         .then((w) => {
           if (stopped) return;
           got.set(start, w);
-          const far = [...got.keys()].sort((a, b) => Math.abs(a - start) - Math.abs(b - start)).slice(KEEP_WINDOWS);
+          const far = [...got.keys()].sort((a, b) => Math.abs(a - lastWindow) - Math.abs(b - lastWindow)).slice(KEEP_WINDOWS);
           for (const k of far) got.delete(k);
           setLoaded({ key, windows: new Map(got) });
         })
@@ -223,8 +225,13 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
       clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
       const now = clock.timeAt(ms);
       const start = Math.floor(now / WINDOW_SEC) * WINDOW_SEC;
-      want(start);
-      want(start + WINDOW_SEC);
+      // A failed request must not be retried on every animation frame.
+      if (start !== lastWindow || ms >= nextCheck) {
+        lastWindow = start;
+        nextCheck = ms + 5000;
+        want(start);
+        want(start + WINDOW_SEC);
+      }
       if (ms - lastDraw >= 1000 / DRAW_HZ && now !== lastT) {
         lastDraw = ms;
         lastT = now;

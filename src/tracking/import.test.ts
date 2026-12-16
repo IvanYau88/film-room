@@ -198,6 +198,29 @@ describe("tracking storage", () => {
     await handle.close();
   });
 
+  it("reads overlapping windows without sharing mutable frames or using the previous run's data", async () => {
+    const film = await repo.createFilm({ title: "Overlap", youtubeId: "overlap0000", filmedOn: "2026-10-26" });
+    const base = await prepareRun(source());
+    const chunk = (index: number, startT: number, endT: number, times: number[]) => ({
+      index, startT, endT, data: gzipSync(JSON.stringify({ frames: times.map((t, i) => ({ i, t, dets: [] })) })),
+    });
+    const run = await repo.saveTrackingRun(film.id, {
+      ...base, chunks: [chunk(0, 465, 469, [465, 468]), chunk(1, 469, 480, [469, 473]), chunk(2, 490, 495, [490])],
+    });
+    const [first, second] = await Promise.all([
+      repo.trackingFrames(run.id, 465, 469),
+      repo.trackingFrames(run.id, 469, 490),
+    ]);
+    expect(first.map((f) => f.t)).toEqual([465, 468, 469]);
+    expect(second.map((f) => f.t)).toEqual([469, 473, 490]);
+    first[2]!.t = 0;
+    expect((await repo.trackingFrames(run.id, 469, 469))[0]?.t).toBe(469);
+    expect(await repo.trackingFrames(run.id, 480, 489)).toEqual([]);
+    const next = await repo.saveTrackingRun(film.id, { ...base, chunks: [chunk(0, 465, 470, [466])] });
+    expect((await repo.trackingFrames(next.id, 465, 490)).map((f) => f.t)).toEqual([466]);
+    await repo.deleteFilm(film.id);
+  });
+
   it("stores a run, reads frames back by time, and labels tracks over time ranges", async () => {
     const film = await repo.createFilm({ title: "10-26 practice", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
     const joel = (await repo.getPlayerBySlug("joel"))!;
