@@ -62,13 +62,53 @@ export function outsideBy(field: FieldSpec, [x, y]: readonly [number, number]): 
   return Math.hypot(dx, dy);
 }
 
+/**
+ * Where one person's feet are against the lines in one mapped frame, as the bits `inPlayFromFeet` asks about.
+ * A code is one byte, so a film's worth can be kept (`field-cache.ts`) without the boxes or the mappings.
+ */
+export const FOOT = {
+  /** The feet map to a point of the field's plane; without it the person is not judged in this frame. */
+  mapped: 1,
+  /** Inside the lines. */
+  inside: 2,
+  /** Within `IN_PLAY_MARGIN_M` of the lines (inside counts). */
+  near: 4,
+  /** Within `MAX_EXCURSION_M` of the lines (inside counts). */
+  reach: 8,
+  /** At least `DEEP_M` inside the lines. */
+  deep: 16,
+} as const;
+
+/** One frame's people for `inPlayFromFeet`: every box of the frame in its order, with its code. */
+export interface FrameFeet {
+  t: number;
+  ids: ArrayLike<number>;
+  codes: ArrayLike<number>;
+}
+
+/** The code of a box in a frame mapped onto `field` (`FOOT`). */
+export function footCode(mapping: FrameMapping, field: FieldSpec, box: readonly [number, number, number, number]): number {
+  const p = apply(mapping.homography, feet(box));
+  if (!p) return 0;
+  const out = outsideBy(field, p);
+  return (
+    FOOT.mapped |
+    (out === 0 ? FOOT.inside : 0) |
+    (out <= IN_PLAY_MARGIN_M ? FOOT.near : 0) |
+    (out <= MAX_EXCURSION_M ? FOOT.reach : 0) |
+    (insideBy(field, p) >= DEEP_M ? FOOT.deep : 0)
+  );
+}
+
+/** Everyone in a mapped frame with their code. */
+export function frameFeet(frame: TrackingFrame, mapping: FrameMapping, field: FieldSpec): FrameFeet {
+  return { t: frame.t, ids: frame.dets.map((d) => d.track_id), codes: frame.dets.map((d) => footCode(mapping, field, d.box)) };
+}
+
 interface Sample {
   k: number;
   t: number;
-  /** Metres outside the lines. */
-  out: number;
-  /** At least `DEEP_M` inside the lines. */
-  deep: boolean;
+  code: number;
 }
 
 const shotOf = (cuts: readonly number[], t: number) => {
@@ -85,23 +125,34 @@ export function inPlayByFrame(
   frames: readonly TrackingFrame[],
   mappings: readonly (FrameMapping | null)[],
   fieldFor: (mapping: FrameMapping) => FieldSpec | null,
+  options: InPlayOptions = {},
+): (Set<number> | null)[] {
+  return inPlayFromFeet(
+    frames.map((frame, k) => {
+      const m = mappings[k];
+      const field = m ? fieldFor(m) : null;
+      return m && field ? frameFeet(frame, m, field) : null;
+    }),
+    options,
+  );
+}
+
+/** `inPlayByFrame` from each frame's codes (null: a frame with no field mapping), in time order. */
+export function inPlayFromFeet(
+  frames: readonly (FrameFeet | null)[],
   { hidden, named, sceneCuts = [], maxOnField = MAX_ON_FIELD, teams }: InPlayOptions = {},
 ): (Set<number> | null)[] {
   // Each track's mapped samples, in time order.
   const samples = new Map<number, Sample[]>();
-  const judged: boolean[] = frames.map(() => false);
   for (const [k, frame] of frames.entries()) {
-    const m = mappings[k];
-    const field = m ? fieldFor(m) : null;
-    if (!m || !field) continue;
-    judged[k] = true;
-    for (const det of frame.dets) {
-      if (hidden?.has(det.track_id)) continue;
-      const p = apply(m.homography, feet(det.box));
-      if (!p) continue;
-      const list = samples.get(det.track_id) ?? [];
-      list.push({ k, t: frame.t, out: outsideBy(field, p), deep: insideBy(field, p) >= DEEP_M });
-      samples.set(det.track_id, list);
+    if (!frame) continue;
+    for (let d = 0; d < frame.ids.length; d++) {
+      const trackId = frame.ids[d]!;
+      const code = frame.codes[d]!;
+      if (hidden?.has(trackId) || !(code & FOOT.mapped)) continue;
+      const list = samples.get(trackId) ?? [];
+      list.push({ k, t: frame.t, code });
+      samples.set(trackId, list);
     }
   }
 
@@ -115,19 +166,19 @@ export function inPlayByFrame(
     const nextIn: number[] = [];
     let last = -Infinity;
     for (const s of list) {
-      if (s.out === 0) last = s.t;
+      if (s.code & FOOT.inside) last = s.t;
       prevIn.push(last);
     }
     let next = Infinity;
     for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i]!.out === 0) next = list[i]!.t;
+      if (list[i]!.code & FOOT.inside) next = list[i]!.t;
       nextIn[i] = next;
     }
     // Seconds deep inside the field, summed in time order, to ask "deep enough near this moment?" quickly.
     const deepSum: number[] = [0];
     for (const [i, s] of list.entries()) {
       const dt = i + 1 < list.length ? Math.min(list[i + 1]!.t - s.t, 1) : 0;
-      deepSum.push(deepSum[i]! + (s.deep ? dt : 0));
+      deepSum.push(deepSum[i]! + (s.code & FOOT.deep ? dt : 0));
     }
     let lo = 0;
     let hi = 0;
@@ -138,9 +189,9 @@ export function inPlayByFrame(
       const before = s.t - prevIn[i]!;
       const after = nextIn[i]! - s.t;
       const inPlay =
-        s.out === 0 ||
-        (s.out <= MAX_EXCURSION_M && before + after <= STEP_OUT_SEC) ||
-        (s.out <= IN_PLAY_MARGIN_M && Math.min(before, after) <= STEP_OUT_SEC);
+        (s.code & FOOT.inside) !== 0 ||
+        ((s.code & FOOT.reach) !== 0 && before + after <= STEP_OUT_SEC) ||
+        ((s.code & FOOT.near) !== 0 && Math.min(before, after) <= STEP_OUT_SEC);
       if (!inPlay) continue;
       playing[s.k]!.add(trackId);
       const dt = i + 1 < list.length ? Math.min(list[i + 1]!.t - s.t, 1) : 0;
@@ -150,7 +201,7 @@ export function inPlayByFrame(
   }
 
   return frames.map((frame, k) => {
-    if (!judged[k]) return null;
+    if (!frame) return null;
     const here = playing[k]!;
     if (here.size <= maxOnField) return here;
     const shot = shotOf(sceneCuts, frame.t);
@@ -188,15 +239,24 @@ export interface TrackInPlay {
 
 /** Per track, from `inPlayByFrame`'s answer for each frame (null frames cannot be judged and are skipped). */
 export function trackInPlay(frames: readonly TrackingFrame[], inPlay: readonly (Set<number> | null)[]): Map<number, TrackInPlay> {
+  return feetInPlay(
+    frames.map((f) => f.dets.map((d) => d.track_id)),
+    inPlay,
+  );
+}
+
+/** `trackInPlay` from each frame's track ids alone (every box of the frame, in its order). */
+export function feetInPlay(ids: readonly ArrayLike<number>[], inPlay: readonly (Set<number> | null)[]): Map<number, TrackInPlay> {
   const out = new Map<number, TrackInPlay>();
-  for (const [k, frame] of frames.entries()) {
+  for (const [k, frame] of ids.entries()) {
     const set = inPlay[k];
     if (!set) continue;
-    for (const det of frame.dets) {
-      const c = out.get(det.track_id) ?? { mapped: 0, inPlay: 0 };
+    for (let d = 0; d < frame.length; d++) {
+      const id = frame[d]!;
+      const c = out.get(id) ?? { mapped: 0, inPlay: 0 };
       c.mapped++;
-      if (set.has(det.track_id)) c.inPlay++;
-      out.set(det.track_id, c);
+      if (set.has(id)) c.inPlay++;
+      out.set(id, c);
     }
   }
   return out;
