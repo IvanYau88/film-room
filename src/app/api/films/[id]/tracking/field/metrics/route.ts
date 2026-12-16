@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { detectCuts, possessionFromFlights } from "@/tracking/cuts";
-import { throwsOnField } from "@/tracking/field-map";
+import { fullyMapped, throwsOnField } from "@/tracking/field-map";
+import { cardRuns } from "@/tracking/game-view";
 import { fieldMetrics } from "@/tracking/field-metrics";
 import { matchups, namer } from "@/tracking/matchups";
 import { loadFieldWindow, windowField } from "@/tracking/field-load";
 import { inPlayByFrame, onlyInPlay } from "@/tracking/in-play";
 import { anchorField } from "@/tracking/field";
 import { requireCoach } from "@/tracking/server";
-import { trackTeams } from "@/tracking/teams";
+import { sides, trackTeams } from "@/tracking/teams";
 import { toFileTime } from "@/tracking/schema";
 import type { TrackLabel } from "@/tracking/labels";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
@@ -51,19 +52,28 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
       hidden: new Set(run.hiddenTracks),
       named: new Set(labels.map((l) => l.trackId)),
       sceneCuts: run.sceneCuts,
+      teams: sides(teams, run.opponentTracks),
     }),
   );
   const field = windowField(window);
   const hidden = new Set(run.hiddenTracks);
-  const metrics = fieldMetrics({
+  const input = {
     frames: playing,
     mappings: window.mappings,
     field,
     teams,
     hidden,
     frameSize: { width: run.width, height: run.height },
-  });
+  };
   const nameAt = namer(labels);
+  const cards = url.searchParams.get("cards") === "1";
+  const fieldThrows = throwsOnField(cards || url.searchParams.has("analytics") ? disc.flights.filter(f =>
+    f.first_t >= fromT && f.last_t <= toT && !run.sceneCuts.some(t=>t>f.first_t && t<=f.last_t) &&
+    fullyMapped(f,playing,window.mappings,field)
+  ) : disc.flights, playing, window.mappings, field);
+  // Cards need no matchups, cut detection or team control grids.
+  if (cards) return NextResponse.json({ runId: run.id, field: field.id, fieldThrows, runs: cardRuns(input, nameAt, offset) });
+  const metrics = fieldMetrics(input);
   const cuts = new Map<string, { n: number; graded: number; onTime: number }>();
   for (const c of detectCuts({
     frames: playing,
@@ -84,7 +94,8 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   return NextResponse.json({
     matchups: matchups(metrics.samples, nameAt),
     cuts: [...cuts].map(([playerId, count]) => ({ playerId, ...count })),
-    fieldThrows: throwsOnField(disc.flights, playing, window.mappings, field),
+    runId: run.id,
+    fieldThrows,
     field: field.id,
     ...metrics,
     players: metrics.players.map((p) => ({ ...p, playerId: namedOver(labels, p.trackId, fromT, toT) })),

@@ -65,8 +65,8 @@ const { values } = parseArgs({
     "sets-off-field": { type: "string", default: "on" },
     // Link settings over the run's own (`LinkParams`), as JSON: to try a look model before the app has it.
     links: { type: "string" },
-    // Which track the coach names by hand: "gain" (the most film its name brings, as the queue orders them) or
-    // "longest" in the point (the app before #162).
+    // Which track the coach names by hand: "gain" (the most film its name brings, as the queue orders them),
+    // "longest" in the point (the app before #162), or "queue" ("Name players" kept to the point, box chosen by the app).
     hand: { type: "string", default: "gain" },
     // Who was there: "named" is every team player the coach named in the film (attendance), "named+N" the same
     // plus N roster players who were not there (a checklist is never perfect; picked with --seed). Candidate
@@ -96,6 +96,13 @@ const { values } = parseArgs({
     "swaps-dir": { type: "string" },
     // How "Name everyone here" picks its moment: "busiest" (the app's) or "gain".
     "set-moment": { type: "string", default: "busiest" },
+    // "Yes to all" of a point's single-name suggestions, one click and one per wrong one unticked.
+    "suggest-batch": { type: "boolean", default: false },
+    // A wrong "Name everyone here" pick changed to the right player in its row (two clicks) instead of turned down.
+    "set-fix": { type: "boolean", default: false },
+    // Leave tracks whose ends look this many times the end-look bound apart out of sets and "Yes to all".
+    "drift-guard": { type: "string", default: "off" },
+    "drift-review": { type: "string", default: "off" },
   },
 });
 const baselinePath = values.baseline ?? (values.film === "bbq" ? "scripts/naming-check.baseline.json" : `scripts/naming-check.baseline-${values.film}.json`);
@@ -207,7 +214,11 @@ const run = (budget: number) =>
     offField,
     setsSkipOffField: values["sets-off-field"] !== "off",
     opponentTracks,
-    handPick: values.hand === "gain" ? "gain" : "longest",
+    handPick: values.hand === "gain" || values.hand === "queue" ? values.hand : "longest",
+    suggestBatch: values["suggest-batch"],
+    setFix: values["set-fix"],
+    driftGuard: values["drift-guard"] === "off" ? null : Number(values["drift-guard"]),
+    driftReview: values["drift-review"] === "off" ? null : (([c, b]) => ({ clicks: Number(c), bar: Number(b ?? 1) }))(values["drift-review"].split(",")),
     setMaxPicks: setPicks,
     present,
     lines,

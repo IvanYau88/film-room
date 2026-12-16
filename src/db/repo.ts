@@ -64,6 +64,7 @@ import {
   filmSections,
   filmGoals,
   filmStatLogs,
+  filmAnalytics,
   detectorChecks,
   films,
   playerSummaries,
@@ -579,9 +580,17 @@ export function createRepo(db: Db) {
       return row ? toFilm(row) : null;
     },
 
-    async createFilm(data: { title: string; youtubeId: string; filmedOn: string }): Promise<Film> {
-      const [row] = await db.insert(films).values(data).returning();
-      return toFilm(row!);
+    async createFilm(data: { title: string; youtubeId: string; filmedOn: string }, startSec = 0): Promise<Film> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.insert(films).values(data).returning();
+        if (startSec > 0) {
+          await tx.insert(filmAnalytics).values({
+            filmId: row!.id, revision: 1,
+            review: { start: startSec, season: data.filmedOn.slice(0,4), lightAttacks: "unknown", edits: [] },
+          });
+        }
+        return toFilm(row!);
+      });
     },
 
     async updateFilm(
@@ -1391,6 +1400,31 @@ export function createRepo(db: Db) {
     },
 
     /** The film's UltiAnalytics log as the admin lined it up, if any (`src/tracking/stat-log.ts`). */
+    async getAnalytics(filmId: string) {
+      const [row] = await db.select().from(filmAnalytics).where(eq(filmAnalytics.filmId, filmId));
+      return row ?? null;
+    },
+
+    async seasonReviews(season: string, except: string) {
+      return db.select({ review: filmAnalytics.review, runId: trackingRuns.id })
+        .from(filmAnalytics).leftJoin(trackingRuns, eq(trackingRuns.filmId, filmAnalytics.filmId))
+        .where(and(ne(filmAnalytics.filmId, except), sql`${filmAnalytics.review}->>'season' = ${season}`));
+    },
+
+    async saveAnalytics(filmId: string, runId: string, revision: number, review: import("@/tracking/analytics").Review) {
+      return db.transaction(async (tx) => {
+        const [current] = await tx.select({ id: trackingRuns.id }).from(trackingRuns)
+          .where(eq(trackingRuns.filmId, filmId)).for("update");
+        if (current?.id !== runId) return false;
+        const values = { revision: revision + 1, review };
+        const saved = revision === 0
+          ? await tx.insert(filmAnalytics).values({ filmId, ...values }).onConflictDoNothing().returning({ id: filmAnalytics.filmId })
+          : await tx.update(filmAnalytics).set(values)
+              .where(and(eq(filmAnalytics.filmId, filmId), eq(filmAnalytics.revision, revision))).returning({ id: filmAnalytics.filmId });
+        return saved.length === 1;
+      });
+    },
+
     async getStatLog(filmId: string): Promise<SavedLog | null> {
       const [row] = await db.select().from(filmStatLogs).where(eq(filmStatLogs.filmId, filmId));
       return row ? { game: row.game, team: row.team, names: row.names, spans: row.spans } : null;

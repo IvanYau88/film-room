@@ -119,6 +119,60 @@ test("review screen and every tab", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("game stats keep a cutoff and a manual play across reloads, and a goal there is a goal mark", async ({page}) => {
+  const errors=watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab",{name:"Stats"}).click();
+  const panel=page.locator("[data-analytics]");
+  await expect(panel.getByRole("heading",{name:"Game analytics"})).toBeVisible();
+  await panel.getByRole("button",{name:/Add at/}).click();
+  await panel.getByLabel("Throwing team").selectOption("A");
+  await panel.getByRole("combobox",{name:"Outcome",exact:true}).selectOption("goal");
+  await panel.getByRole("button",{name:"Save play"}).click();
+  await expect(panel.getByText("1 – 0",{exact:true})).toBeVisible();
+  const marks=await (await page.request.get(`/api/films/${seed.filmId}/goals`)).json();
+  expect(marks.goals.filter((g:{source:string})=>g.source==="added")).toHaveLength(1);
+  await panel.getByText("Game start, direction and season").click();
+  await panel.getByRole("textbox",{name:"Game start",exact:true}).fill("0:05");
+  await panel.getByRole("button",{name:"Save settings"}).click();
+  await expect(panel.getByText(/Provisional from 0:05/)).toBeVisible();
+  await page.reload();
+  await settle(page);
+  await page.getByRole("tab",{name:"Stats"}).click();
+  await expect(panel.getByText(/Provisional from 0:05/)).toBeVisible();
+  await expect(panel.getByText("0 – 0",{exact:true})).toBeVisible();
+  await checkPage(page,"analytics-cutoff");
+  // Leave the goals as the later tests expect them.
+  for (const g of marks.goals.filter((g:{source:string})=>g.source==="added")) await page.request.delete(`/api/films/${seed.filmId}/goals?id=${g.id}`);
+  expect(errors).toEqual([]);
+});
+
+test("matching a shirt number in game stats names the track, as the Name tab does", async ({ page }) => {
+  const errors = watchErrors(page);
+  const kits = async () => (await (await page.request.get(`/api/films/${seed.filmId}/tracking/analytics`)).json()).kits as Record<string, { code: string; named: string | null; jersey: string | null }>;
+  // A track nobody named and with no number read, and a player named nowhere, so no other test's names move.
+  const [trackId, kit] = Object.entries(await kits()).find(([, k]) => !k.named && !k.jersey)!;
+  const roster = (await (await page.request.get("/api/players")).json()).players as { id: string; name: string }[];
+  const named = new Set(Object.values(await kits()).map((k) => k.named));
+  const player = roster.filter((p) => !named.has(p.id) && p.id !== seed.numberedId).at(-1)!;
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: "Stats" }).click();
+  const panel = page.locator("[data-analytics]");
+  await panel.getByText("Match a number to the roster").click();
+  await panel.getByLabel("Temporary number").selectOption(kit.code);
+  await panel.getByLabel("Roster name").selectOption({ label: player.name });
+  await panel.getByRole("button", { name: "Save name" }).click();
+  await expect(panel.getByLabel("Temporary number")).toContainText(`${kit.code} · ${player.name}`);
+  expect((await kits())[trackId]!.named).not.toBeNull();
+  // Take the name back off, as the later naming tests expect the seeded names only.
+  await panel.getByLabel("Roster name").selectOption("");
+  await panel.getByRole("button", { name: "Save name" }).click();
+  await expect(panel.getByLabel("Temporary number")).not.toContainText(`${kit.code} · ${player.name}`);
+  expect(errors).toEqual([]);
+});
+
 test("an admin finds the goals, marks one, and it counts in Stats", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
@@ -543,10 +597,10 @@ test("name a track with the keyboard only: S skips, Enter takes the first name",
 
   // S skips to the next person, and is not the review screen's "Mark start".
   for (let k = 0; k < skips; k++) {
-    await expect(panel.getByRole("heading")).toContainText(`Track ${items[k]!.trackId},`);
+    await expect(panel).toHaveAttribute("data-track", String(items[k]!.trackId));
     await page.keyboard.press("s");
   }
-  await expect(panel.getByRole("heading")).toContainText(`Track ${items[skips]!.trackId},`);
+  await expect(panel).toHaveAttribute("data-track", String(items[skips]!.trackId));
   await expect(page.getByRole("button", { name: /^Mark end/ })).not.toHaveAttribute("data-variant", "default");
 
   // Enter names them with the first name offered.
@@ -631,6 +685,32 @@ test("same name on two boxes is settled in one click", async ({ page }) => {
   await checkPage(page, "name-clashes");
   await list.getByRole("button", { name: /^Keep box from/ }).first().click();
   await expect(page.getByText("No player is named on two boxes at once.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("likely swaps name the players, never a track number", async ({ page }) => {
+  const errors = watchErrors(page);
+  // One side of the seeded crossing named, the other left unnamed, whatever earlier tests named.
+  const label = (trackId: number, playerId: string | null) =>
+    page.request.put(`/api/films/${seed.filmId}/tracking/labels`, { data: { trackId, playerId, scope: "track", atSec: 0 } });
+  expect((await label(15, null)).ok()).toBe(true);
+  expect((await label(13, seed.numberedId)).ok()).toBe(true);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Name/ }).click();
+  const summary = page.locator("summary", { hasText: "Crossings" });
+  const load = page.getByRole("button", { name: "Likely swaps in the film" });
+  await expect(async () => {
+    if (!(await load.isVisible())) await summary.click();
+    await expect(load).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await load.click();
+  const list = page.getByRole("list", { name: "Likely swaps" });
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list).not.toContainText(/track \d/i);
+  await expect(list).toContainText(`${seed.numberedName} × unnamed player`);
+  await checkPage(page, "likely-swaps");
+  expect((await label(13, null)).ok()).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -834,6 +914,20 @@ test("stats from the names so far on the coach's view of a player page", async (
   expect(errors).toEqual([]);
 });
 
+test("tactics: a shot's stacks, lanes and open players on the Throws tab", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("tab", { name: /^Throws/ }).click();
+  const panel = page.locator('details[data-fold="tactics"]');
+  await panel.getByRole("button", { name: "Whole film" }).click();
+  // The practice fixture has few throws, so either answer is right; what matters is that it answers.
+  await expect(panel.getByRole("list", { name: "Tactics" }).or(panel.getByText("Nothing to show:"))).toBeVisible();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await checkPage(page, "tactics");
+  expect(errors).toEqual([]);
+});
+
 test("the map shows everyone on a diagram of the field, in their team's colours", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
@@ -875,6 +969,89 @@ test("the map shows everyone on a diagram of the field, in their team's colours"
   await expect(map.getByRole("button", { name: /Rotate 90/ })).toContainText("90°");
   await expect(map.locator("[data-disc] circle")).toHaveAttribute("data-colour", "#facc15");
   await checkPage(page, "field-map-rotated");
+  expect(errors).toEqual([]);
+});
+
+test("the Game view puts rings, the live map and a player's card over the film", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  const cards: string[] = [];
+  page.on("request", (r) => { if (r.url().includes("/field/metrics?cards=1")) cards.push(r.url()); });
+  // A game for this test, so the score shows; a practice again at the end.
+  const setTeams = async (teams: string[]) => expect((await page.request.patch(`/api/films/${seed.filmId}`, { data: { teams } })).ok()).toBe(true);
+  await setTeams(["", "Zoo"]);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  // Space plays and pauses, so the video shows a frame of its own.
+  await page.keyboard.press(" ");
+  await expect.poll(async () => (await fakePlayers(page))[0]?.state).toBe(1);
+  await page.keyboard.press(" ");
+  await page.getByRole("button", { name: /^Game view/ }).click();
+  const game = page.getByRole("region", { name: "Game view" });
+  await expect(game).toBeVisible();
+  await settle(page);
+  const rings = game.locator("[data-ring]");
+  await expect(rings.first()).toBeVisible();
+  // Everyone's part of the field is coloured on the live map.
+  await expect(game.locator("[data-zone]").first()).toBeVisible();
+  await expect(game.getByLabel("Field control")).toContainText(/\d+%/);
+  await expect(game.getByRole("table", { name: "Team shape" })).toContainText("Width");
+  await expect(game.getByLabel("Score")).toHaveText(/Our team 0\s*–\s*Zoo 0/);
+  expect(cards).toHaveLength(0);
+  await checkPage(page, "game-view");
+  // Clicking a player on the video opens their card, and marks them on the map too.
+  await rings.filter({ has: page.locator("text") }).first().locator("rect").click();
+  const card = game.getByRole("region", { name: "Player card" });
+  await expect(card).toContainText("Distance");
+  await expect(card).not.toContainText(/track/i);
+  await expect(card.getByRole("button", { name: "So far" })).toHaveAttribute("aria-pressed", "true");
+  await expect(card).toContainText("Net thrown");
+  await card.getByRole("button", { name: "Whole film" }).click();
+  await expect(card.getByRole("img", { name: /^Heat map/ })).toBeVisible();
+  await expect(game.locator("[data-field-map] [data-followed]")).toHaveCount(1);
+  await checkPage(page, "game-view-card");
+  await card.getByRole("button", { name: "Throws" }).click();
+  await expect(card.getByRole("img", { name: /throws on the field$/ })).toBeVisible();
+  await checkPage(page, "game-view-card-throws");
+  expect(cards.length).toBeGreaterThan(0);
+  const requests = cards.length;
+  await card.getByRole("button", { name: "So far" }).click();
+  await page.keyboard.press("ArrowRight");
+  await expect(card.getByRole("button", { name: "So far" })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("ArrowLeft");
+  expect(cards).toHaveLength(requests);
+  await game.getByRole("button", { name: "Hide rings" }).click();
+  await expect(rings).toHaveCount(0);
+  await game.getByRole("button", { name: "Hide map" }).click();
+  await expect(game.locator("[data-field-map]")).toHaveCount(0);
+  await game.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(game).toHaveCount(0);
+  // The film is as it was: the same player, not loaded again.
+  expect((await fakePlayers(page)).filter((p) => !p.muted)).toHaveLength(1);
+  await page.keyboard.press("g");
+  await expect(game).toBeVisible();
+  await page.keyboard.press("g");
+  await expect(game).toHaveCount(0);
+  await setTeams([]);
+  expect(errors).toEqual([]);
+});
+
+test("on a phone with no full screen the Game view still fills the window, its panels under the video", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page);
+  // As on an iPhone, where only a video itself can go full screen.
+  await page.addInitScript(() => Object.defineProperty(Element.prototype, "requestFullscreen", { value: undefined }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("button", { name: /^Game view/ }).click();
+  const game = page.getByRole("region", { name: "Game view" });
+  await settle(page);
+  await expect(game.locator("[data-zone]").first()).toBeVisible();
+  expect(await game.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+  await game.locator("[data-field-map] [data-player]").first().click();
+  await expect(game.getByRole("region", { name: "Player card" })).toContainText("Distance");
+  await checkPage(page, "game-view-phone");
   expect(errors).toEqual([]);
 });
 
@@ -1318,7 +1495,7 @@ test("a film added with tracking ticked is queued for the helper right away", as
   const errors = watchErrors(page);
   await page.goto("/");
   await settle(page);
-  const auto = page.getByRole("checkbox", { name: "Track players as soon as a film is added" });
+  const auto = page.getByRole("checkbox", { name: "Track players and throws as soon as a film is added" });
   await auto.check();
   await page.getByLabel("Paste a YouTube link to review a film").fill("https://www.youtube.com/watch?v=aqz-KE-bpKQ");
   await page.getByText("Title and date (optional)").click();
@@ -1328,7 +1505,7 @@ test("a film added with tracking ticked is queued for the helper right away", as
   const filmId = page.url().split("/").pop()!;
   const state = await (await page.request.get(`/api/films/${filmId}/tracking/request`)).json();
   expect(state.request).not.toBeNull();
-  expect(state.request.includeThrows).toBe(false);
+  expect(state.request.includeThrows).toBe(true);
   // The choice is remembered for the next film.
   await page.goto("/");
   await settle(page);
@@ -1381,6 +1558,10 @@ test("a coach sees the film, names, map, stats and throws, without the tracking'
   }
   await page.getByRole("tab", { name: /^Map/ }).click();
   await expect(page.locator("[data-field-map]").getByRole("img", { name: /^Field map: [1-9]\d* players/ })).toBeVisible();
+  // The Game view is for watching, so a coach has it too.
+  await page.getByRole("button", { name: /^Game view/ }).click();
+  await expect(page.getByRole("region", { name: "Game view" }).locator("[data-zone]").first()).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   // Correcting who threw and caught each throw is getting the film ready too: a coach reads the throws.
   await page.getByRole("tab", { name: /^Throws/ }).click();
   const throwList = page.locator('[data-fold="throws"]');

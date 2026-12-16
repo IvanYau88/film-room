@@ -36,6 +36,7 @@ interface Props {
   version: number;
   /** Disc flights, drawn as a dot with a short trail while the disc is in the air. */
   throws?: Throw[];
+  tags?: Record<number,string>;
   /**
    * Paused, a click on a box asks who it is (naming players, an admin's work). Without it the boxes only
    * show the names, as a coach sees them: no guesses, nothing to click.
@@ -89,6 +90,7 @@ export function TrackingOverlay({
   spotlight = null,
   version,
   throws = [],
+  tags,
   onSelect,
   onHideArea,
   pending = null,
@@ -175,6 +177,7 @@ export function TrackingOverlay({
         rect={contentRect(run.width, run.height)}
         maxGapSec={0.75 / run.processFps + 0.05}
         throws={throws}
+        tags={tags}
         focusTrack={focusTrack}
         outlines={outlines}
       />
@@ -335,7 +338,7 @@ export function TrackingOverlay({
               : b.opponent
                 ? "border-white/35"
                 : "border-white/80";
-          const label = name ?? (guess ? (other ? `${guess} or ${other}?` : `${guess}?`) : null);
+          const label = name ?? (guess ? (other ? `${guess} or ${other}?` : `${guess}?`) : tags?.[b.trackId]);
           // A box at the frame's edge (a player walking in or out) keeps its tag inside the picture.
           const tagAt = x + w / 2 > 0.9 ? "right-0" : x + w / 2 < 0.1 ? "left-0" : "left-1/2 -translate-x-1/2";
           const tag = label && (
@@ -376,8 +379,8 @@ export function TrackingOverlay({
                 twice
                   ? `${name} is on two boxes here. Name the right box ${name} again to take it off the other.`
                   : name
-                  ? `${name} (track ${b.trackId})`
-                  : b.opponent ? `Opponent (track ${b.trackId})` : `Who is this? (track ${b.trackId})`}
+                  ? name
+                  : b.opponent ? "Opponent" : "Who is this?"}
               aria-label={name ? `${name}, track ${b.trackId}` : b.opponent ? `Opponent, track ${b.trackId}` : `Unnamed player, track ${b.trackId}`}
               aria-pressed={selected}
               className={`pointer-events-auto absolute rounded-[3px] border-2 ${tone} ${
@@ -417,6 +420,7 @@ function LiveBoxes({
   rect,
   maxGapSec,
   throws,
+  tags,
   focusTrack = null,
   outlines = false,
 }: {
@@ -426,16 +430,17 @@ function LiveBoxes({
   rect: { x: number; y: number; w: number; h: number };
   maxGapSec: number;
   throws: Throw[];
+  tags?: Record<number,string>;
   focusTrack?: number | null;
   /** Draw each person's outline where it has one, instead of the box. */
   outlines?: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ windows, names, throws, focusTrack, outlines });
+  const latest = useRef({ windows, names, throws, focusTrack, outlines, tags });
   useEffect(() => {
-    latest.current = { windows, names, throws, focusTrack, outlines };
-  }, [windows, names, throws, focusTrack, outlines]);
+    latest.current = { windows, names, throws, focusTrack, outlines, tags };
+  }, [windows, names, throws, focusTrack, outlines, tags]);
 
   useAnimationFrameEffect(() => {
     const canvas = canvasRef.current;
@@ -507,7 +512,7 @@ function LiveBoxes({
         } else {
           ctx.strokeRect(px, py, w * W, h * H);
         }
-        const label = name ?? (guess ? `${guess}?` : null);
+        const label = name ?? (guess ? `${guess}?` : latest.current.tags?.[b.trackId]);
         if (label) {
           const tw = ctx.measureText(label).width + 6;
           const lx = Math.min(Math.max(mid - tw / 2, 0), size.w - tw);

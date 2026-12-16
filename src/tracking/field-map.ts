@@ -6,8 +6,8 @@
  * The server sends a window of mapped positions in field metres (`buildFieldMap`), the page draws them at
  * the playing time (`playersAt`, `markPairs`, `discOnMap`).
  */
-import { apply, feet, type FieldSpec, type FrameMapping, type Mat3, type Vec2 } from "./field";
-import type { Team } from "./field-metrics";
+import { feet, mirrors, onMapPoint, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
+import { polygonArea, type Team } from "./field-metrics";
 import { MATCHUP_MAX_M } from "./matchups";
 import type { TrackingFrame } from "./schema";
 
@@ -186,6 +186,17 @@ function onMap(field: FieldSpec, [x, y]: Vec2): boolean {
   return x >= -MARGIN_M && x <= field.length + MARGIN_M && y >= -MARGIN_M && y <= field.width + MARGIN_M;
 }
 
+/** Yards gained require both ends of the flight on one calibrated stretch. */
+export function fullyMapped(f: FlightIn, frames: readonly TrackingFrame[], mappings: readonly (FrameMapping|null)[], field: FieldSpec): boolean {
+  const first = nearestMapped(frames,mappings,f.first_t);
+  const last = nearestMapped(frames,mappings,f.last_t);
+  if (first<0 || last<=first || Math.abs(frames[first]!.t-f.first_t)>.15 || Math.abs(frames[last]!.t-f.last_t)>.15) return false;
+  const origin = mappings[first]!.anchorId;
+  for (let i=first;i<=last;i++) if (mappings[i]?.anchorId !== origin) return false;
+  const path = flightOnField(f,frames,mappings,field);
+  return path[0]?.t === f.first_t && path.at(-1)?.t === f.last_t;
+}
+
 /** The mapped frame nearest file time t, within half a second; -1 when none is. */
 function nearestMapped(frames: readonly TrackingFrame[], mappings: readonly (FrameMapping | null)[], t: number): number {
   let best = -1;
@@ -194,32 +205,6 @@ function nearestMapped(frames: readonly TrackingFrame[], mappings: readonly (Fra
     if (best < 0 || Math.abs(f.t - t) < Math.abs(frames[best]!.t - t)) best = k;
   }
   return best >= 0 && Math.abs(frames[best]!.t - t) <= 0.5 ? best : -1;
-}
-
-/**
- * Whether a picture-to-field mapping turns the picture over: which sideline is "sideline 1" depends on how
- * the anchor was clicked, so some mappings are mirror images of what the camera sees. Read from the sign of
- * the mapping's local area change at the middle of the picture (picture and map both run x right, y down).
- */
-export function mirrors(h: Mat3, at: Vec2 = [0.5, 0.6]): boolean {
-  const e = 0.01;
-  const o = apply(h, at);
-  const dx = apply(h, [at[0] + e, at[1]]);
-  const dy = apply(h, [at[0], at[1] + e]);
-  if (!o || !dx || !dy) return false;
-  const a = [dx[0] - o[0], dx[1] - o[1]];
-  const b = [dy[0] - o[0], dy[1] - o[1]];
-  return a[0]! * b[1]! - a[1]! * b[0]! < 0;
-}
-
-/**
- * A picture point on the map: the field point, turned back over (across the field) when the mapping mirrors
- * the picture, so the map always has the camera's left on the left.
- */
-function onMapPoint(h: Mat3, xy: Vec2, field: FieldSpec, mirrored: boolean): Vec2 | null {
-  const at = apply(h, xy);
-  if (!at) return null;
-  return mirrored ? [at[0], field.width - at[1]] : at;
 }
 
 /** Positions in field metres of everyone in play, at most MAP_HZ a second, and the disc flights in the window. */
@@ -452,4 +437,54 @@ function toEdge(from: Vec2, a: number, { length, width }: Pick<FieldSpec, "lengt
   const tx = dx > 1e-9 ? (length - x) / dx : dx < -1e-9 ? -x / dx : Infinity;
   const ty = dy > 1e-9 ? (width - y) / dy : dy < -1e-9 ? -y / dy : Infinity;
   return Math.min(tx, ty);
+}
+
+/** Live field control from the exact polygons already drawn on the map. */
+export function zoneShares(cells: readonly { player: { team: Team }; shape: Vec2[] }[]): Record<Team, number> | null {
+  const area = { A: 0, B: 0 };
+  const seen = new Set<Team>();
+  for (const { player, shape } of cells) {
+    seen.add(player.team);
+    area[player.team] += polygonArea(shape);
+  }
+  const total = area.A + area.B;
+  return seen.size === 2 && total > 0 ? { A: area.A / total, B: area.B / total } : null;
+}
+
+/** SoccerMap's team width and length, on the unrotated field, for the players visible in each shirt group. */
+export function teamShape(players: readonly Pick<MapPlayer, "at" | "team">[], team: Team, field: Pick<FieldSpec, "length" | "width">) {
+  const points = players.filter((p) => p.team === team);
+  if (points.length < 2) return null;
+  const span = (axis: 0 | 1, limit: number) => {
+    const values = points.map(({ at }) => Math.min(limit, Math.max(0, at[axis])));
+    return Math.max(...values) - Math.min(...values);
+  };
+  return { width: span(1, field.width), depth: span(0, field.length) };
+}
+
+/**
+ * Each player's zone: the part of the field nearer to them than to anyone else, as a polygon (the Voronoi cells
+ * the space control numbers count on a grid, `spaceControl`). The field is cut, for every other player, along the
+ * line halfway between the two. Distance only: how fast anyone is running is left out.
+ */
+export function zones<P extends { at: Vec2 }>(players: readonly P[], { length, width }: Pick<FieldSpec, "length" | "width">): { player: P; shape: Vec2[] }[] {
+  // Coincident detections tie everywhere. Give the first one the zone, just as spaceControl does.
+  return players.map((player, index) => {
+    const [x, y] = player.at;
+    if (players.some((p, k) => k < index && p.at[0] === x && p.at[1] === y)) return { player, shape: [] };
+    let shape: Vec2[] = [[0, 0], [length, 0], [length, width], [0, width]];
+    for (const o of players) {
+      const [nx, ny] = [o.at[0] - x, o.at[1] - y];
+      if (o === player || (nx === 0 && ny === 0)) continue;
+      // Below zero on this player's side of the halfway line.
+      const past = (p: Vec2) => (p[0] - x - nx / 2) * nx + (p[1] - y - ny / 2) * ny;
+      shape = shape.flatMap((p, k) => {
+        const q = shape[(k + 1) % shape.length]!;
+        const [a, b] = [past(p), past(q)];
+        const keep: Vec2[] = a <= 0 ? [p] : [];
+        return a <= 0 === b <= 0 ? keep : [...keep, [p[0] + ((q[0] - p[0]) * a) / (a - b), p[1] + ((q[1] - p[1]) * a) / (a - b)] as Vec2];
+      });
+    }
+    return { player, shape };
+  });
 }

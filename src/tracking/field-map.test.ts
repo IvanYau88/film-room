@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { FIELDS, type FrameMapping } from "./field";
-import { buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, throwsOnField, markPairs, mirrors, openLanes, playersAt, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
+import { FIELDS, mirrors, type FrameMapping } from "./field";
+import { fullyMapped, buildFieldMap, discOnMap, followPath, isFollowed, LANE_RANGE_M, throwsOnField, markPairs, openLanes, playersAt, teamShape, zones, zoneShares, type MapFlight, type MapFrame, type MapPlayer } from "./field-map";
+import { hullArea, spaceControl } from "./field-metrics";
 import type { TrackingFrame } from "./schema";
 
 const field = FIELDS.wfdf;
@@ -18,6 +19,17 @@ function frame(t: number, people: [number, number, number][]): TrackingFrame {
 const p = (trackId: number, team: MapPlayer["team"], x: number, y: number): MapPlayer => ({ trackId, team, playerId: null, at: [x, y] });
 
 describe("field map", () => {
+  it("requires both flight endpoints and a continuous mapping for signed yards", () => {
+    const frames = [frame(1,[]), frame(1.5,[]), frame(2,[])];
+    const flight = {
+      flight_id: 1, first_t: 1, last_t: 2, receiver_track_id: null, thrower_track_id: null,
+      points: [{t:1,xy:[0.2,0.1] as const},{t:2,xy:[0.4,0.1] as const}],
+    };
+    expect(fullyMapped(flight,frames,[mapping,mapping,mapping],field)).toBe(true);
+    expect(fullyMapped(flight,frames,[mapping,null,mapping],field)).toBe(false);
+    expect(fullyMapped(flight,frames,[mapping,mapping,{...mapping,anchorId:"b"}],field)).toBe(false);
+    expect(fullyMapped(flight,frames,[null,mapping,mapping],field)).toBe(false);
+  });
   it("places everyone in play in field metres, at most ten times a second, on the YouTube clock", () => {
     const frames = Array.from({ length: 31 }, (_, k) => frame(k / 30, [[1, 20, 10], [2, 22, 11], [3, 50, 18], [9, 50, 90]]));
     const map = buildFieldMap({
@@ -205,5 +217,44 @@ describe("throws on the field", () => {
     expect(long!.nearLanding).toBeCloseTo(2 / 6);
     const [short] = throwsOnField([flight(2, 1, 2, 0.1, 0.3)], lined, lined.map(() => mapping), field);
     expect(short!.nearLanding).toBeNull();
+  });
+});
+
+describe("zones", () => {
+  const at = (x: number, y: number) => ({ at: [x, y] as [number, number] });
+  const size = { length: 100, width: 37 };
+
+  it("splits the field halfway between two players", () => {
+    const [a, b] = zones([at(20, 10), at(60, 10)], size);
+    expect(hullArea(a!.shape)).toBeCloseTo(40 * 37);
+    expect(hullArea(b!.shape)).toBeCloseTo(60 * 37);
+  });
+
+  it("covers the whole field once, and agrees with the space control numbers", () => {
+    const players = [[10, 5], [35, 30], [50, 18], [72, 8], [90, 33]].map(([x, y], k) => ({ ...at(x!, y!), team: k % 2 ? ("B" as const) : ("A" as const) }));
+    const cells = zones(players, size);
+    const area = (team: string) => cells.filter((c) => c.player.team === team).reduce((s, c) => s + hullArea(c.shape), 0);
+    expect(area("A") + area("B")).toBeCloseTo(3700);
+    expect(area("A") / 3700).toBeCloseTo(spaceControl(field, players)!.A, 1);
+  });
+
+  it("uses exact areas for the live shares and only counts coincident positions once", () => {
+    const a = { ...at(20, 10), team: "A" as const };
+    const b = { ...at(61, 10), team: "B" as const };
+    expect(zoneShares(zones([a, b, { ...a }], size))).toEqual({ A: .405, B: .595 });
+    expect(zoneShares(zones([b], size))).toBeNull();
+    expect(zoneShares([])).toBeNull();
+  });
+
+  it("reads width across and depth downfield, clipping the sideline and leaving unknown shirts out", () => {
+    const players = [{ ...at(20, -1), team: "A" as const }, { ...at(44, 16), team: "A" as const }, { ...at(75, 22), team: null }];
+    expect(teamShape(players, "A", size)).toEqual({ width: 16, depth: 24 });
+    expect(teamShape(players, "B", size)).toBeNull();
+    expect(teamShape(players.slice(1), "A", size)).toBeNull();
+  });
+
+  it("gives one player the whole field, and nobody none", () => {
+    expect(hullArea(zones([at(5, 5)], size)[0]!.shape)).toBeCloseTo(3700);
+    expect(zones([], size)).toEqual([]);
   });
 });

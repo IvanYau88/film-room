@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -225,13 +226,13 @@ def test_tensorrt_engine_is_built_for_whole_frames_and_cached_per_precision(
     assert opts["trt_fp16_enable"] is True
     assert opts["trt_profile_opt_shapes"] == "input:28x3x576x576"
     assert opts["trt_profile_max_shapes"] == f"input:{rfdetr.TRT_MAX_BATCH}x3x576x576"
-    assert opts["trt_engine_cache_path"].endswith("trt-cache/fp16")
+    assert Path(opts["trt_engine_cache_path"]).parts[-2:] == ("trt-cache", "fp16")
     assert det.batch_size == rfdetr.TRT_MAX_BATCH and det.info.precision == "fp16"
 
     fp32 = rfdetr.RfDetrOnnxDetector(
         "medium", tmp_path, "TensorrtExecutionProvider", "tensorrt:0", trt_fp16=False
     )
-    assert seen[-1][0][1]["trt_engine_cache_path"].endswith("trt-cache/fp32")  # type: ignore[index]
+    assert Path(seen[-1][0][1]["trt_engine_cache_path"]).parts[-2:] == ("trt-cache", "fp32")  # type: ignore[index]
     assert fp32.info.precision == "fp32"
 
 

@@ -189,7 +189,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_agent(args: argparse.Namespace) -> int:
-    from film_room_tracker.agent import Agent, SiteClient, validate_site_url
+    from dataclasses import replace
+
+    from film_room_tracker.agent import CPU_PROFILE, Agent, SiteClient, validate_site_url
 
     token = (os.environ.get("TRACKER_HELPER_TOKEN") or "").strip()
     if not token:
@@ -201,12 +203,16 @@ def cmd_agent(args: argparse.Namespace) -> int:
     if cookies and not cookies.is_file():
         raise CliError(f"no such cookies file: {cookies}")
     settings = Settings.from_env()
+    overrides = _parse_overrides(args.overrides)
+    if args.cpu:
+        settings = replace(settings, detector="yolox", device="cpu")
+        overrides = {**CPU_PROFILE, **overrides}
     agent = Agent(
         settings,
         SiteClient(validate_site_url(site), token, kinds=args.kinds.split(",")),
         poll_sec=args.poll_sec,
         cookies_file=cookies,
-        profile_overrides=_parse_overrides(args.overrides),
+        profile_overrides=overrides,
     )
     log.info("tracker %s helper (data in %s)", __version__, settings.data_dir)
     agent.run(once=args.once)
@@ -742,7 +748,8 @@ def cmd_reid(args: argparse.Namespace) -> int:
         return 2
     src = Path(args.result)
     out = Path(args.output) if args.output else src
-    header = reid.embed(src, Path(args.video), embedder, out, model_id=model_id)
+    samples = Path(args.samples) if args.samples else None
+    header = reid.embed(src, Path(args.video), embedder, out, model_id=model_id, samples_path=samples)
     looked = sum(1 for t in header["tracks"] if t.get("appearance"))
     # A film the model learned from scores too well: say so, so a held-out test film is never one.
     seen = header["video"]["sha256"] in reid.trained_on(Path(args.model))
@@ -759,6 +766,18 @@ def cmd_reid(args: argparse.Namespace) -> int:
             }
         )
     )
+    return 0
+
+
+def cmd_stitch_looks(args: argparse.Namespace) -> int:
+    from film_room_tracker.look_stitch import LookStitchParams, link_result
+
+    params = LookStitchParams(
+        max_gap_sec=args.max_gap_sec,
+        max_dist_box_h=args.max_dist_box_h,
+        max_look_distance=args.max_look_distance,
+    )
+    print(json.dumps(link_result(Path(args.result), Path(args.output), params)))
     return 0
 
 
@@ -880,16 +899,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "agent",
-        help="work the site's Track this film requests: download from YouTube, track on the GPU, upload",
+        help="work the site's Track this film requests: download from YouTube, track locally, upload",
     )
     p.add_argument("--site", help="the site's address, https://... (default TRACKER_SITE_URL)")
     p.add_argument("--poll-sec", type=float, default=20.0, help="seconds between asks for work (default 20)")
+    p.add_argument("--cpu", action="store_true", help="use YOLOX-Tiny with OpenCV on CPU instead of the GPU")
     p.add_argument("--cookies", help="a cookies.txt, for YouTube downloads that ask you to sign in")
     p.add_argument("--once", action="store_true", help="work one request, then exit")
     p.add_argument(
         "--kinds",
         default="track,field",
-        help="which requests to take: track (needs a GPU), field (Fill in this film, CPU only), "
+        help="which requests to take: track (GPU or --cpu), field (Fill in this film, CPU only), "
         "or both (default track,field)",
     )
     p.add_argument(
@@ -1154,7 +1174,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video", required=True, help="the video file the result was tracked from")
     p.add_argument("--model", required=True, help="model file from reid-train")
     p.add_argument("-o", "--output", help="write here instead of over the result directory")
+    p.add_argument("--samples", help="also save every crop's look (every 0.5 s of each track) to this .npz")
     p.set_defaults(func=cmd_reid)
+
+    p = sub.add_parser(
+        "stitch-looks",
+        help="conservatively link nearby fragments in a reid-clip result; writes new IDs and a remap file",
+    )
+    p.add_argument("result", help="result directory with reid-clip endpoint looks")
+    p.add_argument("-o", "--output", required=True, help="new output folder; the source is left unchanged")
+    p.add_argument("--max-gap-sec", type=float, default=3.0)
+    p.add_argument("--max-dist-box-h", type=float, default=1.5)
+    p.add_argument("--max-look-distance", type=float, default=0.35)
+    p.set_defaults(func=cmd_stitch_looks)
 
     p = sub.add_parser(
         "throws",

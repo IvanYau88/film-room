@@ -9,7 +9,7 @@ import socket
 import subprocess
 import threading
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -589,6 +589,33 @@ def test_a_request_with_throws_submits_the_job_with_disc_tracking_on(
         agent.service.stop()
     assert submitted and submitted[0]["disc.enabled"] is True
     assert site.json_bodies("/fail") == []
+
+
+def test_explicit_cpu_job_skips_the_gpu_and_removes_the_video(
+    tmp_path: Path, synthetic_video: Path, fake_site: tuple[FakeSite, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from film_room_tracker.detectors import yolox
+
+    site, url = fake_site
+    site.queue.append({**CLAIM, "includeThrows": True})
+    agent, downloads = make_agent(
+        tmp_path, url, video=synthetic_video, gpu=lambda _: pytest.fail("GPU was probed")
+    )
+    agent.settings = replace(agent.settings, detector="yolox", device="cpu")
+    devices = []
+
+    def track(claim: Claim, video: Path, device: str, reporter: Any) -> Path:
+        assert video.is_file() and claim.include_throws
+        devices.append(device)
+        raise AgentFailure("stop after dispatch")
+
+    monkeypatch.setattr(yolox, "checked_weights", lambda _: tmp_path)
+    monkeypatch.setattr(agent, "_track", track)
+    claim = agent.site.claim_next()
+    assert claim is not None
+    agent.handle(claim)
+    assert devices == ["cpu"]
+    assert downloads and not downloads[0].exists()
 
 
 def test_the_site_client_explains_its_refusals(fake_site: tuple[FakeSite, str]) -> None:

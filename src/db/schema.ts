@@ -113,6 +113,13 @@ export const filmStatLogs = pgTable("film_stat_logs", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 
+/** Admin-reviewed game events live on the film, independent of a replacement tracking run. */
+export const filmAnalytics = pgTable("film_analytics", {
+  filmId: uuid("film_id").primaryKey().references(() => films.id, { onDelete: "cascade" }),
+  revision: integer("revision").notNull(),
+  review: jsonb("review").$type<import("@/tracking/analytics").Review>().notNull(),
+}).enableRLS();
+
 /**
  * Frames the coach checked for training the person detector: every person in the frame boxed, the tracker's
  * misses added and its false boxes removed. In YouTube time (`t`, the tracking frame's time), so they belong to

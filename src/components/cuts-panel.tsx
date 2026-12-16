@@ -141,7 +141,7 @@ export function CutsPanel({ filmId, shot, names, onGo, onDraft }: Props) {
                   <button type="button" className="tnum font-mono text-primary underline" onClick={() => onGo(c.startT - LEAD_SEC)}>
                     {formatTime(c.startT)}
                   </button>
-                  <span className="font-medium">{c.playerId ? (names.get(c.playerId) ?? "Unknown") : `Unnamed (track ${c.trackId})`}</span>
+                  <span className="font-medium">{c.playerId ? (names.get(c.playerId) ?? "Unknown") : "Unnamed player"}</span>
                   <span className="text-xs text-muted-foreground">{cutSummary(c, units)}</span>
                   <span className="ml-auto">
                     {drafted.has(key) ? (

@@ -5,7 +5,7 @@
  * estimate; positions are smoothed on the field, not in the picture, before speeds are read.
  */
 
-import { apply, feet, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
+import { apply, feet, mirrors, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
 import type { TrackingFrame } from "./schema";
 
 export type Team = "A" | "B";
@@ -83,7 +83,7 @@ export interface MetricsInput {
   frameSize?: { width: number; height: number };
 }
 
-interface PathPoint {
+export interface PathPoint {
   t: number;
   p: Vec2;
   /** Metres of ground one pixel covers at the feet here. */
@@ -141,8 +141,11 @@ export function smoothPath(path: PathPoint[]): PathPoint[] {
   return out;
 }
 
+/** The end of each measured step or speed span, for playback-synced running totals. */
+type Reading = (t: number, metres: number, seconds: number, speed: number | null) => void;
+
 /** Distance run and top speed along a smoothed path; steps across gaps or faster than MAX_SPEED_MS are left out. */
-export function pathStats(path: PathPoint[]): {
+export function pathStats(path: PathPoint[], read?: Reading): {
   distanceM: number;
   topSpeedMs: number | null;
   mappedSec: number;
@@ -159,7 +162,9 @@ export function pathStats(path: PathPoint[]): {
     mappedSec += dt;
     if (coarse(path[k]!) || coarse(path[k - 1]!)) coarseSec += dt;
     const d = Math.hypot(path[k]!.p[0] - path[k - 1]!.p[0], path[k]!.p[1] - path[k - 1]!.p[1]);
-    if (d / dt <= MAX_SPEED_MS) distanceM += d;
+    const metres = d / dt <= MAX_SPEED_MS ? d : 0;
+    distanceM += metres;
+    read?.(path[k]!.t, metres, dt, null);
   }
   let top: number | null = null;
   let fastRuns = 0;
@@ -178,6 +183,7 @@ export function pathStats(path: PathPoint[]): {
     const dt = path[j]!.t - path[k]!.t;
     const v = Math.hypot(path[j]!.p[0] - path[k]!.p[0], path[j]!.p[1] - path[k]!.p[1]) / dt;
     if (v > MAX_SPEED_MS) continue;
+    read?.(path[j]!.t, 0, 0, v);
     if (top === null || v > top) top = v;
     if (!fast && v >= FAST_RUN_MS) {
       fast = true;
@@ -237,9 +243,9 @@ export function splitAtJumps(path: PathPoint[]): PathPoint[][] {
 }
 
 /** `pathStats` over the pieces of a path split at jumps (after dropping single-frame spikes), added up. */
-export function playerStats(path: PathPoint[]): ReturnType<typeof pathStats> & { jumps: number } {
+export function playerStats(path: PathPoint[], read?: Reading): ReturnType<typeof pathStats> & { jumps: number } {
   const pieces = splitAtJumps(dropSinglePointSpikes(path));
-  const parts = pieces.map((p) => pathStats(smoothPath(p)));
+  const parts = pieces.map((p) => pathStats(smoothPath(p), read));
   const tops = parts.map((p) => p.topSpeedMs).filter((v): v is number => v !== null);
   return {
     distanceM: parts.reduce((s, p) => s + p.distanceM, 0),
@@ -266,7 +272,11 @@ export function hullArea(points: Vec2[]): number {
     while (upper.length >= 2 && cross(upper.at(-2)!, upper.at(-1)!, p) <= 0) upper.pop();
     upper.push(p);
   }
-  const hull = [...lower.slice(0, -1), ...upper.slice(0, -1)];
+  return polygonArea([...lower.slice(0, -1), ...upper.slice(0, -1)]);
+}
+
+/** Area in square metres of a polygon with vertices in boundary order. */
+export function polygonArea(hull: readonly Vec2[]): number {
   let a = 0;
   for (let k = 0; k < hull.length; k++) {
     const p = hull[k]!;
@@ -303,7 +313,8 @@ function mean(xs: number[]): number | null {
   return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
 }
 
-export function fieldMetrics({ frames, mappings, field, teams, hidden, frameSize }: MetricsInput): FieldMetrics {
+/** Shared projection and sampling for the Stats tab and the lighter player card response. */
+export function fieldPaths({ frames, mappings, field, hidden, frameSize }: MetricsInput) {
   const paths = new Map<number, PathPoint[]>();
   const sampled: { t: number; at: Map<number, Vec2> }[] = [];
   let mapped = 0;
@@ -313,12 +324,14 @@ export function fieldMetrics({ frames, mappings, field, teams, hidden, frameSize
     if (!m) continue;
     mapped++;
     const here = new Map<number, Vec2>();
+    const mirrored = mirrors(m.homography);
     for (const det of frame.dets) {
       if (hidden?.has(det.track_id)) continue;
       const at = feet(det.box);
       const p = apply(m.homography, at);
       if (!p || !onField(field, p)) continue;
-      here.set(det.track_id, p);
+      // The way round the Map draws it (`onMapPoint`), so places add up across anchors clicked either way.
+      here.set(det.track_id, mirrored ? [p[0], field.width - p[1]] : p);
       const path = paths.get(det.track_id) ?? [];
       const res = frameSize ? groundPerPixel(m.homography, at, frameSize) : null;
       path.push(res === null ? { t: frame.t, p } : { t: frame.t, p, res });
@@ -330,6 +343,12 @@ export function fieldMetrics({ frames, mappings, field, teams, hidden, frameSize
     }
   }
 
+  return { paths, sampled, mapped };
+}
+
+export function fieldMetrics(input: MetricsInput): FieldMetrics {
+  const { frames, field, teams } = input;
+  const { paths, sampled, mapped } = fieldPaths(input);
   const players: PlayerMetrics[] = [...paths.entries()]
     .map(([trackId, path]) => ({ trackId, team: teams.get(trackId) ?? null, ...playerStats(path) }))
     .sort((a, b) => b.distanceM - a.distanceM);

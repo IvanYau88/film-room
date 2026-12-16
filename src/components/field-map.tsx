@@ -22,18 +22,21 @@ import {
   type ColourPart,
   type DotSize,
   type Layer,
+  type MapLayers,
   type MapView,
   type Others,
   type PaletteName,
 } from "./map-view";
-import { discOnMap, FOLLOW_TRAIL_SEC, followPath, isFollowed, markPairs, openLanes, playersAt, type FieldMapWindow, type Followed, type MapPlayer } from "@/tracking/field-map";
 import type { Team } from "@/tracking/field-metrics";
+import { discOnMap, FOLLOW_TRAIL_SEC, followPath, isFollowed, markPairs, openLanes, playersAt, teamShape, zones, zoneShares, type FieldMapWindow, type Followed, type MapPlayer } from "@/tracking/field-map";
 import type { TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
 import type { PlayerHandle } from "./youtube-player";
 import { storedSetting, useStoredSetting } from "./stored-setting";
 import { saveFile, textDataUrl } from "./save-file";
 import { Button } from "@/components/ui/button";
+import { useUnits } from "./units";
+import { formatDistance } from "@/lib/units";
 import { NativeSelect } from "@/components/ui/input";
 
 /** Seconds of positions per request (the route allows 30). */
@@ -85,12 +88,23 @@ const MIN_COLOUR_GAP = 60;
 
 type Rgb = [number, number, number];
 
-/** Each team's dot colour: the film's shirt colours when the tracker read two that differ, else the fixed ones. */
-export function teamColours(colors: Partial<Record<Team, Rgb>> | undefined): Record<Team, string> {
+const pickedColour = (view: MapView, part: ColourPart): string | null => {
+  const name = view.colours[part];
+  return name ? PALETTE[name].css : null;
+};
+
+/**
+ * Each team's dot colour: the coach's pick, else the film's shirt colours when the tracker read two that differ,
+ * else the fixed ones.
+ */
+export function teamColours(colors: Partial<Record<Team, Rgb>> | undefined, view: MapView): Record<Team, string> {
   const a = colors?.A;
   const b = colors?.B;
-  if (!a || !b || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < MIN_COLOUR_GAP) return { A: COLOURS.A, B: COLOURS.B };
-  return { A: `rgb(${a.join(" ")})`, B: `rgb(${b.join(" ")})` };
+  const read = a && b && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) >= MIN_COLOUR_GAP;
+  return {
+    A: pickedColour(view, "A") ?? (read ? `rgb(${a.join(" ")})` : COLOURS.A),
+    B: pickedColour(view, "B") ?? (read ? `rgb(${b.join(" ")})` : COLOURS.B),
+  };
 }
 
 interface Props {
@@ -100,6 +114,8 @@ interface Props {
   player: RefObject<PlayerHandle | null>;
   /** Changes when names, teams or the field mapping change, so positions are read again. */
   version: string;
+  /** In the Game view: the drawing alone with field control, following the player picked there. */
+  game?: { follow: Followed | null; onFollow: (who: Followed | null) => void };
 }
 
 type MapResponse = FieldMapWindow & { opponentsMarked: boolean; colors?: Partial<Record<Team, Rgb>> };
@@ -122,6 +138,14 @@ const oldFlipped = storedSetting<string[]>(
   (ids) => (ids.length ? JSON.stringify(ids) : null),
 );
 
+/** How the coach likes this film's map. */
+export function useMapView(filmId: string): [MapView, (v: MapView) => void] {
+  const [views, setViews] = useStoredSetting(viewsSetting, {});
+  const [flippedBefore] = useStoredSetting(oldFlipped, []);
+  const view = views[filmId] ?? (flippedBefore.includes(filmId) ? { ...DEFAULT_VIEW, rotation: 180 } : DEFAULT_VIEW);
+  return [view, (v) => setViews({ ...views, [filmId]: v })];
+}
+
 /** What the map draws, the same for every film in this browser (`map-view.ts`). */
 const layersSetting = storedSetting("film-room:map-layers", parseLayers, serializeLayers);
 
@@ -134,9 +158,12 @@ const LAYER_LABELS: Record<Layer, string> = {
   disc: "Disc",
   discTrail: "Disc trail",
   space: "Open space",
+  zones: "Field control",
   trail: "Followed player's path",
   lines: "Field lines",
 };
+/** What the Game view's map draws, whatever the coach picked for the Map tab. */
+const GAME_LAYERS: MapLayers = { ...DEFAULT_LAYERS, show: { ...DEFAULT_LAYERS.show, marking: false, names: false, space: false, zones: true }, others: "show", dotSize: "large" };
 const OTHERS_LABELS: Record<Others, string> = { fade: "Fade them", hide: "Hide them", show: "Show as normal" };
 const DOT_LABELS: Record<DotSize, string> = { small: "Small", medium: "Medium", large: "Large" };
 
@@ -147,21 +174,22 @@ const PART_LABELS: Record<ColourPart, string> = { A: "Team 1", B: "Team 2", disc
  * line from each player to the opponent marking them, and the disc with a short trail. Follows the video as
  * it plays, read every animation frame like the overlays.
  */
-export function FieldMap({ filmId, run, roster, player, version }: Props) {
+export function FieldMap({ filmId, run, roster, player, version, game }: Props) {
   const key = `${filmId}:${run.id}:${run.youtubeOffsetSec}:${version}`;
   // Loaded windows and a failed load belong to one key; a new key starts empty.
   const [loaded, setLoaded] = useState<{ key: string; windows: Map<number, MapResponse> }>({ key: "", windows: new Map() });
   const [failed, setFailed] = useState("");
   const [t, setT] = useState(0);
-  const [follow, setFollow] = useState<Followed | null>(null);
+  const [ownFollow, setOwnFollow] = useState<Followed | null>(null);
+  const follow = game ? game.follow : ownFollow;
+  const setFollow = game ? game.onFollow : setOwnFollow;
   const [saving, setSaving] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
   const names = useMemo(() => new Map(roster.map((p) => [p.id, p.name])), [roster]);
-  const [views, setViews] = useStoredSetting(viewsSetting, {});
-  const [flippedBefore] = useStoredSetting(oldFlipped, []);
-  const mapView: MapView = views[filmId] ?? (flippedBefore.includes(filmId) ? { ...DEFAULT_VIEW, rotation: 180 } : DEFAULT_VIEW);
-  const setView = (v: MapView) => setViews({ ...views, [filmId]: v });
-  const [layers, setLayers] = useStoredSetting(layersSetting, DEFAULT_LAYERS);
+  const [units] = useUnits();
+  const [mapView, setView] = useMapView(filmId);
+  const [ownLayers, setLayers] = useStoredSetting(layersSetting, DEFAULT_LAYERS);
+  const layers = game ? GAME_LAYERS : ownLayers;
   const { show } = layers;
   const toggle = (l: Layer) => setLayers({ ...layers, show: { ...show, [l]: !show[l] } });
   const windows = useMemo(() => (loaded.key === key ? loaded.windows : new Map<number, MapResponse>()), [loaded, key]);
@@ -222,6 +250,10 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
     for (const w of windows.values()) for (const f of w.flights) if (!seen.has(f.flightId)) seen.set(f.flightId, f);
     return [...seen.values()];
   }, [windows]);
+  // The follow menu only changes when a window or roster changes, never on a playback tick.
+  const followable = useMemo(() => game ? [] : [...new Set(frames.flatMap((f) => f.players.map((p) => p.playerId)).filter((id): id is string => id !== null))]
+    .map((id) => ({ id, name: names.get(id) ?? "Unknown" }))
+    .sort((a, b) => a.name.localeCompare(b.name)), [frames, names, game]);
   const glow = `map-glow-${useId().replace(/:/g, "")}`;
   const placed = playersAt(frames, t);
   const found = discOnMap(flights, placed, t);
@@ -240,12 +272,10 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
       ? openLanes(found.at, placed.filter((p) => p.team !== null && p.team !== holder.team).map((p) => p.at), field).map(turn)
       : null;
   const players = placed.map((p) => ({ ...p, at: turn(p.at) }));
+  const inTeams = placed.flatMap((p) => (p.team ? [{ ...p, team: p.team }] : []));
   const followed = follow ? placed.find((p) => isFollowed(p, follow)) : undefined;
   const trail = follow && show.trail ? followPath(frames, follow, t).map((piece) => piece.map(turn)) : [];
-  // Named players on the loaded stretch of map, for the follow list.
-  const followable = [...new Set(frames.flatMap((f) => f.players.map((p) => p.playerId)).filter((id): id is string => id !== null))]
-    .map((id) => ({ id, name: names.get(id) ?? "Unknown" }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const cells = show.zones ? zones(inTeams, field) : [];
   const step = (sec: number) => {
     const p = player.current;
     if (!p) return;
@@ -275,12 +305,8 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   const shownIds = new Set(drawn.map((d) => d.p.trackId));
   const fadeRest = focused && layers.others !== "show" ? FADED_OPACITY : 1;
   const dotScale = DOT_SIZES[layers.dotSize];
-  const shirts = teamColours(current.colors);
-  const picked = (part: ColourPart): string | null => {
-    const name = mapView.colours[part];
-    return name ? PALETTE[name].css : null;
-  };
-  const colours = { A: picked("A") ?? shirts.A, B: picked("B") ?? shirts.B };
+  const colours = teamColours(current.colors, mapView);
+  const picked = (part: ColourPart) => pickedColour(mapView, part);
   const discColour = picked("disc") ?? COLOURS.disc;
   const spaceColour = picked("space") ?? (holder?.team ? colours[holder.team] : "#ffffff");
   const [w, h] = viewSize(field.length, field.width, rotation);
@@ -295,121 +321,177 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   const teamLabel = (team: Team) => (ours ? (team === ours ? "Us" : "Them") : `Team ${team === "A" ? 1 : 2}`);
   const counts = { A: players.filter((p) => p.team === "A").length, B: players.filter((p) => p.team === "B").length };
 
+  const drawing = (
+    <svg
+      ref={svgRef}
+      viewBox={view}
+      className="mx-auto max-h-[55vh] w-full rounded-lg"
+      role="img"
+      aria-label={`Field map: ${drawn.length} players${disc ? ", the disc" : ""}${lanes ? ", open space" : ""}`}
+    >
+      <defs>
+        {/* A soft white halo, so dots of any shirt colour stand out on the grass. */}
+        <filter id={glow} x="-100%" y="-100%" width="300%" height="300%">
+          <feMorphology in="SourceAlpha" operator="dilate" radius="0.25" result="grown" />
+          <feGaussianBlur in="grown" stdDeviation="0.45" result="blur" />
+          <feFlood floodColor="#ffffff" floodOpacity="0.85" />
+          <feComposite in2="blur" operator="in" result="halo" />
+          <feMerge>
+            <feMergeNode in="halo" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+      </defs>
+      <rect x={-pad} y={-pad} width={w + 2 * pad} height={h + 2 * pad} fill={COLOURS.grass} />
+      {field.endzone > 0 && (
+        <>
+          <rect {...box(0, 0, field.endzone, field.width)} fill={COLOURS.endzone} />
+          <rect {...box(field.length - field.endzone, 0, field.length, field.width)} fill={COLOURS.endzone} />
+        </>
+      )}
+      {show.lines && fieldLines(field).map(([a, b]) => [turn(a), turn(b)] as const).map(([a, b], k) => (
+        <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={COLOURS.chalk} strokeWidth={0.25} />
+      ))}
+      {cells.map(({ player: p, shape }) => (
+          <polygon
+            key={p.trackId}
+            data-zone={p.team}
+            points={shape.map((pt) => turn(pt).join(",")).join(" ")}
+            fill={colours[p.team]}
+            fillOpacity={0.4}
+            stroke={COLOURS.grass}
+            strokeWidth={0.2}
+          />
+        ))}
+      {lanes && (
+        <polygon
+          data-open-space
+          opacity={fadeRest}
+          points={lanes.map(([x, y]) => `${x},${y}`).join(" ")}
+          fill={spaceColour}
+          fillOpacity={0.22}
+          stroke={spaceColour}
+          strokeOpacity={0.55}
+          strokeWidth={0.2}
+          strokeLinejoin="round"
+        />
+      )}
+      {pairs
+        .filter(([a, b]) => shownIds.has(a.trackId) && shownIds.has(b.trackId))
+        .map(([a, b]) => (
+        <line
+          key={`${a.trackId}-${b.trackId}`}
+          data-mark-pair
+          x1={a.at[0]}
+          y1={a.at[1]}
+          x2={b.at[0]}
+          y2={b.at[1]}
+          stroke="rgb(255 255 255 / 0.55)"
+          strokeWidth={0.3}
+          strokeDasharray="0.8 0.5"
+          opacity={focused && !isFollowed(a, follow) && !isFollowed(b, follow) ? fadeRest : 1}
+        />
+      ))}
+      {trail.map((piece, k) => (
+        <polyline
+          key={k}
+          data-follow-trail
+          points={piece.map(([x, y]) => `${x},${y}`).join(" ")}
+          fill="none"
+          stroke={followed?.team ? colours[followed.team] : "#ffffff"}
+          strokeOpacity={0.9}
+          strokeWidth={0.6}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ))}
+      {drawn.map(({ p, opacity }) => (
+        <Dot
+          key={p.trackId}
+          p={p}
+          opacity={opacity}
+          scale={dotScale}
+          showName={show.names || isFollowed(p, follow)}
+          colour={p.team ? colours[p.team] : COLOURS.unknown}
+          glow={glow}
+          name={p.playerId ? names.get(p.playerId) ?? null : null}
+          followed={isFollowed(p, follow)}
+          onPick={() => setFollow(isFollowed(p, follow) ? null : p.playerId ? { playerId: p.playerId } : { trackId: p.trackId })}
+        />
+      ))}
+      {disc && (
+        <g data-disc>
+          {show.discTrail && disc.trail.length > 1 && (
+            <polyline
+              points={disc.trail.map(([x, y]) => `${x},${y}`).join(" ")}
+              fill="none"
+              stroke={discColour}
+              strokeOpacity={0.6}
+              strokeWidth={0.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+          {/* Held, it sits at the holder's shoulder so their dot still shows. */}
+          <circle
+            cx={disc.at[0] + (disc.holder !== null ? 1.2 : 0)}
+            cy={disc.at[1] - (disc.holder !== null ? 1.2 : 0)}
+            r={0.7 * dotScale}
+            data-colour={discColour}
+            fill={discColour}
+            stroke="#111827"
+            strokeWidth={0.12}
+            filter={`url(#${glow})`}
+          />
+        </g>
+      )}
+    </svg>
+  );
+
+  if (game) {
+    const control = zoneShares(cells);
+    const shape = { A: teamShape(placed, "A", field), B: teamShape(placed, "B", field) };
+    return (
+      <div className="space-y-2" data-field-map>
+        {drawing}
+        <div className="flex items-center gap-2 text-xs" aria-label="Field control">
+          <ControlSide label={teamLabel("A")} share={control?.A} colour={colours.A} />
+          <span aria-hidden className="flex h-1.5 min-w-0 flex-1 gap-0.5 overflow-hidden rounded-full bg-muted">
+            {control && (
+              <>
+                <span style={{ width: `${control.A * 100}%`, background: colours.A }} />
+                <span className="flex-1" style={{ background: colours.B }} />
+              </>
+            )}
+          </span>
+          <ControlSide label={teamLabel("B")} share={control?.B} colour={colours.B} />
+        </div>
+        {(shape.A || shape.B) && (
+          <table aria-label="Team shape" className="tnum w-full text-xs">
+            <thead className="text-muted-foreground">
+              <tr><th className="text-left font-normal">In view</th><th className="text-right font-normal">Width</th><th className="text-right font-normal">Depth</th></tr>
+            </thead>
+            <tbody>
+              {(["A", "B"] as const).map((team) => (
+                <tr key={team}>
+                  <th scope="row" className="text-left font-medium">{teamLabel(team)} · {counts[team]}</th>
+                  <td className="text-right">{shape[team] ? formatDistance(shape[team].width, units) : "–"}</td>
+                  <td className="text-right">{shape[team] ? formatDistance(shape[team].depth, units) : "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="text-xs text-muted-foreground">
+          {players.length === 0 ? "The field is not mapped at this moment." : holder?.team ? `${teamLabel(holder.team)} ${teamLabel(holder.team) === "Us" || teamLabel(holder.team) === "Them" ? "have" : "has"} the disc` : "Colored by who is nearest"}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-2 px-1" data-field-map>
-      <svg
-        ref={svgRef}
-        viewBox={view}
-        className="mx-auto max-h-[55vh] w-full rounded-lg"
-        role="img"
-        aria-label={`Field map: ${drawn.length} players${disc ? ", the disc" : ""}${lanes ? ", open space" : ""}`}
-      >
-        <defs>
-          {/* A soft white halo, so dots of any shirt colour stand out on the grass. */}
-          <filter id={glow} x="-100%" y="-100%" width="300%" height="300%">
-            <feMorphology in="SourceAlpha" operator="dilate" radius="0.25" result="grown" />
-            <feGaussianBlur in="grown" stdDeviation="0.45" result="blur" />
-            <feFlood floodColor="#ffffff" floodOpacity="0.85" />
-            <feComposite in2="blur" operator="in" result="halo" />
-            <feMerge>
-              <feMergeNode in="halo" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
-        <rect x={-pad} y={-pad} width={w + 2 * pad} height={h + 2 * pad} fill={COLOURS.grass} />
-        {field.endzone > 0 && (
-          <>
-            <rect {...box(0, 0, field.endzone, field.width)} fill={COLOURS.endzone} />
-            <rect {...box(field.length - field.endzone, 0, field.length, field.width)} fill={COLOURS.endzone} />
-          </>
-        )}
-        {show.lines && fieldLines(field).map(([a, b]) => [turn(a), turn(b)] as const).map(([a, b], k) => (
-          <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={COLOURS.chalk} strokeWidth={0.25} />
-        ))}
-        {lanes && (
-          <polygon
-            data-open-space
-            opacity={fadeRest}
-            points={lanes.map(([x, y]) => `${x},${y}`).join(" ")}
-            fill={spaceColour}
-            fillOpacity={0.22}
-            stroke={spaceColour}
-            strokeOpacity={0.55}
-            strokeWidth={0.2}
-            strokeLinejoin="round"
-          />
-        )}
-        {pairs
-          .filter(([a, b]) => shownIds.has(a.trackId) && shownIds.has(b.trackId))
-          .map(([a, b]) => (
-          <line
-            key={`${a.trackId}-${b.trackId}`}
-            data-mark-pair
-            x1={a.at[0]}
-            y1={a.at[1]}
-            x2={b.at[0]}
-            y2={b.at[1]}
-            stroke="rgb(255 255 255 / 0.55)"
-            strokeWidth={0.3}
-            strokeDasharray="0.8 0.5"
-            opacity={focused && !isFollowed(a, follow) && !isFollowed(b, follow) ? fadeRest : 1}
-          />
-        ))}
-        {trail.map((piece, k) => (
-          <polyline
-            key={k}
-            data-follow-trail
-            points={piece.map(([x, y]) => `${x},${y}`).join(" ")}
-            fill="none"
-            stroke={followed?.team ? colours[followed.team] : "#ffffff"}
-            strokeOpacity={0.9}
-            strokeWidth={0.6}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        ))}
-        {drawn.map(({ p, opacity }) => (
-          <Dot
-            key={p.trackId}
-            p={p}
-            opacity={opacity}
-            scale={dotScale}
-            showName={show.names || isFollowed(p, follow)}
-            colour={p.team ? colours[p.team] : COLOURS.unknown}
-            glow={glow}
-            name={p.playerId ? names.get(p.playerId) ?? null : null}
-            followed={isFollowed(p, follow)}
-            onPick={() => setFollow(isFollowed(p, follow) ? null : p.playerId ? { playerId: p.playerId } : { trackId: p.trackId })}
-          />
-        ))}
-        {disc && (
-          <g data-disc>
-            {show.discTrail && disc.trail.length > 1 && (
-              <polyline
-                points={disc.trail.map(([x, y]) => `${x},${y}`).join(" ")}
-                fill="none"
-                stroke={discColour}
-                strokeOpacity={0.6}
-                strokeWidth={0.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            )}
-            {/* Held, it sits at the holder's shoulder so their dot still shows. */}
-            <circle
-              cx={disc.at[0] + (disc.holder !== null ? 1.2 : 0)}
-              cy={disc.at[1] - (disc.holder !== null ? 1.2 : 0)}
-              r={0.7 * dotScale}
-              data-colour={discColour}
-              fill={discColour}
-              stroke="#111827"
-              strokeWidth={0.12}
-              filter={`url(#${glow})`}
-            />
-          </g>
-        )}
-      </svg>
+      {drawing}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {(["A", "B"] as const).filter((team) => show[team === "A" ? "teamA" : "teamB"]).map((team) => (
           <span key={team} className="inline-flex items-center gap-1.5">
@@ -556,6 +638,15 @@ export function FieldMap({ filmId, run, roster, player, version }: Props) {
   );
 }
 
+function ControlSide({ label, share, colour }: { label: string; share: number | undefined; colour: string }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5">
+      <span aria-hidden className="size-2.5 rounded-full ring-1 ring-white/80" style={{ background: colour }} />
+      {label} <span className="tnum font-semibold">{share === undefined ? "–" : `${Math.round(share * 100)}%`}</span>
+    </span>
+  );
+}
+
 /** Our team, when the coach has marked the other one: the colour most named players wear. */
 function oursOf(players: readonly MapPlayer[]): Team | null {
   let a = 0;
@@ -599,7 +690,7 @@ function Dot({
       className="cursor-pointer"
       onClick={onPick}
     >
-      <title>{`${name ?? `Track ${p.trackId}`}: click to ${followed ? "stop following" : "follow"}`}</title>
+      <title>{`${name ?? "Unnamed player"}: click to ${followed ? "stop following" : "follow"}`}</title>
       {followed && <circle cx={p.at[0]} cy={p.at[1]} r={2.4 * scale} fill="none" stroke="#ffffff" strokeWidth={0.35} />}
       <circle cx={p.at[0]} cy={p.at[1]} r={1.4 * scale} fill={colour} stroke="#ffffff" strokeWidth={0.3} filter={`url(#${glow})`} />
       {first && (

@@ -1,6 +1,12 @@
 # Film Room tracker
 
 The offline player-tracking worker.
+
+## Lightweight helper
+
+Use [the Windows CPU launcher](../README.md#cpu-tracking-and-game-analytics) or set `TRACKER_DETECTOR_DIR` to a folder containing the [official YOLOX-Tiny export](https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx) and run `uv run --frozen tracker agent --cpu --site https://your-film-room.example` with a helper key in `TRACKER_HELPER_TOKEN`. The base environment includes OpenCV. The worker checks the SHA-256 digest and runs a warm-up before claiming tracking requests. There is no need to install Torch, ONNX Runtime or GPU drivers for this mode.
+
+This preset is tuned for drone film. It estimates shirt groups and samples people roughly four times per second on 30 fps video. The disc finder uses motion and the camera sees more frames than the detector. A track can split during an overlap or a cut. White hats and field lights can look like throws. Review the proposed plays before using the numbers.
 It runs once per game on the original drone video file and writes per-frame player boxes with persistent track IDs, in the tracking schema version 1 the app reads.
 It is a separate Python service with its own job API; the web app never imports it.
 
@@ -66,7 +72,7 @@ If the PC sleeps or the window is closed mid-request, the site shows that the he
 To start it with Windows, make a shortcut to the `powershell -ExecutionPolicy Bypass -File ... agent --site ...` command above (with the token set in the environment of the user account) in the Startup folder (`shell:startup`).
 Starting from WSL needs WSL to be running too, so a Windows-side shortcut is more reliable.
 
-For each request the helper:
+For each request the default GPU helper:
 
 1. Checks the graphics card first, in its own process like `tracker doctor`.
    A device check that fails, or finds only a CPU, fails the request with the reason on the review screen; it never falls back to the CPU.
@@ -172,6 +178,7 @@ FP16 is the default here too; it was checked against FP32 on ROCm, so compare on
 | `tracker retag RESULT [-o DIR] [--profile P] [--set K=V]` | Tag the people off the field again in a finished result (see [Off-field people](#off-field-people)): from its boxes only, CPU, no video, the tracks and boxes stay as they were. Writes over the folder unless `-o` names another. |
 | `tracker throws RESULT --video V [-o DIR] [--profile P] [--set disc.K=V]` | Find the disc flights and thrower candidates (see [Disc tracking](#disc-tracking-experimental)) in a result tracked without them, from the same video file and the result's own player boxes: CPU only, no detector, the tracks and boxes stay as they were. Writes over the folder unless `-o` names another. |
 | `tracker looks RESULT --video V [-o DIR]` | Add how each player looks (see [Appearance](#appearance)) to a result tracked without it, from the same video file: CPU only, no detector, the tracks and boxes stay as they were. Writes over the folder unless `-o` names another. |
+| `tracker stitch-looks RESULT -o DIR` | Conservatively link nearby fragments in a `reid-clip` result using endpoint looks and motion; writes new track IDs and `track-id-map.json` to a new folder. |
 | `tracker masks RESULT --video V -o DIR [--model small] [--near] [--max-windows N]` | Re-check crossings and breaks with SAM 2 masks and rename track tails only where the masks are sure (see [Masks at crossings](#masks-at-crossings-experimental)). GPU, experimental; writes a new folder with `masks.json`. `--model color` is a dry run with a shirt-colour stand-in. |
 | `tracker quality RESULT` | Track-quality proxies for a result (see [Choosing defaults](#choosing-defaults)), plus disc flight counts when the job looked for the disc. |
 
@@ -716,6 +723,44 @@ Mid-stride the detector sometimes draws two boxes on one player, a narrow one an
 The tracker then keeps the old track on one box, starts a new track on the other, and the old one dies, so one player becomes two tracks.
 Stitching joins such a pair when the new track starts at most `postprocess.stitch_max_overlap_sec` (0.4 s, 0 turns it off) before the old one ends and, over the frames they share, the smaller box lies on average 80% inside the other (never under 60%), with the usual size and shirt checks and ambiguity rule.
 On the night clip at 7:58 this made one track of a player who had been two (15 tracks to 14, and never more than the 14 people on the field in a frame).
+
+### CLIP-assisted tracklet linking (opt-in)
+
+`tracker reid` can add a learned CLIP look to every track after detection and tracking finish. Then
+`tracker stitch-looks RESULT -o NEW_RESULT` joins short, same-shot fragments when their boxes can continue
+through the gap and the old track's end look matches the new track's start look. It uses the existing
+unambiguous-motion rule, skips off-field tracks, and is limited to `reid-clip` results. Tracks with confident
+but nearly identical-looking opposing shirt groups are left split; when both shirt estimates are weak, the
+motion gate tightens. The source folder is never changed. The new folder includes `track-id-map.json` so
+names from old IDs can be carried over or scored:
+
+```bash
+tracker reid out/practice --video practice.mp4 --model reid-clip.pt -o out/practice-clip
+tracker stitch-looks out/practice-clip -o out/practice-linked
+tracker score-names out/practice-linked out/practice-clip naming.json
+```
+
+**Measured on the saved CLIP runs for all eight practices** (no detector or GPU rerun). The 3 s gap,
+1.5 box-height motion gate and 0.35 CLIP distance were evaluated against coach time-ranged names.
+Confident opposing shirt groups veto near-identical looks (distance at most 0.20); if both shirt estimates
+are below 0.30 confidence, the motion gate tightens to 0.30 box heights.
+
+| Film | IDF1 before → after | Switches before → after | Tracks per named player-minute before → after | Purity before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 10-21 | 0.8286 → 0.8376 | 32 → 31 | 1.588 → 1.573 | 1.0000 → 1.0000 |
+| 10-26 | 0.8695 → 0.8859 | 46 → 42 | 1.152 → 1.107 | 0.9881 → 0.9881 |
+| 10-28 | 0.8129 → 0.8232 | 47 → 43 | 1.797 → 1.756 | 1.0000 → 1.0000 |
+| 11-02 | 0.7640 → 0.7767 | 141 → 134 | 1.853 → 1.810 | 0.9788 → 0.9788 |
+| 11-04 | 0.8118 → 0.8228 | 72 → 68 | 2.411 → 2.356 | 1.0000 → 1.0000 |
+| 11-09 | 0.6617 → 0.6683 | 148 → 143 | 2.254 → 2.216 | 1.0000 → 1.0000 |
+| 11-11 | 0.7060 → 0.7110 | 417 → 413 | 2.854 → 2.838 | 0.9471 → 0.9471 |
+| 11-14 | 0.8079 → 0.8158 | 79 → 74 | 1.784 → 1.744 | 1.0000 → 1.0000 |
+| **Mean / total** | **0.7828 → 0.7927** | **982 → 948** | **1.962 → 1.925** | — |
+
+At four-decimal precision, named-track purity did not fall on any film. One 10-26 link included three
+frames labelled as a second player; it did not change the reported purity. This is an offline evaluation on
+these eight exports, not a blind future-season test. Linking changes track IDs, so use the sidecar map when
+carrying names forward. The default tracking and app flows do not apply it automatically.
 
 ### Crossings
 

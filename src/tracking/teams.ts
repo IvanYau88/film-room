@@ -31,3 +31,11 @@ export function trackTeams(
   }
   return teams;
 }
+
+/**
+ * The teams to keep seven a side with (`inPlayByFrame`), only once the coach has marked the other team: at a
+ * practice in mixed clothes one shirt group can hold most of both sides, and half of them would be dropped.
+ */
+export function sides(teams: ReadonlyMap<number, Team | null>, opponents: readonly number[]): ReadonlyMap<number, Team | null> | undefined {
+  return opponents.length ? teams : undefined;
+}

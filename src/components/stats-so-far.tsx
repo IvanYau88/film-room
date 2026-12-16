@@ -40,7 +40,7 @@ export function StatsSoFarPanel({ filmId, roster, version }: { filmId: string; r
   }
   if (!data) return null;
   return (
-    <details data-fold="stats-so-far" className="glass rounded-xl p-3 text-sm">
+    <details data-fold="stats-so-far" className="panel rounded-xl p-3 text-sm">
       <summary className="cursor-pointer font-semibold text-foreground">
         Stats so far <span className="font-normal text-muted-foreground">{soFarNote(data.namedPct)}</span>
       </summary>
@@ -81,7 +81,7 @@ export function StatsSoFarPanel({ filmId, roster, version }: { filmId: string; r
 /** On a player's page, for the coach: their numbers from the names so far in each tracked film. */
 export function PlayerSoFar({ films }: { films: FilmSoFar[] }) {
   return (
-    <section aria-label="Stats so far" className="glass mb-4 rounded-xl p-3 text-sm">
+    <section aria-label="Stats so far" className="panel mb-4 rounded-xl p-3 text-sm">
       <h2 className="font-semibold">Stats so far</h2>
       {films.length === 0 ? (
         <p className="mt-1 text-muted-foreground">Not named in any tracked film yet. Once they are, their clips, throws and catches show here.</p>

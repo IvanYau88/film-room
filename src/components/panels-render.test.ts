@@ -102,7 +102,8 @@ describe("Throws panel", () => {
   it("tells an admin to name the boxes and offers the lists; a coach only reads the throws", () => {
     const admin = render({}, []);
     expect(admin).toContain("Name the players");
-    expect(admin).toContain("track 12");
+    expect(admin).toContain("unnamed player");
+    expect(admin).not.toMatch(/track \d/i);
     const coach = render({}, [], false);
     expect(coach).not.toContain("Name the players");
     expect(coach).not.toContain("click a box");
@@ -165,7 +166,8 @@ describe("naming panel and workload shots", () => {
       );
     expect(panel(false)).toContain(">Opponent<");
     expect(panel(false)).not.toContain("Not an opponent");
-    expect(panel(true)).toContain("Track 8: opponent");
+    expect(panel(true)).toMatch(/<h2[^>]*>Opponent </);
+    expect(panel(true)).not.toMatch(/track \d/i);
     expect(panel(true)).toContain("Not an opponent");
     expect(panel(true)).not.toContain(">Opponent<");
   });

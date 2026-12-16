@@ -734,3 +734,29 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
 export function feet(box: readonly [number, number, number, number]): Vec2 {
   return [box[0] + box[2] / 2, box[1] + box[3]];
 }
+
+/**
+ * Whether a picture-to-field mapping turns the picture over: which sideline is "sideline 1" depends on how
+ * the anchor was clicked, so some mappings are mirror images of what the camera sees. Read from the sign of
+ * the mapping's local area change at the middle of the picture (picture and map both run x right, y down).
+ */
+export function mirrors(h: Mat3, at: Vec2 = [0.5, 0.6]): boolean {
+  const e = 0.01;
+  const o = apply(h, at);
+  const dx = apply(h, [at[0] + e, at[1]]);
+  const dy = apply(h, [at[0], at[1] + e]);
+  if (!o || !dx || !dy) return false;
+  const a = [dx[0] - o[0], dx[1] - o[1]];
+  const b = [dy[0] - o[0], dy[1] - o[1]];
+  return a[0]! * b[1]! - a[1]! * b[0]! < 0;
+}
+
+/**
+ * A picture point on the map: the field point, turned back over (across the field) when the mapping mirrors
+ * the picture, so the map always has the camera's left on the left.
+ */
+export function onMapPoint(h: Mat3, xy: Vec2, field: FieldSpec, mirrored: boolean): Vec2 | null {
+  const at = apply(h, xy);
+  if (!at) return null;
+  return mirrored ? [at[0], field.width - at[1]] : at;
+}
