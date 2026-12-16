@@ -2,6 +2,8 @@
 # The held-out game on a rented machine: convert, track, then print what to label. Run again after every push to
 # this branch; finished steps are skipped. Needs VIDEO (the film) and TRACKER (a checkout set up by cuda.sh).
 set -uo pipefail
+# Straight to the instance log: a pipe would hold lines back until it fills.
+[ -w /proc/1/fd/1 ] && exec > /proc/1/fd/1 2>&1
 log(){ echo "FR $(date +%H:%M:%S) $*"; }
 W=/workspace START=180 LEN=480
 if [ ! -s $W/clip.ok ]; then
