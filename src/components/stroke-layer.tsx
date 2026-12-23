@@ -16,6 +16,7 @@ import {
   type PenTool,
   type Stroke,
 } from "@/pen/strokes";
+import { fitCanvas } from "./fit-canvas";
 import type { PlayerHandle } from "./youtube-player";
 
 export interface Pen {
@@ -80,20 +81,8 @@ export function StrokeLayer({ player, strokes, pen = null, pass, view }: Props) 
     if (!canvas || !host) return null;
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-    let size = { w: 0, h: 0, dpr: 1 };
     let drawn = "";
-
-    const resize = () => {
-      const rect = host.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      size = { w: rect.width, h: rect.height, dpr };
-      canvas.width = Math.round(rect.width * dpr);
-      canvas.height = Math.round(rect.height * dpr);
-      drawn = "";
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(host);
+    const { size, stop } = fitCanvas(canvas, host, () => (drawn = ""));
 
     // When the current hold started; the player takes a moment to pause, so playing right after is not an early end.
     let hold: { since: number; until: number } | null = null;
@@ -129,7 +118,7 @@ export function StrokeLayer({ player, strokes, pen = null, pass, view }: Props) 
       ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
       drawScene(ctx, all, now, current, size.w, size.h, zoom);
     };
-    return { frame: tick, stop: () => observer.disconnect() };
+    return { frame: tick, stop };
   }, [player, view]);
 
   const position = (e: { clientX: number; clientY: number }) => {
