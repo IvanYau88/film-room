@@ -188,7 +188,7 @@ Relied on by the clip routes, the voice drafts and the throw drafts, which save 
 54. A saved range starts at 0 or later, never ends before it starts and stays inside the film to the hundredth.
     Held over 2,000 cases per run, times before 0 included.
 55. It is at least 3 s long when the film is, and saving it again gives the same range.
-    Held over 3,000 cases per run, half of them within 2 ms of 3 s long and starting on a half hundredth, and proved for every start on a 1 ms grid up to 8,000 s, for a clip marked at one instant and one exactly 3 s long.
+    Held over 3,000 cases per run, about half of them within 1 ms of 3 s long and starting on a half hundredth in the first 2 s, where the old rounding broke, and proved for every start on a 1 ms grid up to 8,000 s, for a clip marked at one instant and one exactly 3 s long.
     Was a counterexample the first generator never reached: each end was rounded after the length was checked, so 1.515 to 4.515 s came back 2.99 s long.
 
 ## Signing in (`src/auth/session.ts`, `viewer.ts`, `passwords.ts`, `src/tracking/helper-auth.ts`)

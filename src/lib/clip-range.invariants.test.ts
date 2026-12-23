@@ -23,10 +23,11 @@ describe("clampRange", () => {
   });
 
   // The hard case is a range close to the minimum whose ends sit half way between two hundredths: rounded each on
-  // its own after the length was checked, 1.515 to 4.515 s came back as 1.52 to 4.51, 2.99 s long.
+  // its own after the length was checked, 1.515 to 4.515 s came back as 1.52 to 4.51, 2.99 s long. Up to 8000 s only
+  // that start and 1.765 s broke, so the starts stay close to 0: spread over a whole film, a run hardly ever meets either.
   const nearMinimum = fc
-    .tuple(fc.integer({ min: 0, max: 1_600_000 }), fc.integer({ min: -2, max: 2 }))
-    .map(([k, ms]): [number, number] => [k / 200, (k * 5 + 3000 + ms) / 1000]);
+    .tuple(fc.integer({ min: 0, max: 200 }), fc.integer({ min: -1, max: 1 }))
+    .map(([k, ms]): [number, number] => [(2 * k + 1) / 200, ((2 * k + 1) * 5 + 3000 + ms) / 1000]);
   const anyRange = fc.oneof(fc.tuple(sec, sec), nearMinimum);
 
   it("gives at least MIN_CLIP_SECONDS whenever the film is that long, and the same range when saved again", () => {
