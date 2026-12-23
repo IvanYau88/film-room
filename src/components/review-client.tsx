@@ -75,7 +75,7 @@ import { currentItem, NamePlayers, QueueCard, type QueueState } from "./name-que
 import type { OddName } from "@/tracking/odd-names";
 import type { QueueItem } from "@/tracking/queue";
 import type { Throw } from "@/tracking/throws";
-import type { OverlayBox } from "@/tracking/types";
+import type { OverlayBox, TrackingRunInfo } from "@/tracking/types";
 import { SpeedControl, useSpeed } from "./speed-control";
 import { saveFile, textDataUrl } from "./save-file";
 import { MicButton, VoicePanel } from "./voice-panel";
@@ -480,7 +480,14 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     setShownTrack(trackId);
   };
 
-  const onNamedInBulk = useCallback(() => setLabelVersion((v) => v + 1), []);
+  /** Names or marks changed on the server: everything that reads them loads again. */
+  const namesChanged = useCallback(() => setLabelVersion((v) => v + 1), []);
+  const showMarks = (marks: Partial<Pick<TrackingRunInfo, "hiddenTracks" | "opponentTracks">>) => {
+    setTracking((t) => (t?.run ? { ...t, run: { ...t.run, ...marks } } : t));
+    namesChanged();
+  };
+  const putOpponents = (trackIds: number[], opponent: boolean) =>
+    api<{ opponentTracks: number[] }>(`/api/films/${film.id}/tracking/opponents`, { method: "PUT", body: { trackIds, opponent } });
 
   // "Not them" to the name the panel offers first: remembered for the track, then the question is asked again
   // with that name left out.
@@ -490,7 +497,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     void run(async () => {
       await api(`/api/films/${film.id}/tracking/moment`, { method: "POST", body: { names: [], notThem: [{ trackId: box.trackId, playerId }] } });
       setNotice({ text: `Not ${names.get(playerId) ?? "them"}: they will not be offered for this person again.` });
-      setLabelVersion((v) => v + 1);
+      namesChanged();
       const item = currentItem(queueRef.current);
       if (item?.trackId === box.trackId) reviewItem(item);
       else setPicked(null);
@@ -544,7 +551,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         setNotice(null);
         throw e;
       } finally {
-        setLabelVersion((v) => v + 1);
+        namesChanged();
       }
     });
   };
@@ -569,8 +576,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       });
       if (answers) void refreshQueue({});
       setPicked(null);
-      setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: res.hiddenTracks } } : t));
-      setLabelVersion((v) => v + 1);
+      showMarks({ hiddenTracks: res.hiddenTracks });
       setNotice({
         text: "Marked as not a player for the whole film.",
         actions: [
@@ -590,16 +596,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         method: "PUT",
         body: { trackIds: ids, hidden: false },
       });
-      const opp = asOpponent
-        ? await api<{ opponentTracks: number[] }>(`/api/films/${film.id}/tracking/opponents`, {
-            method: "PUT",
-            body: { trackIds: ids, opponent: true },
-          })
-        : null;
-      setTracking((t) =>
-        t?.run ? { ...t, run: { ...t.run, hiddenTracks: res.hiddenTracks, opponentTracks: opp?.opponentTracks ?? t.run.opponentTracks } } : t,
-      );
-      setLabelVersion((v) => v + 1);
+      const opp = asOpponent ? await putOpponents(ids, true) : null;
+      showMarks({ hiddenTracks: res.hiddenTracks, ...opp });
       void refreshQueue({});
       setNotice({
         text: asOpponent
@@ -617,14 +615,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     const { trackId } = picked.box;
     const answers = currentItem(queueRef.current)?.trackId === trackId;
     void run(async () => {
-      const res = await api<{ opponentTracks: number[] }>(`/api/films/${film.id}/tracking/opponents`, {
-        method: "PUT",
-        body: { trackIds: [trackId], opponent },
-      });
+      const res = await putOpponents([trackId], opponent);
       if (answers) void refreshQueue({});
       setPicked(null);
-      setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: res.opponentTracks } } : t));
-      setLabelVersion((v) => v + 1);
+      showMarks({ opponentTracks: res.opponentTracks });
       setNotice({
         text: opponent ? "Marked as the other team." : "No longer marked as the other team.",
         actions: opponent ? [{ label: "Undo", run: () => unmarkOpponent(trackId) }] : undefined,
@@ -635,12 +629,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const unmarkOpponent = (trackId: number) => {
     if (!tracking?.run) return;
     void run(async () => {
-      const res = await api<{ opponentTracks: number[] }>(`/api/films/${film.id}/tracking/opponents`, {
-        method: "PUT",
-        body: { trackIds: [trackId], opponent: false },
-      });
-      setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: res.opponentTracks } } : t));
-      setLabelVersion((v) => v + 1);
+      const res = await putOpponents([trackId], false);
+      showMarks({ opponentTracks: res.opponentTracks });
       void refreshQueue({});
       setNotice({ text: "No longer marked as the other team.", keep: true });
     });
@@ -658,12 +648,12 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         body: { trackId, playerId, scope: side === "after" ? "from" : "until", atSec: s.checkT },
       });
     }
-    setLabelVersion((v) => v + 1);
+    namesChanged();
   };
 
   const clearNameScope = async (trackId: number, scope: "track" | "from" | "until", atSec: number) => {
     await api(`/api/films/${film.id}/tracking/labels`, { method: "PUT", body: { trackId, playerId: null, scope, atSec } });
-    setLabelVersion((v) => v + 1);
+    namesChanged();
   };
 
   // "Name players": go to an item, pause on it and open its box (the panel shows it magnified).
@@ -768,15 +758,11 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     try {
       let marks: number[] = [];
       for (let i = 0; i < trackIds.length; i += 500) {
-        const res = await api<{ opponentTracks: number[] }>(`/api/films/${film.id}/tracking/opponents`, {
-          method: "PUT",
-          body: { trackIds: trackIds.slice(i, i + 500), opponent },
-        });
+        const res = await putOpponents(trackIds.slice(i, i + 500), opponent);
         marks = res.opponentTracks;
       }
-      setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: marks } } : t));
+      showMarks({ opponentTracks: marks });
       setLastBatch(opponent ? trackIds : null);
-      setLabelVersion((v) => v + 1);
       await refreshQueue({});
     } catch (e) {
       setQueueError(e instanceof Error ? e.message : "Could not mark them");
@@ -806,7 +792,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       .then(() => {
         if (playerId) confirmOdd(o.trackId, playerId);
         setPicked(null);
-        setLabelVersion((v) => v + 1);
+        namesChanged();
         return refreshQueue({ checked: 1 });
       })
       .catch((e: unknown) => setQueueError(e instanceof Error ? e.message : "Could not change the name"))
@@ -834,8 +820,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       const n = res.count;
       const newlyHidden = res.hiddenTracks.filter((t) => !before.has(t));
       setPicked(null);
-      setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: res.hiddenTracks } } : t));
-      setLabelVersion((v) => v + 1);
+      showMarks({ hiddenTracks: res.hiddenTracks });
       setNotice({
         text: `Hid ${n} ${n === 1 ? "person" : "people"} standing there over this shot, as the drone moves. Restore any one from "Show hidden" in Player tracking.`,
         actions: newlyHidden.length ? [{ label: "Undo", run: () => restoreTracks(newlyHidden, false) }] : undefined,
@@ -1301,7 +1286,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           name={names.get(finding) ?? "this player"}
           roster={roster}
           onShow={showTrack}
-          onNamed={onNamedInBulk}
+          onNamed={namesChanged}
           onClose={() => {
             setFinding(null);
             setShownTrack(null);
@@ -1330,20 +1315,16 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             />
           )}
 
-          {tracking?.run && <MeetTeam filmId={film.id} roster={rosterFor(roster, film)} onShow={showTrack} onNamed={onNamedInBulk} />}
+          {tracking?.run && <MeetTeam filmId={film.id} roster={rosterFor(roster, film)} onShow={showTrack} onNamed={namesChanged} />}
 
           {tracking?.run && (
             <GameSetup
               filmId={film.id}
               runId={tracking.run.id}
-              onOpponents={(ids) => {
-                setTracking((t) => (t?.run ? { ...t, run: { ...t.run, opponentTracks: ids } } : t));
-                setLabelVersion((v) => v + 1);
-              }}
+              onOpponents={(ids) => showMarks({ opponentTracks: ids })}
               onHidden={(ids) => {
                 setPicked(null);
-                setTracking((t) => (t?.run ? { ...t, run: { ...t.run, hiddenTracks: ids } } : t));
-                setLabelVersion((v) => v + 1);
+                showMarks({ hiddenTracks: ids });
               }}
             />
           )}
@@ -1356,7 +1337,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               version={labelVersion}
               getTime={getTime}
               onGo={(t) => playerRef.current?.pauseAt(t)}
-              onChanged={() => setLabelVersion((v) => v + 1)}
+              onChanged={namesChanged}
             />
           )}
 
@@ -1371,7 +1352,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               onGo={(t) => playerRef.current?.pauseAt(t)}
               onPreview={setMomentNames}
               onFocus={setMomentFocus}
-              onNamed={() => setLabelVersion((v) => v + 1)}
+              onNamed={namesChanged}
               getTime={getTime}
               keys={!queueItem && !picked}
             />
@@ -1396,7 +1377,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               names={names}
               onGo={(t) => playerRef.current?.pauseAt(Math.max(0, t))}
               onSwap={swapNames}
-              onNamesChanged={() => setLabelVersion((v) => v + 1)}
+              onNamesChanged={namesChanged}
               labelVersion={labelVersion}
               onClearScope={clearNameScope}
             />
@@ -1415,7 +1396,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 // A "Track this film" request moving along changes neither the run nor its names.
                 if (next.run === tracking?.run) return;
                 setPicked(null);
-                setLabelVersion((v) => v + 1);
+                namesChanged();
               }}
             />
           )}
@@ -1530,7 +1511,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
               sections={sections} version={fieldVersion + ":" + labelVersion}
               anchored={anchored} now={nowSec}
               onPlay={(start,end) => {setShowTracking(true); playerRef.current?.playClip({start,end});}}
-              onTab={setTab} onNamed={() => setLabelVersion((v) => v + 1)}
+              onTab={setTab} onNamed={namesChanged}
               onThrows={throwsLoad.set} onGoals={(g) => goalsLoad.set({ goals: g })} />}
           </div>
         )}
