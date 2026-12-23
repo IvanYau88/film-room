@@ -6,7 +6,8 @@
  * last named track when it starts shortly after, and the look against every named player's look, against
  * "someone else", jointly for tracks on screen at the same time. Two tracks on screen together cannot both
  * be the player, so a track that overlaps a likelier one in the list is marked as conflicting with it and
- * is left out of "Accept all".
+ * is left out of "Accept all". A track on screen while the player is named on another box cannot be them either,
+ * and accepting it is refused, so it is not listed.
  */
 import type { TrackEnds, TrackLabel } from "./labels";
 import { DEFAULT_LINKS, jointPosteriors, linkContext, queryFor, queryPosterior, type LinkParams, type Query } from "./links";
@@ -52,7 +53,10 @@ export interface FindCandidate {
   lastT: number;
   /** How likely the track is the player, 0 to 1. */
   score: number;
-  /** At least FindParams.minScore: part of "Accept all". Otherwise only worth a look. */
+  /**
+   * Part of "Accept all": at least FindParams.minScore, and never on screen with a likelier track left out because
+   * the player is named elsewhere. Otherwise only worth a look.
+   */
   likely: boolean;
   /**
    * "continues": starts shortly after one of the player's named tracks; "looks": only the look links it;
@@ -134,13 +138,19 @@ export function findPlayer(
   }
   scored.push(...byNumber.values());
   scored.sort((x, y) => y.score - x.score || x.firstT - y.firstT);
+  const together = (a: { firstT: number; lastT: number }, b: { firstT: number; lastT: number }) => a.firstT <= b.lastT && b.firstT <= a.lastT;
   const listed: FindCandidate[] = [];
+  const impossible: typeof scored = [];
   let likely = 0;
   let maybe = 0;
   for (const c of scored) {
-    const isLikely = c.score >= find.minScore;
+    if (acceptProblem(playerId, [ctx.byId.get(c.trackId)!], labels)) {
+      impossible.push(c);
+      continue;
+    }
+    const isLikely = c.score >= find.minScore && !impossible.some((o) => together(o, c));
     if (isLikely ? likely >= find.maxRows : maybe >= find.maxMaybe) continue;
-    const blocker = listed.find((o) => o.conflictsWith === null && o.firstT <= c.lastT && c.firstT <= o.lastT);
+    const blocker = listed.find((o) => o.conflictsWith === null && together(o, c));
     listed.push({ ...c, likely: isLikely, conflictsWith: blocker?.trackId ?? null });
     if (blocker) continue;
     if (isLikely) likely++;
@@ -153,19 +163,20 @@ export function findPlayer(
 }
 
 /**
- * Why tracks cannot all be named as one player, or null when they can: one is already someone else's (a name
- * given by hand is not overwritten by a list that may be out of date), or two would put the player in two places
- * at once (with each other, or with the player's other names). "Find all" and "Meet the team" both check this.
+ * Why tracks cannot all be named as one player, in the coach's words, or null when they can: one is already
+ * someone else's (a name given by hand is not overwritten by a list that may be out of date), or two would put the
+ * player in two places at once (with each other, or with the player's other names). "Find all" and "Meet the team"
+ * both check this.
  */
 export function acceptProblem(playerId: string, accept: readonly TrackEnds[], labels: readonly TrackLabel[]): string | null {
-  const named = accept.find((t) => labels.some((l) => l.trackId === t.trackId && l.playerId !== playerId));
-  if (named) return `Track ${named.trackId} is already named as someone else`;
+  if (accept.some((t) => labels.some((l) => l.trackId === t.trackId && l.playerId !== playerId)))
+    return "One of these is already named as someone else";
   const elsewhere = labels.filter((l) => l.playerId === playerId);
   for (const [i, t] of accept.entries()) {
-    const clash =
-      accept.slice(0, i).find((o) => o.firstT <= t.lastT && t.firstT <= o.lastT)?.trackId ??
-      elsewhere.find((l) => l.trackId !== t.trackId && l.startT <= t.lastT && t.firstT <= l.endT)?.trackId;
-    if (clash !== undefined) return `Tracks ${clash} and ${t.trackId} are on screen at the same time`;
+    if (accept.slice(0, i).some((o) => o.firstT <= t.lastT && t.firstT <= o.lastT))
+      return "Two of these are on screen at the same time, so they cannot both be the same player";
+    if (elsewhere.some((l) => l.trackId !== t.trackId && l.startT <= t.lastT && t.firstT <= l.endT))
+      return "This player is already named on another box at the same time as one of these";
   }
   return null;
 }

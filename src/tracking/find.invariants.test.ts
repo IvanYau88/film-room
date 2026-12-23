@@ -62,15 +62,15 @@ const world = fc
   });
 
 describe("findPlayer and the accept route", () => {
-  // COUNTEREXAMPLE. "Accept all" takes the likely tracks that conflict with no likelier one in the list, but the
-  // list never checks them against the player's own names, which the accept route does (`acceptProblem`), so
-  // "Accept all" is refused with "Tracks 1 and 2 are on screen at the same time" and names nothing. Two ways in:
+  // "Accept all" takes the likely tracks that conflict with no likelier one in the list. The list once did not check
+  // them against the player's own names, which the accept route does (`acceptProblem`), so "Accept all" was refused
+  // and named nothing. Two ways in:
   // - a track saying the player's number (score 0.97) while the player is named on another box: p1 (17) named on
   //   track 1 from 0 to 20 s, track 2 from 5 to 15 s reads 17;
   // - a track that starts less than `busySlackSec` (0.5 s) before the player's name on another box ends, as at a
   //   hand-off where the tracker starts the new box a moment before dropping the old: p1 named on track 1 to
   //   10 s, track 2 from 9.7 s looks like p1 (score 0.98).
-  it.fails("offers under Accept all only tracks the accept route takes", () => {
+  it("offers under Accept all only tracks the accept route takes", () => {
     const byNumber = (() => {
       const named = track(1, 0, 20, 0.2, LOOKS.p1!);
       return { tracks: [named, track(2, 5, 15, 0.7, [9, 9, 9, 9], { "17": 6 })], labels: [whole(named, "p1")] };

@@ -134,7 +134,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const named = visibleLabels(labels, hidden);
   const all = [...body.names, ...body.notThem];
   const missing = all.find((n) => !byId.has(n.trackId));
-  if (missing) throw new HttpError(404, `Track ${missing.trackId} is not in this film's tracking, or is marked "Not a player"`);
+  if (missing) throw new HttpError(404, `One of these is no longer in this film's tracking, or is marked "Not a player"`);
   if (new Set(body.names.map((n) => n.trackId)).size !== body.names.length) throw new HttpError(400, "A track is named twice");
   for (const n of body.names) {
     const t = byId.get(n.trackId)!;

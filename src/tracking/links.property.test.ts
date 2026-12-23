@@ -80,12 +80,10 @@ describe("Find all", () => {
     );
   });
 
-  // Found by this property, not fixed here: the hand-off slack lets a track that starts up to half a second
-  // before the player's name ends elsewhere into the list, and accepting it is refused ("on screen at the same
-  // time"), the failure fd6e210 fixed for longer overlaps. Shrunk counterexample: track 1 (0 to 0.5 s) named p1,
-  // track 2 (0.25 to 0.75 s) unnamed with the same look; Find all of p1 lists track 2. Flip to `it` once every
-  // listed row can be accepted.
-  it.fails("offers only rows the coach can accept", () => {
+  // Found by this property: the hand-off slack let a track that starts up to half a second before the player's
+  // name ends elsewhere into the list, and accepting it was refused, the failure fd6e210 fixed for longer
+  // overlaps. Shrunk: track 1 (0 to 0.5 s) named p1, track 2 (0.25 to 0.75 s) unnamed with the same look.
+  it("offers only rows the coach can accept", () => {
     const look = LOOKS[0]!;
     const example = {
       tracks: [

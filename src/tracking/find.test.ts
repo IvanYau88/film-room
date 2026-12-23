@@ -107,6 +107,18 @@ describe("findPlayer", () => {
       expect(rows.find((c) => c.trackId === 11)!.likely).toBe(false);
     });
 
+    it("leaves out a number read while he is named on another box, and does not trust a less likely row on screen with it", () => {
+      // Joel is named on track 1 to 20 s: a track reading 31 from 15 s is not him, and a less likely row it was on screen with does not take its place.
+      const clash = read(track(30, 15, 201, 0.8, [9, -9, 9, -9]), { "31": 5 });
+      const { candidates } = findWith([...tracks, clash]);
+      expect(candidates.map((c) => c.trackId)).not.toContain(30);
+      const row = (id: number) => candidates.find((c) => c.trackId === id)!;
+      expect(row(10).score).toBeGreaterThan(0.97);
+      expect(row(10)).toMatchObject({ likely: true, conflictsWith: null });
+      expect(row(12).score).toBeLessThan(0.97);
+      expect(row(12)).toMatchObject({ likely: false, conflictsWith: null });
+    });
+
     it("skips a number track the coach said is not him", () => {
       const odd = [joel, rory, read(later[3]!, { "31": 5 })];
       expect(findWith(odd, new Map([["joel", new Set([13])]])).candidates.map((c) => c.trackId)).not.toContain(13);
