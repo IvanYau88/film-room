@@ -64,8 +64,9 @@ export default async function PlayerPage({ params, searchParams }: Props) {
       followClipIds={page.followClipIds}
       openClipId={clipId}
       preview={page.preview}
+      // Keys: when either arrives after the page, React sees it as one of a list and warns without one.
       heading={
-        <div>
+        <div key="heading">
           {page.preview && (
             <p role="status" className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg bg-coaching-bg px-4 py-2.5 text-sm">
               <span>You are seeing {page.player.name}&rsquo;s page as {page.player.name} sees it.</span>
@@ -94,7 +95,7 @@ export default async function PlayerPage({ params, searchParams }: Props) {
           </div>
         </div>
       }
-      soFar={page.soFar && <PlayerSoFar films={page.soFar} />}
+      soFar={page.soFar && <PlayerSoFar key="so-far" films={page.soFar} />}
     />
   );
 }
