@@ -26,6 +26,12 @@ describe("matchName", () => {
     expect(matchName("Joel number four", roster)).toMatchObject({ status: "resolved", player: byName("Joel") });
   });
 
+  it("takes a whole name over a shorter one inside it", () => {
+    const pair = [{ id: "m", name: "Mary" }, { id: "mk", name: "Mary Kate" }];
+    expect(matchName("Mary Kate", pair)).toMatchObject({ status: "resolved", kind: "exact", player: { id: "mk" } });
+    expect(matchName("Mary", pair)).toMatchObject({ status: "resolved", kind: "exact", player: { id: "m" } });
+  });
+
   it("resolves a clearly closest misspelling as fuzzy", () => {
     expect(matchName("Adeolu", roster)).toMatchObject({ status: "resolved", kind: "fuzzy", player: byName("Adeola") });
     expect(matchName("Selin", roster)).toMatchObject({ status: "resolved", kind: "fuzzy", player: byName("Selene") });
@@ -67,6 +73,14 @@ describe("findExactMentions", () => {
   it("finds roster names spoken verbatim", () => {
     const found = findExactMentions("Great cut from Rory, but Otis's throw was late.", roster);
     expect(found.map((p) => p.name)).toEqual(["Otis", "Rory"]);
+  });
+
+  it("finds a name of two words, and not the shorter name inside it", () => {
+    const pair = [{ id: "m", name: "Mary" }, { id: "mk", name: "Mary Kate" }, { id: "js", name: "Joel Smith" }];
+    const ids = (text: string) => findExactMentions(text, pair).map((p) => p.id);
+    expect(ids("Mary Kate's cut was great")).toEqual(["mk"]);
+    expect(ids("Mary threw it to Mary Kate, then Joel Smith scored")).toEqual(["m", "mk", "js"]);
+    expect(ids("Joel was open")).toEqual([]);
   });
 
   it("does not fuzzy match ordinary words", () => {

@@ -330,15 +330,14 @@ To send real email:
    | Node | What it does |
    | --- | --- |
    | `segment` | Splits the speech into voice commands and per-play thoughts. The LLM only picks word ranges, so times always come from the transcript. |
-   | `applyCommands` | Runs `undo`, `make that clip longer` and `mark that for <name>` against the most recent clip, only while it is still pending. |
    | `resolveNames` | Matches spoken names to the roster exactly. Close, ambiguous or unknown names are **not guessed**: they are attached to the clip and shown in the side list for you to pick, a close one (heard "Selin", roster has Selene) with that player offered as one click. |
    | `draftClips` | Start is backed up 6 seconds from where you began speaking, end is where you stopped, and the LLM chooses a tag and writes a one-line summary. |
-   | `awaitReview` | Saves the drafts as `pending` clips and ends. Nothing counts until you accept it in the side list. |
+   | `saveInOrder` | Goes through what you said in order: saves each draft as a `pending` clip, and runs `undo`, `make that clip longer` and `mark that for <name>` against the most recent clip, only while it is still pending. Nothing counts until you accept it in the side list. |
 
 The agent only hears you, not the video, and tags from what you say.
 It never describes what happened on the field beyond your words.
 
-Commands in the same burst of speech as a comment are applied before the comment is drafted.
+A command in the same burst of speech as a comment acts on the clip described just before it.
 `undo` only removes clips the voice agent made, and a clip's "longer" adds 3 seconds on each side. Commands never change or remove an accepted clip (it may be on a player's page): accepted clips are edited on their card.
 
 The default provider is OpenRouter, which uses the OpenAI-compatible chat completions API with structured JSON output.

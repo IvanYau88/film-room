@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractCommands, segmentChunk, splitSentences } from "./segment";
+import { joinWords, segmentChunk, splitSentences, splitSpeech } from "./segment";
 import { fakeLlm, words } from "./testing";
 
 describe("splitSentences", () => {
@@ -13,21 +13,19 @@ describe("splitSentences", () => {
   });
 });
 
-describe("extractCommands", () => {
+describe("splitSpeech", () => {
   it("separates commands from commentary and keeps order", () => {
     const ws = words("Joel made a great cut. Mark that for Rory. Undo that. Rory was late on the swing.");
-    const { commands, chunks } = extractCommands(ws);
-    expect(commands).toEqual([{ type: "mark", names: ["Rory"] }, { type: "undo" }]);
-    expect(chunks.map((c) => c.map((w) => w.text).join(" "))).toEqual([
+    expect(splitSpeech(ws).map((part) => (Array.isArray(part) ? joinWords(part) : part))).toEqual([
       "Joel made a great cut.",
+      { type: "mark", names: ["Rory"] },
+      { type: "undo" },
       "Rory was late on the swing.",
     ]);
   });
 
-  it("returns no chunks for a command-only utterance", () => {
-    const { commands, chunks } = extractCommands(words("make that clip longer"));
-    expect(commands).toEqual([{ type: "longer" }]);
-    expect(chunks).toEqual([]);
+  it("returns no commentary for a command-only utterance", () => {
+    expect(splitSpeech(words("make that clip longer"))).toEqual([{ type: "longer" }]);
   });
 });
 

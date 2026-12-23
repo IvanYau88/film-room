@@ -67,7 +67,9 @@ export function matchName<P extends RosterEntry>(mention: string, roster: readon
   const forms = mentionForms(mention);
   if (forms.length === 0) return { status: "unknown", mention };
 
-  const exact = roster.filter((p) => forms.includes(normalizeName(p.name)));
+  // The whole mention first: "Mary Kate" is not also Mary.
+  const whole = roster.filter((p) => normalizeName(p.name) === normalizeName(mention));
+  const exact = whole.length > 0 ? whole : roster.filter((p) => forms.includes(normalizeName(p.name)));
   if (exact.length === 1) return { status: "resolved", mention, player: exact[0]!, kind: "exact" };
   if (exact.length > 1) return { status: "ambiguous", mention, candidates: exact };
 
@@ -88,10 +90,20 @@ export function matchName<P extends RosterEntry>(mention: string, roster: readon
 }
 
 /**
- * Roster names spoken verbatim in free text. Exact only: fuzzy matching every
- * word would turn "bar" into Bart.
+ * Roster names spoken verbatim in free text, the longest first where one is inside
+ * another ("Mary Kate" is not also Mary). Exact only: fuzzy matching every word would
+ * turn "bar" into Bart.
  */
 export function findExactMentions<P extends RosterEntry>(text: string, roster: readonly P[]): P[] {
-  const tokens = new Set(text.split(/\s+/).map(normalizeName).filter(Boolean));
-  return roster.filter((p) => tokens.has(normalizeName(p.name)));
+  const tokens = text.split(/\s+/).map(normalizeName).filter(Boolean);
+  const names = new Set(roster.map((p) => normalizeName(p.name)).filter(Boolean));
+  const longest = Math.max(1, ...roster.map((p) => p.name.trim().split(/[\s-]+/).length));
+  const found = new Set<string>();
+  for (let i = 0; i < tokens.length; ) {
+    let n = longest;
+    while (n > 0 && !names.has(tokens.slice(i, i + n).join(""))) n--;
+    if (n > 0) found.add(tokens.slice(i, i + n).join(""));
+    i += Math.max(1, n);
+  }
+  return roster.filter((p) => found.has(normalizeName(p.name)));
 }
