@@ -36,7 +36,9 @@ interface Props {
  */
 export function MainFollow({ filmId, run, playerId, name, player, getStage, version }: Props) {
   const [status, setStatus] = useState<FollowStatus | "loading" | "error">("loading");
-  const key = `${filmId}:${run.id}:${run.youtubeOffsetSec}:${playerId}:${version}`;
+  // Counts the coach's "Try again": a window that failed is otherwise asked for only on entering it, never while paused on it.
+  const [attempt, setAttempt] = useState(0);
+  const key = `${filmId}:${run.id}:${run.youtubeOffsetSec}:${playerId}:${version}:${attempt}`;
 
   useAnimationFrameEffect(() => {
     const windows = new Map<number, OverlayFrame[]>();
@@ -134,6 +136,18 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
       }`}
     >
       {text}
+      {status === "error" && (
+        <button
+          type="button"
+          className="pointer-events-auto ml-2 underline underline-offset-2"
+          onClick={() => {
+            setStatus("loading");
+            setAttempt(attempt + 1);
+          }}
+        >
+          Try again
+        </button>
+      )}
     </p>
   );
 }

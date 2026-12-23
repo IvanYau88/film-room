@@ -176,7 +176,9 @@ const PART_LABELS: Record<ColourPart, string> = { A: "Team 1", B: "Team 2", disc
  * it plays, read every animation frame like the overlays.
  */
 export function FieldMap({ filmId, run, roster, player, version, game }: Props) {
-  const key = `${filmId}:${run.id}:${run.youtubeOffsetSec}:${version}`;
+  // Counts the coach's "Try again": a window that failed is otherwise asked for only on entering it, never while paused on it.
+  const [attempt, setAttempt] = useState(0);
+  const key = `${filmId}:${run.id}:${run.youtubeOffsetSec}:${version}:${attempt}`;
   // Loaded windows and a failed load belong to one key; a new key starts empty.
   const [loaded, setLoaded] = useState<{ key: string; windows: Map<number, MapResponse> }>({ key: "", windows: new Map() });
   const [failed, setFailed] = useState("");
@@ -259,7 +261,15 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
   const found = discOnMap(flights, placed, t);
 
   if (!current) {
-    return <p className="text-sm text-muted-foreground">{error ? "Could not load the field map." : "Loading the field map…"}</p>;
+    if (!error) return <p className="text-sm text-muted-foreground">Loading the field map…</p>;
+    return (
+      <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        Could not load the field map.
+        <Button type="button" size="sm" variant="outline" onClick={() => setAttempt(attempt + 1)}>
+          Try again
+        </Button>
+      </p>
+    );
   }
   const { field } = current;
   const { rotation } = mapView;
