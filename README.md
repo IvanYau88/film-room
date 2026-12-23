@@ -375,7 +375,7 @@ Drawing on follow-crop playback is not built.
 ## Player tracking (in progress)
 
 An offline tracking pass runs once per game on the original drone video and finds every player's box in every frame, with a track ID that stays with the player.
-The worker is `tracker/`, a separate Python service with a job API, running on the coach's machine and its AMD GPU; see [`tracker/README.md`](tracker/README.md).
+The worker is `tracker/`, a separate Python service with a job API, running on the coach's machine and its AMD or NVIDIA GPU; see [`tracker/README.md`](tracker/README.md).
 The result format is tracking schema version 1, defined in `src/tracking/schema.ts`.
 
 In the app, tracking is **coach-only and off by default**. With it off, every page is exactly as before.
@@ -501,19 +501,9 @@ Tracks the new result tags that the old one did not are hidden, and a tracker su
 Anything else (another job, a different set of tracks) replaces the run and starts clean, as before.
 The 11-11 practice's result is under the tracker helper's data folder (`jobs/<job id>/result`), so: `tracker retag <that folder> -o <new folder>`, then upload `<new folder>` on the film's page.
 
-### CPU tracking and game analytics
+### Game analytics
 
 An admin can leave automatic tracking selected on the film form. Paste a YouTube watch link. A link ending in `&t=7m45s` starts the game stats at 7:45. The helper still analyses the whole recording so you can move the start later or earlier. Only use videos you have permission to process. A helper needs temporary disk space for the download. It deletes the video after tracking and sends the existing staged tracking results to Film Room.
-
-#### Windows helper without a GPU
-
-Enable tracking and the tracking helper on your site as described under Track this film. Create a helper key on the Team page. From the repository root, on a PC with Python 3.12, uv and Node installed, run the following PowerShell command. Replace the example address with your site.
-
-```powershell
-.\tracker\scripts\cpu-helper.ps1 -Site https://your-film-room.example
-```
-
-The script restores the base dependencies from the existing lockfile, downloads the [official YOLOX-Tiny ONNX weights](https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0) once, verifies their checksum and prompts for a helper key if needed. Keep it running while your team submits films. No paid processing service is required. Results can take longer than the film, especially on a laptop. Use the existing GPU helper for higher player detail. Runs never silently switch devices. For non-Windows setup see [the worker guide](tracker/README.md).
 
 #### Reading the game stats
 
