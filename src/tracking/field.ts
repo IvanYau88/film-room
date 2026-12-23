@@ -353,8 +353,16 @@ export function solveHomography(from: Vec2[], to: Vec2[]): Mat3 | null {
     rows.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
     rhs.push(v);
   }
-  const AtA = Array.from({ length: 8 }, (_, i) => Array.from({ length: 8 }, (_, j) => rows.reduce((s, r) => s + r[i]! * r[j]!, 0)));
-  const Atb = Array.from({ length: 8 }, (_, i) => rows.reduce((s, r, k) => s + r[i]! * rhs[k]!, 0));
+  // Plain loops: a field request solves this for up to a thousand frames (`blendMappings`).
+  const AtA = Array.from({ length: 8 }, () => new Array<number>(8).fill(0));
+  const Atb = new Array<number>(8).fill(0);
+  for (let k = 0; k < rows.length; k++) {
+    const row = rows[k]!;
+    for (let i = 0; i < 8; i++) {
+      for (let j = 0; j < 8; j++) AtA[i]![j]! += row[i]! * row[j]!;
+      Atb[i]! += row[i]! * rhs[k]!;
+    }
+  }
   const h = solveLinear(AtA, Atb);
   if (!h || h.some((x) => !Number.isFinite(x))) return null;
   const Hn: Mat3 = [h[0]!, h[1]!, h[2]!, h[3]!, h[4]!, h[5]!, h[6]!, h[7]!, 1];
@@ -574,9 +582,12 @@ export function checkAnchor(field: FieldSpec, points: AnchorPoint[]): AnchorChec
   return { homography: H, maxErrorM: maxErr, problem: null };
 }
 
+/** Which side of the homography's horizon a point is on; 0 on it. */
+const horizonSide = (H: Mat3, [x, y]: Vec2) => Math.sign(H[6] * x + H[7] * y + H[8]);
+
 /** True when the homography keeps the clicked region on one side of its horizon (no fold through infinity). */
 export function sameOrientation(H: Mat3, pts: Vec2[]): boolean {
-  const signs = pts.map(([x, y]) => Math.sign(H[6] * x + H[7] * y + H[8]));
+  const signs = pts.map((p) => horizonSide(H, p));
   return signs.every((s) => s === signs[0] && s !== 0);
 }
 
@@ -631,13 +642,17 @@ export function blendMappings(early: FrameMapping, late: FrameMapping, field: Fi
   const total = early.carrySec + late.carrySec;
   if (total <= 0) return null;
   const w = early.carrySec / total; // weight of the later anchor
+  // As `sameOrientation` with the middle of the picture.
+  const earlySide = horizonSide(early.homography, [0.5, 0.5]);
+  const lateSide = horizonSide(late.homography, [0.5, 0.5]);
+  if (earlySide === 0 || lateSide === 0) return null;
   const inReach = ([x, y]: Vec2) =>
     x > -BLEND_REACH_M && x < field.length + BLEND_REACH_M && y > -BLEND_REACH_M && y < field.width + BLEND_REACH_M;
   const from: Vec2[] = [];
   const to: Vec2[] = [];
   const gaps: number[] = [];
   for (const p of BLEND_GRID) {
-    if (!sameOrientation(early.homography, [p, [0.5, 0.5]]) || !sameOrientation(late.homography, [p, [0.5, 0.5]])) continue;
+    if (horizonSide(early.homography, p) !== earlySide || horizonSide(late.homography, p) !== lateSide) continue;
     const a = apply(early.homography, p);
     const b = apply(late.homography, p);
     if (!a || !b || !inReach(a) || !inReach(b)) continue;
