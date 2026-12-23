@@ -74,17 +74,21 @@ def _probe_rocm() -> DeviceChoice:
 
 
 def _probe_cuda() -> DeviceChoice:
-    """An NVIDIA GPU through a CUDA build of PyTorch (Linux GPU servers; see scripts/cuda.sh)."""
+    """An NVIDIA GPU through a CUDA build of PyTorch (scripts/tracker.ps1, or scripts/cuda.sh on Linux)."""
     try:
         import torch
     except ImportError as e:
         raise DeviceUnavailable("cuda: PyTorch is not installed (install the ml extra)") from e
     cuda = getattr(torch.version, "cuda", None)
     if not cuda or getattr(torch.version, "hip", None):
-        raise DeviceUnavailable(f"cuda: this PyTorch build ({torch.__version__}) has no CUDA support")
+        raise DeviceUnavailable(
+            f"cuda: this PyTorch build ({torch.__version__}) has no CUDA support. Start the tracker with "
+            "tracker/scripts/tracker.ps1 on Windows, or run tracker/scripts/cuda.sh setup on Linux"
+        )
     if not torch.cuda.is_available():
         raise DeviceUnavailable(
-            f"cuda: PyTorch {torch.__version__} sees no usable GPU (check the NVIDIA driver)"
+            f"cuda: PyTorch {torch.__version__} sees no usable GPU. Install NVIDIA driver 570 or newer "
+            "(nvidia.com/drivers), restart the PC and try again"
         )
     name = torch.cuda.get_device_name(0)
     free, total = torch.cuda.mem_get_info(0)
@@ -110,7 +114,7 @@ def _probe_tensorrt() -> DeviceChoice:
     if "TensorrtExecutionProvider" not in providers:
         raise DeviceUnavailable(
             f"tensorrt: ONNX Runtime {ort.__version__} has no TensorRT provider "
-            "(it needs onnxruntime-gpu and TensorRT: tracker/scripts/cuda.sh setup-trt)"
+            "(it needs onnxruntime-gpu and TensorRT, on Linux: tracker/scripts/cuda.sh setup-trt)"
         )
     return DeviceChoice(kind="tensorrt", label="tensorrt:0", details={"onnxruntime": ort.__version__})
 

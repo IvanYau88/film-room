@@ -21,6 +21,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # The real detector. Without it only the fake detector is available (tests, CI).
+# ml: AMD GPU on Windows, CPU on Linux. cuda: NVIDIA GPU on Windows (scripts/tracker.ps1 picks between the two;
+# Linux GPU servers use scripts/cuda.sh).
 ml = [
   "rfdetr[onnx]==1.11.2",
   "torch>=2.9.1",
@@ -32,6 +34,11 @@ ml = [
   "rocm[libraries]==7.2.1; sys_platform == 'win32'",
   "rocm-sdk-core==7.2.1; sys_platform == 'win32'",
   "rocm-sdk-libraries-custom==7.2.1; sys_platform == 'win32'",
+]
+cuda = [
+  "rfdetr[onnx]==1.11.2; sys_platform == 'win32'",
+  "torch>=2.9.1; sys_platform == 'win32'",
+  "torchvision>=0.24.1; sys_platform == 'win32'",
 ]
 
 [project.scripts]
@@ -48,27 +55,38 @@ build-backend = "hatchling.build"
 packages = ["src/film_room_tracker"]
 
 [tool.uv]
-# The tracker runs natively on Windows (AMD GPU) and on Linux (tests, CPU runs).
+# The tracker runs natively on Windows (AMD or NVIDIA GPU) and on Linux (tests, CPU runs).
 environments = [
   "sys_platform == 'win32' and platform_machine == 'AMD64'",
   "sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
+# Two builds of the same torch: one environment holds one of them.
+conflicts = [[{ extra = "ml" }, { extra = "cuda" }]]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
+# The RTX 50 series (sm_120) needs CUDA 12.8 wheels or newer.
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
 [tool.uv.sources]
-# Windows: AMD's PyTorch build with its own ROCm runtime (no system ROCm or HIP SDK needed).
+# Windows, ml: AMD's PyTorch build with its own ROCm runtime (no system ROCm or HIP SDK needed).
+# Windows, cuda: PyTorch's own CUDA build, which carries its CUDA runtime (only the driver is needed).
 # Linux: CPU PyTorch, used by tests and by CPU-only runs.
 torch = [
-  { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl", marker = "sys_platform == 'win32'" },
-  { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+  { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl", extra = "ml", marker = "sys_platform == 'win32'" },
+  { index = "pytorch-cu128", extra = "cuda", marker = "sys_platform == 'win32'" },
+  { index = "pytorch-cpu", extra = "ml", marker = "sys_platform == 'linux'" },
 ]
 torchvision = [
-  { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl", marker = "sys_platform == 'win32'" },
-  { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+  { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl", extra = "ml", marker = "sys_platform == 'win32'" },
+  { index = "pytorch-cu128", extra = "cuda", marker = "sys_platform == 'win32'" },
+  { index = "pytorch-cpu", extra = "ml", marker = "sys_platform == 'linux'" },
 ]
 rocm = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm-7.2.1.tar.gz", marker = "sys_platform == 'win32'" }
 rocm-sdk-core = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_core-7.2.1-py3-none-win_amd64.whl", marker = "sys_platform == 'win32'" }

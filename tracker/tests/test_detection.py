@@ -140,13 +140,13 @@ def test_cuda_probe_reports_an_nvidia_gpu(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_cuda_probe_rejects_cpu_and_rocm_builds_and_missing_drivers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "torch", _fake_torch(cuda=None, hip=None))
-    with pytest.raises(DeviceUnavailable, match=r"cuda: .* no CUDA support"):
+    with pytest.raises(DeviceUnavailable, match=r"cuda: .* no CUDA support.*tracker\.ps1"):
         probe("cuda")
     monkeypatch.setitem(sys.modules, "torch", _fake_torch(cuda="12.8", hip="7.2"))
     with pytest.raises(DeviceUnavailable, match="no CUDA support"):
         probe("cuda")
     monkeypatch.setitem(sys.modules, "torch", _fake_torch(cuda="12.8", hip=None, available=False))
-    with pytest.raises(DeviceUnavailable, match="NVIDIA driver"):
+    with pytest.raises(DeviceUnavailable, match="Install NVIDIA driver 570"):
         probe("cuda")
 
 

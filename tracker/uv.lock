@@ -9,6 +9,10 @@ supported-markers = [
     "platform_machine == 'AMD64' and sys_platform == 'win32'",
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
+conflicts = [[
+    { package = "film-room-tracker", extra = "cuda" },
+    { package = "film-room-tracker", extra = "ml" },
+]]
 
 [[package]]
 name = "annotated-doc"
@@ -221,17 +225,22 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+cuda = [
+    { name = "rfdetr", extra = ["onnx"], marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "sys_platform == 'win32'" },
+    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "sys_platform == 'win32'" },
+]
 ml = [
     { name = "onnxruntime", marker = "sys_platform != 'win32'" },
     { name = "onnxruntime-directml", marker = "sys_platform == 'win32'" },
-    { name = "rfdetr", extra = ["onnx"] },
-    { name = "rocm", extra = ["libraries"], marker = "sys_platform == 'win32'" },
+    { name = "rfdetr", extra = ["onnx"], marker = "extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "rocm", extra = ["libraries"], marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
     { name = "rocm-sdk-core", marker = "sys_platform == 'win32'" },
     { name = "rocm-sdk-libraries-custom", marker = "sys_platform == 'win32'" },
-    { name = "torch", version = "2.9.1+rocm7.2.1", source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'win32'" },
-    { name = "torchvision", version = "0.24.1+rocm7.2.1", source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
-    { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'win32'" },
+    { name = "torch", version = "2.9.1+rocm7.2.1", source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" }, marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torchvision", version = "0.24.1+rocm7.2.1", source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" }, marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
 ]
 
 [package.dev-dependencies]
@@ -251,22 +260,25 @@ requires-dist = [
     { name = "onnxruntime-directml", marker = "sys_platform == 'win32' and extra == 'ml'", specifier = ">=1.24.4" },
     { name = "opencv-python", specifier = ">=4.10" },
     { name = "pydantic", specifier = ">=2.9" },
+    { name = "rfdetr", extras = ["onnx"], marker = "sys_platform == 'win32' and extra == 'cuda'", specifier = "==1.11.2" },
     { name = "rfdetr", extras = ["onnx"], marker = "extra == 'ml'", specifier = "==1.11.2" },
     { name = "rocm", extras = ["libraries"], marker = "sys_platform == 'win32' and extra == 'ml'", url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm-7.2.1.tar.gz" },
     { name = "rocm-sdk-core", marker = "sys_platform == 'win32' and extra == 'ml'", url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_core-7.2.1-py3-none-win_amd64.whl" },
     { name = "rocm-sdk-libraries-custom", marker = "sys_platform == 'win32' and extra == 'ml'", url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl" },
     { name = "supervision", specifier = ">=0.31.3" },
-    { name = "torch", marker = "sys_platform == 'linux' and extra == 'ml'", specifier = ">=2.9.1", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "sys_platform == 'linux' and extra == 'ml'", specifier = ">=2.9.1", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "film-room-tracker", extra = "ml" } },
     { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32' and extra == 'ml'", specifier = ">=2.9.1" },
+    { name = "torch", marker = "sys_platform == 'win32' and extra == 'cuda'", specifier = ">=2.9.1", index = "https://download.pytorch.org/whl/cu128", conflict = { package = "film-room-tracker", extra = "cuda" } },
     { name = "torch", marker = "sys_platform == 'win32' and extra == 'ml'", url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" },
-    { name = "torchvision", marker = "sys_platform == 'linux' and extra == 'ml'", specifier = ">=0.24.1", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torchvision", marker = "sys_platform == 'linux' and extra == 'ml'", specifier = ">=0.24.1", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "film-room-tracker", extra = "ml" } },
     { name = "torchvision", marker = "sys_platform != 'linux' and sys_platform != 'win32' and extra == 'ml'", specifier = ">=0.24.1" },
+    { name = "torchvision", marker = "sys_platform == 'win32' and extra == 'cuda'", specifier = ">=0.24.1", index = "https://download.pytorch.org/whl/cu128", conflict = { package = "film-room-tracker", extra = "cuda" } },
     { name = "torchvision", marker = "sys_platform == 'win32' and extra == 'ml'", url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" },
     { name = "trackers", specifier = "==2.6.1" },
     { name = "uvicorn", specifier = ">=0.32" },
     { name = "yt-dlp", extras = ["default"], specifier = ">=2026.10.26" },
 ]
-provides-extras = ["ml"]
+provides-extras = ["ml", "cuda"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -342,8 +354,8 @@ name = "httpcore2"
 version = "2.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11" },
-    { name = "truststore" },
+    { name = "h11", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "truststore", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c0/61/afa9d6b7452f9eca73f73d45324eb0bb52f098fd5e6049bf6b8263be9b4e/httpcore2-2.16.0.tar.gz", hash = "sha256:c72cd0413563b17e1cd8354677dff887466f8ec2551679759e93126534428643", size = 69886, upload-time = "2026-10-21T07:09:45.31Z" }
 wheels = [
@@ -370,11 +382,11 @@ name = "httpx2"
 version = "2.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "anyio" },
-    { name = "httpcore2" },
-    { name = "idna" },
-    { name = "truststore" },
-    { name = "typing-extensions" },
+    { name = "anyio", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "httpcore2", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "idna", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "truststore", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "typing-extensions", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/43/73/5ca2cedf5e4e50423d1c258877865a6b62793633b561c58499f8aeb33b7e/httpx2-2.16.0.tar.gz", hash = "sha256:0d54c98128e8f2ff7fbbde0fca8c359e5f032edeaaaac443cdb7f31f685bcd7f", size = 103116, upload-time = "2026-10-21T07:09:46.348Z" }
 wheels = [
@@ -386,15 +398,15 @@ name = "huggingface-hub"
 version = "2.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click" },
-    { name = "filelock" },
-    { name = "fsspec" },
-    { name = "hf-xet" },
-    { name = "httpx2" },
-    { name = "packaging" },
-    { name = "pyyaml" },
-    { name = "tqdm" },
-    { name = "typing-extensions" },
+    { name = "click", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "filelock", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "fsspec", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "hf-xet", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "httpx2", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "packaging", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "pyyaml", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "tqdm", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "typing-extensions", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b5/3b/2fcef1eabe52aec90fc8cd253cc154da1d02a446d7bbcdec59b4a51d4be7/huggingface_hub-2.4.0.tar.gz", hash = "sha256:13a6158b9e3393d9d3f248ce99074d50c2a0a1449fb9d8e2f710751e2084c188", size = 1066194, upload-time = "2026-10-29T15:30:12.321Z" }
 wheels = [
@@ -424,7 +436,7 @@ name = "jinja2"
 version = "3.1.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "markupsafe" },
+    { name = "markupsafe", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/df/bf/f7da0350254c0ed7c72f3e33cef02e048281fec7ecec5f032d4aac52226b/jinja2-3.1.6.tar.gz", hash = "sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d", size = 245115, upload-time = "2025-03-05T20:05:02.478Z" }
 wheels = [
@@ -503,7 +515,7 @@ name = "ml-dtypes"
 version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy" },
+    { name = "numpy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/12/72/307d7c4bd0600601c7133fba5cb78af7db968152951c1cd473abb1cda782/ml_dtypes-0.6.0.tar.gz", hash = "sha256:5e60251d32ced5598972e4d5e06a2f044341f9291402551a3f6f0ec44f9299b0", size = 3032327, upload-time = "2026-08-13T14:14:40.215Z" }
 wheels = [
@@ -554,10 +566,10 @@ name = "onnx"
 version = "1.23.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ml-dtypes" },
-    { name = "numpy" },
-    { name = "protobuf" },
-    { name = "typing-extensions" },
+    { name = "ml-dtypes", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "numpy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "protobuf", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "typing-extensions", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/3f/62/bc2dfadb63ecf04cb2d65a6b17751863039d36c65de51d6a3128ab35f1e7/onnx-1.23.2.tar.gz", hash = "sha256:008cb0467b2bbee41448acc7da8b6f4e704624cb0d327a2d5adafc7ce19bc5b8", size = 6023090, upload-time = "2026-10-06T04:25:58.681Z" }
 wheels = [
@@ -571,9 +583,9 @@ name = "onnx-graphsurgeon"
 version = "0.6.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ml-dtypes" },
-    { name = "numpy" },
-    { name = "onnx" },
+    { name = "ml-dtypes", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "numpy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "onnx", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/35/da/aae4506866bdd18612be95bdd95150714dc14c70ed9d83561b00bc7bd29f/onnx_graphsurgeon-0.6.1-py2.py3-none-any.whl", hash = "sha256:fabc53fc60909dd032cfd889016dd5d4139ab566af4a9039002818f552c73547", size = 59337, upload-time = "2026-04-08T19:29:29.678Z" },
@@ -584,10 +596,10 @@ name = "onnxruntime"
 version = "1.31.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "flatbuffers" },
-    { name = "numpy" },
-    { name = "packaging" },
-    { name = "protobuf" },
+    { name = "flatbuffers", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "numpy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "packaging", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "protobuf", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/eb/27/c6a823bac55b2977bea2027c3ec9393a2c1002cb9a09eb40354563e02730/onnxruntime-1.31.1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:1f3dea47f2f0e5117c2404cea7d21fd253ae7836a3bf167a501cdfbb2600d536", size = 23760988, upload-time = "2026-10-26T19:26:23.153Z" },
@@ -599,11 +611,11 @@ name = "onnxruntime-directml"
 version = "1.24.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "flatbuffers" },
-    { name = "numpy" },
-    { name = "packaging" },
-    { name = "protobuf" },
-    { name = "sympy" },
+    { name = "flatbuffers", marker = "sys_platform == 'win32'" },
+    { name = "numpy", marker = "sys_platform == 'win32'" },
+    { name = "packaging", marker = "sys_platform == 'win32'" },
+    { name = "protobuf", marker = "sys_platform == 'win32'" },
+    { name = "sympy", marker = "sys_platform == 'win32'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/ea/33814eb0ec96775eda4c1d30b0d86e91d7d2cd0d84c66d3915aef0e06fa3/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl", hash = "sha256:f2ecb68b7b7b259d2ef3112ae760149f9b5a1e7c0fbb73d539da6250a648a614", size = 25111930, upload-time = "2026-03-17T21:47:18.419Z" },
@@ -614,7 +626,7 @@ name = "onnxsim"
 version = "0.8.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "onnx" },
+    { name = "onnx", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7e/3c/cbfc805b3716cd7ce4238a0c6980b75227afb87cdccd22f34e986792f8e4/onnxsim-0.8.1.tar.gz", hash = "sha256:101c7b3d31e39c609cdfafddb4d3586572435f76f0e1a191d95d0a6797e1b0a4", size = 14687366, upload-time = "2026-10-09T07:10:54.196Z" }
 wheels = [
@@ -847,17 +859,19 @@ name = "rfdetr"
 version = "1.11.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy" },
-    { name = "pydantic" },
-    { name = "pydeprecate" },
-    { name = "requests" },
-    { name = "supervision" },
-    { name = "torch", version = "2.9.1+rocm7.2.1", source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'win32'" },
-    { name = "torchvision", version = "0.24.1+rocm7.2.1", source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
-    { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'win32'" },
-    { name = "tqdm" },
-    { name = "transformers" },
+    { name = "numpy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "pydantic", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "pydeprecate", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "requests", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "supervision", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "torch", version = "2.9.1+rocm7.2.1", source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" }, marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torchvision", version = "0.24.1+rocm7.2.1", source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" }, marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "tqdm", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "transformers", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ee/5c/56408bdb7d30e4fdb7cd332c7d0a29c1fa06bee93fb730359367d8198564/rfdetr-1.11.2.tar.gz", hash = "sha256:11c3395b004c2ffdd30b7bf83c324a2b8caf5e5609c7407c73b484b9ce7454d3", size = 734014, upload-time = "2026-10-04T11:23:11.706Z" }
 wheels = [
@@ -866,11 +880,11 @@ wheels = [
 
 [package.optional-dependencies]
 onnx = [
-    { name = "onnx" },
-    { name = "onnx-graphsurgeon" },
-    { name = "onnxruntime" },
-    { name = "onnxsim" },
-    { name = "polygraphy" },
+    { name = "onnx", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "onnx-graphsurgeon", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "onnxruntime", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "onnxsim", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "polygraphy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 
 [[package]]
@@ -891,13 +905,13 @@ name = "rocm"
 version = "7.2.1"
 source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm-7.2.1.tar.gz" }
 dependencies = [
-    { name = "rocm-sdk-core" },
+    { name = "rocm-sdk-core", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
 ]
 sdist = { hash = "sha256:9084902eaa69213a00a90784ad89e6e5fe73c702df0cc6cc3a70d777c7a6142b" }
 
 [package.optional-dependencies]
 libraries = [
-    { name = "rocm-sdk-libraries-custom" },
+    { name = "rocm-sdk-libraries-custom", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
 ]
 
 [package.metadata]
@@ -963,8 +977,24 @@ wheels = [
 
 [[package]]
 name = "setuptools"
+version = "81.0.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "platform_machine == 'AMD64' and sys_platform == 'win32'",
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0d/1c/73e719955c59b8e424d015ab450f51c0af856ae46ea2da83eba51cc88de1/setuptools-81.0.0.tar.gz", hash = "sha256:487b53915f52501f0a79ccfd0c02c165ffe06631443a886740b91af4b7a5845a", size = 1198299, upload-time = "2026-02-06T21:10:39.601Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e1/e3/c164c88b2e5ce7b24d667b9bd83589cf4f3520d97cad01534cd3c4f55fdb/setuptools-81.0.0-py3-none-any.whl", hash = "sha256:fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6", size = 1062021, upload-time = "2026-02-06T21:10:37.175Z" },
+]
+
+[[package]]
+name = "setuptools"
 version = "84.2.1"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "platform_machine == 'x86_64' and sys_platform == 'linux'",
+]
 sdist = { url = "https://files.pythonhosted.org/packages/70/b3/c19426f783614d625699a4b247faf628ea9ab1db228674491767b417f9e1/setuptools-84.2.1.tar.gz", hash = "sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc", size = 1230289, upload-time = "2026-10-20T19:01:37.742Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl", hash = "sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2", size = 876263, upload-time = "2026-10-20T19:01:35.678Z" },
@@ -1027,7 +1057,7 @@ name = "sympy"
 version = "1.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "mpmath" },
+    { name = "mpmath", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/83/d3/803453b36afefb7c2bb238361cd4ae6125a569b4db67cd9e79846ba2d68c/sympy-1.14.0.tar.gz", hash = "sha256:d3d3fe8df1e5a0b42f0e7bdf50541697dbe7d23746e894990c030e2b05e72517", size = 7793921, upload-time = "2025-04-27T18:05:01.611Z" }
 wheels = [
@@ -1039,7 +1069,7 @@ name = "tokenizers"
 version = "0.23.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "huggingface-hub" },
+    { name = "huggingface-hub", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e0/7c/2cabb2174e772636683008f2c5621949b645da7d303c596589e84516a184/tokenizers-0.23.3.tar.gz", hash = "sha256:cded33237c77caeef62944d32aa9a7ef42bdce2b3497e18d137e072a8c4be438", size = 385286, upload-time = "2026-10-09T10:16:55.759Z" }
 wheels = [
@@ -1056,14 +1086,14 @@ resolution-markers = [
     "platform_machine == 'AMD64' and sys_platform == 'win32'",
 ]
 dependencies = [
-    { name = "filelock" },
-    { name = "fsspec" },
-    { name = "jinja2" },
-    { name = "networkx" },
-    { name = "rocm", extra = ["libraries"] },
-    { name = "setuptools" },
-    { name = "sympy" },
-    { name = "typing-extensions" },
+    { name = "filelock", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "fsspec", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "jinja2", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "networkx", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "rocm", extra = ["libraries"], marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "setuptools", version = "84.2.1", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "sympy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "typing-extensions", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
 ]
 wheels = [
     { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl", hash = "sha256:e88bf270163b48f7f27f7ea3db5ffb3be4ba107301933022bcb3c6ddedfeeabb" },
@@ -1087,22 +1117,44 @@ provides-extras = ["optree", "opt-einsum", "pyyaml"]
 
 [[package]]
 name = "torch"
+version = "2.11.0+cu128"
+source = { registry = "https://download.pytorch.org/whl/cu128" }
+resolution-markers = [
+    "platform_machine == 'AMD64' and sys_platform == 'win32'",
+]
+dependencies = [
+    { name = "filelock", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "fsspec", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "jinja2", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "networkx", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "setuptools", version = "81.0.0", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "sympy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "typing-extensions", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+]
+wheels = [
+    { url = "https://download-r2.pytorch.org/whl/cu128/torch-2.11.0%2Bcu128-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:d252cf975fb18c94a85336323ad425f473df56dab35a44b00399bd70c7a3b997", upload-time = "2026-04-27T17:42:06Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu128/torch-2.11.0%2Bcu128-cp312-cp312-win_amd64.whl", hash = "sha256:7c78215c3af4f62e63f2b2e360f1722fc719b0853c7ac22666483d9810613a4c", upload-time = "2026-04-27T17:43:49Z" },
+]
+
+[[package]]
+name = "torch"
 version = "2.15.0+cpu"
 source = { registry = "https://download.pytorch.org/whl/cpu" }
 resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
 dependencies = [
-    { name = "filelock" },
-    { name = "fsspec" },
-    { name = "jinja2" },
-    { name = "networkx" },
-    { name = "setuptools" },
-    { name = "sympy" },
-    { name = "typing-extensions" },
+    { name = "filelock", marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "fsspec", marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "jinja2", marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "networkx", marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "setuptools", version = "84.2.1", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "sympy", marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "typing-extensions", marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
 ]
 wheels = [
     { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:0955c7e3446326293f48af18fad67872fa31dee5a36a87690eb9e5be8b465be3", upload-time = "2026-10-28T13:18:39Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp312-cp312-win_amd64.whl", hash = "sha256:5af9fb357790db09e62484b12032304f046c22c4b1895ca88c4cf5987ea369ca", upload-time = "2026-10-28T13:18:45Z" },
 ]
 
 [[package]]
@@ -1113,9 +1165,9 @@ resolution-markers = [
     "platform_machine == 'AMD64' and sys_platform == 'win32'",
 ]
 dependencies = [
-    { name = "numpy" },
-    { name = "pillow" },
-    { name = "torch", version = "2.9.1+rocm7.2.1", source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" } },
+    { name = "numpy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "pillow", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torch", version = "2.9.1+rocm7.2.1", source = { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl" }, marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
 ]
 wheels = [
     { url = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl", hash = "sha256:b5c34d76a2f01fb97e1e0f224bd97fc3a58ec1ee1ef2376af2d72086e9aca34c" },
@@ -1133,18 +1185,36 @@ provides-extras = ["gdown", "scipy"]
 
 [[package]]
 name = "torchvision"
+version = "0.26.0+cu128"
+source = { registry = "https://download.pytorch.org/whl/cu128" }
+resolution-markers = [
+    "platform_machine == 'AMD64' and sys_platform == 'win32'",
+]
+dependencies = [
+    { name = "numpy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "pillow", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+]
+wheels = [
+    { url = "https://download-r2.pytorch.org/whl/cu128/torchvision-0.26.0%2Bcu128-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:ccf26b4b659cfce6f2208cb8326071d51c70219a34856dfdf468d1e19af52c0d", upload-time = "2026-03-23T15:36:22Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu128/torchvision-0.26.0%2Bcu128-cp312-cp312-win_amd64.whl", hash = "sha256:8c0d1c4fbb2c9a4d5d41d0aaa87da20e525bcb2a154ce405725b0be59456804b", upload-time = "2026-04-09T23:21:36Z" },
+]
+
+[[package]]
+name = "torchvision"
 version = "0.29.2+cpu"
 source = { registry = "https://download.pytorch.org/whl/cpu" }
 resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
 dependencies = [
-    { name = "numpy" },
-    { name = "pillow" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" } },
+    { name = "numpy", marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "pillow", marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
+    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'win32' and extra == 'extra-17-film-room-tracker-ml') or (extra == 'extra-17-film-room-tracker-cuda' and extra == 'extra-17-film-room-tracker-ml')" },
 ]
 wheels = [
     { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.29.2%2Bcpu-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:87631236a47be98ab21301e8cb4fc1cbb9325fe0aa7a022e18d2f894087b68c3", upload-time = "2026-10-28T14:18:50Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.29.2%2Bcpu-py3-none-win_amd64.whl", hash = "sha256:84cb034b4ad99ccfda755270f6a7fff8a1c6694450e29880b99e4a60274e800b", upload-time = "2026-10-28T14:18:50Z" },
 ]
 
 [[package]]
@@ -1182,15 +1252,15 @@ name = "transformers"
 version = "5.22.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "huggingface-hub" },
-    { name = "numpy" },
-    { name = "packaging" },
-    { name = "pyyaml" },
-    { name = "regex" },
-    { name = "safetensors" },
-    { name = "tokenizers" },
-    { name = "tqdm" },
-    { name = "typer" },
+    { name = "huggingface-hub", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "numpy", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "packaging", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "pyyaml", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "regex", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "safetensors", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "tokenizers", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "tqdm", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "typer", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/76/a0/ff6bb1ac6f340ac6131e07c6763b7c29de8f192ae1c85f1992b0f634fff5/transformers-5.22.0.tar.gz", hash = "sha256:f2864f282383820089b21d104d55cb72118b8594f053c2cbeb58d0740f9ff662", size = 10381714, upload-time = "2026-10-29T14:18:18.404Z" }
 wheels = [
@@ -1211,10 +1281,10 @@ name = "typer"
 version = "0.27.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "annotated-doc" },
+    { name = "annotated-doc", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
     { name = "colorama", marker = "sys_platform == 'win32'" },
-    { name = "rich" },
-    { name = "shellingham" },
+    { name = "rich", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
+    { name = "shellingham", marker = "(sys_platform == 'win32' and extra == 'extra-17-film-room-tracker-cuda') or extra == 'extra-17-film-room-tracker-ml'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/03/51/d33db42cc72ffd8c30777547b42d01f0cbf9d95a770457698d0174b3ed71/typer-0.27.3.tar.gz", hash = "sha256:d0396f770a560ab1b0a8504e13b5f254b728cedb05c61cf0359e944e50ce8901", size = 205303, upload-time = "2026-10-06T17:24:16.61Z" }
 wheels = [

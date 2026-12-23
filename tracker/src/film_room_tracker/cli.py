@@ -351,7 +351,8 @@ def cmd_finetune(args: argparse.Namespace) -> int:
     missing = [m for m in ("pytorch_lightning", "albumentations") if importlib.util.find_spec(m) is None]
     if missing:
         raise CliError(
-            f"training needs {', '.join(missing)}: run scripts/cuda.sh train-setup (after setup) first"
+            f"training needs {', '.join(missing)}: run scripts/cuda.sh train-setup (after setup) first; "
+            'on Windows see tracker/README.md, "Training and masks on Windows"'
         )
     settings = Settings.from_env()
     profile = load_profile(args.profile or settings.profile, settings.profiles_dir).with_overrides(
@@ -646,7 +647,8 @@ def cmd_masks(args: argparse.Namespace) -> int:
         except ImportError:
             print(
                 "masks needs PyTorch and SAM 2: set up with scripts/cuda.sh (or windows.sh), then "
-                "`scripts/cuda.sh setup-masks`; or pass --model color for a dry run",
+                "`scripts/cuda.sh setup-masks` (on Windows see tracker/README.md, "
+                '"Training and masks on Windows"); or pass --model color for a dry run',
                 file=sys.stderr,
             )
             return 2
