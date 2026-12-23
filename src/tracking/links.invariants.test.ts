@@ -80,14 +80,14 @@ describe("posteriors", () => {
     );
   });
 
-  // COUNTEREXAMPLE. Queries are weighed together only when they share a player through a near option or a far
+  // Queries are weighed together only when they share a player through a near option or a far
   // one at least `minRunnerUp` likely on its own (`clusters`); a far option below that is left out of the joint
   // even when the other track has the same player. In its own cluster the faint option can still grow: once
-  // its likelier options are taken by another track there, the rest of the mass goes to it. Minimal: track q
+  // its likelier options are taken by another track there, the rest of the mass goes to it. The example: track q
   // with options p2 (near, weight e^5.36), p1 (far, look only, e^-0.39) against "someone else" (e^-4.08); track r
-  // on screen with q is p2 almost surely (e^12.27); track s, also on screen with q, is p1 almost surely. Jointly
-  // q is p1 with 0.976 and s is p1 with 0.99999: 1.98 between two boxes at the same moment.
-  it.fails("never put more than all of a player between two boxes on screen together", () => {
+  // on screen with q is p2 almost surely (e^12.27); track s, also on screen with q, is p1 almost surely. Weighed
+  // apart, q was p1 with 0.976 and s with 0.99999: 1.98 between two boxes at the same moment.
+  it("never put more than all of a player between two boxes on screen together", () => {
     const at = (k: number, firstT: number, lastT: number, options: [string, boolean, number][], elseLogWeight: number): Query => ({
       track: track(k, firstT, lastT, 0.5, [0]),
       options: options.map(([playerId, far, logWeight]) => ({ playerId, far, logWeight, fromTrackId: 0 })),
@@ -116,13 +116,13 @@ describe("posteriors", () => {
 });
 
 describe("suggestLabels", () => {
-  // COUNTEREXAMPLE, end to end: the joint gap above reached from real tracks. p1 (track 1) is last named at 10 s
+  // The case above, end to end, reached from real tracks. p1 (track 1) is last named at 10 s
   // and p2 (track 2) at 18.3 s. Track 3 starts at 10.2 s where p1's box ended and looks like p1: "p1", sure.
   // Tracks 4 and 5 start at 18.5 s where p2's box ended; 4 looks like p2, 5 looks like p1 but is too long after
-  // p1's last name (8.5 s) for motion to link them. Track 4 takes p2, so the model is left with "p1" for track
+  // p1's last name (8.5 s) for motion to link them. Track 4 takes p2, which once left "p1" for track
   // 5, sure as well, while track 3 is still on screen: two boxes side by side from 18.5 s to 30 s both offered
   // as p1 alone. Taking both puts p1 in two places (the label route then moves the name off the other box).
-  it.fails("never offers one player for sure on two boxes on screen together", () => {
+  it("never offers one player for sure on two boxes on screen together", () => {
     const P1 = [0, 0, 0, 0];
     const P2 = [4, 0, 0, 0];
     const tracks = [

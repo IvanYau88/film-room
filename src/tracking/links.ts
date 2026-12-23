@@ -765,9 +765,21 @@ function guardedPosterior(cluster: Query[], params: LinkParams): number[][] {
   });
 }
 
+/** One track's share of one player: `row[k]` of its posterior. */
+interface Claim {
+  track: TrackEnds;
+  cluster: Query[];
+  row: number[];
+  k: number;
+}
+
 /**
  * Posterior of every option of every query, weighing tracks on screen together jointly (a player is in
  * one place at a time). A cluster too big to enumerate falls back to `fallback`.
+ *
+ * A faint look-only option does not join its track to the others with that player (`clusters`), and can still
+ * grow in its own cluster once the likelier players are taken there. So across clusters the likelier of two tracks
+ * on screen together keeps the player, and the other only gets what is left of them.
  */
 export function jointPosteriors(
   queries: Query[],
@@ -775,9 +787,34 @@ export function jointPosteriors(
   fallback: (cluster: Query[]) => number[][] = (cluster) => cluster.map(queryPosterior),
 ): Map<Query, number[]> {
   const out = new Map<Query, number[]>();
+  const claims = new Map<string, Claim[]>();
   for (const cluster of clusters(queries, params)) {
     const posterior = clusterPosterior(cluster) ?? fallback(cluster);
-    cluster.forEach((q, i) => out.set(q, posterior[i] ?? []));
+    cluster.forEach((q, i) => {
+      const row = posterior[i] ?? [];
+      out.set(q, row);
+      q.options.forEach((o, k) => {
+        const claim = { track: q.track, cluster, row, k };
+        const list = claims.get(o.playerId);
+        if (list) list.push(claim);
+        else claims.set(o.playerId, [claim]);
+      });
+    });
+  }
+  for (const list of claims.values()) {
+    list.sort((a, b) => b.row[b.k]! - a.row[a.k]!);
+    for (const [i, c] of list.entries()) {
+      const p = c.row[c.k]!;
+      let left = p;
+      for (let j = 0; j < i; j++) {
+        const o = list[j]!;
+        const room = 1 - o.row[o.k]!;
+        if (room < left && o.cluster !== c.cluster && overlap(o.track, c.track)) left = room;
+      }
+      if (left === p) continue;
+      c.row[c.k] = left;
+      c.row[c.row.length - 1]! += p - left;
+    }
   }
   return out;
 }
