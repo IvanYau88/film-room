@@ -618,6 +618,7 @@ export function parseTrackingHeader(input: unknown): TrackingHeader {
   for (const [n, chunk] of header.chunks.items.entries()) {
     if (chunk.index !== n) issues.push(`chunks.items.${n}: chunk indexes must be 0, 1, 2, ...`);
     if (chunk.end_t <= chunk.start_t) issues.push(`chunks.items.${n}: end_t must be after start_t`);
+    if (n > 0 && chunk.start_t < header.chunks.items[n - 1]!.end_t) issues.push(`chunks.items.${n}: start_t must not be before the previous chunk's end_t`);
   }
   if (issues.length) throw new TrackingSchemaError("Invalid tracking header", issues);
   return header;

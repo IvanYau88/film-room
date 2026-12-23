@@ -45,16 +45,22 @@ describe("prepareRun", () => {
         const run = await prepareRun(twoChunks(a, b));
         const frames = run.chunks.flatMap((c) => readChunk(c.data));
         for (let k = 1; k < frames.length; k++) expect(frames[k]!.t).toBeGreaterThan(frames[k - 1]!.t);
+        const seen = new Map<number, { firstT: number; lastT: number; firstBox: number[]; lastBox: number[] }>();
+        for (const f of frames)
+          for (const d of f.dets) {
+            const s = seen.get(d.track_id) ?? { firstT: f.t, firstBox: d.box, lastT: f.t, lastBox: d.box };
+            seen.set(d.track_id, { ...s, lastT: f.t, lastBox: d.box });
+          }
+        expect(seen.size).toBeGreaterThan(0);
+        expect(new Map(run.tracks.map(({ trackId, firstT, lastT, firstBox, lastBox }) => [trackId, { firstT, lastT, firstBox, lastBox }]))).toEqual(seen);
       }
   });
 
-  // COUNTEREXAMPLE. The header check asks only that chunk indexes run 0, 1, 2 and each window ends after it
-  // starts; nothing asks the windows to follow one another. Minimal: two chunks with windows [0, 10) and [0, 10),
-  // each holding the same 10 s of frames: the run is imported, and read back in index order its frames go from
-  // 9.943 s back to 0 s. With windows [0, 10) and [5, 15) they go back to 5 s; with [10, 20) then [0, 10) every
-  // track's `firstT` is also 10 s late. A hand-made or damaged upload is all it takes; what reads the run then
-  // misplaces anchors, counts a jump at every repeated moment and loses the start of each track.
-  it.fails("never imports a run whose frames go back in time", async () => {
+  // The header check once did not ask chunk windows to follow one another. Windows [0, 10) and [0, 10), each holding
+  // the same 10 s of frames, were imported, and read back in index order the frames went from 9.943 s back to 0 s.
+  // A hand-made or damaged upload is all it takes; what reads the run then misplaces anchors, counts a jump at
+  // every repeated moment and loses the start of each track.
+  it("never imports a run whose frames go back in time", async () => {
     const wrong: string[] = [];
     for (const a of STARTS)
       for (const b of STARTS) {
