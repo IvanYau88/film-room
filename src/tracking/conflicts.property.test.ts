@@ -165,24 +165,26 @@ describe("likely swaps", () => {
     );
   });
 
-  // Found by this property, not fixed here: the buttons swap the names exactly at the check moment, where the old
-  // name ends and the new one starts, and `labelAt` takes the first of the two (the old one), so the row is listed
-  // again after a reload. Shrunk counterexample: track 1 named p3 and track 2 named p1 over 0 to 60 s, a check
-  // from 2 to 2.2 s, Swap after. Flip to `it` once a swap made with the panel's own buttons counts as answered.
-  it.fails("swapped by the coach are not listed again", () => {
-    const example: [TrackLabel[], { start_t: number; len: number; ratio: number }, "after" | "before"] = [
+  // Found by this property: the buttons swap the names exactly at the check moment, where the old name ends and the
+  // new one starts, and reading the first of the two (the old one) there listed the row again after a reload.
+  // The check moment goes to the page in YouTube time and back, so it can also come back a rounding off.
+  it("swapped by the coach are not listed again", () => {
+    const example: [TrackLabel[], { start_t: number; len: number; ratio: number }, "after" | "before", number] = [
       [
         { id: "a", trackId: 1, startT: 0, endT: 60, playerId: "p3" },
         { id: "b", trackId: 2, startT: 0, endT: 60, playerId: "p1" },
       ],
       { start_t: 2, len: 0.2, ratio: 0.01 },
       "after",
+      0,
     ];
+    const offset = fc.double({ min: -100, max: 100, noNaN: true });
     fc.assert(
-      fc.property(names, check, fc.constantFrom("after" as const, "before" as const), (labels, c, side) => {
+      fc.property(names, check, fc.constantFrom("after" as const, "before" as const), offset, (labels, c, side, offsetSec) => {
         const [swap] = likelySwaps(checksOf(c), listed(labels));
         if (!swap) return;
-        expect(likelySwaps(checksOf(c), listed(swapped(labels, swap, side)))).toEqual([]);
+        const checkT = swap.checkT + offsetSec - offsetSec;
+        expect(likelySwaps(checksOf(c), listed(swapped(labels, { ...swap, checkT }, side)))).toEqual([]);
       }),
       { examples: [example] },
     );
