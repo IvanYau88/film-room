@@ -92,12 +92,12 @@ README: "names, 'Not them' answers and the coach's 'Not a player' and opponent m
 27. Exactly the coach's names come back, on no more boxes and no fewer (names on fewer than 3 boxes aside).
     COUNTEREXAMPLE, see `carry.invariants.test.ts`: a new track is named whole when one player covers 80% of it, so the stretch the coach left unnamed after "Swap here" (often the defender the track jumped to) gets our player's name.
 28. Only names that carried to no box are reported as left out.
-    COUNTEREXAMPLE, see `carry.invariants.test.ts`: a name carried as part of a longer run of the same player (as `planLabel` leaves after renaming part of a track to the same player) is reported as "left out, so check those players".
+    Held over 300 re-tracks per run.
 29. A name the coach gave is never left on a track the move marks as the other team or hides, unless the coach's own track had that mark.
-    COUNTEREXAMPLE, see `carry.invariants.test.ts` and, through the real import, `src/db/repo.invariants.test.ts`: when the new tracking swaps two people at a crossing, two old tracks can each have most of their boxes on one new track, which then takes one person's opponent (or "Not a player") mark and the other's name.
-    The named player's stretch is then dropped from names (`notToName`) and counted for the other team in the field numbers (`trackTeams`).
+    Held over 400 swapped re-tracks per run, for both kinds of mark, and checked through the real import in `src/db/repo.invariants.test.ts`.
+    When the new tracking swaps two people at a crossing, one new track can hold both: the name stays and the mark goes, unless the name covers under a fifth of the track (two people overlapping for a moment), where the mark stays and the name goes.
 30. A track the tracker tagged as off the field, which the coach restored and named, stays visible after the move.
-    COUNTEREXAMPLE, see `src/db/repo.invariants.test.ts`: only the coach's own "Not a player" marks move; the restore is not remembered, so when the new tracking tags the same box again its name is hidden with it.
+    Checked through the real import in `src/db/repo.invariants.test.ts`, named or only restored.
 
 ## Suggestions and the point solver (`src/tracking/links.ts`, `solver.ts`)
 
@@ -108,9 +108,10 @@ Relied on by the break suggestions, "Find all", "Name everyone here" and the nam
 32. Jointly weighed posteriors are a distribution for each track.
     Held over 500 sets of queries per run.
 33. Two boxes on screen together never share more than all of a player between them.
-    COUNTEREXAMPLE, see `links.invariants.test.ts`: a far option below `minRunnerUp` does not join its query to the others with that player, and can still grow to 0.976 in its own cluster, next to 0.99999 on the other box (1.976 in all).
+    Held over 500 sets of queries per run.
+    A far option below `minRunnerUp` does not join its query to the others with that player and can still grow in its own cluster, so across clusters the likelier box keeps the player and the other gets what is left.
 34. `suggestLabels` never offers one player alone and for sure on two boxes on screen together.
-    COUNTEREXAMPLE, see `links.invariants.test.ts`: the gap in 33 reached from real tracks; tracks 3 and 5 are both offered p1, sure, from 18.5 s to 30 s.
+    Follows from 33, and held over 100 films per run in `links.property.test.ts`.
 35. `assign` returns a matching of the best total, using only positive weights.
     Proved for every matrix from 0 x 0 to 3 x 3 over {not allowed, 0, 1, 3} (all 270,763); the existing random check covers up to 6 x 6 with any weights.
 36. A set from `solveMoment` gives each box a different player, never a player turned down for that box or named on another box over it, and only above the odds asked.
@@ -119,7 +120,8 @@ Relied on by the break suggestions, "Find all", "Name everyone here" and the nam
 ## "Find all" (`src/tracking/find.ts`)
 
 37. What "Accept all" takes (likely and not conflicting) is a set the accept route (`acceptProblem`) lets through.
-    COUNTEREXAMPLE, see `find.invariants.test.ts`: the list never checks candidates against the player's own names, so a track reading the player's number while they are named on another box, or one starting less than 0.5 s before their name elsewhere ends, makes "Accept all" fail with "Tracks 1 and 2 are on screen at the same time" and name nobody.
+    Held over 300 films per run.
+    A track on screen while the player is named on another box is not listed, even one that starts less than 0.5 s before that name ends: name that one from its own box.
 38. The list never holds a named track, holds each track once, scores in 0 to 1, and a conflict points at a listed track.
     Held over 300 films per run.
 39. Any set `acceptProblem` lets through, named whole, leaves the player on one box at a time.
@@ -154,8 +156,7 @@ Relied on by the Throws panel, the stat log and the drafted throw clips.
 ## Imported runs (`src/tracking/import.ts`, `schema.ts`)
 
 48. Read back chunk by chunk in index order, a run's frames are in strictly increasing time, and each track's first and last time are right.
-    Proved for chunk windows that follow one another, on a 2.5 s grid of starts with the real fixture.
-    COUNTEREXAMPLE (input validation), see `import.invariants.test.ts`: nothing checks that the windows follow one another, so overlapping or backwards windows import with frames going back in time.
+    Proved on a 2.5 s grid of chunk window starts with the real fixture; windows that overlap or go back in time are refused.
     The tracker never writes such windows (`write_result` cuts contiguous ones); only a hand-made or damaged upload has them.
 
 ## The two clocks (`src/tracking/schema.ts`)
@@ -198,4 +199,4 @@ Relied on by the clip routes and the voice drafts, which save every range throug
     Held over 40 passwords per run, for well-formed text.
     Two passwords that differ only in lone surrogates (never typed; only a JSON escape sends one) verify alike, as the UTF-8 encoding scrypt reads turns each into U+FFFD.
 60. The helper routes let in exactly the configured token, however the header is spaced or cased, and nothing with extra text after it.
-    Held over 1,000 headers per run; 200 new helper keys are all distinct, by key and by stored hash.
+    Held over 1,000 headers per run, half of them with the right token; 200 new helper keys are all distinct, by key and by stored hash.
