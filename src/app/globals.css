@@ -16,7 +16,6 @@
   --radius: 0.625rem;
   --blur-float: 20px;
   --dur-fast: 140ms;
-  --dur: 220ms;
   --dur-theme: 280ms;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
@@ -310,11 +309,6 @@
     background-size: 220% 100%;
     animation: sheen 1.6s linear infinite;
   }
-
-  /* Panels and messages that appear after an action ease in. */
-  .rise {
-    animation: rise var(--dur) var(--ease) both;
-  }
 }
 
 @keyframes sheen {
@@ -323,13 +317,6 @@
   }
   to {
     background-position: -100% 0;
-  }
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
   }
 }
 
