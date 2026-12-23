@@ -31,7 +31,7 @@ filmPerTest(() => {
 });
 beforeAll(async () => {
   joel = (await repo.getPlayerBySlug("joel"))!.id;
-});
+}, 60_000);
 beforeEach(() => repo.setTrackLabel(runId, 16, { startT: 0, endT: 5.272 }, joel));
 
 const get = async () => {

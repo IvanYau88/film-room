@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HelperKeyInfo } from "@/lib/types";
 import { makeAccount } from "@/test/accounts";
 import { openDatabase, repo, req, SECRET, signInAs } from "@/test/routes";
@@ -10,8 +10,7 @@ vi.mock("@/db", () => import("@/test/routes"));
 const keysRoute = await import("./route");
 const keyRoute = await import("./[id]/route");
 
-openDatabase();
-beforeAll(async () => {
+openDatabase(async () => {
   const admin = await makeAccount(repo, "admin", "admin");
   vi.stubEnv("AUTH_SECRET", SECRET);
   signInAs(admin);

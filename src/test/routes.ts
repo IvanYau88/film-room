@@ -33,11 +33,13 @@ export const getRepo = async () => repo;
 export let handle: DbHandle;
 export let repo: Repo;
 
-export function openDatabase() {
+/** `setup` runs in the same hook: Vitest's own 10 s limit is too short for database work on a busy machine. */
+export function openDatabase(setup?: () => Promise<unknown>) {
   beforeAll(async () => {
     handle = await connectPglite();
     await migrateAndSeed(handle);
     repo = createRepo(handle.db);
+    await setup?.();
   }, 60_000);
   afterAll(() => handle.close());
 }
@@ -62,8 +64,7 @@ export let runId: string;
 /** Every test gets a new film with `run` as its tracking, and an admin signed in with tracking on. */
 export function filmPerTest(run = realRun) {
   let admin: Account;
-  openDatabase();
-  beforeAll(async () => {
+  openDatabase(async () => {
     admin = await makeAccount(repo, "admin", "admin");
   });
   beforeEach(async () => {

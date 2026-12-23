@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { trackingRequests } from "@/db/schema";
 import { makeAccount } from "@/test/accounts";
 import { handle, openDatabase, repo, req, saveRun, SECRET, signInAs } from "@/test/routes";
@@ -32,8 +32,7 @@ const helperInit = (body: unknown, claim?: string): RequestInit => ({
 const claim = async (body?: unknown) =>
   (await (await claimRoute.POST(new Request("http://localhost/api/x", helperInit(body)))).json()).request;
 
-openDatabase();
-beforeAll(async () => signInAs(await makeAccount(repo, "coach", "admin")));
+openDatabase(async () => signInAs(await makeAccount(repo, "coach", "admin")));
 
 beforeEach(async () => {
   vi.stubEnv("AUTH_SECRET", SECRET);

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account } from "@/auth/viewer";
 import { makeAccount } from "@/test/accounts";
 import { openDatabase, repo, req, SECRET, signInAs } from "@/test/routes";
@@ -22,8 +22,7 @@ const del = (id: string, strokeId: string) => one.DELETE(req("DELETE"), ctx(id, 
 
 const live = { tool: "pen", color: "red", atSec: 12.5, frozen: false, points: [[0.1, 0.2, 0], [0.3, 0.4, 0.5]] };
 
-openDatabase();
-beforeAll(async () => {
+openDatabase(async () => {
   const film = await repo.createFilm({ title: "Pool play", youtubeId: "aaaaaaaaaaa", filmedOn: "2026-10-01" });
   clipId = (await repo.createClip(film.id, { startSec: 10, endSec: 20, tag: "coaching" })).id;
   coach = await makeAccount(repo, "coach", "coach");

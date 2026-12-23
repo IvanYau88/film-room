@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { trackingHelper, trackingRequests } from "@/db/schema";
 import { MAX_UPLOAD_PART_BYTES } from "@/tracking/upload";
 import { makeAccount } from "@/test/accounts";
@@ -64,8 +64,7 @@ async function deliver(c: { id: string; claim: string }) {
   return finish(c, uploadId);
 }
 
-openDatabase();
-beforeAll(async () => signInAs(await makeAccount(repo, "coach", "admin")));
+openDatabase(async () => signInAs(await makeAccount(repo, "coach", "admin")));
 
 beforeEach(async () => {
   vi.stubEnv("AUTH_SECRET", SECRET);
