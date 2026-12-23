@@ -1,15 +1,16 @@
 // A made-up film for speed checks: a drone over a WFDF field, two teams of seven, a sideline and a bench, with the
-// camera motion, outlines and disc flights a real tracking result carries. Deterministic for a seed. The camera
+// camera motion, outlines, looks and disc flights a real tracking result carries. Deterministic for a seed. The camera
 // drifts and its recorded motion is a little off, as a real one is, so two anchors in a shot disagree slightly and
 // get blended. Nothing here is real footage: use it for timings and byte counts, never for what the numbers mean.
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { apply, FIELDS, invert, landmarkAt, mul, type AnchorPoint, type FieldAnchor, type LandmarkId, type Mat3, type Vec2 } from "../../src/tracking/field";
 import type { TrackingSource } from "../../src/tracking/import";
-import { TRACKING_CHUNK_SCHEMA, TRACKING_SCHEMA_VERSION, type TrackingFrame } from "../../src/tracking/schema";
+import { APPEARANCE_METHOD, APPEARANCE_VERSION, TRACKING_CHUNK_SCHEMA, TRACKING_SCHEMA_VERSION, type TrackingFrame } from "../../src/tracking/schema";
 
 const FPS = 15;
 const CHUNK_SEC = 10;
+const LOOK_DIMS = 16;
 const FIELD = FIELDS.wfdf;
 const CORNERS: LandmarkId[] = ["A-back-1", "A-back-2", "B-back-1", "B-back-2", "A-goal-1", "B-goal-2"];
 
@@ -195,6 +196,10 @@ export function syntheticFilm(minutes: number, seed = 1): SyntheticFilm {
   header.pipeline.camera_motion = { method: "sparse-flow-homography", version: 1, max_side_px: 480 };
   header.pipeline.outlines = { model: "synthetic", points: 32, format: "box-relative-u8-b64", wall_sec: 0 };
   header.scene_cuts = sceneCuts;
+  header.pipeline.appearance = { method: APPEARANCE_METHOD, version: APPEARANCE_VERSION, dims: LOOK_DIMS, min_box_h_px: 40, sample_every_sec: 0.5, min_samples: 3 };
+  // A person's looks scatter around their own, so names, "Find all" and "Meet the team" have work to do.
+  const own = people.map(() => Array.from({ length: LOOK_DIMS }, () => (rand() - 0.5) * 6));
+  const look = (person: number) => own[person]!.map((v) => r4(v + (rand() + rand() + rand() - 1.5) * 1.6));
   header.tracks = [...tracks].map(([track_id, tr]) => ({
     track_id,
     first_t: tr.first,
@@ -202,6 +207,7 @@ export function syntheticFilm(minutes: number, seed = 1): SyntheticFilm {
     frames: tr.frames,
     mean_conf: tr.confN ? Math.round((tr.conf / tr.confN) * 1000) / 1000 : 0.8,
     team: { label: tr.team, color_rgb: tr.team === "A" ? [230, 230, 235] : [40, 44, 60], confidence: 0.8, estimate: true },
+    ...(tr.frames >= FPS ? { appearance: { vector: look(tr.person), samples: 5, first: look(tr.person), last: look(tr.person) } } : { appearance: null }),
   }));
   header.disc = { method: "motion", version: 1, params: {}, candidates: flights.length * 3, flights };
   const count = Math.ceil(durationSec / CHUNK_SEC);

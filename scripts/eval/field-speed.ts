@@ -1,39 +1,26 @@
-// Speed check for the field routes: what one request costs the server and the database.
-//   npx tsx scripts/eval/field-speed.ts [--minutes 30] [--rounds 5] [--at 630] [--dir .data/field-speed] [--json OUT.json]
-// It imports a made-up film (`synthetic-film.ts`) into an embedded database of its own (--dir, kept between runs),
-// then does the work each route does for one window, as the route's handler does it after its access check. Each
-// piece of work runs in a process of its own, as a request on a new serverless instance: "before" on a run with
-// nothing stored for the field routes yet (as imported before code that stores any), "changed" right after the
-// anchors changed (what was stored from them stale), "cold" with what earlier requests stored, and "warm" the median
-// of --rounds more calls in that process. The two whole-film sweeps run once each way, with no warm rounds. For each it prints
-// wall time, CPU time, time inside the database, rows and bytes read from tracking_chunks, bytes read in all, and a
-// hash of the answer: the same hash before and after a change means the route's answer did not change by a byte on
-// this film (run both on copies of one database: ids are part of the answers).
-// Not measured here: Vercel's CPU accounting and Supabase's egress, which need the hosted site. The embedded
-// database runs in the same process, so its own CPU is in "cpu" where a hosted one's would not be ("db" is the
-// wall time spent in it). Bytes are as the driver hands them over: Postgres sends bytea as hex text, twice that.
+// Speed check: what one request to each heavy tracking route costs the server and the database.
+//   npx tsx scripts/eval/field-speed.ts [--minutes 30] [--rounds 5] [--only map,rings] [--dir .data/field-speed] [--json OUT.json]
+// It imports a made-up film (`synthetic-film.ts`) into an embedded database of its own (--dir, kept between runs) and
+// calls the real route handlers, signed in as an admin. Each request runs in a process of its own, as on a new
+// serverless instance: "before" with nothing stored that is worked out on first use (a run imported before code that
+// stores any), "cold" with what earlier requests stored, and "warm" the median of --rounds more calls in that process.
+// The whole-film sweeps play the film through in one process. For each it prints wall and CPU time, the time inside
+// the database, "app" (CPU less database: the embedded database runs in this process, a hosted one does not), what was
+// read, and a hash of the answers. To compare two versions of the code, run both on copies of one database (ids are
+// part of the answers): the same hash means no answer changed by a byte on this film.
+// Not measured here: Vercel's own CPU accounting and Supabase's egress, which need the hosted site.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { eq } from "drizzle-orm";
-import { migrateAndSeed, type Db, type DbHandle } from "../../src/db/connect";
+import type { Account } from "../../src/auth/viewer";
+import { migrateAndSeed, type Db } from "../../src/db/connect";
 import { createRepo, type Repo } from "../../src/db/repo";
 import * as schema from "../../src/db/schema";
-import { detectCuts, possessionFromFlights } from "../../src/tracking/cuts";
-import type { Mat3 } from "../../src/tracking/field";
-import { IN_PLAY_CONTEXT_SEC, loadFieldWindow, loadInPlay, loadOffField, loadPlayWindow, playIn, windowField, windowInPlay } from "../../src/tracking/field-load";
-import { buildFieldMap, fullyMapped, throwsOnField } from "../../src/tracking/field-map";
-import { fieldMetrics } from "../../src/tracking/field-metrics";
-import { shirtGroups } from "../../src/tracking/game-setup";
-import { cardRuns } from "../../src/tracking/game-view";
-import { visibleLabels } from "../../src/tracking/hidden";
 import { prepareRun } from "../../src/tracking/import";
-import { onlyInPlay } from "../../src/tracking/in-play";
-import { matchups, namer } from "../../src/tracking/matchups";
-import { buildOverlayFrames, packOverlayFrames } from "../../src/tracking/overlay";
-import { sides, trackTeams } from "../../src/tracking/teams";
 import type { TrackingRunInfo } from "../../src/tracking/types";
 import { syntheticFilm } from "./synthetic-film";
 
@@ -41,7 +28,7 @@ const { values } = parseArgs({
   options: {
     minutes: { type: "string", default: "30" },
     rounds: { type: "string", default: "5" },
-    at: { type: "string" },
+    only: { type: "string" },
     dir: { type: "string", default: ".data/field-speed" },
     json: { type: "string" },
     scenario: { type: "string" },
@@ -52,18 +39,20 @@ const MINUTES = Number(values.minutes);
 const ROUNDS = Number(values.rounds);
 const DIR = `${values.dir}-${MINUTES}`;
 const TITLE = "Speed check film";
+const ADMIN = "speed-check";
 
 // ---- the database, with every read counted ----
 
 const { PGlite } = await import("@electric-sql/pglite");
 const { drizzle } = await import("drizzle-orm/pglite");
 const client = new PGlite(DIR);
-const tally = { queries: 0, ms: 0, rows: 0, bytes: 0, chunkRows: 0, chunkBytes: 0 };
+const tally = { queries: 0, ms: 0, bytes: 0 };
 const sizeOf = (v: unknown): number =>
   v == null ? 0 : v instanceof Uint8Array ? v.byteLength : typeof v === "string" ? v.length : typeof v === "object" ? JSON.stringify(v).length : 8;
 const query = client.query.bind(client);
 let inFlight = 0;
 let busySince = 0;
+let sizing = true;
 client.query = (async (text: string, params?: unknown[], options?: unknown) => {
   // Queries sent together overlap: the time counted is the time at least one was out, not their sum.
   if (inFlight++ === 0) busySince = performance.now();
@@ -71,23 +60,15 @@ client.query = (async (text: string, params?: unknown[], options?: unknown) => {
     if (--inFlight === 0) tally.ms += performance.now() - busySince;
   });
   tally.queries++;
-  let bytes = 0;
-  for (const row of result.rows as unknown[]) for (const v of Array.isArray(row) ? row : Object.values(row as object)) bytes += sizeOf(v);
-  tally.rows += result.rows.length;
-  tally.bytes += bytes;
-  // A query that only joins tracking_chunks for their windows reads none of their frames.
-  if (/from "tracking_chunks"/.test(text) && /"data"/.test(text)) {
-    tally.chunkRows += result.rows.length;
-    tally.chunkBytes += bytes;
-  }
+  if (sizing) for (const row of result.rows as unknown[]) for (const v of Array.isArray(row) ? row : Object.values(row as object)) tally.bytes += sizeOf(v);
   return result;
 }) as typeof client.query;
 const db = drizzle(client, { schema }) as unknown as Db;
-const handle: DbHandle = { db, kind: "pglite", close: () => client.close() };
+const repo: Repo = createRepo(db);
 
 // ---- the film ----
 
-async function importFilm(repo: Repo) {
+async function importFilm() {
   const made = syntheticFilm(MINUTES);
   const created = await repo.createFilm({ title: TITLE, youtubeId: "CfXeNYzfYZM", filmedOn: "2026-11-28" });
   const run = await repo.saveTrackingRun(created.id, await prepareRun(made.source));
@@ -98,333 +79,208 @@ async function importFilm(repo: Repo) {
     if (o.firstT < made.durationSec / 2) await repo.setTrackLabel(run.id, o.trackId, { startT: o.firstT, endT: o.lastT }, players[o.person % players.length]!.id);
   }
   await repo.setTracksHidden(run.id, made.bench.slice(0, Math.ceil(made.bench.length / 2)), true);
-  const sizes = [...made.chunkBytes].sort((a, b) => a - b);
-  console.log(
-    `imported ${MINUTES} min: ${made.chunkBytes.length} chunks, median ${Math.round(sizes[sizes.length >> 1]! / 1024)} KB packed, ` +
-      `${made.anchors.length} anchors, ${made.sceneCuts.length + 1} shots, ${run.trackCount} tracks`,
-  );
+  const account = (await repo.createAccount({ username: ADMIN, passwordHash: "not-a-hash", role: "coach" }))!;
+  await repo.setAdmin(account.id, true);
+  console.log(`imported ${MINUTES} min: ${made.chunkBytes.length} chunks, ${made.anchors.length} anchors, ${made.sceneCuts.length + 1} shots, ${run.trackCount} tracks`);
 }
 
-// ---- what each route does for one window (after its access check), as its handler does it ----
+const filmRun = async () => {
+  const [film] = await db.select().from(schema.films).where(eq(schema.films.title, TITLE));
+  return film ? { filmId: film.id, run: (await repo.getTrackingRun(film.id))! } : null;
+};
 
-const round7 = (h: Mat3) => h.map((v) => Number(v.toPrecision(7))) as unknown as Mat3;
+// ---- the routes, asked as the browser asks them ----
 
-/** `.../field/mappings`: the field lines while the video plays, and with rings the Game view's boxes. */
-async function mappings(repo: Repo, run: TrackingRunInfo, start: number, end: number, rings: boolean) {
-  const offset = run.youtubeOffsetSec;
-  const playing = rings ? loadPlayWindow(repo, run, start, end, IN_PLAY_CONTEXT_SEC) : null;
-  const [window, header, tracks, labels] = await Promise.all([
-    playing ?? loadFieldWindow(repo, run, Math.max(0, start), end),
-    repo.getTrackingHeader(run.id),
-    rings ? repo.getTrackEnds(run.id) : [],
-    rings ? repo.listTrackLabels(run.id) : [],
-  ]);
-  const { frames, mappings: maps } = window;
-  const index = new Map(window.anchors.map((a, k) => [a.id, k]));
-  const body = {
-    t: frames.map((f) => Math.round((f.t + offset) * 1000) / 1000),
-    h: maps.map((m) => (m ? round7(m.homography) : null)),
-    a: maps.map((m) => (m ? (index.get(m.anchorId) ?? -1) : -1)),
-    anchors: window.anchors.map(({ id: anchorId, field, size }) => ({ id: anchorId, field, size })),
-    colors: Object.fromEntries(shirtGroups(header).map((g) => [g.label, g.color])),
-  };
-  const play = await playing;
-  if (!play) return body;
-  const teams = trackTeams(tracks, labels, run.opponentTracks);
-  const inPlay = playIn(play, run, { named: new Set(labels.map((l) => l.trackId)), teams: sides(teams, run.opponentTracks) });
-  const visible = onlyInPlay(frames, inPlay);
-  const shirts = tracks.map((t) => ({ ...t, team: teams.get(t.trackId) ?? null }));
-  const overlay = buildOverlayFrames(visible, offset, labels, new Map(), shirts, run.hiddenTracks, run.opponentTracks);
-  return { ...body, runId: run.id, overlay: packOverlayFrames(overlay) };
-}
+type Handler = (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
 
-/** `.../tracking/frames`: the boxes over the video, without its name suggestions (they read no frames). */
-async function overlayFrames(repo: Repo, run: TrackingRunInfo, from: number, to: number) {
-  const [frames, labels, tracks] = await Promise.all([repo.trackingFrames(run.id, from, to), repo.listTrackLabels(run.id), repo.getTrackEnds(run.id)]);
-  const hidden = run.hiddenTracks;
-  const named = visibleLabels(labels, [...hidden, ...run.opponentTracks]);
-  const inPlay = await loadInPlay(repo, run, from, to, new Set(named.map((l) => l.trackId)));
-  return packOverlayFrames(
-    buildOverlayFrames(frames, run.youtubeOffsetSec, visibleLabels(labels, hidden), new Map(), tracks, hidden, run.opponentTracks, inPlay ?? undefined),
-    false,
-  );
-}
-
-/** `.../field/map`. */
-async function fieldMap(repo: Repo, run: TrackingRunInfo, from: number, to: number) {
-  const [window, tracks, labels, disc, header] = await Promise.all([
-    loadFieldWindow(repo, run, from, to),
-    repo.getTrackEnds(run.id),
-    repo.listTrackLabels(run.id),
-    repo.getDiscFlights(run.id),
-    repo.getTrackingHeader(run.id),
-  ]);
-  const teams = trackTeams(tracks, labels, run.opponentTracks);
-  const map = buildFieldMap({
-    frames: window.frames,
-    mappings: window.mappings,
-    field: windowField(window),
-    teams,
-    nameAt: namer(labels),
-    inPlay: windowInPlay(window, run, { named: new Set(labels.map((l) => l.trackId)), teams: sides(teams, run.opponentTracks) }),
-    hidden: new Set(run.hiddenTracks),
-    flights: disc.flights,
-    picks: disc.picks,
-    offsetSec: run.youtubeOffsetSec,
-  });
-  const colors = Object.fromEntries(shirtGroups(header).map((g) => [g.label, g.color]));
-  return { ...map, opponentsMarked: run.opponentTracks.length > 0, colors };
-}
-
-/** `.../field/metrics`: the field numbers, or with `cards` what the Game view's player cards read. */
-async function metrics(repo: Repo, run: TrackingRunInfo, fromT: number, toT: number, cards: boolean) {
-  const offset = run.youtubeOffsetSec;
-  const [window, tracks, labels, disc] = await Promise.all([
-    loadFieldWindow(repo, run, fromT, toT),
-    repo.getTrackEnds(run.id),
-    repo.listTrackLabels(run.id),
-    repo.getDiscFlights(run.id),
-  ]);
-  const teams = trackTeams(tracks, labels, run.opponentTracks);
-  const playing = onlyInPlay(window.frames, windowInPlay(window, run, { named: new Set(labels.map((l) => l.trackId)), teams: sides(teams, run.opponentTracks) }));
-  const field = windowField(window);
-  const hidden = new Set(run.hiddenTracks);
-  const input = { frames: playing, mappings: window.mappings, field, teams, hidden, frameSize: { width: run.width, height: run.height } };
-  const nameAt = namer(labels);
-  const fieldThrows = throwsOnField(
-    cards
-      ? disc.flights.filter(
-          (f) =>
-            f.first_t >= fromT && f.last_t <= toT && !run.sceneCuts.some((t) => t > f.first_t && t <= f.last_t) && fullyMapped(f, playing, window.mappings, field),
-        )
-      : disc.flights,
-    playing,
-    window.mappings,
-    field,
-  );
-  if (cards) return { runId: run.id, field: field.id, fieldThrows, runs: cardRuns(input, nameAt, offset) };
-  const numbers = fieldMetrics(input);
-  const cuts = detectCuts({ frames: playing, mappings: window.mappings, field, teams, hidden, possession: possessionFromFlights(disc.flights, disc.picks) });
-  return { matchups: matchups(numbers.samples, nameAt), cuts: cuts.map((c) => ({ ...c, playerId: nameAt(c.trackId, c.peakT) })), runId: run.id, fieldThrows, field: field.id, ...numbers };
-}
+/** One request: the route under `.../tracking/` and its query. */
+type Ask = [route: string, query: string];
 
 interface Scenario {
+  key: string;
   name: string;
-  work: (repo: Repo, run: TrackingRunInfo) => Promise<unknown>;
-  /** Run once each way, with no warm rounds: a sweep through the whole film. */
+  asks: Ask[];
+  /** Played once each way, with no warm rounds. */
   sweep?: boolean;
 }
 
-/** Requests of the last sweep that read tracking chunks outside their own window (carried again, or worked out). */
-let readBeyond = 0;
-
-/** A sweep's requests one after another, each answer hashed as it comes so the film's worth is never held at once. */
-async function sweep(requests: [from: number, to: number, ask: () => Promise<unknown>][]): Promise<unknown> {
-  readBeyond = 0;
-  const hash = createHash("sha256");
-  for (const [from, to, ask] of requests) {
-    const before = tally.chunkRows;
-    hash.update(JSON.stringify(await ask()));
-    // The synthetic film's chunks are 10 s each from 0: these are the ones overlapping the request's own window.
-    const own = Math.floor(to / 10) - Math.floor(Math.max(0, from) / 10) + 1;
-    if (tally.chunkRows - before > own) readBeyond++;
-  }
-  return { requests: requests.length, answers: hash.digest("hex") };
-}
-
-/**
- * Each piece of work for a window starting at `at` (file time, in the middle of an anchored shot), then the whole
- * film played through. The sweeps start 3.2 s in, as a film's YouTube offset puts its windows anywhere in file time,
- * where the one-minute ones start on the synthetic film's round anchor times, the worst case for field chunks.
- */
-function scenarios(at: number, end: number): Scenario[] {
-  const shift = 3.2;
-  const steps = (step: number) => Array.from({ length: Math.ceil((end - shift) / step) }, (_, k) => shift + k * step);
+function scenarios(run: TrackingRunInfo): Scenario[] {
+  const [, end] = run.trackedSpan;
+  // In the middle of an anchored shot, and off the made-up film's round anchor times, as a film's offset puts it.
+  const at = Math.min(633, Math.max(3, Math.floor(end / 20) * 10 - 17));
+  const off = run.youtubeOffsetSec;
+  const span = (from: number, to: number) => `from=${from + off}&to=${to + off}`;
+  const steps = (step: number) => Array.from({ length: Math.floor((end - 3) / step) }, (_, k) => 3 + k * step);
+  const one = (key: string, name: string, route: string, q = ""): Scenario => ({ key, name, asks: [[route, q]] });
+  const onScreen = Array.from({ length: 15 }, (_, k) => run.trackCount - 40 + k).join(",");
   return [
-    { name: "loadFieldWindow, 20 s", work: (repo, run) => loadFieldWindow(repo, run, at, at + 20) },
-    { name: "loadInPlay, 8 s (the frames route's sideline check)", work: async (repo, run) => [...((await loadInPlay(repo, run, at - 1, at + 7, new Set())) ?? [])] },
-    { name: "field lines, 20 s (field/mappings)", work: (repo, run) => mappings(repo, run, at, at + 20, false) },
-    { name: "Game view rings, 10 s (field/mappings?rings=1)", work: (repo, run) => mappings(repo, run, at, at + 10, true) },
-    { name: "boxes over the video, 8 s (frames)", work: (repo, run) => overlayFrames(repo, run, at - 1, at + 7) },
-    { name: "field map, 20 s (field/map)", work: (repo, run) => fieldMap(repo, run, at, at + 20) },
-    { name: "field numbers, 60 s (field/metrics)", work: (repo, run) => metrics(repo, run, at, at + 60, false) },
-    { name: "player cards, 240 s (field/metrics?cards=1)", work: (repo, run) => metrics(repo, run, at - 30, at + 210, true) },
+    one("frames", "boxes with outlines, 8 s (frames)", "frames", `${span(at - 1, at + 7)}&outlines=1`),
+    one("boxes", "boxes alone, 8 s (frames)", "frames", span(at - 1, at + 7)),
+    one("lines", "field lines, 20 s (field/mappings)", "field/mappings", span(at, at + 20)),
+    one("rings", "Game view rings, 10 s (field/mappings)", "field/mappings", `${span(at, at + 10)}&rings=1`),
+    one("map", "field map, 20 s (field/map)", "field/map", span(at, at + 20)),
+    one("metrics", "field numbers, 60 s (field/metrics)", "field/metrics", span(at, at + 60)),
+    one("cards", "player cards, 240 s (field/metrics)", "field/metrics", `${span(at - 30, at + 210)}&cards=1`),
+    one("tactics", "tactics, 60 s", "tactics", span(at, at + 60)),
+    one("crossings", "crossings, 300 s", "crossings", span(at, at + 300)),
+    one("gaps", "field gaps, whole film", "field/gaps"),
+    one("throws", "throws", "throws"),
+    one("likely", "who is this, 15 people (likely)", "likely", `tracks=${onScreen}`),
+    one("moment", "name everyone here (moment)", "moment"),
+    one("find", "find all of a player (find)", "find", "player=PLAYER"),
+    one("meet", "meet the team (meet)", "meet", "groups=14"),
+    one("queue", "name players (queue)", "queue"),
+    one("progress", "naming progress (progress)", "progress"),
+    one("conflicts", "name clashes (conflicts)", "conflicts"),
+    one("swaps", "likely swaps (swaps)", "swaps"),
+    one("odd", "names to check (odd-names)", "odd-names"),
+    one("photos", "player photos (player-photos)", "player-photos"),
+    one("shirts", "wrong shirts (shirts)", "shirts"),
+    one("stats", "stats so far", "stats-so-far"),
     {
-      name: "a minute of the Game view (6 rings, 3 maps)",
-      work: async (repo, run) => {
-        const out: unknown[] = [];
-        for (let t = at; t < at + 60; t += 10) {
-          out.push(await mappings(repo, run, t, t + 10, true));
-          if ((t - at) % 20 === 0) out.push(await fieldMap(repo, run, t, t + 20));
-        }
-        return out;
-      },
-    },
-    {
-      name: "a minute of the review screen (10 frames, 3 field lines)",
-      work: async (repo, run) => {
-        const out: unknown[] = [];
-        for (let t = at; t < at + 60; t += 6) out.push(await overlayFrames(repo, run, t - 1, t + 7));
-        for (let t = at; t < at + 60; t += 20) out.push(await mappings(repo, run, t, t + 20, false));
-        return out;
-      },
-    },
-    { name: "who is off the field, whole film (loadOffField)", work: async (repo, run) => [...(await loadOffField(repo, run))].sort((a, b) => a - b) },
-    {
+      key: "game",
       name: "the Game view through the whole film",
       sweep: true,
-      work: (repo, run) =>
-        sweep(
-          steps(10).flatMap((t, k): [number, number, () => Promise<unknown>][] => [
-            [t, t + 10, () => mappings(repo, run, t, t + 10, true)],
-            ...(k % 2 ? [] : [[t, t + 20, () => fieldMap(repo, run, t, t + 20)] as [number, number, () => Promise<unknown>]]),
-          ]),
-        ),
+      asks: steps(10).flatMap((t, k): Ask[] => [["field/mappings", `${span(t, t + 10)}&rings=1`], ...(k % 2 ? [] : [["field/map", span(t, t + 20)] as Ask])]),
     },
     {
+      key: "review",
       name: "the review screen through the whole film",
       sweep: true,
-      work: (repo, run) =>
-        sweep([
-          ...steps(6).map((t): [number, number, () => Promise<unknown>] => [t - 1, t + 7, () => overlayFrames(repo, run, t - 1, t + 7)]),
-          ...steps(20).map((t): [number, number, () => Promise<unknown>] => [t, t + 20, () => mappings(repo, run, t, t + 20, false)]),
-        ]),
+      asks: [
+        ...steps(6).map((t): Ask => ["frames", `${span(t - 1, t + 7)}&outlines=1`]),
+        ...steps(20).map((t): Ask => ["field/mappings", span(t, t + 20)]),
+      ],
     },
   ];
 }
 
-// ---- timing ----
-
-interface Reading {
-  wallMs: number;
-  cpuMs: number;
-  dbMs: number;
-  queries: number;
-  chunkRows: number;
-  chunkKb: number;
-  readKb: number;
+/** The route handlers, signed in as the admin: only the request's cookies are made up. */
+async function signedIn(filmId: string) {
+  const { createSessionToken, accountSession, SESSION_COOKIE } = await import("../../src/auth/session");
+  process.env.TRACKING_ENABLED = "true";
+  process.env.AUTH_SECRET = "speed-check-speed-check-speed-check-0123";
+  const [account] = await db.select().from(schema.accounts).where(eq(schema.accounts.username, ADMIN));
+  const token = createSessionToken(accountSession(account as unknown as Account), process.env.AUTH_SECRET);
+  const headers = `export const cookies = async () => ({ get: (n) => n === ${JSON.stringify(SESSION_COOKIE)} ? { name: n, value: ${JSON.stringify(token)} } : undefined }); export const headers = async () => new Headers();`;
+  registerHooks({
+    resolve: (specifier, context, next) =>
+      specifier === "next/headers" ? { url: `data:text/javascript,${encodeURIComponent(headers)}`, format: "module", shortCircuit: true } : next(specifier, context),
+  });
+  (globalThis as { __filmRoomRepo?: Promise<Repo> }).__filmRoomRepo = Promise.resolve(repo);
+  const player = (await repo.listPlayers())[0]!.id;
+  const loaded = new Map<string, Handler>();
+  const load = async (route: string) => {
+    if (!loaded.has(route)) loaded.set(route, ((await import(`../../src/app/api/films/[id]/tracking/${route}/route`)) as { GET: Handler }).GET);
+    return loaded.get(route)!;
+  };
+  return {
+    load,
+    async ask([route, q]: Ask): Promise<string> {
+      const get = await load(route);
+      const res = await get(new Request(`http://localhost/api/x?${q.replace("PLAYER", player)}`), { params: Promise.resolve({ id: filmId }) });
+      const body = await res.text();
+      if (res.status !== 200) throw new Error(`${route}?${q}: ${res.status} ${body}`);
+      return body;
+    },
+  };
 }
 
-async function once(work: () => Promise<unknown>): Promise<Reading & { answer: unknown }> {
-  Object.assign(tally, { queries: 0, ms: 0, rows: 0, bytes: 0, chunkRows: 0, chunkBytes: 0 });
+// ---- timing ----
+
+const COLUMNS = ["wallMs", "cpuMs", "dbMs", "appMs", "queries", "readKb"] as const;
+type Reading = Record<(typeof COLUMNS)[number], number>;
+
+async function once(work: () => Promise<string>): Promise<{ reading: Reading; answer: string }> {
+  Object.assign(tally, { queries: 0, ms: 0, bytes: 0 });
   const cpu0 = process.cpuUsage();
   const t0 = performance.now();
   const answer = await work();
   const wallMs = performance.now() - t0;
   const cpu = process.cpuUsage(cpu0);
-  return {
-    answer,
-    wallMs,
-    cpuMs: (cpu.user + cpu.system) / 1000,
-    dbMs: tally.ms,
-    queries: tally.queries,
-    chunkRows: tally.chunkRows,
-    chunkKb: tally.chunkBytes / 1024,
-    readKb: tally.bytes / 1024,
-  };
+  const cpuMs = (cpu.user + cpu.system) / 1000;
+  return { answer, reading: { wallMs, cpuMs, dbMs: tally.ms, appMs: Math.max(0, cpuMs - tally.ms), queries: tally.queries, readKb: tally.bytes / 1024 } };
 }
 
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1]!;
-const hashOf = (answer: unknown) => createHash("sha256").update(JSON.stringify(answer)).digest("hex").slice(0, 16);
 
 interface Measured {
-  first: Reading & { readBeyond: number };
+  first: Reading;
   warm: Reading | null;
   hash: string;
   answerKb: number;
 }
 
-/** One piece of work in this process: once as a new instance, then `rounds` more times. */
-async function measure(work: () => Promise<unknown>, rounds: number): Promise<Measured> {
-  const { answer, ...first } = await once(work);
-  const beyond = readBeyond;
-  const json = JSON.stringify(answer);
-  const more: Reading[] = [];
-  for (let k = 0; k < rounds; k++) {
-    const { answer: next, ...reading } = await once(work);
-    if (JSON.stringify(next) !== json) throw new Error("the answer changed between two calls");
-    more.push(reading);
-  }
-  const pick = (key: keyof Reading) => median(more.map((r) => r[key]));
-  const keys: (keyof Reading)[] = ["wallMs", "cpuMs", "dbMs", "queries", "chunkRows", "chunkKb", "readKb"];
-  return {
-    first: { ...first, readBeyond: beyond },
-    warm: more.length ? (Object.fromEntries(keys.map((k) => [k, pick(k)])) as unknown as Reading) : null,
-    hash: hashOf(answer),
-    answerKb: json.length / 1024,
+/** A scenario's requests one after another, their answers hashed as they come so a film's worth is never held. */
+async function measure(scenario: Scenario, ask: (a: Ask) => Promise<string>): Promise<Measured> {
+  let answerBytes = 0;
+  const work = async () => {
+    answerBytes = 0;
+    const hash = createHash("sha256");
+    for (const a of scenario.asks) {
+      const body = await ask(a);
+      answerBytes += body.length;
+      hash.update(body);
+    }
+    return hash.digest("hex").slice(0, 16);
   };
+  const { answer, reading: first } = await once(work);
+  const more: Reading[] = [];
+  for (let k = 0; !scenario.sweep && k < ROUNDS; k++) {
+    // What was read is counted on the first round only: sizing it takes time of its own.
+    const next = await once(work);
+    if (next.answer !== answer) throw new Error("the answer changed between two calls");
+    more.push(next.reading);
+  }
+  const warm = more.length ? (Object.fromEntries(COLUMNS.map((c) => [c, median(more.map((r) => r[c]))])) as Reading) : null;
+  return { first, warm, hash: answer, answerKb: answerBytes / 1024 };
 }
 
-/**
- * What the run has stored for the field routes, if this code stores any, as it would be: "before", nothing (a run
- * imported before field chunks were kept); "changed", the run's timeline but no field chunks and no off-field answer
- * (the anchors just changed).
- */
-async function setState(state: string) {
-  const present = async (table: string) => (await query<{ present: boolean }>("select to_regclass($1) is not null as present", [table])).rows[0]?.present;
-  if (await present("tracking_field_chunks")) await query("delete from tracking_field_chunks");
-  if (!(await present("tracking_field_runs"))) return;
-  if (state === "before") await query("delete from tracking_field_runs");
-  else await query("update tracking_field_runs set off_field_key = null, off_field = null");
+/** What is stored on first use, dropped, as for a run imported before it was. Tables this code does not have are skipped. */
+async function forget() {
+  await query("update tracking_chunks set motion = null, boxes = null");
+  await query("update tracking_runs set off_field_key = null, off_field = null");
 }
 
-const filmRun = async (repo: Repo) => {
-  const [film] = await db.select().from(schema.films).where(eq(schema.films.title, TITLE));
-  return film ? repo.getTrackingRun(film.id) : null;
-};
-const windowAt = (run: TrackingRunInfo) => (values.at ? Number(values.at) : Math.min(630, Math.max(0, Math.floor(run.trackedSpan[1] / 2 / 10) * 10 - 20)));
-
-const STATES = ["before", "changed", "cold"] as const;
+const STATES = ["before", "cold"] as const;
 
 if (values.scenario !== undefined) {
-  // One piece of work in a process of its own; the parent reads the last line.
-  const repo = createRepo(db);
-  const run = (await filmRun(repo))!;
-  const scenario = scenarios(windowAt(run), run.trackedSpan[1])[Number(values.scenario)]!;
-  if (values.state !== "cold") await setState(values.state!);
-  const measured = await measure(() => scenario.work(repo, run), scenario.sweep ? 0 : ROUNDS);
-  await handle.close();
+  // One scenario in a process of its own; the parent reads the last line.
+  const { filmId, run } = (await filmRun())!;
+  const scenario = scenarios(run).find((s) => s.key === values.scenario)!;
+  if (values.state === "before") await forget();
+  const { ask, load } = await signedIn(filmId);
+  for (const [route] of scenario.asks) await load(route);
+  sizing = !scenario.sweep;
+  const measured = await measure(scenario, ask);
+  await client.close();
   console.log(JSON.stringify(measured));
 } else {
-  await migrateAndSeed(handle);
-  const repo = createRepo(db);
-  if (!(await filmRun(repo))) await importFilm(repo);
-  const run = (await filmRun(repo))!;
-  const at = windowAt(run);
-  const list = scenarios(at, run.trackedSpan[1]);
-  await handle.close();
+  await migrateAndSeed({ db, kind: "pglite", close: () => client.close() });
+  if (!(await filmRun())) await importFilm();
+  const { run } = (await filmRun())!;
+  const only = values.only?.split(",");
+  const list = scenarios(run).filter((s) => !only || only.includes(s.key));
+  await client.close();
 
   const script = fileURLToPath(import.meta.url);
-  const child = (k: number, state: (typeof STATES)[number]): Measured => {
-    const args = [...process.execArgv, script, "--minutes", String(MINUTES), "--rounds", String(ROUNDS), "--dir", values.dir!, "--at", String(at), "--scenario", String(k), "--state", state];
+  const child = (key: string, state: (typeof STATES)[number]): Measured => {
+    const args = [...process.execArgv, script, "--minutes", String(MINUTES), "--rounds", String(ROUNDS), "--dir", values.dir, "--scenario", key, "--state", state];
     const out = spawnSync(process.execPath, args, { encoding: "utf8", maxBuffer: 1 << 26 });
-    if (out.status !== 0) throw new Error(`${list[k]!.name}: ${out.stderr}`);
-    return JSON.parse(out.stdout.trim().split("\n").at(-1)!);
+    if (out.status !== 0) throw new Error(`${key}: ${out.stderr}`);
+    return JSON.parse(out.stdout.trim().split("\n").at(-1)!) as Measured;
   };
-  type Row = Reading & { readBeyond?: number };
-  const results: Record<string, { rows: Record<string, Row>; answerKb: number; hash: string }> = {};
-  for (const [k, { name }] of list.entries()) {
-    const runs = STATES.map((state) => child(k, state));
-    if (new Set(runs.map((r) => r.hash)).size > 1) throw new Error(`${name}: a new instance gave another answer`);
-    const rows: Record<string, Row> = Object.fromEntries(STATES.map((state, j) => [state, runs[j]!.first]));
-    if (runs[2]!.warm) rows.warm = runs[2]!.warm;
-    results[name] = { rows, answerKb: runs[2]!.answerKb, hash: runs[2]!.hash };
+  const cells = (r: Reading) => COLUMNS.map((c) => r[c].toFixed(c === "queries" ? 0 : 1).padStart(10)).join("");
+  console.log(`\n${MINUTES} min film, ${ROUNDS} rounds; times in ms, sizes in KB\n${"".padEnd(52)}${COLUMNS.map((c) => c.padStart(10)).join("")}`);
+  const results: Record<string, { before: Reading; cold: Reading; warm: Reading | null; answerKb: number; hash: string }> = {};
+  for (const { key, name, asks } of list) {
+    const [before, cold] = STATES.map((state) => child(key, state)) as [Measured, Measured];
+    if (before.hash !== cold.hash) throw new Error(`${name}: a new instance gave another answer`);
+    results[key] = { before: before.first, cold: cold.first, warm: cold.warm, answerKb: cold.answerKb, hash: cold.hash };
+    console.log(`${name.padEnd(45)}before ${cells(before.first)}`);
+    console.log(`${"".padEnd(45)}cold   ${cells(cold.first)}`);
+    if (cold.warm) console.log(`${"".padEnd(45)}warm   ${cells(cold.warm)}`);
+    console.log(`${"".padEnd(45)}${asks.length} request${asks.length > 1 ? "s" : ""}, answer ${cold.answerKb.toFixed(0)} KB ${cold.hash}`);
   }
-
-  const f0 = (v: number) => v.toFixed(0).padStart(8);
-  console.log(`\n${MINUTES} min film, window at ${at} s, ${ROUNDS} rounds; times in ms, sizes in KB`);
-  console.log(
-    `${"".padEnd(58)} ${"".padEnd(7)} ${["wall", "cpu", "db", "queries", "chunks", "chunkKB", "readKB"].map((h) => h.padStart(8)).join("")}`,
-  );
-  for (const [name, r] of Object.entries(results)) {
-    for (const [j, [label, x]] of Object.entries(r.rows).entries()) {
-      const tail = label === "cold" && x.readBeyond !== undefined && list.find((s) => s.name === name)?.sweep ? `  ${x.readBeyond} read beyond their window` : "";
-      console.log(
-        `${(j === 0 ? name : "").padEnd(58)} ${label.padEnd(7)} ${[x.wallMs, x.cpuMs, x.dbMs, x.queries, x.chunkRows, x.chunkKb, x.readKb].map(f0).join("")}` +
-          (j === Object.keys(r.rows).length - 1 ? `  answer ${r.answerKb.toFixed(0)} KB ${r.hash}` : "") +
-          tail,
-      );
-    }
-  }
-  if (values.json) writeFileSync(values.json, JSON.stringify({ minutes: MINUTES, at, rounds: ROUNDS, results }, null, 1));
+  if (values.json) writeFileSync(values.json, JSON.stringify({ minutes: MINUTES, rounds: ROUNDS, results }, null, 1));
 }
