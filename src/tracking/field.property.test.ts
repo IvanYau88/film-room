@@ -68,9 +68,8 @@ describe("an anchor from clicked field marks", () => {
     Math.max(...points.map((p) => Math.hypot(apply(H, p.image)![0] - landmarkAt(FIELD, p.landmark)[0], apply(H, p.image)![1] - landmarkAt(FIELD, p.landmark)[1])));
 
   // f1c54b4: with two corners of one back line swapped the field comes out folded, and is refused rather than
-  // used with players mapped through the horizon. Not a fixed bug, but the rule the failing case below breaks:
-  // a drone looking across the field, so the corners are not a rectangle in the picture; seen almost straight
-  // down is the failing case.
+  // used with players mapped through the horizon. Here a drone looking across the field, so the corners are not
+  // a rectangle in the picture; seen almost straight down is the next test.
   it("refuses a field folded by two swapped corners", () => {
     const tilt = fc.oneof(fc.double({ min: 0.02, max: 0.3, noNaN: true }), fc.double({ min: -0.3, max: -0.02, noNaN: true }));
     fc.assert(
@@ -83,13 +82,11 @@ describe("an anchor from clicked field marks", () => {
     );
   });
 
-  // Found by this property, not fixed here: with exactly four marks the fit is taken to be exact and is not
-  // checked. Seen straight down, the four corners are a rectangle in the picture give or take a pixel, and two
-  // swapped corners can solve to a mapping that misses its own clicks by tens of metres and is accepted.
-  // Shrunk counterexample: corners clicked at (100, 700), (100, 100), (1300, 100) and (1300, 700) on a
-  // 1920 x 1080 picture, A-back-1 one pixel to the left, A-back-1 and A-back-2 swapped: accepted, 19 m off its
-  // own clicks. Flip to `it` once an accepted anchor is checked against its clicks.
-  it.fails("never accepts four marks it then maps metres from where they were clicked", () => {
+  // Was a counterexample: seen straight down the four corners are a rectangle in the picture give or take a pixel,
+  // and two swapped corners could solve to a mapping tens of metres off its own clicks and be accepted. Minimal:
+  // corners at (100, 700), (100, 100), (1300, 100) and (1300, 700) on a 1920 x 1080 picture, A-back-1 one pixel to
+  // the left, A-back-1 and A-back-2 swapped: 19 m off.
+  it("never accepts four marks it then maps metres from where they were clicked", () => {
     const nudge = fc.integer({ min: -2, max: 2 });
     const straightDown = fc.record({
       left: fc.integer({ min: 100, max: 600 }),
@@ -211,19 +208,15 @@ describe("carrying an anchor through a shot", () => {
   it("maps a frame only from an anchor in the same shot, within the carry limit", () => {
     fc.assert(
       fc.property(film, (f) => {
-        // Anchors a few frames clear of every cut; the ones right at a cut are the failing case below.
+        // Anchors a few frames clear of every cut; the ones right at a cut are the next test.
         expectOwnShotOnly({ ...f, anchors: f.anchors.filter((k) => clearOfCuts(k, f.cuts) >= 4) });
       }),
     );
   });
 
-  // Found by this property, not fixed here: an anchor within 0.2 s of a cut (the slack that lets an anchor sit
-  // between two processed frames) is also given to the nearest frame of the shot across the cut and carried
-  // through it. Shrunk counterexample: 2 frames at 15 Hz, a cut at frame 1, one anchor on frame 0: frame 1, alone
-  // in the next shot, is mapped from the anchor before the cut. With the default carry limit an anchor on the
-  // last frame before a cut maps the whole next shot, a different view, unless an anchor there is nearer. Flip
-  // to `it` once carryAnchors keeps an anchor to its own shot.
-  it.fails("maps a frame only from an anchor in the same shot, however close to a cut the anchor is", () => {
+  // Was a counterexample: an anchor within 0.2 s of a cut was also carried through the shot across it. Minimal:
+  // 2 frames at 15 Hz, a cut at frame 1, one anchor on frame 0: frame 1 was mapped from the anchor before the cut.
+  it("maps a frame only from an anchor in the same shot, however close to a cut the anchor is", () => {
     fc.assert(fc.property(film, expectOwnShotOnly), { examples: [[{ frames: 2, cuts: [1], anchors: [0], maxCarrySec: 0.5 }]] });
   });
 });

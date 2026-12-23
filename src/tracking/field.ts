@@ -566,8 +566,11 @@ export function checkAnchor(field: FieldSpec, points: AnchorPoint[]): AnchorChec
     if (!p) return bad("These clicks do not fit a flat field: check each mark");
     maxErr = Math.max(maxErr, Math.hypot(p[0] - to[k]![0], p[1] - to[k]![1]));
   }
-  // With exactly 4 points the fit is exact; a wrong mark shows up as a fold instead (points in the wrong order).
-  if (!sameOrientation(H, from)) return bad("Some marks are swapped: the field comes out folded");
+  // Exactly 4 points always fit, so a wrong mark shows up as a fold instead (points in the wrong order). A fold
+  // whose horizon runs through the middle of the clicks has no steady solution: it comes out missing its own clicks.
+  if (!sameOrientation(H, from) || (from.length === 4 && maxErr > MIN_CLICK_ERROR_M)) {
+    return bad("Some marks are swapped: the field comes out folded");
+  }
   if (from.length > 4 && maxErr > MAX_ANCHOR_ERROR_M) {
     return { homography: null, maxErrorM: maxErr, problem: `The marks disagree by up to ${maxErr.toFixed(1)} m: check each one` };
   }
@@ -676,7 +679,8 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
 
   const checked = anchors
     .map((a) => ({ a, H: a.homography ?? checkAnchor(anchorField(a), a.points).homography }))
-    .filter((x): x is { a: FieldAnchor; H: Mat3 } => x.H !== null);
+    .filter((x): x is { a: FieldAnchor; H: Mat3 } => x.H !== null)
+    .map((x) => ({ ...x, scene: sceneOf(x.a.t) }));
 
   const step = (k: number): Mat3 => {
     const cam = frames[k]!.cam;
@@ -685,9 +689,11 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
 
   for (const [s, e] of stretches) {
     const span = frames[e]!.t - frames[s]!.t;
+    // An anchor may sit between two processed frames, but only of its own shot: the next one is another view.
     const slack = Math.max(0.2, span / Math.max(1, e - s));
-    for (const { a, H } of checked) {
-      if (a.t < frames[s]!.t - slack || a.t > frames[e]!.t + slack) continue;
+    const scene = sceneOf(frames[s]!.t);
+    for (const { a, H, scene: anchorScene } of checked) {
+      if (anchorScene !== scene || a.t < frames[s]!.t - slack || a.t > frames[e]!.t + slack) continue;
       // The anchor's frame: the processed frame nearest its time.
       let ak = s;
       for (let k = s; k <= e; k++) if (Math.abs(frames[k]!.t - a.t) < Math.abs(frames[ak]!.t - a.t)) ak = k;

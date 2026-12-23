@@ -54,20 +54,17 @@ describe("Hide area", () => {
   it("never hides a named track or anyone in another shot, and hides whoever stands in the patch all shot", () => {
     fc.assert(
       fc.property(fc.array(person, { minLength: 1, maxLength: 8 }), area, fc.integer({ min: 0, max: 19 }), fc.integer({ min: 1, max: 19 }), (people, patch, atFrame, cutFrame) => {
-        // The drag a few frames clear of the cut; right at a cut is the failing case below.
+        // The drag a few frames clear of the cut; right at a cut is the next test.
         fc.pre(clearOfCut(atFrame, cutFrame) >= 3);
         expectOwnShotOnly(people, patch, atFrame, cutFrame);
       }),
     );
   });
 
-  // Found by this property, not fixed here: the patch is carried by carryAnchors, which also gives an anchor
-  // within 0.2 s of a cut to the shot across it (the failing case in field.property.test.ts). The hidden route
-  // loads the shot's frames up to and including the cut, so a drag in the last 0.2 s before a cut also judges the
-  // next shot's first frame: a person seen only there, standing where the patch was, is hidden as Not a player.
-  // Shrunk counterexample: a drag at 0.9 s over the whole picture, a cut at 1.0 s, someone seen only at 1.0 s.
-  // Flip to `it` once carryAnchors keeps an anchor to its own shot.
-  it.fails("never hides anyone seen only in the next shot, however close to the cut the drag is", () => {
+  // Was a counterexample: the patch was also carried from just before a cut to the shot across it, and the hidden
+  // route loads the shot's frames up to and including the cut. Minimal: a drag at 0.9 s over the whole picture, a
+  // cut at 1.0 s, someone seen only at 1.0 s was hidden as Not a player.
+  it("never hides anyone seen only in the next shot, however close to the cut the drag is", () => {
     const example: [Person[], Area, number, number] = [[{ spots: [[0.5, 0.5]], from: 10, named: false }], { x1: 0, y1: 0, x2: 1, y2: 1 }, 9, 10];
     fc.assert(
       fc.property(fc.array(person, { minLength: 1, maxLength: 8 }), area, fc.integer({ min: 0, max: 19 }), fc.integer({ min: 1, max: 19 }), expectOwnShotOnly),

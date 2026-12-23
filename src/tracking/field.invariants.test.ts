@@ -45,13 +45,10 @@ const film = fc
   });
 
 describe("carryAnchors", () => {
-  // COUNTEREXAMPLE. An anchor clicked on the first frame of a drone flight also maps the flight before it:
-  // a stretch takes every anchor within `slack` (at least 0.2 s, the mean frame interval when larger) of its
-  // ends, wherever the cut is. Minimal: frames at 0.1 s and 0.2 s, a cut at 0.2 s, the anchor at 0.2 s; the
-  // frame at 0.1 s (the shot before) is mapped with it. On real film the whole previous flight, up to 90 s,
-  // gets the next flight's picture-to-field mapping when it has no anchor of its own (or a blend with it
-  // when it does), so every position, distance, speed and in-play call there is computed on the wrong field.
-  it.fails("never carries an anchor across a scene cut", () => {
+  // Was a counterexample: a stretch took every anchor within 0.2 s of its ends, wherever the cut was, so an anchor
+  // clicked on the first frame of a drone flight also mapped the whole flight before it. Minimal: frames at 0.1 s
+  // and 0.2 s, a cut at 0.2 s, the anchor at 0.2 s.
+  it("never carries an anchor across a scene cut", () => {
     const minimal = {
       frames: [
         { i: 0, t: 0.1, dets: [], cam: null },
