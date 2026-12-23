@@ -138,6 +138,13 @@ def test_cuda_probe_reports_an_nvidia_gpu(monkeypatch: pytest.MonkeyPatch) -> No
         probe("rocm")
 
 
+def test_cuda_probe_without_pytorch_names_the_nvidia_setup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "torch", None)
+    with pytest.raises(DeviceUnavailable, match=r"tracker\.ps1.*NO_SYNC.*cuda\.sh setup") as e:
+        probe("cuda")
+    assert "ml extra" not in str(e.value)  # on Windows that is AMD's build
+
+
 def test_cuda_probe_rejects_cpu_and_rocm_builds_and_missing_drivers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "torch", _fake_torch(cuda=None, hip=None))
     with pytest.raises(DeviceUnavailable, match=r"cuda: .* no CUDA support.*tracker\.ps1"):

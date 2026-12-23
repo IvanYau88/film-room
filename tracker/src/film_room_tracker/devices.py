@@ -25,6 +25,11 @@ log = logging.getLogger(__name__)
 DeviceRequest = Literal["auto", "rocm", "cuda", "tensorrt", "directml", "openvino", "openvino-gpu", "cpu"]
 PrecisionRequest = Literal["auto", "fp16", "fp32"]
 AUTO_ORDER: tuple[DeviceRequest, ...] = ("rocm", "cuda", "directml", "cpu")
+# Not "install the ml extra": on Windows that is AMD's PyTorch, and on Linux the CPU build.
+INSTALL_CUDA = (
+    "Start the tracker with tracker/scripts/tracker.ps1 on Windows (without FILM_ROOM_TRACKER_NO_SYNC=1), "
+    "or run tracker/scripts/cuda.sh setup on Linux"
+)
 
 
 class DeviceUnavailable(RuntimeError):
@@ -78,12 +83,11 @@ def _probe_cuda() -> DeviceChoice:
     try:
         import torch
     except ImportError as e:
-        raise DeviceUnavailable("cuda: PyTorch is not installed (install the ml extra)") from e
+        raise DeviceUnavailable(f"cuda: PyTorch is not installed. {INSTALL_CUDA}") from e
     cuda = getattr(torch.version, "cuda", None)
     if not cuda or getattr(torch.version, "hip", None):
         raise DeviceUnavailable(
-            f"cuda: this PyTorch build ({torch.__version__}) has no CUDA support. Start the tracker with "
-            "tracker/scripts/tracker.ps1 on Windows, or run tracker/scripts/cuda.sh setup on Linux"
+            f"cuda: this PyTorch build ({torch.__version__}) has no CUDA support. {INSTALL_CUDA}"
         )
     if not torch.cuda.is_available():
         raise DeviceUnavailable(
