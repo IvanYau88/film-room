@@ -34,7 +34,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const [window, groups, tracks, labels] = await Promise.all([
     loadFieldWindow(repo, run, Math.max(0, start - pad), end + pad),
     repo.getShirtGroups(run.id),
-    rings ? repo.getTrackEnds(run.id) : [],
+    rings ? repo.getTrackSpans(run.id) : [],
     rings ? repo.listTrackLabels(run.id) : [],
   ]);
   // Reuse the mapping's frames for the rings. Keep the sideline context off the wire and skip name suggestions.

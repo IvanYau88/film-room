@@ -796,13 +796,13 @@ export function createRepo(db: Db) {
       });
     },
 
-    /** When each track starts and ends, in the order of `getTrackEnds` but without its looks: the film list asks this of every film. */
+    /** Each track's times and shirt, in the order of `getTrackEnds` but without its looks (a megabyte on a 30-minute film). */
     async getTrackSpans(runId: string): Promise<TrackSpan[]> {
       return cached(spansCache, runId, async () => {
         const [row] = await db
           .select({
             spans: sql<TrackSpan[] | null>`(
-              select jsonb_agg(jsonb_build_object('trackId', t->'trackId', 'firstT', t->'firstT', 'lastT', t->'lastT') order by n)
+              select jsonb_agg(jsonb_build_object('trackId', t->'trackId', 'firstT', t->'firstT', 'lastT', t->'lastT', 'team', t->'team') order by n)
               from jsonb_array_elements(${trackingRuns.tracks}) with ordinality as e(t, n))`,
           })
           .from(trackingRuns)
