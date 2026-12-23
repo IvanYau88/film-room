@@ -24,7 +24,7 @@ export async function loadFieldWindow(repo: Repo, run: TrackingRunInfo, fromT: n
   }
   const padded = await repo.trackingFrames(run.id, Math.max(0, fromT - DEFAULT_MAX_CARRY_SEC), toT + DEFAULT_MAX_CARRY_SEC, [fromT, toT]);
   // Without recorded motion only the frames with boxes are stored, so a hovering drone is the only reading.
-  const all = carryAnchors(padded, anchors, { sceneCuts: run.sceneCuts, assumeStill: !run.cameraMotion });
+  const all = carryAnchors(padded, anchors, { sceneCuts: run.sceneCuts, assumeStill: !run.cameraMotion, wanted: [fromT, toT] });
   const frames: TrackingFrame[] = [];
   const mappings: (FrameMapping | null)[] = [];
   for (const [k, f] of padded.entries()) {

@@ -598,6 +598,11 @@ export interface CarryOptions {
   assumeStill?: boolean;
   /** Longest the drone's motion is chained from an anchor before the mapping is dropped (drift). */
   maxCarrySec?: number;
+  /**
+   * Only frames between these times are answered, null elsewhere: a request reads minutes either side to carry
+   * anchors through and needs a few seconds of mappings, which are most of the work.
+   */
+  wanted?: readonly [number, number];
 }
 
 export const DEFAULT_MAX_CARRY_SEC = 90;
@@ -654,11 +659,16 @@ export function blendMappings(early: FrameMapping, late: FrameMapping, field: Fi
  */
 export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], options: CarryOptions): (FrameMapping | null)[] {
   const maxCarry = options.maxCarrySec ?? DEFAULT_MAX_CARRY_SEC;
+  const [wantedFrom, wantedTo] = options.wanted ?? [-Infinity, Infinity];
   // Per frame, the nearest anchor at or before it and the nearest one after it.
   const early: (FrameMapping | null)[] = frames.map(() => null);
   const late: (FrameMapping | null)[] = frames.map(() => null);
   const cuts = [...options.sceneCuts].sort((a, b) => a - b);
-  const sceneOf = (t: number) => cuts.filter((c) => c <= t).length;
+  let scene = 0;
+  const scenes = frames.map(({ t }) => {
+    while (scene < cuts.length && cuts[scene]! <= t) scene++;
+    return scene;
+  });
 
   // Stretches: runs of frames in one shot where each frame's motion from the one before is known.
   const stretches: [number, number][] = [];
@@ -666,7 +676,7 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
   for (let k = 1; k <= frames.length; k++) {
     const broken =
       k === frames.length ||
-      sceneOf(frames[k]!.t) !== sceneOf(frames[k - 1]!.t) ||
+      scenes[k] !== scenes[k - 1] ||
       (frames[k]!.cam == null && !options.assumeStill);
     if (broken) {
       stretches.push([start, k - 1]);
@@ -674,9 +684,12 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
     }
   }
 
-  const checked = anchors
-    .map((a) => ({ a, H: a.homography ?? checkAnchor(anchorField(a), a.points).homography }))
-    .filter((x): x is { a: FieldAnchor; H: Mat3 } => x.H !== null);
+  // Fitted when a stretch first uses it: most of a film's anchors are far from the frames asked about.
+  const fitted = new Map<FieldAnchor, Mat3 | null>();
+  const fit = (a: FieldAnchor): Mat3 | null => {
+    if (!fitted.has(a)) fitted.set(a, a.homography ?? checkAnchor(anchorField(a), a.points).homography);
+    return fitted.get(a)!;
+  };
 
   const step = (k: number): Mat3 => {
     const cam = frames[k]!.cam;
@@ -686,37 +699,40 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
   for (const [s, e] of stretches) {
     const span = frames[e]!.t - frames[s]!.t;
     const slack = Math.max(0.2, span / Math.max(1, e - s));
-    for (const { a, H } of checked) {
+    for (const a of anchors) {
       if (a.t < frames[s]!.t - slack || a.t > frames[e]!.t + slack) continue;
+      const H = fit(a);
+      if (!H) continue;
       // The anchor's frame: the processed frame nearest its time.
       let ak = s;
       for (let k = s; k <= e; k++) if (Math.abs(frames[k]!.t - a.t) < Math.abs(frames[ak]!.t - a.t)) ak = k;
-      const offer = (k: number, Hk: Mat3) => {
+      const offer = (k: number, mapping: () => Mat3) => {
         const carry = Math.abs(frames[k]!.t - frames[ak]!.t);
         if (carry > maxCarry) return false;
+        if (frames[k]!.t < wantedFrom || frames[k]!.t > wantedTo) return true;
         const side = ak <= k ? early : late;
         const cur = side[k];
-        if (!cur || carry < cur.carrySec) side[k] = { homography: Hk, anchorId: a.id, carrySec: carry };
+        if (!cur || carry < cur.carrySec) side[k] = { homography: mapping(), anchorId: a.id, carrySec: carry };
         return true;
       };
-      offer(ak, H);
+      offer(ak, () => H);
       // Forward: anchor-frame point = inv(C) * point at k, where C chains each frame's motion since the anchor.
       let C: Mat3 = IDENTITY;
-      for (let k = ak + 1; k <= e; k++) {
+      for (let k = ak + 1; k <= e && frames[k]!.t <= wantedTo; k++) {
         C = mul(step(k), C);
         const inv = invert(C);
-        if (!inv || !offer(k, scaleTo1(mul(H, inv)))) break;
+        if (!inv || !offer(k, () => scaleTo1(mul(H, inv)))) break;
       }
       // Backward: a point at k moves to the anchor frame through the motions of the frames after k.
       C = IDENTITY;
-      for (let k = ak - 1; k >= s; k--) {
+      for (let k = ak - 1; k >= s && frames[k]!.t >= wantedFrom; k--) {
         C = mul(C, step(k + 1));
-        if (!offer(k, scaleTo1(mul(H, C)))) break;
+        if (!offer(k, () => scaleTo1(mul(H, C)))) break;
       }
     }
   }
 
-  const fieldOf = new Map(checked.map(({ a }) => [a.id, a]));
+  const fieldOf = new Map(anchors.map((a) => [a.id, a]));
   return frames.map((_, k) => {
     const e = early[k] ?? null;
     const l = late[k] ?? null;
