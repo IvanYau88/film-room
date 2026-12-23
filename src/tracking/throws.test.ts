@@ -89,6 +89,10 @@ describe("resolveThrows", () => {
     expect(throwStatus(a!, names, new Set([1]))).toBe("drafted");
     expect(throwStatus(b!, names, new Set())).toBe("needs-names");
     expect(throwStatus(c!, names, new Set())).toBe("no-players");
+    // The tracked file runs past the video's end: nothing to draft, whoever is named.
+    expect(throwStatus(a!, names, new Set(), 5)).toBe("outside");
+    expect(throwDraft(a!, names, 5)).toBeNull();
+    expect(throwStatus(a!, names, new Set(), 6)).toBe("ready");
   });
 });
 

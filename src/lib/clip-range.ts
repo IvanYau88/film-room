@@ -15,20 +15,21 @@ function round(n: number): number {
 
 /**
  * Normalise a range: non-negative, at least MIN_CLIP_SECONDS long, inside the
- * film when its duration is known. Swapped endpoints are put in order.
+ * film when its duration is known. Swapped endpoints are put in order. Everything is
+ * rounded before the length is checked: ends rounded after it can come out too short.
  */
 export function clampRange(range: ClipRange, duration?: number | null): ClipRange {
-  let start = Math.max(0, Math.min(range.start, range.end));
-  let end = Math.max(range.start, range.end);
-  const limit = duration && duration > 0 ? duration : Infinity;
+  let start = round(Math.max(0, Math.min(range.start, range.end)));
+  let end = round(Math.max(0, range.start, range.end));
+  const limit = duration && duration > 0 ? round(duration) : Infinity;
 
   end = Math.min(end, limit);
   start = Math.min(start, end);
   if (end - start < MIN_CLIP_SECONDS) {
-    end = Math.min(start + MIN_CLIP_SECONDS, limit);
-    start = Math.max(0, Math.min(start, end - MIN_CLIP_SECONDS));
+    end = Math.min(round(start + MIN_CLIP_SECONDS), limit);
+    start = Math.max(0, Math.min(start, round(end - MIN_CLIP_SECONDS)));
   }
-  return { start: round(start), end: round(end) };
+  return { start, end };
 }
 
 /**

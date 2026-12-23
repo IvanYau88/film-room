@@ -11,6 +11,8 @@ interface Props {
   throws: Throw[];
   drafted: number[];
   roster: Player[];
+  /** The video's length, once known. */
+  durationSec?: number;
   busy: boolean;
   /** Pause on the release, to see (and for an admin, name) who threw and caught it. */
   onGo: (t: Throw) => void;
@@ -32,13 +34,14 @@ const STATUS_TEXT: Record<ThrowStatus, string> = {
   ready: "Ready to draft",
   "needs-names": "Players not named yet",
   "no-players": "No players near the disc",
+  outside: "Not in the video",
 };
 
 /** The disc flights the tracker found, and one button to draft clips for those between named players. */
-export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDraft, onPickThrower, onPickReceiver, canNameBoxes }: Props) {
+export function ThrowsPanel({ throws, drafted, roster, durationSec, busy, onGo, onPlay, onDraft, onPickThrower, onPickReceiver, canNameBoxes }: Props) {
   const names = new Map(roster.map((p) => [p.id, p.name]));
   const done = new Set(drafted);
-  const statuses = throws.map((t) => throwStatus(t, names, done));
+  const statuses = throws.map((t) => throwStatus(t, names, done, durationSec));
   const ready = statuses.filter((s) => s === "ready").length;
   const end = (e: Throw["thrower"]) => (e.playerId ? (names.get(e.playerId) ?? "Unknown") : e.trackId ? "unnamed player" : "?");
   const candidate = (c: ThrowCandidate) => (c.playerId ? (names.get(c.playerId) ?? "Unknown") : "unnamed player");

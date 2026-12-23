@@ -123,13 +123,10 @@ describe("resolveThrows", () => {
     );
   });
 
-  // COUNTEREXAMPLE. A throw's draft is stored as a clip as it is (`draftThrows` in the repo calls `createClip`
-  // directly), not through `clampRange` as the clip routes are, and `throwDraft` cuts its start at 0 and its end
-  // at the film's end separately. A throw outside the YouTube video, which a tracked file longer than the upload
-  // has, drafts a clip that ends before it starts. Minimal: a 60 s video, a throw from 70 s to 71 s between two
-  // named players: the clip is 68 s to 60 s (and a throw at -1.6 s, with the file starting before the video,
-  // gives 0 s to -0.1 s).
-  it.fails("drafts a clip that never ends before it starts", () => {
+  // Was a counterexample: the draft's start was cut at 0 and its end at the film's end separately, and a throw
+  // outside the YouTube video (a tracked file longer than the upload) drafted a clip ending before it started.
+  // Minimal: a 60 s video, a throw from 70 s to 71 s between two named players: the clip was 68 s to 60 s.
+  it("drafts a clip that never ends before it starts", () => {
     const minimal = (() => {
       const flight: TrackingDiscFlight = {
         flight_id: 1,
