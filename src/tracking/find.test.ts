@@ -107,16 +107,33 @@ describe("findPlayer", () => {
       expect(rows.find((c) => c.trackId === 11)!.likely).toBe(false);
     });
 
-    it("leaves out a number read while he is named on another box, and does not trust a less likely row on screen with it", () => {
+    it("leaves out a number read while he is named on another box, and does not trust the row it blocked", () => {
       // Joel is named on track 1 to 20 s: a track reading 31 from 15 s is not him, and a less likely row it was on screen with does not take its place.
       const clash = read(track(30, 15, 201, 0.8, [9, -9, 9, -9]), { "31": 5 });
-      const { candidates } = findWith([...tracks, clash]);
-      expect(candidates.map((c) => c.trackId)).not.toContain(30);
-      const row = (id: number) => candidates.find((c) => c.trackId === id)!;
-      expect(row(10).score).toBeGreaterThan(0.97);
-      expect(row(10)).toMatchObject({ likely: true, conflictsWith: null });
-      expect(row(12).score).toBeLessThan(0.97);
-      expect(row(12)).toMatchObject({ likely: false, conflictsWith: null });
+      const { candidates } = findWith([joel, rory, later[2]!, clash]);
+      expect(candidates).toEqual([expect.objectContaining({ trackId: 12, likely: false, conflictsWith: null })]);
+      // With track 10, likelier than the number read and on screen with it, the read was never in Accept all and blocks nothing.
+      const rows = findWith([...tracks, clash]).candidates;
+      expect(rows.map((c) => [c.trackId, c.likely, c.conflictsWith])).toEqual([
+        [10, true, null],
+        [12, true, null],
+      ]);
+      expect(rows[0]!.score).toBeGreaterThan(0.97);
+    });
+
+    it("puts no less likely track into Accept all when a likelier one cannot be accepted", () => {
+      // Each on screen with the next, less likely one: 30 (reads 31, but he is named on track 1 until 20 s), 40, 41, 42.
+      // 30 blocks 40, so 41 is in Accept all and blocks 42. With 30 left out, 41 still does.
+      const chain = [
+        read(track(30, 15, 110, 0.8, [9, -9, 9, -9]), { "31": 5 }),
+        track(40, 100, 130, 0.2, like(JOEL, 0.5)),
+        track(41, 120, 160, 0.5, like(JOEL, 0.5)),
+        track(42, 150, 190, 0.7, like(JOEL, 1.3)),
+      ];
+      const { candidates } = findWith([joel, rory, ...chain]);
+      expect(candidates.map((c) => c.trackId)).toEqual([40, 41, 42]);
+      expect(candidates.filter((c) => c.likely && c.conflictsWith === null).map((c) => c.trackId)).toEqual([41]);
+      expect(candidates.map((c) => c.conflictsWith)).toEqual([41, null, 41]);
     });
 
     it("skips a number track the coach said is not him", () => {

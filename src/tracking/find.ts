@@ -54,8 +54,8 @@ export interface FindCandidate {
   /** How likely the track is the player, 0 to 1. */
   score: number;
   /**
-   * Part of "Accept all": at least FindParams.minScore, and never on screen with a likelier track left out because
-   * the player is named elsewhere. Otherwise only worth a look.
+   * Part of "Accept all" (unless it conflicts): at least FindParams.minScore, and not on screen with a likelier track
+   * that was left out because the player is named elsewhere. Otherwise only worth a look.
    */
   likely: boolean;
   /**
@@ -65,7 +65,10 @@ export interface FindCandidate {
   via: "continues" | "looks" | "number";
   /** For "number": how many reads said the number, and by how many it led the next number. */
   number?: { read: string; votes: number; margin: number };
-  /** A likelier track in the list that is on screen at the same time; this one cannot also be the player. */
+  /**
+   * A track in the list that is on screen at the same time, so only one of them can be the player: the likelier one,
+   * unless this row was held back by a track left out of the list.
+   */
   conflictsWith: number | null;
 }
 
@@ -140,15 +143,10 @@ export function findPlayer(
   scored.sort((x, y) => y.score - x.score || x.firstT - y.firstT);
   const together = (a: { firstT: number; lastT: number }, b: { firstT: number; lastT: number }) => a.firstT <= b.lastT && b.firstT <= a.lastT;
   const listed: FindCandidate[] = [];
-  const impossible: typeof scored = [];
   let likely = 0;
   let maybe = 0;
   for (const c of scored) {
-    if (acceptProblem(playerId, [ctx.byId.get(c.trackId)!], labels)) {
-      impossible.push(c);
-      continue;
-    }
-    const isLikely = c.score >= find.minScore && !impossible.some((o) => together(o, c));
+    const isLikely = c.score >= find.minScore;
     if (isLikely ? likely >= find.maxRows : maybe >= find.maxMaybe) continue;
     const blocker = listed.find((o) => o.conflictsWith === null && together(o, c));
     listed.push({ ...c, likely: isLikely, conflictsWith: blocker?.trackId ?? null });
@@ -156,8 +154,20 @@ export function findPlayer(
     if (isLikely) likely++;
     else maybe++;
   }
+  // Tracks that cannot be accepted leave the list only now: dropped any earlier, a less likely track would take
+  // their place, or that of a row they blocked, in "Accept all".
+  const possible = listed.filter((c) => !acceptProblem(playerId, [ctx.byId.get(c.trackId)!], labels));
+  const free = possible.filter((c) => c.conflictsWith === null);
+  const candidates = possible.map((c) => {
+    if (c.conflictsWith === null) return c;
+    const blocker = free.find((o) => together(o, c));
+    if (blocker) return { ...c, conflictsWith: blocker.trackId };
+    const row = { ...c, likely: false, conflictsWith: null };
+    free.push(row);
+    return row;
+  });
   return {
-    candidates: listed,
+    candidates,
     noLook: !ctx.playerLooks.has(playerId),
   };
 }
