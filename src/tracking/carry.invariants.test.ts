@@ -212,6 +212,20 @@ describe("carryNames on a re-track that swaps two people at a crossing", () => {
     );
   });
 
+  it("never loses or hides a name for the new tracking's own off-field tags", () => {
+    fc.assert(
+      fc.property(swapFilm, fc.subarray([1, 2, 3, 4]), ({ old, retracked, labels }, tags) => {
+        const newlyHidden = tags.map(NEW_ID);
+        const plain = carryNames(old, retracked, labels);
+        const out = carryNames(old, retracked, labels, undefined, { ...NO_MARKS, newlyHidden });
+        expect(out.labels).toEqual(plain.labels);
+        expect(out.unmatched).toEqual(plain.unmatched);
+        expect(out.hidden).toEqual(newlyHidden.filter((id) => !plain.labels.some((l) => l.trackId === id)));
+      }),
+      { numRuns: 400 },
+    );
+  });
+
   it("keeps the mark, not the name, where a named player only brushed past the marked one", () => {
     // B's box is on A's for 4 frames of A's 60: the new tracking gives those frames to A's track.
     const at = (f: number) => (f >= 30 && f < 34 ? 101 : 102);

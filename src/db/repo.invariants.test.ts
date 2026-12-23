@@ -97,6 +97,21 @@ describe("moving the coach's work to another tracking (saveTrackingRun)", () => 
     expect(await namedButGone(film.id)).toEqual([]);
   });
 
+  // The tracker's new tag is no coach mark: a name it met for the first time on 2 s of a 15 s track was once dropped
+  // and reported as having no matching box, though every box matched.
+  it("never drops a short name for the new tracking's own off-field tag", async () => {
+    const film = await repo.createFilm({ title: "Short name, newly tagged", youtubeId: "newlytag001", filmedOn: "2026-10-26" });
+    const both = (c: number, a: number) => () => [{ track_id: c, box: AT.c }, { track_id: a, box: AT.a }];
+    const old = await repo.saveTrackingRun(film.id, await prepareRun(syntheticRun("trk_untagged", both(3, 4))));
+    await repo.setTrackLabel(old.id, 3, { startT: 0, endT: 2 }, ours.id);
+
+    const run = await repo.saveTrackingRun(film.id, await prepareRun(syntheticRun("trk_newly_tagged", both(13, 14), { offField: [13, 14] })));
+    expect((await repo.listTrackLabels(run.id)).map((l) => [l.trackId, l.playerId, l.startT, l.endT])).toEqual([[13, ours.id, 0, 2]]);
+    expect(run.carriedNames).toEqual({ carried: 1, unmatched: 0 });
+    // Named, so shown; the unnamed one follows the tag.
+    expect(run.hiddenTracks).toEqual([14]);
+  });
+
   it("keeps a restore the coach made without naming anyone, and hides what they left hidden", async () => {
     const film = await repo.createFilm({ title: "Restored only", youtubeId: "restored002", filmedOn: "2026-10-26" });
     const both = (c: number, a: number) => () => [{ track_id: c, box: AT.c }, { track_id: a, box: AT.a }];

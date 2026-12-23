@@ -132,7 +132,8 @@ function frameAt(frames: readonly Frame[], t: number, maxDt: number): Frame | un
  * Marks are for a whole track, and at a crossing the new tracking can put a marked person and a named one on one new
  * track. It then takes the name or the mark, never both (a name on a marked track counts for nobody): the name,
  * unless it covers so little of the track that the rest is as good as all of it (`wholeShare`), as when two people
- * overlap for a moment. A track the coach named or restored is not hidden by the new tracking's own tag either.
+ * overlap for a moment. The new tracking's own off-field tag is no coach mark: it never costs a name, however short,
+ * and does not hide a track the coach named or restored.
  */
 export function carryNames(
   oldFrames: readonly Frame[],
@@ -238,13 +239,12 @@ export function carryNames(
         return true;
       })
       .sort((a, b) => a - b);
+  const coachHidden = settle(moved(marks.hidden.filter((id) => !marks.tagged.includes(id))), marks.hidden);
+  const opponents = settle(moved(marks.opponents), marks.opponents);
   const stillHidden = moved(marks.hidden);
   const restored = moved(marks.tagged.filter((id) => !marks.hidden.includes(id)));
-  const hidden = settle(
-    [...marks.newlyHidden.filter((id) => stillHidden.has(id) || !restored.has(id)), ...moved(marks.hidden.filter((id) => !marks.tagged.includes(id)))],
-    marks.hidden,
-  );
-  const opponents = settle(moved(marks.opponents), marks.opponents);
+  const tagHidden = marks.newlyHidden.filter((id) => (stillHidden.has(id) || !restored.has(id)) && against(id, marks.hidden).every((k) => lost.has(k)));
+  const hidden = [...new Set([...coachHidden, ...tagHidden])].sort((a, b) => a - b);
   const named = kept.filter((k) => !lost.has(k));
   const carriedFrom = new Set(named.flatMap((k) => [...k.from]));
   return {
