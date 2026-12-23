@@ -134,6 +134,7 @@ Relied on by the service, which must never leave a job running, the GPU held or 
     Proved for a two-line log, cut at every byte of its last line.
 32. The GPU lease has at most one holder, only the live id releases it, and it runs out by itself.
     Proved for two holders taking, renewing, releasing and waiting in 5 s steps with a 10 s lease, over every state those steps reach, in one process.
+    The states include a lease that ran out with its file still on disk, as when its holder died.
     That two processes cannot write at once rests on the lock file and is not covered here.
     No lease outlasts five minutes: held over 20 lengths, from negative to a billion seconds.
 33. Past the gate the lease is free, Ollama has nothing loaded and the tracker holds the activity lock; while it waits it does not.

@@ -119,7 +119,8 @@ def test_a_lease_has_one_holder_in_every_reachable_state(
     """4b3f83e: two holders taking, renewing, releasing and running out of time, until nothing new turns up.
 
     What the lease does next depends only on the file and the clock, so visiting every combination of who
-    holds it, for how long, and which of the ids handed out is live covers every sequence of these steps.
+    holds it, for how long, and which of the ids handed out is in the file covers every sequence of these
+    steps. A lease that ran out stays on disk, as when its holder died, and the next steps start from it.
     """
     clock = [1000.0]
     monkeypatch.setattr(gpu.time, "time", lambda: clock[0])
@@ -129,8 +130,8 @@ def test_a_lease_has_one_holder_in_every_reachable_state(
     waiting: list[tuple[tuple[str | None, float, dict[str, str]], bytes | None]] = [(start, None)]
     while waiting:
         (holder, left, ids), saved = waiting.pop()
-        live = leases_id(saved)
-        key = (holder, left, ids["a"] == live, ids["b"] == live)
+        in_file = leases_id(saved)
+        key = (saved is not None, holder, left, ids["a"] == in_file, ids["b"] == in_file)
         if key in seen:
             continue
         seen.add(key)
@@ -142,23 +143,24 @@ def test_a_lease_has_one_holder_in_every_reachable_state(
                 leases.path.write_bytes(shift(saved, clock[0] + left))
             who, after = step[-1], (holder, left, dict(ids))
             if step.startswith("take"):
-                if holder not in (None, who):
+                if left > 0 and holder != who:
                     with pytest.raises(LeaseHeld):
                         leases.acquire(who, 10)
                 else:
                     after = (who, 10.0, {**ids, who: leases.acquire(who, 10).lease_id})
             elif step.startswith("release"):
                 freed = leases.release(ids[who])
-                assert freed == (holder is not None and ids[who] == live)
+                assert freed == (left > 0 and ids[who] == in_file)
                 if freed:
                     after = (None, 0.0, dict(ids))
             else:
                 clock[0] += 5
-                after = (holder, left - 5, dict(ids)) if left > 5 else (None, 0.0, dict(ids))
+                after = (holder, max(left - 5, -5.0), dict(ids))
             now = leases.read()
-            assert (now.holder if now else None) == after[0]
-            waiting.append((after, leases.path.read_bytes() if now else None))
-    assert {k[0] for k in seen} == {None, "a", "b"} and len(seen) >= 5
+            assert (now.holder if now else None) == (after[0] if after[1] > 0 else None)
+            waiting.append((after, leases.path.read_bytes() if leases.path.exists() else None))
+    # Both holders' leases were met live, just run out and long gone, each with its file still there.
+    assert {k[1:3] for k in seen if k[0]} == set(itertools.product("ab", (10.0, 5.0, 0.0, -5.0)))
 
 
 def leases_id(saved: bytes | None) -> str | None:
