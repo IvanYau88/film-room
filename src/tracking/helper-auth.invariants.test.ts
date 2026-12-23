@@ -7,13 +7,24 @@ import { bearerToken, helperKeyHash, helperTokenMatches, newHelperKey, HELPER_KE
 
 /** Tokens as configured: visible ASCII, no spaces (an environment variable or a generated key). */
 const token = fc.string({ unit: fc.integer({ min: 0x21, max: 0x7e }).map((c) => String.fromCharCode(c)), minLength: 1, maxLength: 80 });
+/** The configured token and the one sent: the right one half the time, else a near miss or another token. */
+const tokenAndGiven = token.chain((expected) =>
+  fc.tuple(
+    fc.constant(expected),
+    fc.oneof(
+      { weight: 3, arbitrary: fc.constant(expected) },
+      { weight: 1, arbitrary: fc.constantFrom(expected + "x", expected.slice(0, -1) || "x", expected.toUpperCase(), expected.toLowerCase()) },
+      { weight: 2, arbitrary: token },
+    ),
+  ),
+);
 const scheme = fc.constantFrom("Bearer", "bearer", "BEARER", "BeArEr");
 const spaces = fc.integer({ min: 1, max: 3 }).map((n) => " ".repeat(n));
 
 describe("helperTokenMatches", () => {
   it("lets in exactly the configured token, however the header is spaced or cased", () => {
     fc.assert(
-      fc.property(token, token, scheme, spaces, fc.boolean(), (expected, given, word, gap, pad) => {
+      fc.property(tokenAndGiven, scheme, spaces, fc.boolean(), ([expected, given], word, gap, pad) => {
         const header = `${pad ? "  " : ""}${word}${gap}${given}${pad ? " " : ""}`;
         expect(bearerToken(header)).toBe(given);
         expect(helperTokenMatches(expected, header)).toBe(given === expected);
