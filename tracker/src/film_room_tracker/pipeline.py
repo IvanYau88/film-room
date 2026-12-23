@@ -91,7 +91,7 @@ class PipelineSpec(SourceOptions):
     backend: Literal["local", "remote"] = "local"
     rate_usd_per_hour: float = Field(default=0.0, ge=0)
     profile: FootageProfile
-    detector: Literal["rfdetr", "fake", "yolox"] = "rfdetr"
+    detector: Literal["rfdetr", "fake"] = "rfdetr"
     variant: str = Field(default="medium", pattern="^(" + "|".join(RFDETR_VARIANTS) + ")$")
     device: DeviceRequest = "auto"
     precision: PrecisionRequest = "auto"

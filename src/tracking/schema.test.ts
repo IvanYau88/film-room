@@ -56,6 +56,19 @@ describe("tracking schema fixtures", () => {
     expect(() => parseTrackingDocument(loadFixture(`valid/${name}`))).not.toThrow();
   });
 
+  it("still reads a film tracked by the retired CPU helper", () => {
+    const doc = minimal();
+    doc.pipeline.detector = {
+      ...doc.pipeline.detector,
+      name: "yolox",
+      variant: "tiny",
+      package: "opencv-python",
+      precision: "fp32",
+      runtime: "opencv-dnn",
+    };
+    expect(parseTrackingDocument(doc).pipeline.detector.name).toBe("yolox");
+  });
+
   it.each([...fixtureNames("invalid-shape"), ...fixtureNames("invalid-semantics")].map((n) => [n]))(
     "rejects %s",
     (name) => {

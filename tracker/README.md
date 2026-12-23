@@ -1,12 +1,6 @@
 # Film Room tracker
 
 The offline player-tracking worker.
-
-## Lightweight helper
-
-Use [the Windows CPU launcher](../README.md#cpu-tracking-and-game-analytics) or set `TRACKER_DETECTOR_DIR` to a folder containing the [official YOLOX-Tiny export](https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx) and run `uv run --frozen tracker agent --cpu --site https://your-film-room.example` with a helper key in `TRACKER_HELPER_TOKEN`. The base environment includes OpenCV. The worker checks the SHA-256 digest and runs a warm-up before claiming tracking requests. There is no need to install Torch, ONNX Runtime or GPU drivers for this mode.
-
-This preset is tuned for drone film. It estimates shirt groups and samples people roughly four times per second on 30 fps video. The disc finder uses motion and the camera sees more frames than the detector. A track can split during an overlap or a cut. White hats and field lights can look like throws. Review the proposed plays before using the numbers.
 It runs once per game on the original drone video file and writes per-frame player boxes with persistent track IDs, in the tracking schema version 1 the app reads.
 It is a separate Python service with its own job API; the web app never imports it.
 
@@ -20,13 +14,15 @@ It is a separate Python service with its own job API; the web app never imports 
 
 ## Running it
 
-### On Windows with the AMD GPU (the normal way)
+### On Windows (the normal way)
 
-The tracker runs natively on Windows, where AMD's PyTorch build reaches the RX 7800 XT through ROCm.
+The tracker runs natively on Windows, on an AMD card (AMD's PyTorch build for ROCm, used on the RX 7800 XT) or an NVIDIA card (PyTorch's CUDA 12.8 build).
+`scripts/tracker.ps1` looks at the card in the PC and installs the matching build; both are pinned in `uv.lock` (the `ml` and `cuda` extras).
+A new NVIDIA PC starts at [Setting up a Windows PC with an NVIDIA card](#setting-up-a-windows-pc-with-an-nvidia-card).
 `scripts/tracker.ps1` keeps everything in one folder, `%LOCALAPPDATA%\film-room-tracker` (override with `FILM_ROOM_TRACKER_HOME`):
 a pinned `uv`, Python 3.12, the virtualenv, a copy of this folder, MIOpen's kernel cache, and `data\` (jobs, results, model weights, cost log).
 Nothing is installed system-wide, and deleting that folder removes it all.
-The first run downloads about 2.5 GB (AMD's PyTorch and ROCm wheels) and the RF-DETR weights (386 MB).
+The first run downloads PyTorch for the card (about 2.5 GB on AMD, about 3 GB with everything else on NVIDIA) and the RF-DETR weights (386 MB).
 
 From WSL (arguments go to `tracker` unchanged, so give file paths as Windows paths):
 
@@ -41,6 +37,46 @@ tracker/scripts/windows.sh serve
 From a Windows terminal: `powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 serve`.
 
 With WSL's mirrored networking, the app and the CLI in WSL reach the service at `http://127.0.0.1:8765`, and nothing is exposed to the network.
+
+### Setting up a Windows PC with an NVIDIA card
+
+Written for an RTX 5070 and **not yet run on a real NVIDIA card**: the install list, the launcher and the device check are tested without one, but speed, memory use on 12 GB and the boxes are not.
+Do the steps in order; WSL, Python and CUDA do not need installing.
+
+1. Install the NVIDIA driver, version 570 or newer, from [nvidia.com/drivers](https://www.nvidia.com/drivers) and restart.
+   `nvidia-smi` in PowerShell should then name the card.
+2. Install git and Deno (which yt-dlp needs for 1080p YouTube downloads), then open a new PowerShell window and get the code:
+
+```powershell
+winget install Git.Git
+winget install DenoLand.Deno
+# in a new window:
+git clone https://github.com/IvanYau88/film-room
+cd film-room
+```
+
+3. Check the card.
+   The first run downloads about 3 GB (PyTorch alone is 2.75 GB) and then the RF-DETR weights (386 MB):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 doctor
+```
+
+   Expect a line with `device=cuda name="NVIDIA GeForce RTX 5070" arch=sm_120 cuda=12.8 torch=2.11.0+cu128` and `precision=fp16`.
+   Anything else prints `device check failed:` with the reason and what to do.
+4. Start the helper and leave the window open:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tracker\scripts\tracker.ps1 agent --site https://your-site.vercel.app
+```
+
+   It asks for the helper key, which an admin makes on the site's Team page.
+   To skip the question, set `TRACKER_HELPER_TOKEN` in the environment.
+   Never put the key in a file in the repo.
+
+On an NVIDIA PC the launcher sets `TRACKER_DEVICE=cuda` unless you set it yourself, so a card that stops working fails the job with the reason instead of tracking slowly on the CPU.
+Before trusting the first film, run `tracker\scripts\tracker.ps1 bench --video CLIP.mp4 --frames 30 --devices cuda --precisions fp32,fp16 --batch-sizes 28` the same way.
+The FP16 row should agree with FP32, and its `VRAM GiB` should stay well under the card's 12: past that, Windows can move GPU memory into ordinary RAM, which is slow and gives no error.
 
 ### The tracking helper (Track this film)
 
@@ -61,7 +97,7 @@ Set it up once:
 3. Start the helper and leave the window open:
 
 ```bash
-export TRACKER_HELPER_TOKEN='the same token as on the site, or a helper key from the Team page'
+export TRACKER_HELPER_TOKEN='the same token as on the site, or a helper key from the Team page'   # asked for when unset
 tracker/scripts/windows.sh agent --site https://your-site.vercel.app
 ```
 
@@ -72,7 +108,7 @@ If the PC sleeps or the window is closed mid-request, the site shows that the he
 To start it with Windows, make a shortcut to the `powershell -ExecutionPolicy Bypass -File ... agent --site ...` command above (with the token set in the environment of the user account) in the Startup folder (`shell:startup`).
 Starting from WSL needs WSL to be running too, so a Windows-side shortcut is more reliable.
 
-For each request the default GPU helper:
+For each request the helper:
 
 1. Checks the graphics card first, in its own process like `tracker doctor`.
    A device check that fails, or finds only a CPU, fails the request with the reason on the review screen; it never falls back to the CPU.
@@ -149,7 +185,7 @@ Check, in Chrome with the real YouTube video:
 
 ### On Linux with an NVIDIA GPU
 
-`uv.lock` pins CPU PyTorch on Linux (the lock is also resolved for AMD's Windows wheels).
+`uv.lock` pins CPU PyTorch on Linux (the lock also holds the AMD and NVIDIA builds for Windows).
 `scripts/cuda.sh` installs the locked environment, then swaps in the newest CUDA build of PyTorch and torchvision that the chosen wheel variant carries, and runs commands without re-syncing:
 
 ```bash
@@ -222,7 +258,7 @@ The local backend costs nothing, so its cost is always 0.
 | `TRACKER_MEDIA_ROOTS` | none | Folders submit-by-path may read, separated by `;` on Windows and `:` elsewhere. Unset turns submit-by-path off. |
 | `TRACKER_DATA_DIR` | `%LOCALAPPDATA%\film-room-tracker\data` or `~/.local/share/film-room-tracker` | Jobs, results, model weights, cost log. |
 | `TRACKER_HOST`, `TRACKER_PORT` | `127.0.0.1`, `8765` | Where the API listens. |
-| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `cuda`, `directml`, then `cpu`. `tensorrt`, `openvino` and `openvino-gpu` are opt-in (Devices and speed). A named device that does not work fails the job instead of falling back. |
+| `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `cuda`, `directml`, then `cpu`. `tensorrt`, `openvino` and `openvino-gpu` are opt-in (Devices and speed). `tracker.ps1` sets `cuda` on a PC with an NVIDIA card. A named device that does not work fails the job instead of falling back. |
 | `TRACKER_PRECISION` | `auto` | `auto` is FP16 on a PyTorch GPU and FP32 elsewhere. |
 | `TRACKER_DETECTOR_VARIANT` | `medium` | RF-DETR `nano`, `small`, `medium` or `large`. |
 | `TRACKER_PROFILE`, `TRACKER_PROFILES_DIR` | `drone-night` | Footage profile name, and an extra folder of profiles. |
@@ -465,7 +501,7 @@ Nothing beat `v1` on CLIP beyond seed noise (about 3 points): `pk` came closest 
 
 Re-ranking the looks (k-reciprocal, Zhong et al. 2017, as in [CLIP-ReIdent](https://arxiv.org/abs/2303.11855)) or query expansion changed one track of 97 on 10-21 with the CLIP looks in use (87.6% to 88.7%), and nothing on the films the model trained on, so the app does not re-rank.
 
-**CLIP backbone (`reid-clip`, better, GPU).** `tracker reid-train --backbone clip` fine-tunes CLIP ViT-B/16 (OpenAI weights through open_clip, MIT) on the same crops instead of training the small network from nothing; `tracker reid` then writes looks with method `reid-clip`, which the app reads with its own link numbers (`REID_CLIP_LOOKS` in `src/tracking/links.ts`). It needs a GPU and open_clip: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-clip`. On a rented RTX 4090, training on seven films (108,348 crops) took 17 minutes and writing looks into a film one to four. The model file is 170 MB.
+**CLIP backbone (`reid-clip`, better, GPU).** `tracker reid-train --backbone clip` fine-tunes CLIP ViT-B/16 (OpenAI weights through open_clip, MIT) on the same crops instead of training the small network from nothing; `tracker reid` then writes looks with method `reid-clip`, which the app reads with its own link numbers (`REID_CLIP_LOOKS` in `src/tracking/links.ts`). It needs a GPU and open_clip: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-clip` ([on Windows](#training-and-masks-on-windows)). On a rented RTX 4090, training on seven films (108,348 crops) took 17 minutes and writing looks into a film one to four. The model file is 170 MB.
 
 Trained on the seven named films but 10-21 and scored on 10-21 (`scripts/reid-compare/run_clip.sh`, 2026-12-04, model a6cae25cee43): 88% of named tracks in later shots on the right player first, against 84% for the reid-cnn looks in use; 97% right on the 90% it is surest of, against 91%. The link numbers were fitted on 10-21 too (`scripts/reid-compare/fit_looks.py`), so a naming check on 10-21 now flatters them a little. The app picks the link numbers for `reid-cnn` (`REID_LOOKS` in `src/tracking/links.ts`).
 
@@ -558,7 +594,7 @@ tracker\scripts\tracker.ps1 quality base\result.json.gz   # and the other two
 
 Keep a change when its boxes agree (bench) or its tracks are not more broken (quality), and render a few seconds of a stack with `tracker render` to check by eye.
 
-**TensorRT on an NVIDIA GPU (opt-in, untested on hardware so far).** `--device tensorrt` runs the exported ONNX model through ONNX Runtime's TensorRT provider with an FP16 engine built for this GPU, a whole frame of tiles (up to 32) per call. Install it with `tracker/scripts/cuda.sh setup-trt` after `setup`. The first run builds the engine (minutes) and caches it under `TRACKER_DATA_DIR/models/onnx/trt-cache/fp16`. TensorRT FP16 is often 2 to 4 times faster than PyTorch FP16 on small detectors, but DETR-style models have lost detections under it on some GPU and TensorRT versions (reported for a D-FINE model on an RTX 5090 with TensorRT 10.14), so it is never picked by `auto`.
+**TensorRT on an NVIDIA GPU (opt-in, untested on hardware so far).** `--device tensorrt` runs the exported ONNX model through ONNX Runtime's TensorRT provider with an FP16 engine built for this GPU, a whole frame of tiles (up to 32) per call. Install it with `tracker/scripts/cuda.sh setup-trt` after `setup` (Linux only here). The first run builds the engine (minutes) and caches it under `TRACKER_DATA_DIR/models/onnx/trt-cache/fp16`. TensorRT FP16 is often 2 to 4 times faster than PyTorch FP16 on small detectors, but DETR-style models have lost detections under it on some GPU and TensorRT versions (reported for a D-FINE model on an RTX 5090 with TensorRT 10.14), so it is never picked by `auto`.
 Before tracking with it, compare its boxes with PyTorch's on real frames:
 
 ```bash
@@ -586,11 +622,32 @@ Measured on an Intel Windows laptop (10 frames of the 10/26 practice, 1080p, 28 
 
 The Intel GPU halves detection time. Its FP32 and FP16 rows gave identical boxes and speed, so the GPU probably computes in FP16 either way; treat its precision label as unverified.
 
+### Training and masks on Windows
+
+`tracker finetune`, `tracker reid-train --backbone clip` and `tracker masks` need packages the lock leaves out.
+`scripts/cuda.sh` adds them on Linux; on a Windows PC with an NVIDIA card add them by hand after `tracker.ps1 doctor` works (the same packages, not yet run on Windows):
+
+```powershell
+$home_ = "$env:LOCALAPPDATA\film-room-tracker"
+function Add-Package { & "$home_\tools\uv-0.13.6\uv.exe" pip install --python "$home_\venv\Scripts\python.exe" @args }
+# tracker finetune
+Add-Package 'rfdetr[train,loggers]==1.11.2' 'albumentations==2.0.8'
+# tracker reid-train --backbone clip
+Add-Package 'open_clip_torch==4.2.2' 'ftfy>=6.1' regex 'huggingface_hub>=0.24' 'timm>=1.0.15' safetensors
+# tracker masks
+Add-Package setuptools wheel 'hydra-core>=1.3.2' 'iopath>=0.1.10' 'tqdm>=4.66.1' 'pillow>=9.4.0'
+$env:SAM2_BUILD_CUDA = '0'; Add-Package --no-build-isolation --no-deps 'sam2==1.1.0'
+# Without this the next run removes them again.
+$env:FILM_ROOM_TRACKER_NO_SYNC = '1'
+```
+
+Then run the command through `tracker.ps1` in the same window.
+
 ### Fine-tuning the detector
 
 The pretrained RF-DETR has never seen night drone footage of ultimate. It can learn from frames the coach checked in the app: on the review screen, Name tab, **Train the detector**, pause on a frame (the panel suggests frames where tracks start, end or flicker mid-shot, spread over shots), **Check this frame**, drag a box around anyone without one, click boxes that are not people (or right-drag over several), Shift+click or Shift+drag anything too far or dark to tell (unsure), **Frame checked**. About 100 frames per night, a few from every shot, is a useful set. **Download labels** gives the file `tracker finetune` reads; it records each frame's shot.
 
-On a machine with an NVIDIA GPU, after `scripts/cuda.sh setup` and then `scripts/cuda.sh train-setup` (RF-DETR's trainer and Albumentations, which tracking does not need), with the videos the films were tracked from:
+On a machine with an NVIDIA GPU, after `scripts/cuda.sh setup` and then `scripts/cuda.sh train-setup` (RF-DETR's trainer and Albumentations, which tracking does not need; on Windows see [Training and masks on Windows](#training-and-masks-on-windows)), with the videos the films were tracked from:
 
 ```bash
 tracker/scripts/cuda.sh finetune \
@@ -616,7 +673,7 @@ Track with it only when the interval is above zero on a night it never saw: `TRA
 
 ## Sharing the GPU with Ollama
 
-Ollama and the tracker share the same 16 GB GPU.
+Ollama and the tracker share the same GPU.
 With `TRACKER_GPU_SHARING=exclusive` (default), GPU work is coordinated through the same `TRACKER_DATA_DIR`; use that directory for the service and direct commands:
 
 - GPU jobs, direct `track`, `bench`, and `doctor` (including the startup check) wait before allocating the detector when a lease is held or Ollama has a resident model (`GET /api/ps`).
@@ -777,7 +834,7 @@ After stitching, `crossings.py` finds every pair of tracks whose boxes overlappe
 - **Decision.** A seed is sure when, in each of the last 3 frames, one box holds at least half its mask, no other box more than 20%, and the mask's size is sane. A sure mask that ends on another track claims that track's boxes from where it settled there. Claims are applied only when every frame still has each id at most once: two continuing tracks swapped back, or a cut tail joined back to its head. Unsure, empty or clashing masks change nothing.
 - **Afterwards.** Appearance and thumbnails are read again for the changed result when it had them. `masks.json` lists every window, its seeds, where each mask landed and the outcome (`clean`, `swap`, `unsure`, `conflict`, `no-clear-seed`, `too-long`, `too-wide`).
 
-Setup on an NVIDIA machine: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-masks` (SAM 2.1 built against the CUDA torch, without its optional CUDA extension); checkpoints download into `models/sam2` on first use. Untested on ROCm. `scripts/masks-test.sh RESULT VIDEO NAMES.json` does the setup, a 20-window look, the whole film and `score-names` before and after in one go.
+Setup on an NVIDIA machine: `scripts/cuda.sh setup`, then `scripts/cuda.sh setup-masks` (SAM 2.1 built against the CUDA torch, without its optional CUDA extension); checkpoints download into `models/sam2` on first use. On Windows see [Training and masks on Windows](#training-and-masks-on-windows). Untested on ROCm. `scripts/masks-test.sh RESULT VIDEO NAMES.json` does the setup, a 20-window look, the whole film and `score-names` before and after in one go.
 
 ```bash
 tracker masks out/practice --video practice.mp4 -o out/practice-masks --max-windows 50   # a quick look

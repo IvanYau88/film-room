@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Runs the Film Room tracker natively on Windows (AMD GPU through AMD's PyTorch ROCm wheels).
+  Runs the Film Room tracker natively on Windows, on an AMD GPU (AMD's PyTorch ROCm wheels) or an
+  NVIDIA one (PyTorch's CUDA wheels). The card in the PC decides which is installed.
 
 .DESCRIPTION
   Everything lives under one folder, FILM_ROOM_TRACKER_HOME (default %LOCALAPPDATA%\film-room-tracker):
@@ -35,6 +36,23 @@ $Src = Join-Path $TrackerHome 'src'
 
 New-Item -ItemType Directory -Force -Path $TrackerHome | Out-Null
 
+# Found by PCI vendor, so an NVIDIA card whose driver is missing stops here instead of getting AMD's wheels.
+$Nvidia = Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_10DE*' }
+if ($Nvidia) {
+  $Smi = Get-Command nvidia-smi -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($Smi) { $null = & $Smi.Source -L }
+  if (-not $Smi -or $LASTEXITCODE -ne 0) {
+    throw 'This PC has an NVIDIA graphics card but its driver is not working. Install driver 570 or newer from https://www.nvidia.com/drivers, restart the PC and run this again.'
+  }
+  # Named, not auto: a card that stops working must fail the job, not move it to the CPU.
+  if (-not $env:TRACKER_DEVICE) { $env:TRACKER_DEVICE = 'cuda' }
+}
+
+if ($TrackerArgs.Count -and $TrackerArgs[0] -eq 'agent' -and -not $env:TRACKER_HELPER_TOKEN) {
+  $Key = Read-Host 'Helper key (from the Team page)' -AsSecureString
+  $env:TRACKER_HELPER_TOKEN = [System.Net.NetworkCredential]::new('', $Key).Password
+}
+
 if (-not (Test-Path $Uv)) {
   $url = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"
   $tmp = Join-Path $TrackerHome 'tools\download'
@@ -64,14 +82,19 @@ if (-not $env:TRACKER_DATA_DIR) { $env:TRACKER_DATA_DIR = Join-Path $TrackerHome
 $env:PYTHONUTF8 = '1'
 
 if ($env:FILM_ROOM_TRACKER_NO_SYNC -ne '1') {
-  $SyncArgs = @('sync', '--project', $Src, '--locked', '--extra', 'ml', '--no-dev', '--quiet')
+  if (-not (Test-Path $env:UV_PROJECT_ENVIRONMENT)) {
+    Write-Host 'first run: downloading PyTorch for this graphics card (about 3 GB); this can take a while'
+  }
+  # --locked re-reads AMD's package metadata from AMD's server, which an NVIDIA PC has no need to reach.
+  $Build = if ($Nvidia) { @('--frozen', '--extra', 'cuda') } else { @('--locked', '--extra', 'ml') }
+  $SyncArgs = @('sync', '--project', $Src) + $Build + @('--no-dev', '--quiet')
   # The OpenVINO plugin is not in the lock file; --inexact keeps sync from removing it again.
   if ($env:FILM_ROOM_TRACKER_OPENVINO -eq '1') { $SyncArgs += '--inexact' }
   & $Uv @SyncArgs
   if ($LASTEXITCODE -ne 0) { throw "uv sync failed (exit $LASTEXITCODE)" }
   if ($env:FILM_ROOM_TRACKER_OPENVINO -eq '1') {
-    # --no-deps: the plugin loads into the onnxruntime-directml already installed. Letting it pull the
-    # plain onnxruntime package would overwrite that and take DirectML away.
+    # --no-deps: the plugin loads into the ONNX Runtime already installed. Letting it pull the plain
+    # onnxruntime package would overwrite onnxruntime-directml on an AMD PC and take DirectML away.
     $Python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
     & $Uv pip install --python $Python --no-deps --quiet 'onnxruntime-ep-openvino>=1.8,<2'
     if ($LASTEXITCODE -ne 0) { throw "installing the OpenVINO plugin failed (exit $LASTEXITCODE)" }
