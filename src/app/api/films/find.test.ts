@@ -1,39 +1,17 @@
-import { readFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { SESSION_COOKIE } from "@/auth/session";
-import type { Account } from "@/auth/viewer";
-import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
-import { createRepo, type Repo } from "@/db/repo";
-import { makeAccount, sessionToken } from "@/test/accounts";
-import { prepareRun } from "@/tracking/import";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { filmId, filmPerTest, params, realRun, repo, req, runId } from "@/test/routes";
 import type { FindList } from "@/tracking/types";
 
 /** "Find all" and track thumbnails as the coach's browser calls them (access is covered by `src/app/access.test.ts`). */
 
-const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null }));
-
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (state.jar.has(name) ? { name, value: state.jar.get(name)! } : undefined),
-    set: (name: string, value: string) => void state.jar.set(name, value),
-    delete: (name: string) => void state.jar.delete(name),
-  }),
-  headers: async () => new Headers(),
-}));
-vi.mock("@/db", () => ({ getRepo: () => state.repo }));
+vi.mock("next/headers", () => import("@/test/routes"));
+vi.mock("@/db", () => import("@/test/routes"));
 
 const find = await import("./[id]/tracking/find/route");
 const thumbs = await import("./[id]/tracking/thumbs/[trackId]/route");
 
-const SECRET = "test-secret-test-secret-test-secret-0123";
-const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
-let handle: DbHandle;
-let repo: Repo;
-let coach: Account;
-let filmId: string;
-let runId: string;
 let joel: string;
 
 /**
@@ -41,56 +19,28 @@ let joel: string;
  * shot 21 (6.8 to 8.5 s) and 23 (8.7 to 9.7 s) look like him, and so does 22, on screen with 21; everyone
  * else looks nothing like him.
  */
-async function newRun() {
-  const header = JSON.parse(readFileSync(new URL("header.json", DIR), "utf8"));
-  header.chunks.items = header.chunks.items.slice(0, 1);
+filmPerTest(() => {
+  const { header, chunk: data } = realRun();
   header.scene_cuts = [5.5];
   header.pipeline.appearance = { method: "region-lab-lda", version: 1, dims: 2, min_box_h_px: 14, sample_every_sec: 0.5, min_samples: 3 };
   const looks: Record<number, number[]> = { 16: [0, 0], 21: [0.3, 0], 22: [0.2, 0.3], 23: [0, 0.3] };
   for (const t of header.tracks) t.appearance = { vector: looks[t.track_id] ?? [8, 8], samples: 10 };
-  const chunk = JSON.parse(gunzipSync(readFileSync(new URL("0000.json.gz", DIR))).toString("utf8"));
+  const chunk = JSON.parse(gunzipSync(data).toString("utf8"));
   chunk.thumbs = [{ track_id: 21, jpeg: JPEG.toString("base64") }];
-  const data = gzipSync(JSON.stringify(chunk));
-  const film = await repo.createFilm({ title: "find route", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
-  const run = await repo.saveTrackingRun(film.id, await prepareRun({ header: async () => header, chunk: async () => data }));
-  await repo.setTrackLabel(run.id, 16, { startT: 0, endT: 5.272 }, joel);
-  return { filmId: film.id, runId: run.id };
-}
+  return { header, chunk: gzipSync(JSON.stringify(chunk)) };
+});
+beforeAll(async () => {
+  joel = (await repo.getPlayerBySlug("joel"))!.id;
+});
+beforeEach(() => repo.setTrackLabel(runId, 16, { startT: 0, endT: 5.272 }, joel));
 
 const get = async () => {
-  const res = await find.GET(new Request(`http://localhost/api/x?player=${joel}`), { params: Promise.resolve({ id: filmId }) });
+  const res = await find.GET(req("GET", undefined, `?player=${joel}`), params());
   return { status: res.status, body: (await res.json()) as FindList };
 };
-const answer = (accept: number[], reject: number[]) =>
-  find.POST(new Request("http://localhost/api/x", { method: "POST", body: JSON.stringify({ playerId: joel, accept, reject }) }), {
-    params: Promise.resolve({ id: filmId }),
-  });
+const answer = (accept: number[], reject: number[]) => find.POST(req("POST", { playerId: joel, accept, reject }), params());
 const thumb = (trackId: string, run = runId) =>
-  thumbs.GET(new Request(`http://localhost/api/x?run=${run}`), { params: Promise.resolve({ id: filmId, trackId }) });
-
-beforeAll(async () => {
-  handle = await connectPglite();
-  await migrateAndSeed(handle);
-  repo = createRepo(handle.db);
-  state.repo = Promise.resolve(repo);
-  coach = await makeAccount(repo, "coach", "admin");
-  joel = (await repo.getPlayerBySlug("joel"))!.id;
-}, 60_000);
-
-afterAll(async () => {
-  await handle.close();
-});
-
-beforeEach(async () => {
-  vi.stubEnv("AUTH_SECRET", SECRET);
-  vi.stubEnv("TRACKING_ENABLED", "true");
-  state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
-  ({ filmId, runId } = await newRun());
-  return async () => {
-    vi.unstubAllEnvs();
-    await repo.deleteFilm(filmId);
-  };
-});
+  thumbs.GET(req("GET", undefined, `?run=${run}`), { params: Promise.resolve({ id: filmId, trackId }) });
 
 describe("find route", () => {
   it("lists the player's likely tracks, a lookalike on screen with a likelier one marked as such", async () => {

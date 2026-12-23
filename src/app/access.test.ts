@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { VIEW_COOKIE } from "@/auth/server";
 import { createSessionToken, SESSION_COOKIE, type SessionSubject } from "@/auth/session";
 import { loadPlayerPage, type Account } from "@/auth/viewer";
-import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
-import { createRepo, type Repo } from "@/db/repo";
 import { helperKeyHash, newHelperKey } from "@/tracking/helper-auth";
-import { prepareRun, readChunk, type TrackingSource } from "@/tracking/import";
+import { readChunk } from "@/tracking/import";
 import { makeAccount, sessionToken } from "@/test/accounts";
+import { jar, openDatabase, realRun, repo, requestHeaders, saveRun, SECRET } from "@/test/routes";
 
 /**
  * Every API route and every page, called as a signed-out visitor, an account not on the team, a player,
@@ -16,19 +14,9 @@ import { makeAccount, sessionToken } from "@/test/accounts";
  * fails here.
  */
 
-const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null }));
+vi.mock("next/headers", () => import("@/test/routes"));
+vi.mock("@/db", () => import("@/test/routes"));
 
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (state.jar.has(name) ? { name, value: state.jar.get(name)! } : undefined),
-    set: (name: string, value: string) => void state.jar.set(name, value),
-    delete: (name: string) => void state.jar.delete(name),
-  }),
-  headers: async () => new Headers({ "x-forwarded-for": "203.0.113.9" }),
-}));
-vi.mock("@/db", () => ({ getRepo: () => state.repo }));
-
-const SECRET = "test-secret-test-secret-test-secret-0123";
 const HELPER_TOKEN = "helper-token-helper-token-helper-token-0123";
 
 /**
@@ -81,8 +69,6 @@ function describePath(file: string, prefix: RegExp, suffix: RegExp) {
 const routes = Object.keys(routeModules).map((file) => ({ file, ...describePath(file, /^\.\/api\//, /\/route\.ts$/) }));
 const pages = Object.keys(pageModules).map((file) => ({ file, ...describePath(file, /^\.\/?/, /\/?page\.tsx$/) }));
 
-let handle: DbHandle;
-let repo: Repo;
 let joel: { id: string; slug: string };
 let rory: { id: string; slug: string };
 /** A coach who is an admin: everything a coach does, plus tracking and choosing admins. */
@@ -96,9 +82,9 @@ let stranger: Account;
 let newcomer: Account;
 
 function signIn(who: Account | SessionSubject | null) {
-  state.jar.clear();
+  jar.clear();
   if (!who) return;
-  state.jar.set(SESSION_COOKIE, "sessionVersion" in who ? sessionToken(who, SECRET) : createSessionToken(who, SECRET));
+  jar.set(SESSION_COOKIE, "sessionVersion" in who ? sessionToken(who, SECRET) : createSessionToken(who, SECRET));
 }
 
 async function callRoute(file: string, method: string, params: string[], headers: Record<string, string> = {}): Promise<Response> {
@@ -126,11 +112,9 @@ async function callPage(file: string, params: Record<string, string>): Promise<s
   }
 }
 
+requestHeaders.set("x-forwarded-for", "203.0.113.9");
+openDatabase();
 beforeAll(async () => {
-  handle = await connectPglite();
-  await migrateAndSeed(handle);
-  repo = createRepo(handle.db);
-  state.repo = Promise.resolve(repo);
   joel = (await repo.getPlayerBySlug("joel"))!;
   rory = (await repo.getPlayerBySlug("rory"))!;
   coach = await makeAccount(repo, "coach", "admin");
@@ -142,10 +126,6 @@ beforeAll(async () => {
   // all inside its own 5 s limit (it timed out on a busy CI runner).
   await Promise.all([...Object.values(routeModules), ...Object.values(pageModules)].map((load) => load()));
 }, 60_000);
-
-afterAll(async () => {
-  await handle.close();
-});
 
 beforeEach(() => {
   vi.stubEnv("AUTH_SECRET", SECRET);
@@ -226,7 +206,7 @@ describe("API routes", () => {
 
   it("let an admin looking at the coach's view do only what a coach does", async () => {
     signIn(coach);
-    state.jar.set(VIEW_COOKIE, "coach");
+    jar.set(VIEW_COOKIE, "coach");
     const writes = [...ADMIN_WRITES].map((w) => w.split(" ")[1]);
     for (const r of guarded().filter((x) => isTracking(x.path) || ADMIN_ROUTES.has(x.path) || writes.includes(x.path))) {
       const mod = await routeModules[r.file]!();
@@ -263,7 +243,7 @@ describe("API routes", () => {
 
   it("ignore a forged or stale session: another secret, an old session version, an unknown account", async () => {
     const players = () => callRoute("./api/players/route.ts", "GET", []);
-    state.jar.set(SESSION_COOKIE, sessionToken(coach, "another-secret-another-secret-another"));
+    jar.set(SESSION_COOKIE, sessionToken(coach, "another-secret-another-secret-another"));
     expect((await players()).status).toBe(401);
     signIn({ kind: "account", accountId: coach.id, version: coach.sessionVersion + 1 });
     expect((await players()).status).toBe(401);
@@ -453,7 +433,6 @@ describe("pages", () => {
 });
 
 describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
-  const FIXTURE = new URL("../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
   let clipId: string;
   let pendingId: string;
   let ryanOnlyId: string;
@@ -469,15 +448,10 @@ describe("a player's follow view (GET /api/clips/[id]/follow)", () => {
   };
 
   beforeAll(async () => {
-    const header = JSON.parse(readFileSync(new URL("header.json", FIXTURE), "utf8"));
-    header.chunks.items = header.chunks.items.slice(0, 1);
-    const chunk = readFileSync(new URL("0000.json.gz", FIXTURE));
-    const source: TrackingSource = { header: async () => header, chunk: async () => chunk };
-    const prepared = await prepareRun(source);
+    const { header, chunk } = realRun();
     const film = await repo.createFilm({ title: "Follow film", youtubeId: "bbbbbbbbbbb", filmedOn: "2026-10-02" });
-    const run = await repo.saveTrackingRun(film.id, prepared);
-    const frames = readChunk(prepared.chunks[0]!.data);
-    const first = frames[0]!;
+    const run = await saveRun(film.id, { header, chunk });
+    const first = readChunk(chunk)[0]!;
     const [mine, theirs] = [first.dets[0]!, first.dets[1]!];
     runId = run.id;
     myTrackId = mine.track_id;

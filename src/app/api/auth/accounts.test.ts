@@ -1,22 +1,12 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS } from "@/auth/rate-limit";
 import { readSessionToken, SESSION_COOKIE } from "@/auth/session";
-import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
-import { createRepo, type Repo } from "@/db/repo";
+import { jar, openDatabase, repo, requestHeaders, SECRET } from "@/test/routes";
 
 /** Accounts, invites and passwords end to end through the routes, as the browser calls them. */
 
-const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null, ip: "203.0.113.5" }));
-
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (state.jar.has(name) ? { name, value: state.jar.get(name)! } : undefined),
-    set: (name: string, value: string) => void state.jar.set(name, value),
-    delete: (name: string) => void state.jar.delete(name),
-  }),
-  headers: async () => new Headers({ "x-forwarded-for": `${state.ip}, 10.0.0.1` }),
-}));
-vi.mock("@/db", () => ({ getRepo: () => state.repo }));
+vi.mock("next/headers", () => import("@/test/routes"));
+vi.mock("@/db", () => import("@/test/routes"));
 
 const { POST: signUp } = await import("./sign-up/route");
 const { POST: signIn } = await import("./sign-in/route");
@@ -30,12 +20,16 @@ const { POST: resetPassword } = await import("../team/accounts/[id]/password/rou
 const { GET: listPlayers } = await import("../players/route");
 const { GET: strokes } = await import("../clips/[id]/strokes/route");
 
-const SECRET = "test-secret-test-secret-test-secret-0123";
 const SETUP = "let-me-coach-2026";
 
-let handle: DbHandle;
-let repo: Repo;
 let testNumber = 0;
+
+/** The network the browser is on, for the sign-in limits. */
+let ip = "";
+function comeFrom(next: string) {
+  ip = next;
+  requestHeaders.set("x-forwarded-for", `${ip}, 10.0.0.1`);
+}
 
 const post = (body: unknown) =>
   new Request("http://localhost/api/x", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -45,10 +39,10 @@ const errorOf = async (res: Promise<Response> | Response) => ((await (await res)
 
 /** Who the session cookie now says is signed in (a fresh browser per call to `browser`). */
 const cookieAccount = () => {
-  const sub = readSessionToken(state.jar.get(SESSION_COOKIE), SECRET);
+  const sub = readSessionToken(jar.get(SESSION_COOKIE), SECRET);
   return sub?.kind === "account" ? sub.accountId : null;
 };
-const browser = () => state.jar.clear();
+const browser = () => jar.clear();
 
 /** The players list answers 200 to the coach, 403 to anyone else signed in, 401 when signed out. */
 const playersStatus = () => status(listPlayers());
@@ -63,20 +57,11 @@ async function coachInvite(): Promise<string> {
   return ((await (await invite.POST()).json()) as { code: string }).code;
 }
 
-beforeAll(async () => {
-  handle = await connectPglite();
-  await migrateAndSeed(handle);
-  repo = createRepo(handle.db);
-  state.repo = Promise.resolve(repo);
-}, 60_000);
-
-afterAll(async () => {
-  await handle.close();
-});
+openDatabase();
 
 beforeEach(() => {
   browser();
-  state.ip = `203.0.113.${++testNumber}`;
+  comeFrom(`203.0.113.${++testNumber}`);
   vi.stubEnv("AUTH_SECRET", SECRET);
   vi.stubEnv("COACH_SETUP_CODE", SETUP);
   return () => vi.unstubAllEnvs();
@@ -117,10 +102,10 @@ describe("making an account", () => {
   });
 
   it("caps sign-ups per network and per username", async () => {
-    state.ip = "198.51.100.200";
-    for (let i = 0; i < LIMITS.signUpPerIp.max; i++) await repo.rateLimitHit(`sign-up:ip:${state.ip}`, LIMITS.signUpPerIp.windowSec);
+    comeFrom("198.51.100.200");
+    for (let i = 0; i < LIMITS.signUpPerIp.max; i++) await repo.rateLimitHit(`sign-up:ip:${ip}`, LIMITS.signUpPerIp.windowSec);
     expect(await errorOf(signUpAs("flood"))).toMatch(/Too many accounts/);
-    state.ip = "198.51.100.201";
+    comeFrom("198.51.100.201");
     for (let i = 0; i < LIMITS.signUpPerUsername.max; i++) await signUpAs("popular");
     expect(await status(signUpAs("popular"))).toBe(429);
   });
@@ -145,16 +130,16 @@ describe("signing in", () => {
   it("stops checking a network's passwords after 5 wrong ones for a username, even all at once, and still lets the owner in", async () => {
     await signUpAs("target");
     browser();
-    const guesser = state.ip;
+    const guesser = ip;
     const guesses = Array.from({ length: 12 }, (_, i) => `wrong password ${i}`);
     const statuses = await Promise.all(guesses.map((guess) => status(signIn(post({ username: "target", password: guess })))));
     expect(statuses.filter((s) => s === 400)).toHaveLength(5);
     expect(statuses.filter((s) => s === 429)).toHaveLength(7);
     expect(await status(signIn(post({ username: "target", password: "a good password" })))).toBe(429);
     // The owner, on another network, is not locked out by the stranger's guesses.
-    state.ip = "203.0.113.250";
+    comeFrom("203.0.113.250");
     expect(await status(signIn(post({ username: "target", password: "a good password" })))).toBe(200);
-    state.ip = guesser;
+    comeFrom(guesser);
   });
 
   it("joins the team when signing in through an invite link", async () => {
@@ -170,7 +155,7 @@ describe("signing in", () => {
     const res = await signOut(post({}));
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe("http://localhost/sign-in");
-    expect(state.jar.has(SESSION_COOKIE)).toBe(false);
+    expect(jar.has(SESSION_COOKIE)).toBe(false);
   });
 
   it("refuses to sign anyone in without AUTH_SECRET in production", async () => {
@@ -187,17 +172,17 @@ describe("joining from the waiting page", () => {
     await signUpAs("typist");
     for (let i = 0; i < 5; i++) expect(await status(join(post({ code: "WRONGWRONGWR" })))).toBe(400);
     expect(await status(join(post({ code })))).toBe(429);
-    await repo.rateLimitReset(`wrong-code:username-ip:typist:${state.ip}`);
+    await repo.rateLimitReset(`wrong-code:username-ip:typist:${ip}`);
     expect(await join(post({ code })).then((r) => r.json())).toEqual({ role: "player" });
   });
 
   it("stops working once the coach makes a new link or turns invites off", async () => {
     const old = await coachInvite();
-    const coachCookie = state.jar.get(SESSION_COOKIE)!;
+    const coachCookie = jar.get(SESSION_COOKIE)!;
     const fresh = ((await (await invite.POST()).json()) as { code: string }).code;
     await signUpAs("slowpoke");
     expect(await status(join(post({ code: old })))).toBe(400);
-    state.jar.set(SESSION_COOKIE, coachCookie);
+    jar.set(SESSION_COOKIE, coachCookie);
     expect(await status(invite.DELETE())).toBe(204);
     await signUpAs("slowpoke2");
     expect(await status(join(post({ code: fresh })))).toBe(400);
@@ -211,7 +196,7 @@ describe("joining from the waiting page", () => {
 describe("the coach's Team page", () => {
   it("links a player's account to a roster name, which shows them their own clips only", async () => {
     const code = await coachInvite();
-    const coachCookie = state.jar.get(SESSION_COOKIE)!;
+    const coachCookie = jar.get(SESSION_COOKIE)!;
     await signUpAs("joshie", { code });
     const joshie = cookieAccount()!;
     const joel = (await repo.getPlayerBySlug("joel"))!;
@@ -219,39 +204,39 @@ describe("the coach's Team page", () => {
     const clip = await repo.createClip(film.id, { startSec: 1, endSec: 4, tag: "positive", playerIds: [joel.id] });
     expect(await status(strokes(new Request("http://localhost/api/x"), ctx(clip.id)))).toBe(403);
 
-    const playerCookie = state.jar.get(SESSION_COOKIE)!;
-    state.jar.set(SESSION_COOKIE, coachCookie);
+    const playerCookie = jar.get(SESSION_COOKIE)!;
+    jar.set(SESSION_COOKIE, coachCookie);
     const link = (id: string, playerId: string | null) =>
       account.PATCH(new Request("http://localhost/api/x", { method: "PATCH", body: JSON.stringify({ playerId }) }), ctx(id));
     expect(await status(link(joshie, joel.id))).toBe(200);
     await signUpAs("imposter", { code });
     const imposter = cookieAccount()!;
-    state.jar.set(SESSION_COOKIE, coachCookie);
+    jar.set(SESSION_COOKIE, coachCookie);
     expect(await errorOf(link(imposter, joel.id))).toBe("That player is already linked to another account");
     expect(await errorOf(link(imposter, "0b5a3c1e-8a1b-4c55-9a51-0e5d6f0b1a2c"))).toBe("Player not found");
 
-    state.jar.set(SESSION_COOKIE, playerCookie);
+    jar.set(SESSION_COOKIE, playerCookie);
     expect(await status(strokes(new Request("http://localhost/api/x"), ctx(clip.id)))).toBe(200);
     expect(await playersStatus()).toBe(403);
   });
 
   it("resets a forgotten password to one the coach hands over, signing the player out everywhere", async () => {
     await coachInvite();
-    const coachCookie = state.jar.get(SESSION_COOKIE)!;
+    const coachCookie = jar.get(SESSION_COOKIE)!;
     const coachId = cookieAccount()!;
     await signUpAs("forgetful");
     const forgetful = cookieAccount()!;
     await repo.joinTeam(forgetful, "player");
     browser();
     await signIn(post({ username: "forgetful", password: "a good password" }));
-    const oldCookie = state.jar.get(SESSION_COOKIE)!;
+    const oldCookie = jar.get(SESSION_COOKIE)!;
 
-    state.jar.set(SESSION_COOKIE, coachCookie);
+    jar.set(SESSION_COOKIE, coachCookie);
     expect(await status(resetPassword(post({}), ctx(coachId)))).toBe(400);
     const { password: temporary } = (await (await resetPassword(post({}), ctx(forgetful))).json()) as { password: string };
     expect(temporary).toMatch(/^\w{4}-\w{4}-\w{4}$/);
 
-    state.jar.set(SESSION_COOKIE, oldCookie);
+    jar.set(SESSION_COOKIE, oldCookie);
     expect(await playersStatus()).toBe(401);
     browser();
     expect(await status(signIn(post({ username: "forgetful", password: "a good password" })))).toBe(400);
@@ -268,17 +253,17 @@ describe("the coach's Team page", () => {
 
   it("takes an account off the team at once, but never the coach's own", async () => {
     const code = await coachInvite();
-    const coachCookie = state.jar.get(SESSION_COOKIE)!;
+    const coachCookie = jar.get(SESSION_COOKIE)!;
     const coachId = cookieAccount()!;
     await signUpAs("quitter", { code });
     const quitter = cookieAccount()!;
-    const quitterCookie = state.jar.get(SESSION_COOKIE)!;
-    state.jar.set(SESSION_COOKIE, coachCookie);
+    const quitterCookie = jar.get(SESSION_COOKIE)!;
+    jar.set(SESSION_COOKIE, coachCookie);
     const del = (id: string) => account.DELETE(new Request("http://localhost/api/x", { method: "DELETE" }), ctx(id));
     expect(await status(del(coachId))).toBe(400);
     expect(await status(del(quitter))).toBe(204);
     expect(await status(del(quitter))).toBe(404);
-    state.jar.set(SESSION_COOKIE, quitterCookie);
+    jar.set(SESSION_COOKIE, quitterCookie);
     expect(await status(join(post({ code })))).toBe(401);
     browser();
     await signIn(post({ username: "quitter", password: "a good password" }));

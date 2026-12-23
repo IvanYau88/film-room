@@ -1,27 +1,20 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RESET_MINUTES, RESET_REQUESTED } from "@/auth/password-reset";
 import { readSessionToken, SESSION_COOKIE } from "@/auth/session";
-import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
-import { createRepo, type Repo } from "@/db/repo";
 import { lastMockEmail } from "@/email";
+import { jar, openDatabase, repo, requestHeaders, SECRET } from "@/test/routes";
 
 /** Email on accounts and emailed password reset, end to end through the routes, with the mock mailer. */
 
-const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null, ip: "203.0.113.7", after: [] as Promise<unknown>[] }));
+/** What the routes left to run after answering (the emails). */
+const left = vi.hoisted(() => [] as Promise<unknown>[]);
 
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (state.jar.has(name) ? { name, value: state.jar.get(name)! } : undefined),
-    set: (name: string, value: string) => void state.jar.set(name, value),
-    delete: (name: string) => void state.jar.delete(name),
-  }),
-  headers: async () => new Headers({ "x-forwarded-for": state.ip }),
-}));
+vi.mock("next/headers", () => import("@/test/routes"));
 vi.mock("next/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/server")>()),
-  after: (task: () => Promise<unknown>) => void state.after.push(Promise.resolve().then(task)),
+  after: (task: () => Promise<unknown>) => void left.push(Promise.resolve().then(task)),
 }));
-vi.mock("@/db", () => ({ getRepo: () => state.repo }));
+vi.mock("@/db", () => import("@/test/routes"));
 
 const { POST: signUp } = await import("./sign-up/route");
 const { POST: signIn } = await import("./sign-in/route");
@@ -31,18 +24,14 @@ const { POST: verify } = await import("./verify-email/route");
 const { GET: devMail } = await import("./dev/mail/route");
 const { POST: saveEmail } = await import("../account/email/route");
 
-const SECRET = "test-secret-test-secret-test-secret-0123";
-let handle: DbHandle;
-let repo: Repo;
 let n = 0;
 
 const post = (body: unknown) => new Request("http://localhost/api/x", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const json = async (res: Response | Promise<Response>) => (await (await res).json()) as Record<string, unknown>;
 const status = async (res: Response | Promise<Response>) => (await res).status;
 
-/** Wait for what the routes left to run after answering (the emails). */
 async function settle() {
-  while (state.after.length) await state.after.shift();
+  while (left.length) await left.shift();
 }
 async function lastLink(path: string): Promise<string> {
   await settle();
@@ -55,11 +44,11 @@ async function lastLink(path: string): Promise<string> {
 /** A new account signed up in a fresh browser (and a fresh network, so the caps of one test do not reach the next). */
 async function account(email?: string) {
   n++;
-  state.ip = `203.0.113.${n}`;
-  state.jar.clear();
+  requestHeaders.set("x-forwarded-for", `203.0.113.${n}`);
+  jar.clear();
   const username = `user${n}`;
   expect(await status(signUp(post({ username, password: "first password", ...(email ? { email } : {}) })))).toBe(201);
-  const session = readSessionToken(state.jar.get(SESSION_COOKIE), SECRET);
+  const session = readSessionToken(jar.get(SESSION_COOKIE), SECRET);
   if (session?.kind !== "account") throw new Error("not signed in");
   return { username, id: session.accountId };
 }
@@ -71,17 +60,11 @@ async function confirmed(email: string) {
 }
 
 const signInStatus = (username: string, password: string) => {
-  state.jar.clear();
+  jar.clear();
   return status(signIn(post({ username, password })));
 };
 
-beforeAll(async () => {
-  handle = await connectPglite();
-  await migrateAndSeed(handle);
-  repo = createRepo(handle.db);
-  state.repo = Promise.resolve(repo);
-}, 60_000);
-afterAll(async () => handle.close());
+openDatabase();
 beforeEach(() => {
   vi.stubEnv("AUTH_SECRET", SECRET);
   vi.stubEnv("EMAIL_PROVIDER", "mock");
@@ -105,7 +88,7 @@ describe("an account's email", () => {
   });
 
   it("is refused at sign-up when it is not an address, before the account is made", async () => {
-    state.jar.clear();
+    jar.clear();
     expect(await json(signUp(post({ username: "bad-email-user", password: "first password", email: "not an email" })))).toEqual({ error: "That does not look like an email address" });
     expect(await repo.findAccountForSignIn("bad-email-user")).toBeNull();
   });
@@ -207,7 +190,7 @@ describe("forgot password", () => {
   });
 
   it("is capped per network, with words that say nothing about the account", async () => {
-    state.ip = "198.51.100.200";
+    requestHeaders.set("x-forwarded-for", "198.51.100.200");
     for (let i = 0; i < 10; i++) expect(await status(forgot(post({ identifier: `someone${i}` })))).toBe(200);
     expect(await json(forgot(post({ identifier: "someone" })))).toEqual({ error: "Too many reset requests from here just now. Wait an hour, then try again." });
   });

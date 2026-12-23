@@ -1,28 +1,13 @@
-import { readFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { SESSION_COOKIE } from "@/auth/session";
-import type { Account } from "@/auth/viewer";
-import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
-import { createRepo, type Repo } from "@/db/repo";
-import { makeAccount, sessionToken } from "@/test/accounts";
-import { prepareRun } from "@/tracking/import";
+import { describe, expect, it, vi } from "vitest";
+import { filmId, filmPerTest, params, realRun, repo, req, runId, saveRun } from "@/test/routes";
 import type { HiddenTrack } from "@/tracking/types";
 import { unpackOverlayFrames, type PackedOverlay } from "@/tracking/overlay";
 
 /** Tracks the tracker tagged as off the field, as the coach's browser meets them (access: `src/app/access.test.ts`). */
 
-const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null }));
-
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (state.jar.has(name) ? { name, value: state.jar.get(name)! } : undefined),
-    set: (name: string, value: string) => void state.jar.set(name, value),
-    delete: (name: string) => void state.jar.delete(name),
-  }),
-  headers: async () => new Headers(),
-}));
-vi.mock("@/db", () => ({ getRepo: () => state.repo }));
+vi.mock("next/headers", () => import("@/test/routes"));
+vi.mock("@/db", () => import("@/test/routes"));
 
 const hiddenRoute = await import("./[id]/tracking/hidden/route");
 const framesRoute = await import("./[id]/tracking/frames/route");
@@ -30,68 +15,24 @@ const opponentsRoute = await import("./[id]/tracking/opponents/route");
 const progressRoute = await import("./[id]/tracking/progress/route");
 const conflictsRoute = await import("./[id]/tracking/conflicts/route");
 
-const SECRET = "test-secret-test-secret-test-secret-0123";
-const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
-let handle: DbHandle;
-let repo: Repo;
-let coach: Account;
-let filmId: string;
-let runId: string;
-
-/** The real run's first 10 s, with the bench (15) tagged by the ground rule and two strays (21, 22). */
-async function newRun() {
-  const header = JSON.parse(readFileSync(new URL("header.json", DIR), "utf8"));
-  header.chunks.items = header.chunks.items.slice(0, 1);
-  const tags: Record<number, object> = {
-    15: { reason: "ground", outside_share: 1 },
-    21: { reason: "stray" },
-    22: { reason: "crowd" },
-  };
-  for (const t of header.tracks) if (tags[t.track_id]) t.off_field = tags[t.track_id];
-  const data = readFileSync(new URL("0000.json.gz", DIR));
-  const film = await repo.createFilm({ title: "off the field", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
-  const run = await repo.saveTrackingRun(film.id, await prepareRun({ header: async () => header, chunk: async () => data }));
-  return { filmId: film.id, runId: run.id };
+/** The real run with these tracks tagged by the tracker as off the field. */
+function tagged(tags: Record<number, object>) {
+  const run = realRun();
+  for (const t of run.header.tracks) if (tags[t.track_id]) t.off_field = tags[t.track_id];
+  return run;
 }
 
-const params = () => ({ params: Promise.resolve({ id: filmId }) });
-const hidden = async () => ((await (await hiddenRoute.GET(new Request("http://localhost/api/x"), params())).json()) as { hidden: HiddenTrack[] }).hidden;
-const put = (body: unknown) =>
-  hiddenRoute.PUT(new Request("http://localhost/api/x", { method: "PUT", body: JSON.stringify(body) }), params());
-const putOpponents = (body: unknown) =>
-  opponentsRoute.PUT(new Request("http://localhost/api/x", { method: "PUT", body: JSON.stringify(body) }), params());
+// The bench (15) tagged by the ground rule and two strays (21, 22).
+filmPerTest(() => tagged({ 15: { reason: "ground", outside_share: 1 }, 21: { reason: "stray" }, 22: { reason: "crowd" } }));
+
+const hidden = async () => ((await (await hiddenRoute.GET(req("GET"), params())).json()) as { hidden: HiddenTrack[] }).hidden;
+const put = (body: unknown) => hiddenRoute.PUT(req("PUT", body), params());
+const putOpponents = (body: unknown) => opponentsRoute.PUT(req("PUT", body), params());
 const overlayBoxes = async () => {
-  const res = await framesRoute.GET(new Request("http://localhost/api/x?from=1&to=3"), params());
+  const res = await framesRoute.GET(req("GET", undefined, "?from=1&to=3"), params());
   return unpackOverlayFrames((await res.json()) as PackedOverlay).flatMap((f) => f.boxes);
 };
-const overlayTracks = async () => {
-  const res = await framesRoute.GET(new Request("http://localhost/api/x?from=1&to=3"), params());
-  const frames = unpackOverlayFrames((await res.json()) as PackedOverlay);
-  return new Set(frames.flatMap((f) => f.boxes.map((b) => b.trackId)));
-};
-
-beforeAll(async () => {
-  handle = await connectPglite();
-  await migrateAndSeed(handle);
-  repo = createRepo(handle.db);
-  state.repo = Promise.resolve(repo);
-  coach = await makeAccount(repo, "coach", "admin");
-}, 60_000);
-
-afterAll(async () => {
-  await handle.close();
-});
-
-beforeEach(async () => {
-  vi.stubEnv("AUTH_SECRET", SECRET);
-  vi.stubEnv("TRACKING_ENABLED", "true");
-  state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
-  ({ filmId, runId } = await newRun());
-  return async () => {
-    vi.unstubAllEnvs();
-    await repo.deleteFilm(filmId);
-  };
-});
+const overlayTracks = async () => new Set((await overlayBoxes()).map((b) => b.trackId));
 
 describe("tracks the tracker tagged as off the field", () => {
   it("start hidden, are left off the overlay and are listed with why", async () => {
@@ -145,7 +86,7 @@ describe("tracks marked as the other team", () => {
 
   it("do not count as film to name in the naming progress", async () => {
     const tracked = async () => {
-      const res = await progressRoute.GET(new Request("http://localhost/api/x"), params());
+      const res = await progressRoute.GET(req("GET"), params());
       return ((await res.json()) as { trackedSec: number }).trackedSec;
     };
     const before = await tracked();
@@ -169,7 +110,7 @@ describe("one player named on two boxes at once", () => {
     await repo.setTrackLabel(runId, 1, { startT: 0, endT: 8 }, joel);
     await repo.setTrackLabel(runId, 2, { startT: 3, endT: 8 }, joel);
     const list = async () =>
-      ((await (await conflictsRoute.GET(new Request("http://localhost/api/x"), params())).json()) as {
+      ((await (await conflictsRoute.GET(req("GET"), params())).json()) as {
         conflicts: { playerId: string; older: number; newer: number; startT: number; endT: number }[];
       }).conflicts;
     expect(await list()).toEqual([{ playerId: joel, older: 1, newer: 2, startT: 103, endT: 108, keeper: 2, sure: false, olderFrom: expect.any(Number), newerFrom: expect.any(Number) }]);
@@ -179,16 +120,6 @@ describe("one player named on two boxes at once", () => {
 });
 
 describe("the same tracking delivered again", () => {
-  /** The header of the run with the tags the tracker would now give (a re-tagged copy of the result). */
-  const retagged = (tags: Record<number, object>) => {
-    const header = JSON.parse(readFileSync(new URL("header.json", DIR), "utf8"));
-    header.chunks.items = header.chunks.items.slice(0, 1);
-    for (const t of header.tracks) if (tags[t.track_id]) t.off_field = tags[t.track_id];
-    return header;
-  };
-  const deliver = async (header: unknown, chunk: Buffer = readFileSync(new URL("0000.json.gz", DIR))) =>
-    repo.saveTrackingRun(filmId, await prepareRun({ header: async () => header, chunk: async () => chunk }));
-
   it("keeps names, the offset and what the coach restored, and hides what is newly tagged", async () => {
     const joel = (await repo.getPlayerBySlug("joel"))!.id;
     await repo.setTrackLabel(runId, 1, { startT: 0, endT: 5 }, joel);
@@ -200,8 +131,9 @@ describe("the same tracking delivered again", () => {
     await repo.setTracksOpponent(runId, [5], true);
     await repo.setJerseyVotes(runId, { "1": { "12": 4 } }, true);
 
-    const run = await deliver(
-      retagged({ 15: { reason: "ground" }, 21: { reason: "stray" }, 22: { reason: "crowd" }, 7: { reason: "crowd" } }),
+    const run = await saveRun(
+      filmId,
+      tagged({ 15: { reason: "ground" }, 21: { reason: "stray" }, 22: { reason: "crowd" }, 7: { reason: "crowd" } }),
     );
     expect(run.id).not.toBe(runId);
     expect(run.youtubeOffsetSec).toBe(899.5);
@@ -213,7 +145,6 @@ describe("the same tracking delivered again", () => {
     expect(await repo.listTrackLabels(runId)).toEqual([]);
     expect((await repo.getDiscFlights(run.id)).receiverPicks).toEqual({ "1": joel });
     expect(await repo.getJerseyVotes(run.id)).toEqual({ "1": { "12": 4 } });
-    runId = run.id;
   });
 
   it("moves names, answers and the coach's hidden marks to another tracking of the film by where the boxes are", async () => {
@@ -224,13 +155,13 @@ describe("the same tracking delivered again", () => {
     await repo.setTracksOpponent(runId, [2], true);
     await repo.setJerseyVotes(runId, { "1": { "7": 3 } }, true);
     // A new job of the same film: every track numbered differently, the boxes where they were.
-    const chunk = JSON.parse(gunzipSync(readFileSync(new URL("0000.json.gz", DIR))).toString("utf8"));
+    const { header, chunk: data } = realRun();
+    const chunk = JSON.parse(gunzipSync(data).toString("utf8"));
     for (const f of chunk.frames) for (const d of f.dets) d.track_id += 100;
     chunk.job_id = `${chunk.job_id}x`;
-    const header = retagged({});
     header.job.id = `${header.job.id}x`;
     for (const t of header.tracks) t.track_id += 100;
-    const run = await deliver(header, gzipSync(JSON.stringify(chunk)));
+    const run = await saveRun(filmId, { header, chunk: gzipSync(JSON.stringify(chunk)) });
     expect(run.carriedNames).toEqual({ carried: 1, unmatched: 0 });
     const labels = await repo.listTrackLabels(run.id);
     expect(labels.map((l) => [l.trackId, l.playerId])).toEqual([[101, joel]]);
@@ -238,6 +169,5 @@ describe("the same tracking delivered again", () => {
     expect(run.hiddenTracks).toContain(103);
     expect(run.opponentTracks).toEqual([102]);
     expect(await repo.getJerseyVotes(run.id)).toEqual({ "101": { "7": 3 } });
-    runId = run.id;
   });
 });

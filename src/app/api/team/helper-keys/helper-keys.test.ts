@@ -1,49 +1,29 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { SESSION_COOKIE } from "@/auth/session";
-import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
-import { createRepo, type Repo } from "@/db/repo";
 import type { HelperKeyInfo } from "@/lib/types";
-import { makeAccount, sessionToken } from "@/test/accounts";
+import { makeAccount } from "@/test/accounts";
+import { openDatabase, repo, req, SECRET, signInAs } from "@/test/routes";
 import { helperKeyHash, HELPER_KEY_PREFIX } from "@/tracking/helper-auth";
 
-const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null }));
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (state.jar.has(name) ? { name, value: state.jar.get(name)! } : undefined),
-    set: (name: string, value: string) => void state.jar.set(name, value),
-    delete: (name: string) => void state.jar.delete(name),
-  }),
-  headers: async () => new Headers(),
-}));
-vi.mock("@/db", () => ({ getRepo: () => state.repo }));
+vi.mock("next/headers", () => import("@/test/routes"));
+vi.mock("@/db", () => import("@/test/routes"));
 
 const keysRoute = await import("./route");
 const keyRoute = await import("./[id]/route");
 
-const SECRET = "test-secret-test-secret-test-secret-0123";
-let handle: DbHandle;
-let repo: Repo;
-
+openDatabase();
 beforeAll(async () => {
-  handle = await connectPglite();
-  await migrateAndSeed(handle);
-  repo = createRepo(handle.db);
-  state.repo = Promise.resolve(repo);
   const admin = await makeAccount(repo, "admin", "admin");
   vi.stubEnv("AUTH_SECRET", SECRET);
-  state.jar.set(SESSION_COOKIE, sessionToken(admin, SECRET));
-}, 60_000);
-
-afterAll(async () => {
-  vi.unstubAllEnvs();
-  await handle.close();
+  signInAs(admin);
 });
+
+afterAll(() => vi.unstubAllEnvs());
 
 beforeEach(async () => {
   for (const k of await repo.listHelperKeys()) await repo.deleteHelperKey(k.id);
 });
 
-const post = (name: string) => keysRoute.POST(new Request("http://localhost/api/x", { method: "POST", body: JSON.stringify({ name }) }));
+const post = (name: string) => keysRoute.POST(req("POST", { name }));
 
 describe("helper keys", () => {
   it("shows a new key once and keeps only its hash", async () => {
@@ -61,7 +41,7 @@ describe("helper keys", () => {
 
   it("removes a key and refuses a blank name", async () => {
     const { key, keys } = (await (await post("Rental")).json()) as { key: string; keys: HelperKeyInfo[] };
-    const res = await keyRoute.DELETE(new Request("http://localhost/api/x", { method: "DELETE" }), { params: Promise.resolve({ id: keys[0]!.id }) });
+    const res = await keyRoute.DELETE(req("DELETE"), { params: Promise.resolve({ id: keys[0]!.id }) });
     expect(((await res.json()) as { keys: HelperKeyInfo[] }).keys).toEqual([]);
     expect(await repo.useHelperKey(helperKeyHash(key))).toBe(false);
     expect((await post("   ")).status).toBe(400);

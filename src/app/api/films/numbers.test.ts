@@ -1,91 +1,45 @@
-import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { SESSION_COOKIE } from "@/auth/session";
-import type { Account } from "@/auth/viewer";
-import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
-import { createRepo, type Repo } from "@/db/repo";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Player } from "@/lib/types";
-import { makeAccount, sessionToken } from "@/test/accounts";
-import { prepareRun } from "@/tracking/import";
+import { filmPerTest, params, realRun, repo, req } from "@/test/routes";
 import type { NumberSummary } from "@/tracking/numbers";
 import type { FindList } from "@/tracking/types";
 
 /** Jersey numbers: on the roster, read on tracks, and offered in "Find all" (access: `src/app/access.test.ts`). */
 
-const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null }));
-
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (state.jar.has(name) ? { name, value: state.jar.get(name)! } : undefined),
-    set: (name: string, value: string) => void state.jar.set(name, value),
-    delete: (name: string) => void state.jar.delete(name),
-  }),
-  headers: async () => new Headers(),
-}));
-vi.mock("@/db", () => ({ getRepo: () => state.repo }));
+vi.mock("next/headers", () => import("@/test/routes"));
+vi.mock("@/db", () => import("@/test/routes"));
 
 const numbersRoute = await import("./[id]/tracking/numbers/route");
 const findRoute = await import("./[id]/tracking/find/route");
 const playerRoute = await import("../players/[id]/route");
 const playersRoute = await import("../players/route");
 
-const SECRET = "test-secret-test-secret-test-secret-0123";
-const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
-let handle: DbHandle;
-let repo: Repo;
-let coach: Account;
-let filmId: string;
 let tommy: Player;
 let rory: Player;
 
-/** The real run's first 10 s. The tracker read #31 on tracks 16 (0 to 5 s) and 19 (6 s on), and #34 on 3. */
-async function newRun() {
-  const header = JSON.parse(readFileSync(new URL("header.json", DIR), "utf8"));
-  header.chunks.items = header.chunks.items.slice(0, 1);
+/** The tracker read #31 on tracks 16 (0 to 5 s) and 19 (6 s on), and #34 on 3. */
+filmPerTest(() => {
+  const { header, chunk } = realRun();
   const reads: Record<number, Record<string, number>> = { 16: { "31": 5, "34": 1 }, 19: { "31": 4 }, 3: { "34": 6 } };
   for (const t of header.tracks) if (reads[t.track_id]) t.jersey = { votes: reads[t.track_id] };
-  const data = readFileSync(new URL("0000.json.gz", DIR));
-  const film = await repo.createFilm({ title: "numbers", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
-  await repo.saveTrackingRun(film.id, await prepareRun({ header: async () => header, chunk: async () => data }));
-  return film.id;
-}
+  return { header, chunk };
+});
 
-const params = (id = filmId) => ({ params: Promise.resolve({ id }) });
 const summary = async () =>
-  (await (await numbersRoute.GET(new Request("http://localhost/api/x"), params())).json()) as {
+  (await (await numbersRoute.GET(req("GET"), params())).json()) as {
     hasReads: boolean;
     numbered: number;
     players: NumberSummary[];
   };
-const putVotes = (body: unknown) =>
-  numbersRoute.PUT(new Request("http://localhost/api/x", { method: "PUT", body: JSON.stringify(body) }), params());
-const patchPlayer = (id: string, body: unknown) =>
-  playerRoute.PATCH(new Request("http://localhost/api/x", { method: "PATCH", body: JSON.stringify(body) }), params(id));
+const putVotes = (body: unknown) => numbersRoute.PUT(req("PUT", body), params());
+const patchPlayer = (id: string, body: unknown) => playerRoute.PATCH(req("PATCH", body), params(id));
 const findList = async (playerId: string) =>
-  (await (await findRoute.GET(new Request(`http://localhost/api/x?player=${playerId}`), params())).json()) as FindList;
-
-beforeAll(async () => {
-  handle = await connectPglite();
-  await migrateAndSeed(handle);
-  repo = createRepo(handle.db);
-  state.repo = Promise.resolve(repo);
-  coach = await makeAccount(repo, "coach", "admin");
-}, 60_000);
-
-afterAll(async () => {
-  await handle.close();
-});
+  (await (await findRoute.GET(req("GET", undefined, `?player=${playerId}`), params())).json()) as FindList;
 
 beforeEach(async () => {
-  vi.stubEnv("AUTH_SECRET", SECRET);
-  vi.stubEnv("TRACKING_ENABLED", "true");
-  state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
-  filmId = await newRun();
   tommy = await repo.createPlayer("Tommy");
   rory = await repo.createPlayer("Rory N");
   return async () => {
-    vi.unstubAllEnvs();
-    await repo.deleteFilm(filmId);
     await repo.deletePlayer(tommy.id);
     await repo.deletePlayer(rory.id);
   };
@@ -105,9 +59,7 @@ describe("jersey numbers on the roster", () => {
   });
 
   it("can come with a new player", async () => {
-    const res = await playersRoute.POST(
-      new Request("http://localhost/api/x", { method: "POST", body: JSON.stringify({ name: "Nick", team: "BBQ", number: "14" }) }),
-    );
+    const res = await playersRoute.POST(req("POST", { name: "Nick", team: "BBQ", number: "14" }));
     const { player } = (await res.json()) as { player: Player };
     expect(player).toMatchObject({ name: "Nick", team: "BBQ", number: "14" });
     await repo.deletePlayer(player.id);
