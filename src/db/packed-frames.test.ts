@@ -5,13 +5,18 @@ import { eq, sql } from "drizzle-orm";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  ANCHOR_SLACK_SEC,
   anchorField,
   apply,
+  BLEND_REACH_M,
   carryAnchors,
   DEFAULT_MAX_CARRY_SEC,
   FIELDS,
   invert,
   landmarkAt,
+  MAX_ANCHOR_ERROR_M,
+  MAX_BLEND_GAP_M,
+  MIN_BLEND_POINTS,
   type FieldAnchor,
   type FrameMapping,
   type LandmarkId,
@@ -19,7 +24,21 @@ import {
 } from "@/tracking/field";
 import { IN_PLAY_CONTEXT_SEC, loadFieldWindow, loadInPlay, loadOffField, OFF_FIELD_VERSION, windowInPlay } from "@/tracking/field-load";
 import { prepareRun, type PreparedRun } from "@/tracking/import";
-import { inPlayByFrame, offFieldTracks, trackInPlay, type InPlayOptions } from "@/tracking/in-play";
+import {
+  DEEP_M,
+  DEEP_SEC,
+  DEEP_WINDOW_SEC,
+  IN_PLAY_MARGIN_M,
+  inPlayByFrame,
+  MAX_EXCURSION_M,
+  MAX_ON_FIELD,
+  OFF_FIELD_MIN_FRAMES,
+  OFF_FIELD_SHARE,
+  offFieldTracks,
+  STEP_OUT_SEC,
+  trackInPlay,
+  type InPlayOptions,
+} from "@/tracking/in-play";
 import { packFrames } from "@/tracking/packed-frames";
 import type { TrackingFrame } from "@/tracking/schema";
 import type { TrackingRunInfo } from "@/tracking/types";
@@ -470,15 +489,59 @@ describe("packed frames in the database", () => {
   });
 });
 
-/** What each version of the stored off-field answer said about the films below. Add a line for a new version, never edit one. */
-const KNOWN: Record<number, string> = {
-  1: "e8e9db06f4630ef5",
+/**
+ * Each version of the stored off-field answer: what it said about the films below, and the limits it was worked out
+ * with, as a film only shows a changed limit when something in it lies between the old and the new one. Add an entry
+ * for a new version, never edit one.
+ */
+const KNOWN: Record<number, { films: string; limits: Record<string, number> }> = {
+  1: {
+    films: "e8e9db06f4630ef5",
+    limits: {
+      ANCHOR_SLACK_SEC: 0.2,
+      BLEND_REACH_M: 60,
+      DEEP_M: 3,
+      DEEP_SEC: 1,
+      DEEP_WINDOW_SEC: 20,
+      DEFAULT_MAX_CARRY_SEC: 90,
+      IN_PLAY_MARGIN_M: 2,
+      MAX_ANCHOR_ERROR_M: 3,
+      MAX_BLEND_GAP_M: 8,
+      MAX_EXCURSION_M: 8,
+      MAX_ON_FIELD: 14,
+      MIN_BLEND_POINTS: 6,
+      OFF_FIELD_MIN_FRAMES: 15,
+      OFF_FIELD_SHARE: 0.2,
+      STEP_OUT_SEC: 3,
+    },
+  },
 };
 
 describe("the version of stored off-field answers", () => {
+  it("is bumped when a limit behind them changes", () => {
+    const limits = {
+      ANCHOR_SLACK_SEC,
+      BLEND_REACH_M,
+      DEEP_M,
+      DEEP_SEC,
+      DEEP_WINDOW_SEC,
+      DEFAULT_MAX_CARRY_SEC,
+      IN_PLAY_MARGIN_M,
+      MAX_ANCHOR_ERROR_M,
+      MAX_BLEND_GAP_M,
+      MAX_EXCURSION_M,
+      MAX_ON_FIELD,
+      MIN_BLEND_POINTS,
+      OFF_FIELD_MIN_FRAMES,
+      OFF_FIELD_SHARE,
+      STEP_OUT_SEC,
+    };
+    expect(limits, "a limit changed: bump OFF_FIELD_VERSION and add its entry to KNOWN").toEqual(KNOWN[OFF_FIELD_VERSION]?.limits);
+  });
+
   it("is bumped when the same films get other mappings, players in play or off-field tracks", async () => {
     const said: unknown[] = [];
-    // How the second anchor of the first shot differs from the first: 6 m off (blended), 12 m off (too far to blend), or
+    // How the second anchor of the first shot differs from the first: near enough to blend, too far apart to blend, or
     // both seeing far past the lines.
     for (const [seed, fps, cameraMotion, drop, apartM, wide] of [[11, 15, true, 0, 6, false], [12, 7.5, true, 0.001, 12, false], [13, 5, false, 0.002, 1, true]] as const) {
       const film = makeFilm({ seed, fps, durationSec: 420, cuts: [95.2, 260.1], cameraMotion, people: 14, drop });
@@ -505,7 +568,7 @@ describe("the version of stored off-field answers", () => {
       await remove();
     }
     const hash = createHash("sha256").update(JSON.stringify(said)).digest("hex").slice(0, 16);
-    expect(hash, "known answers changed: bump OFF_FIELD_VERSION and add its line to KNOWN").toBe(KNOWN[OFF_FIELD_VERSION]);
+    expect(hash, "known answers changed: bump OFF_FIELD_VERSION and add its entry to KNOWN").toBe(KNOWN[OFF_FIELD_VERSION]?.films);
   }, 60_000);
 });
 

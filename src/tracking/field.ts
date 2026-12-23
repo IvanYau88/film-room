@@ -614,6 +614,9 @@ export interface CarryOptions {
 
 export const DEFAULT_MAX_CARRY_SEC = 90;
 
+/** An anchor this far outside a stretch's frames (or one frame, when they are farther apart) still counts for it. */
+export const ANCHOR_SLACK_SEC = 0.2;
+
 /**
  * Two anchors that disagree by more than this (median over the ground in view, metres) are not blended: one of
  * them is wrong, and mixing would spread its error over the whole stretch. The nearer one is used, as without a
@@ -624,7 +627,9 @@ export const MAX_BLEND_GAP_M = 8;
 /** Ground points of the picture compared and refitted when blending: a grid over the frame. */
 const BLEND_GRID: Vec2[] = [0.05, 0.275, 0.5, 0.725, 0.95].flatMap((y) => [0.05, 0.275, 0.5, 0.725, 0.95].map((x): Vec2 => [x, y]));
 /** Points mapped farther than this outside the field (metres) are sky, stands or a mapping blown up: left out. */
-const BLEND_REACH_M = 60;
+export const BLEND_REACH_M = 60;
+/** Fewer ground points in view of both mappings than this do not settle a blend. */
+export const MIN_BLEND_POINTS = 6;
 
 /**
  * A frame reached by an anchor before it and one after it: the two mappings mixed, the nearer one weighing more,
@@ -656,7 +661,7 @@ export function blendMappings(early: FrameMapping, late: FrameMapping, field: Fi
     to.push([a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]);
     gaps.push(Math.hypot(b[0] - a[0], b[1] - a[1]));
   }
-  if (from.length < 6) return null;
+  if (from.length < MIN_BLEND_POINTS) return null;
   gaps.sort((x, y) => x - y);
   if (gaps[Math.floor(gaps.length / 2)]! > MAX_BLEND_GAP_M) return null;
   const H = solveHomography(from, to);
@@ -709,7 +714,7 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
 
   for (const [s, e] of stretches) {
     const span = frames[e]!.t - frames[s]!.t;
-    const slack = Math.max(0.2, span / Math.max(1, e - s));
+    const slack = Math.max(ANCHOR_SLACK_SEC, span / Math.max(1, e - s));
     for (const a of anchors) {
       if (a.t < frames[s]!.t - slack || a.t > frames[e]!.t + slack) continue;
       const H = fit(a);

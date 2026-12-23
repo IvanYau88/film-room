@@ -82,7 +82,7 @@ export async function loadInPlay(
 /**
  * Part of every stored off-field answer's key (`loadOffField`). Bump it whenever the same film could get another
  * answer: how anchors are fitted, carried or blended (`field.ts`), who is in play or off the field (`in-play.ts`).
- * `src/db/packed-frames.test.ts` fails when known answers change without a bump.
+ * `src/db/packed-frames.test.ts` fails when known answers or any of the limits behind them change without a bump.
  */
 export const OFF_FIELD_VERSION = 1;
 
