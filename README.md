@@ -39,7 +39,7 @@ To use the real services, fill in `.env.local`:
 | `COACH_SETUP_CODE` | A secret of at least 12 characters: an account made with it typed as its invite code becomes a coach. Only needed to set up a coach account. |
 | `OPENROUTER_API_KEY` | The LLM behind the voice agent and player summaries, called through [OpenRouter](https://openrouter.ai). |
 | `LLM_PROVIDER` | `openrouter` (default), `anthropic` or `mock`. |
-| `LLM_MODEL` | Optional model id for the selected provider. Default `openai/gpt-oss-120b:free` on OpenRouter, `claude-opus-5-5` on Anthropic. |
+| `LLM_MODEL` | Optional model id for the selected provider. Default `openai/gpt-oss-120b:free` on OpenRouter, `claude-opus-5-6` on Anthropic, which needs the organization to allow 30-day data retention; with zero data retention set `claude-opus-5-5`. |
 | `ANTHROPIC_API_KEY` | Only with `LLM_PROVIDER=anthropic`. |
 | `LLM_EFFORT` | Optional reasoning effort, Anthropic only, default `low`. |
 | `SPEECH_PROVIDER` | `whisper` (default) or `deepgram`. See [Speech-to-text](#speech-to-text). |
