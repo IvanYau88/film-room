@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { getRepo } from "@/db";
 import type { Mat3 } from "@/tracking/field";
 import { IN_PLAY_CONTEXT_SEC, loadFieldWindow, windowInPlay } from "@/tracking/field-load";
 import type { LiveMappings } from "@/tracking/field-live";
@@ -7,7 +6,7 @@ import { shirtGroups } from "@/tracking/game-setup";
 import { onlyInPlay } from "@/tracking/in-play";
 import { buildOverlayFrames, packOverlayFrames } from "@/tracking/overlay";
 import { sides, trackTeams } from "@/tracking/teams";
-import { requireCoach, trackedRun } from "@/tracking/server";
+import { openRun, requireCoach } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, route, type Ctx, secondsWindow } from "../../../../../_lib";
 
@@ -22,11 +21,9 @@ const round = (h: Mat3) => h.map((v) => Number(v.toPrecision(7))) as unknown as 
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
-  const { id } = await params;
   const { from, to } = secondsWindow(req, MAX_WINDOW_SEC);
   const url = new URL(req.url);
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun((await params).id);
   const offset = run.youtubeOffsetSec;
   const rings = url.searchParams.get("rings") === "1";
   if (rings && to - from > 30) throw new HttpError(400, "Rings need a window of at most 30 seconds.");

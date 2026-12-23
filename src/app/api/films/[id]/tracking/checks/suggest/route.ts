@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { getRepo } from "@/db";
 import { suggestCheckFrames } from "@/tracking/detector-checks";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import { route, type Ctx } from "../../../../../_lib";
 
 /**
@@ -11,8 +10,7 @@ import { route, type Ctx } from "../../../../../_lib";
 export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun(id);
   const offset = run.youtubeOffsetSec;
   const [tracks, checks, sections] = await Promise.all([repo.getTrackEnds(run.id), repo.listDetectorChecks(id), repo.listSections(id)]);
   const breaks = sections.filter((s) => s.kind === "break");

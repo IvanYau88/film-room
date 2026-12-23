@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { getRepo } from "@/db";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
 import { learnLooks } from "@/tracking/look-metric";
@@ -8,7 +7,7 @@ import { isOurs } from "@/lib/teams";
 import { opponentScores } from "@/tracking/opponent-guess";
 import { GAIN_SHORTLIST, namingGains } from "@/tracking/gain";
 import { namingQueue } from "@/tracking/queue";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import { cachedSuggestions } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
@@ -32,8 +31,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   if ((after !== undefined && !Number.isInteger(after)) || skip.length > MAX_SKIP || !skip.every(Number.isInteger)) {
     throw new HttpError(400, "after and skip must be track ids");
   }
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun(id);
   const [tracks, labels, coachRejected, confirmed, players] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),

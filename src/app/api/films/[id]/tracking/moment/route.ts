@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isOurs } from "@/lib/teams";
-import { getRepo } from "@/db";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
 import { loadOffField } from "@/tracking/field-load";
 import { NUMBER_LOG_ODDS, proposeMoment } from "@/tracking/moment";
 import { withJersey } from "@/tracking/numbers";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import { cachedLinks } from "@/tracking/suggest-cache";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
@@ -19,8 +18,7 @@ const MAX_SKIP = 2000;
 const ids = (v: string | null) => (v ? v.split(",").filter(Boolean).map(Number) : []);
 
 async function load(id: string) {
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun(id);
   const [tracks, labels, rejected, players, votes] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.listTrackLabels(run.id),
