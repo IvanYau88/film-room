@@ -7,6 +7,7 @@ docs/tracker-invariants.md.
 from __future__ import annotations
 
 import copy
+import functools
 import itertools
 from collections import Counter
 
@@ -198,26 +199,31 @@ def test_ids_are_one_to_n_in_order_of_appearance(rng: np.random.Generator) -> No
 # ---------------------------------------------------------------------------------------------- cutting
 
 
-def crossing_pair(rng: np.random.Generator, meets: list[int], swaps: list[bool]) -> list[RawTrack]:
-    """Two people who meet for half a second at each frame in `meets`; `swaps` says where the ids change
-    over. Each track's looks and shirt are those of the person it is on."""
-    end = meets[-1] + 80
-    near = {k for m in meets for k in range(m - 4, m + 4)}
-    pair = [
-        make_track(1, range(end), moving(200, 100, 1)),
-        make_track(2, range(end), lambda f: (200 + f + (3 if f in near else 40), 100)),
-    ]
-    looks = [rng.normal(0, 1, 16), rng.normal(0, 1, 16) + 6]
-    for n, tr in enumerate(pair):
+def crossing_people(rng: np.random.Generator, meets: list[tuple[int, int, int, bool]]) -> list[RawTrack]:
+    """People side by side, two of whom meet for half a second at each (frame, one, other, ids change over)
+    in `meets`. Each track's looks and shirt are those of the person it is on."""
+    end = meets[-1][0] + 80
+    count = max(b for _, _, b, _ in meets) + 1
+    beside = {(b, k): a for m, a, b, _ in meets for k in range(m - 4, m + 4)}
+
+    def at(n: int, f: int) -> tuple[float, float]:
+        return 200 + f + (40 * beside[n, f] + 3 if (n, f) in beside else 40 * n), 100
+
+    people = [make_track(n + 1, range(end), functools.partial(at, n)) for n in range(count)]
+    looks = [rng.normal(0, 1, 16) + 6 * n for n in range(count)]
+    for n, tr in enumerate(people):
         for o in tr.obs:
             k = o.i // STEP
-            person = (n + sum(s for m, s in zip(meets, swaps, strict=True) if k >= m)) % 2
+            person = n
+            for m, a, b, swapped in reversed(meets):
+                if swapped and k >= m and person in (a, b):
+                    person = a + b - person
             tr.colors.append(np.array([40.0 + 40 * person, 0, 0]))
             tr.color_t.append(o.t)
             if k % 7 == 0:
                 tr.looks.times.append(o.t)
                 tr.looks.vectors.append(looks[person] + rng.normal(0, 0.05, 16))
-    return pair
+    return people
 
 
 @holds_for(50)
@@ -225,7 +231,7 @@ def test_both_tracks_are_cut_where_two_players_swapped(rng: np.random.Generator)
     """4e56f68, 6c8db0b: a swap cuts both tracks, and boxes, looks and shirts stay with their own side."""
     meet = int(rng.integers(50, 90))
     swapped = bool(rng.random() < 0.7)
-    before = crossing_pair(rng, [meet], [swapped])
+    before = crossing_people(rng, [(meet, 0, 1, swapped)])
     after, cut = split_swaps(copy.deepcopy(before))
     check_tracks(after)
     assert boxes_of(after) == boxes_of(before)
@@ -244,13 +250,15 @@ def test_both_tracks_are_cut_where_two_players_swapped(rng: np.random.Generator)
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="split_swaps lists the crossings once, with the ids from before any cut, so a tail is never "
-    "looked at again and the second swap of a pair goes on carrying the wrong name",
+    reason="split_swaps lists the crossings once, with the ids from before any cut, so after a cut no later "
+    "swap involving either player is looked at, whoever it is with, and it goes on carrying the wrong name",
 )
+@pytest.mark.parametrize("later", [(0, 1), (0, 2), (1, 2)], ids=["same-two", "first-third", "second-third"])
 @holds_for(20)
-def test_a_pair_that_swaps_twice_is_cut_twice(rng: np.random.Generator) -> None:
+def test_a_player_who_swaps_twice_is_cut_twice(rng: np.random.Generator, later: tuple[int, int]) -> None:
     first = int(rng.integers(50, 70))
-    tracks = crossing_pair(rng, [first, first + int(rng.integers(100, 130))], [True, True])
+    second = first + int(rng.integers(100, 130))
+    tracks = crossing_people(rng, [(first, 0, 1, True), (second, *later, True)])
     assert split_swaps(tracks)[1] == 2
 
 

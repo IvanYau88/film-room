@@ -56,10 +56,11 @@ Relied on by each later step, and by the app through item 5.
     Held over 100 films.
 11. Cutting a track loses no box, and each side of a swap keeps its own looks and shirt samples.
     Held over 50 crossings and 50 shirt changes.
-12. A pair whose ids swap at every crossing is cut at every one.
-    COUNTEREXAMPLE, see `test_a_pair_that_swaps_twice_is_cut_twice`: `split_swaps` lists the crossings once, with the ids from before any cut, so what is left after the first cut is never looked at again.
+12. A player whose id swaps at every crossing is cut at every one.
+    COUNTEREXAMPLE, see `test_a_player_who_swaps_twice_is_cut_twice`: `split_swaps` lists the crossings once, with the ids from before any cut, so what is left after the first cut is never looked at again.
     Its comment says the tail "is checked anew", and it is not.
-    The second swap of the same two players goes on carrying the wrong name.
+    After a cut, no later swap involving either player is looked at, whoever it is with, and the wrong name is carried on from there.
+    The test has the same two players swapping again, and each of them swapping with a third.
     Not fixed here: a fix changes the tracks of real films, which must be measured first (`npm run naming:check`).
 13. Tagging somebody as off the field removes nobody, and doing it again changes nothing.
     Held over 20 crowds with each profile.
