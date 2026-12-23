@@ -3,9 +3,9 @@
 /*
  * Design tokens, named as shadcn/ui names them (components.json), so its components drop in unchanged.
  * Components only use the semantic names (`bg-card`, `text-muted-foreground`, `.panel`, ...), so both themes come from
- * this file. The chrome is neutral zinc so the film, the field map and the coach's tags carry the colour; the one
- * blue (`--primary`) marks the primary action, the selection and focus. Blue also stays clear of the three tag
- * colours (green, red, amber), so a primary button never reads as a tag.
+ * this file. The chrome is graphite so the film, the field map and the coach's tags carry the colour: the primary
+ * button is plain light on dark (or dark on light), and one ice blue (`--ring`) marks where you are, the chosen
+ * clip, the playhead and focus. Neither can be taken for one of the three tag colours (green, red, amber).
  * The theme is `data-theme` on <html>, set before first paint by the script in `layout.tsx` (`src/lib/theme.ts`)
  * and changed by the header toggle; `dark:` follows that attribute, not the system. The Game view sets it on its own
  * container, since its panels sit over the film and are dark in either theme.
@@ -13,34 +13,33 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 :root {
-  --radius: 0.625rem;
-  --blur-float: 20px;
+  --radius: 0.5rem;
   --dur-fast: 140ms;
   --dur: 220ms;
   --dur-theme: 280ms;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Light: a faintly cool zinc page, white cards, zinc-900 text. */
-  --background: oklch(0.975 0.002 286);
-  --foreground: oklch(0.21 0.006 285.9);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.21 0.006 285.9);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.21 0.006 285.9);
-  --primary: oklch(0.5 0.2 264);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.955 0.002 286);
-  --secondary-foreground: oklch(0.21 0.006 285.9);
-  --muted: oklch(0.955 0.002 286);
-  --muted-foreground: oklch(0.47 0.015 286);
-  --accent: oklch(0.955 0.002 286);
-  --accent-foreground: oklch(0.21 0.006 285.9);
+  /* Light: a cool grey page, white cards. */
+  --background: #f5f5f6;
+  --foreground: #1c1c1e;
+  --card: #ffffff;
+  --card-foreground: #1c1c1e;
+  --popover: #ffffff;
+  --popover-foreground: #1c1c1e;
+  --primary: #1c1c1e;
+  --primary-foreground: #ffffff;
+  --secondary: #ececee;
+  --secondary-foreground: #1c1c1e;
+  --muted: #ececee;
+  --muted-foreground: #5c5c63;
+  --accent: #ececee;
+  --accent-foreground: #1c1c1e;
   --destructive: oklch(0.53 0.2 27);
-  --border: oklch(0.91 0.004 286.3);
-  --input: oklch(0.84 0.006 286.3);
-  --ring: oklch(0.5 0.2 264);
-  /* The sticky bars over scrolling content: translucent, blurred. */
-  --float: oklch(1 0 0 / 0.85);
+  --border: rgb(28 28 30 / 0.12);
+  --input: rgb(28 28 30 / 0.2);
+  --ring: #19748f;
+  /* The top bar, and the timeline at the other end of the review screen. */
+  --float: #ffffff;
 
   /* The coach's three tags. */
   --positive: #13703a;
@@ -52,27 +51,27 @@
   --coaching-bg: rgb(217 139 8 / 0.15);
 }
 
-/* Dark: zinc-950 page, cards one step up, hairline borders, a lighter blue. */
+/* Dark: graphite, cards one step up, hairline borders, a lighter blue. */
 [data-theme="dark"] {
-  --background: oklch(0.145 0.004 285.8);
-  --foreground: oklch(0.975 0 0);
-  --card: oklch(0.185 0.005 285.8);
-  --card-foreground: oklch(0.975 0 0);
-  --popover: oklch(0.21 0.006 285.9);
-  --popover-foreground: oklch(0.975 0 0);
-  --primary: oklch(0.74 0.13 264);
-  --primary-foreground: oklch(0.2 0.06 264);
-  --secondary: oklch(0.27 0.006 286);
-  --secondary-foreground: oklch(0.975 0 0);
-  --muted: oklch(0.25 0.006 286);
-  --muted-foreground: oklch(0.72 0.014 286);
-  --accent: oklch(0.27 0.006 286);
-  --accent-foreground: oklch(0.975 0 0);
+  --background: #141415;
+  --foreground: #ededed;
+  --card: #19191b;
+  --card-foreground: #ededed;
+  --popover: #202022;
+  --popover-foreground: #ededed;
+  --primary: #ededed;
+  --primary-foreground: #141415;
+  --secondary: #29292c;
+  --secondary-foreground: #ededed;
+  --muted: #252527;
+  --muted-foreground: #a2a2a8;
+  --accent: #29292c;
+  --accent-foreground: #ededed;
   --destructive: oklch(0.72 0.17 22);
-  --border: oklch(1 0 0 / 0.1);
-  --input: oklch(1 0 0 / 0.16);
-  --ring: oklch(0.74 0.13 264);
-  --float: oklch(0.165 0.005 285.8 / 0.85);
+  --border: rgb(237 237 237 / 0.1);
+  --input: rgb(237 237 237 / 0.17);
+  --ring: #8fd3e8;
+  --float: #0f0f10;
 
   --positive: #62d394;
   --negative: #ff8a7d;
@@ -108,6 +107,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-float: var(--float);
 
   --color-positive: var(--positive);
   --color-negative: var(--negative);
@@ -153,7 +153,7 @@
   }
 
   ::selection {
-    background: color-mix(in oklab, var(--primary) 18%, transparent);
+    background: color-mix(in oklab, var(--ring) 30%, transparent);
   }
 
   :focus-visible {
@@ -184,6 +184,22 @@
   }
 }
 
+/* Panels in the column beside the film are sections of it, split by a line, not boxes in a box. */
+@layer utilities {
+  .flat .panel:not(.panel-focus) {
+    border-width: 1px 0 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    padding-inline: 0;
+  }
+  .flat > .panel:first-child:not(.panel-focus),
+  .flat > [data-analytics] > div > .panel:first-child {
+    border-top: 0;
+    padding-top: 0;
+  }
+}
+
 .tnum {
   font-variant-numeric: tabular-nums;
 }
@@ -200,12 +216,9 @@
     box-shadow: none;
   }
 
-  /* Floating layer: the navigation bar, which sticks over scrolling content, so it blurs what passes under it. */
   .float-bar {
     background: var(--float);
-    box-shadow: inset 0 -1px 0 var(--border);
-    -webkit-backdrop-filter: blur(var(--blur-float)) saturate(1.4);
-    backdrop-filter: blur(var(--blur-float)) saturate(1.4);
+    border-bottom: 1px solid var(--border);
   }
 
   /* The panel that is the current focus of the screen (new clip, follow view, who-is-this). */
@@ -233,18 +246,10 @@
   }
 
   /* The video and its controls stick to the top on phones; on desktop they sit in the page. */
-  .sticky-bar {
-    background: var(--float);
-    -webkit-backdrop-filter: blur(var(--blur-float));
-    backdrop-filter: blur(var(--blur-float));
-    box-shadow: 0 1px 0 var(--border);
-  }
-  @media (min-width: 64rem) {
+  @media (max-width: 63.99rem) {
     .sticky-bar {
-      background: none;
-      -webkit-backdrop-filter: none;
-      backdrop-filter: none;
-      box-shadow: none;
+      background: var(--background);
+      border-bottom: 1px solid var(--border);
     }
   }
 
@@ -330,18 +335,6 @@
   from {
     opacity: 0;
     transform: translateY(6px);
-  }
-}
-
-/* No backdrop-filter: the floating bars go opaque, so nothing shows through unblurred. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .float-bar {
-    background: var(--card);
-  }
-  @media (max-width: 63.99rem) {
-    .sticky-bar {
-      background: var(--card);
-    }
   }
 }
 

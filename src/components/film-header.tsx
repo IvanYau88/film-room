@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { filmName, longDay } from "@/lib/film-title";
-import { useState } from "react";
+import { ExternalLink } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { filmTeams, OUR_TEAM } from "@/lib/teams";
 import type { Film } from "@/lib/types";
@@ -10,8 +11,8 @@ import { youtubeWatchUrl } from "@/lib/youtube";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-/** `teams`: the other teams on the roster, offered as teams playing in the film. */
-export function FilmHeader({ film, teams = [], onChange }: { film: Film; teams?: string[]; onChange: (film: Film) => void }) {
+/** `teams`: the other teams on the roster, offered as teams playing in the film. `children`: the screen's own buttons, at the end of the line. */
+export function FilmHeader({ film, teams = [], onChange, children }: { film: Film; teams?: string[]; onChange: (film: Film) => void; children?: ReactNode }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(film.title);
@@ -84,19 +85,22 @@ export function FilmHeader({ film, teams = [], onChange }: { film: Film; teams?:
 
   const named = filmName(film.title, film.filmedOn);
   return (
-    <div className="flex items-start justify-between gap-3">
-      <div className="min-w-0">
-        <h1 className="text-xl font-semibold leading-tight tracking-tight sm:text-2xl">{named.fromTitle ? named.kind : film.title}</h1>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          {longDay(named.playedOn)}
-          {" · "}
-          <a className="underline underline-offset-2 hover:text-foreground" href={youtubeWatchUrl(film.youtubeId)} target="_blank" rel="noreferrer">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4">
+        <h1 className="text-lg leading-6 font-semibold">{named.fromTitle ? named.kind : film.title}</h1>
+        <p className="flex flex-wrap items-center gap-x-3 text-[0.8125rem] leading-6 text-muted-foreground">
+          <span>{longDay(named.playedOn)}</span>
+          {film.teams?.length ? <span>{film.teams.map((t) => t || "Our team").join(" vs ")}</span> : null}
+          <a className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground" href={youtubeWatchUrl(film.youtubeId)} target="_blank" rel="noreferrer">
             Open on YouTube
+            <ExternalLink aria-hidden className="size-3.5" />
           </a>
-          {film.teams?.length ? ` · ${film.teams.map((t) => t || "Our team").join(" vs ")}` : ""}
+          <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setEditing(true)}>
+            Edit film
+          </button>
         </p>
       </div>
-      <Button variant="outline" type="button" onClick={() => setEditing(true)}>Edit</Button>
+      {children}
     </div>
   );
 }

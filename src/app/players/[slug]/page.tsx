@@ -53,38 +53,48 @@ export default async function PlayerPage({ params, searchParams }: Props) {
   const page = await playerPage(slug, first(query.view) === "player");
   if (!page) notFound();
 
+  const quiet = "text-[0.8125rem] text-muted-foreground underline underline-offset-2 hover:text-foreground";
   return (
-    <div>
-      {page.preview && (
-        <p role="status" className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-coaching-bg px-4 py-2.5 text-sm">
-          <span>You are seeing {page.player.name}&rsquo;s page as {page.player.name} sees it.</span>
-          <Link href={`/players/${slug}`} className="font-medium underline underline-offset-2 hover:text-foreground">
-            Back to your view
-          </Link>
-        </p>
-      )}
-      {page.coach && (
-        <Link href="/players" className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">
-          Back to team
-        </Link>
-      )}
-      <div className="mb-4 mt-1 flex items-baseline justify-between gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight">{page.player.name}</h1>
-        <div className="flex flex-wrap items-baseline justify-end gap-x-4 gap-y-1">
-          {"canPreview" in page && page.canPreview && (
-            <Link href={`/players/${slug}?view=player`} className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">
-              View as player
-            </Link>
+    <PlayerClient
+      player={page.player}
+      clips={page.clips}
+      roster={page.roster}
+      summary={page.summary}
+      coach={page.coach}
+      followClipIds={page.followClipIds}
+      openClipId={clipId}
+      preview={page.preview}
+      heading={
+        <div>
+          {page.preview && (
+            <p role="status" className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg bg-coaching-bg px-4 py-2.5 text-sm">
+              <span>You are seeing {page.player.name}&rsquo;s page as {page.player.name} sees it.</span>
+              <Link href={`/players/${slug}`} className="font-medium underline underline-offset-2 hover:text-foreground">
+                Back to your view
+              </Link>
+            </p>
           )}
-          {page.clips.length > 0 && (
-            <Link href={`/players/${slug}/print`} className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">
-              Print sheet
-            </Link>
-          )}
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <h1 className="mr-auto text-lg leading-6 font-semibold">{page.player.name}</h1>
+            {page.coach && (
+              <Link href="/players" className={quiet}>
+                Back to team
+              </Link>
+            )}
+            {"canPreview" in page && page.canPreview && (
+              <Link href={`/players/${slug}?view=player`} className={quiet}>
+                View as player
+              </Link>
+            )}
+            {page.clips.length > 0 && (
+              <Link href={`/players/${slug}/print`} className={quiet}>
+                Print sheet
+              </Link>
+            )}
+          </div>
         </div>
-      </div>
-      {page.soFar && <PlayerSoFar films={page.soFar} />}
-      <PlayerClient player={page.player} clips={page.clips} roster={page.roster} summary={page.summary} coach={page.coach} followClipIds={page.followClipIds} openClipId={clipId} preview={page.preview} />
-    </div>
+      }
+      soFar={page.soFar && <PlayerSoFar films={page.soFar} />}
+    />
   );
 }

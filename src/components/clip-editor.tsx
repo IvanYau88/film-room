@@ -51,7 +51,7 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
         if (timesValid) onSave({ startSec, endSec, tag, note: note.trim(), coachNote: coachNote.trim(), playerIds });
       }}
     >
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3">
         {(
           [
             ["Start", start, setStart],

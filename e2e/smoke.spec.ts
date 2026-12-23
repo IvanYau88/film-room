@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fakePlayers, fakeYouTube } from "./fake-youtube";
 
 // The pages a coach uses, signed in as the development coach on the seeded film (e2e/seed.ts). Each page must
@@ -80,8 +80,22 @@ async function checkPage(page: Page, name: string) {
   expect(theme, "the theme set before paint is still on <html> after hydration").toMatch(/^(light|dark)$/);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow, "nothing wider than the window").toBeLessThanOrEqual(1);
+  // On a wide screen a `data-bay` page fits the window: its columns scroll, not the page.
+  const below = await page.evaluate(() =>
+    innerWidth >= 1024 && document.querySelector("[data-bay]") ? document.documentElement.scrollHeight - innerHeight : 0,
+  );
+  expect(below, "the page itself does not scroll").toBeLessThanOrEqual(0);
   await page.screenshot({ path: `test-results/e2e/shots/${name}.png`, fullPage: true });
 }
+
+/** Opens one of the page's menus and picks from it. */
+async function pick(page: Page, menu: Locator, item: string) {
+  await menu.click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+}
+
+const accountMenu = (page: Page) => page.getByRole("banner").getByRole("button", { name: /^Account menu/ });
+const clipMenu = (clip: Locator) => clip.getByRole("button", { name: /^More for clip/ });
 
 test.beforeEach(async ({ page, context }) => {
   countRequests(page);
@@ -196,7 +210,7 @@ test("an admin finds the goals, marks one, and it counts in Stats", async ({ pag
   expect(errors).toEqual([]);
 });
 
-test("review layout: panels beside the video, theater puts them below, the divider resizes", async ({ page }) => {
+test("review layout: clips and panels beside the video, theater puts them below, the divider resizes", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
@@ -205,13 +219,13 @@ test("review layout: panels beside the video, theater puts them below, the divid
   const tabs = page.getByRole("tablist", { name: "Review panels" });
   const clips = page.getByRole("region", { name: "Saved clips" });
 
-  // Default: the tabs are in a column to the right of the video, the clips under the video.
+  // Default: the clips and the other tabs are in a column to the right of the video, the timeline under both.
   await expect(panels).toBeVisible();
   await expect(panels.getByRole("tablist")).toBeVisible();
   const videoBox = (await video.boundingBox())!;
   expect((await panels.boundingBox())!.x, "panels start right of the video").toBeGreaterThan(videoBox.x + videoBox.width);
-  expect((await clips.boundingBox())!.y, "clips sit below the video").toBeGreaterThan(videoBox.y + videoBox.height);
-  await expect(page.getByRole("tab", { name: /^Clips/ })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: /^Clips/ })).toHaveAttribute("aria-selected", "true");
+  expect((await clips.boundingBox())!.x, "clips sit beside the video").toBeGreaterThan(videoBox.x + videoBox.width);
 
   // The divider widens the column by dragging, and the width survives a reload.
   const divider = page.getByRole("separator", { name: "Resize the panels beside the video" });
@@ -240,7 +254,7 @@ test("review layout: panels beside the video, theater puts them below, the divid
   await settle(page);
   await expect(page.getByRole("tab", { name: lastLabel })).toHaveAttribute("aria-selected", "true");
 
-  // Theater: everything moves under the video, with Clips as a tab; T or the button switches back.
+  // Theater: everything moves under the video; T or the button switches back.
   await page.getByRole("button", { name: /^Theater/ }).click();
   await expect(panels).toHaveCount(0);
   await expect(page.getByRole("tab", { name: /^Clips/ })).toBeVisible();
@@ -256,7 +270,35 @@ test("review layout: panels beside the video, theater puts them below, the divid
   const phoneVideo = (await video.boundingBox())!;
   expect((await tabs.boundingBox())!.y, "tabs below the video on a phone").toBeGreaterThan(phoneVideo.y + phoneVideo.height);
   await expect(divider).toBeHidden();
+  // The video stays in view while the clips scroll under it.
+  await page.getByRole("tab", { name: /^Clips/ }).click();
+  await clips.getByRole("listitem").last().scrollIntoViewIfNeeded();
+  expect((await video.boundingBox())!.y, "the video sticks to the top").toBeGreaterThanOrEqual(0);
   await checkPage(page, "review-phone");
+  expect(errors).toEqual([]);
+});
+
+test("the timeline shows the points, clips and throws, seeks where it is clicked and plays a clip", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page, 45);
+  const goal = await page.request.put(`/api/films/${seed.filmId}/goals`, { data: { atSec: 15, verdict: "goal", source: "added", scorerId: null, assistId: null, team: null } });
+  expect(goal.ok()).toBe(true);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.getByText("Point 2")).toBeVisible();
+  await expect(timeline.getByText("Throws")).toBeVisible();
+  const track = timeline.getByRole("slider", { name: "Film timeline" });
+  const box = (await track.boundingBox())!;
+  // On the ruler, clear of the clips.
+  await track.click({ position: { x: box.width / 2, y: 8 } });
+  await expect.poll(async () => (await fakePlayers(page)).find((p) => !p.muted)!.time).toBeGreaterThanOrEqual(22);
+  await timeline.getByRole("button", { name: "Clip 0:30 to 0:34" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Face the thrower" })).toHaveAttribute("aria-current", "true");
+  await expect.poll(async () => (await fakePlayers(page)).find((p) => !p.muted)!.time).toBeGreaterThanOrEqual(30);
+  await checkPage(page, "review-timeline");
+  const { goals } = (await (await page.request.get(`/api/films/${seed.filmId}/goals`)).json()) as { goals: { id: string }[] };
+  expect((await page.request.delete(`/api/films/${seed.filmId}/goals?id=${goals[0]!.id}`)).ok()).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -322,7 +364,8 @@ test("download a film's clips as a spreadsheet", async ({ page }) => {
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
   const download = page.waitForEvent("download");
-  await page.getByRole("region", { name: "Saved clips" }).getByRole("button", { name: "Download CSV" }).click();
+  await page.getByRole("region", { name: "Saved clips" }).getByRole("button", { name: "More for these clips" }).click();
+  await page.getByRole("menuitem", { name: "Download CSV" }).click();
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/ clips\.csv$/);
   const csv = readFileSync(await file.path(), "utf8");
@@ -338,14 +381,14 @@ test("narrow the saved clips to one kind or player", async ({ page }) => {
   await settle(page);
   const saved = page.getByRole("region", { name: "Saved clips" });
   await saved.getByRole("group", { name: "Show saved clips" }).getByRole("button", { name: "Coaching point" }).click();
-  await expect(saved.getByRole("heading", { name: "Clips (1 of 2)" })).toBeVisible();
+  await expect(saved.getByRole("heading", { name: "Clips 1 of 2" })).toBeVisible();
   await expect(saved.getByText("Face the thrower")).toBeVisible();
   await expect(saved.getByText("Good cut")).toHaveCount(0);
   await checkPage(page, "review-saved-filter");
   await saved.getByRole("button", { name: "Clear" }).click();
   await expect(saved.getByText("Good cut")).toBeVisible();
   await saved.getByRole("combobox", { name: "Saved clips with player" }).selectOption({ index: 1 });
-  await expect(saved.getByRole("heading", { name: "Clips (2)" })).toBeVisible();
+  await expect(saved.getByRole("heading", { name: "Clips 2" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -518,7 +561,7 @@ test("print a player's clip sheet, grouped by kind", async ({ page }) => {
   // On paper: no top bar, no buttons.
   await page.emulateMedia({ media: "print" });
   await expect(page.getByRole("button", { name: "Print" })).toBeHidden();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeHidden();
+  await expect(accountMenu(page)).toBeHidden();
   await checkPage(page, "player-print");
   await page.emulateMedia({ media: "screen" });
   expect(errors).toEqual([]);
@@ -816,7 +859,7 @@ test("follow a player on the main video, and stop", async ({ page }) => {
   const stage = page.locator("[data-youtube-player] > div").first();
   await expect(stage).toHaveAttribute("style", /width: 300%/);
   await checkPage(page, "follow-main-video");
-  await page.getByRole("button", { name: "Stop following" }).click();
+  await picker.selectOption({ label: "Stop following" });
   await expect(label).toHaveCount(0);
   await expect(stage).not.toHaveAttribute("style", /width: 300%/);
   expect(errors).toEqual([]);
@@ -1360,7 +1403,7 @@ test("duplicate a clip and tag the copy differently", async ({ page }) => {
   await settle(page);
   const saved = page.getByRole("region", { name: "Saved clips" });
   const before = await saved.getByRole("listitem").count();
-  await saved.getByRole("listitem").filter({ hasText: "Good cut" }).getByRole("button", { name: "Duplicate" }).click();
+  await pick(page, clipMenu(saved.getByRole("listitem").filter({ hasText: "Good cut" })), "Duplicate");
   await expect(saved.getByRole("listitem")).toHaveCount(before + 1);
   // The copy opens in its editor.
   const note = saved.getByRole("textbox", { name: "Note", exact: true });
@@ -1377,7 +1420,7 @@ test("nudge a clip's start and end a second at a time", async ({ page }) => {
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
   const card = page.getByRole("region", { name: "Saved clips" }).getByRole("listitem").filter({ hasText: "Face the thrower" });
-  await card.getByRole("button", { name: "Edit" }).click();
+  await pick(page, clipMenu(card), "Edit");
   await card.getByRole("button", { name: "Start 1 second earlier" }).click();
   await card.getByRole("button", { name: "End 1 second later" }).click();
   await card.getByRole("button", { name: "End 1 second later" }).click();
@@ -1394,11 +1437,11 @@ test("add a player to several clips at once, and take them off again", async ({ 
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
   const saved = page.getByRole("region", { name: "Saved clips" });
-  await saved.getByRole("button", { name: "Select", exact: true }).click();
+  await pick(page, saved.getByRole("button", { name: "More for these clips" }), "Select clips");
   // Picked by note, and the first of each: earlier tests may have moved a clip or left a copy of one.
-  const pick = (note: string) => saved.getByRole("listitem").filter({ hasText: note }).first().getByRole("checkbox", { name: /^Select clip/ });
-  await pick("Good cut").check();
-  await pick("Face the thrower").check();
+  const box = (note: string) => saved.getByRole("listitem").filter({ hasText: note }).first().getByRole("checkbox", { name: /^Select clip/ });
+  await box("Good cut").check();
+  await box("Face the thrower").check();
   const bar = saved.getByRole("group", { name: "Selected clips" });
   await expect(bar).toContainText("2 clips selected");
   await bar.getByRole("combobox", { name: "Player for selected clips" }).selectOption({ label: seed.numberedName });
@@ -1448,7 +1491,7 @@ test("on a phone the top bar fits: nothing overlaps", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto("/");
   const boxes = await Promise.all(
-    [page.getByRole("link", { name: "Film Room" }), page.getByRole("link", { name: "Films" }), page.getByRole("link", { name: "Team" }), page.getByRole("link", { name: "Account" }), page.getByRole("button", { name: /theme/i })].map(
+    [page.getByRole("link", { name: "Film Room" }), page.getByRole("link", { name: "Films" }), page.getByRole("link", { name: "Team" }), accountMenu(page), page.getByRole("button", { name: /theme/i })].map(
       async (l) => (await l.first().boundingBox())!,
     ),
   );
@@ -1462,15 +1505,16 @@ test("on a phone the top bar fits: nothing overlaps", async ({ page }) => {
   }
   await expect(page.getByRole("group", { name: "Units" })).toBeHidden();
   await checkPage(page, "header-phone");
-  // The account page is where a password is changed, so a phone reaches it from the header; signing out is
-  // there too, since the bar has room for only one of them.
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeHidden();
-  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" }).click();
+  // The account page is where a password is changed, so a phone reaches it from the header too.
+  await pick(page, accountMenu(page), "Account");
   await expect(page).toHaveURL("/account");
   await expect(page.getByRole("heading", { name: "Your account" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(accountMenu(page)).toHaveAttribute("aria-current", "page");
   await checkPage(page, "account-phone");
+  await pick(page, accountMenu(page), "Sign out");
+  await expect(page).toHaveURL(/\/sign-in/);
+  await page.goto("/");
+  await expect(page, "signed out, not only sent to the sign-in page").toHaveURL(/\/sign-in/);
 });
 
 test("the top bar names the account page at phone and desktop width, in both themes", async ({ page }) => {
@@ -1481,9 +1525,7 @@ test("the top bar names the account page at phone and desktop width, in both the
       await page.setViewportSize({ width, height: 780 });
       await page.goto("/players");
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      const account = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" });
-      await expect(account).toBeVisible();
-      await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible({ visible: label === "desktop" });
+      await expect(accountMenu(page)).toBeVisible();
       await settle(page);
       await page.locator("header").screenshot({ path: `test-results/e2e/shots/header-${label}-${theme}.png` });
     }
@@ -1531,7 +1573,10 @@ test("a coach sees the film, names, map, stats and throws, without the tracking'
   await expect(page.getByRole("heading", { name: "Films" })).toBeVisible();
   await expect(page.getByText("Track players as soon as a film is added")).toHaveCount(0);
   await expect(page.getByText(/% named/)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "View as coach" })).toHaveCount(0);
+  await accountMenu(page).click();
+  await expect(page.getByRole("menuitem", { name: "Account" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "View as coach" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await checkPage(page, "coach-films");
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
@@ -1591,7 +1636,7 @@ test("an admin sees the app as a coach does, and goes back", async ({ page }) =>
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
   await expect(page.getByRole("tab", { name: /^Name/ })).toBeVisible();
-  await page.getByRole("button", { name: "View as coach" }).click();
+  await pick(page, accountMenu(page), "View as coach");
   const banner = page.getByRole("status").filter({ hasText: "You are seeing Film Room as a coach sees it." });
   await expect(banner).toBeVisible();
   await expect(page.getByRole("tab", { name: /^Name/ })).toHaveCount(0);
@@ -1602,7 +1647,8 @@ test("an admin sees the app as a coach does, and goes back", async ({ page }) =>
   await expect(banner).toBeVisible();
   await banner.getByRole("button", { name: "Back to admin view" }).click();
   await expect(banner).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "View as coach" })).toBeVisible();
+  await accountMenu(page).click();
+  await expect(page.getByRole("menuitem", { name: "View as coach" })).toBeVisible();
   await page.goto(`/films/${seed.filmId}`);
   await expect(page.getByRole("tab", { name: /^Name/ })).toBeVisible();
   expect(errors).toEqual([]);

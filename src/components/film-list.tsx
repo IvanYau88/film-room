@@ -5,8 +5,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useLoad } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { filmName } from "@/lib/film-title";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { segmentGroupClass, segmentItemClass } from "@/components/ui/segmented";
+import { cn } from "@/lib/utils";
 
 export interface FilmCard {
   id: string;
@@ -124,95 +126,97 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
     </button>
   );
 
+  // The columns of the list from tablets up; on a phone each film stacks beside its picture.
+  const columns = tracking ? "md:grid-cols-[7rem_minmax(0,1fr)_8rem_4rem_10rem_11rem]" : "md:grid-cols-[7rem_minmax(0,1fr)_8rem_4rem_10rem]";
+
   return (
     <>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 id="films-heading" className="text-lg font-semibold tracking-tight">
-          Films
-        </h2>
-        {unreviewedCount > 0 && films.length > 1 && (
-          <button
-            type="button"
-            aria-pressed={newFirst}
-            onClick={() => setNewFirst(!newFirst)}
-            className={`ml-auto rounded-lg border px-2.5 py-1 text-sm font-medium transition-colors ${newFirst ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
-          >
-            Not reviewed first ({unreviewedCount})
-          </button>
-        )}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         {tracking && (
           <div className={segmentGroupClass} role="group" aria-label="Sort films by">
             {toggle("date", "Date")}
             {toggle("named", "% named")}
           </div>
         )}
+        {films.length >= SEARCH_FROM && (
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by title or date"
+            aria-label="Search films"
+            className="w-auto min-w-0 flex-1 sm:max-w-60"
+          />
+        )}
+        {unreviewedCount > 0 && films.length > 1 && (
+          <Button variant={newFirst ? "default" : "outline"} type="button" aria-pressed={newFirst} onClick={() => setNewFirst(!newFirst)}>
+            Not reviewed first ({unreviewedCount})
+          </Button>
+        )}
+        {toReview > 0 && (
+          <p className="text-sm font-medium text-coaching sm:ml-auto" data-to-review>
+            {toReview} {toReview === 1 ? "film has" : "films have"} drafts to review
+          </p>
+        )}
       </div>
-      {(toReview > 0 || films.length >= SEARCH_FROM) && (
-        <div className="mb-3 flex flex-wrap items-center gap-3">
-          {films.length >= SEARCH_FROM && (
-            <Input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search films by title or date"
-              aria-label="Search films"
-              className="min-w-0 flex-1"
-            />
-          )}
-          {toReview > 0 && (
-            <p className="text-sm text-coaching" data-to-review>
-              {toReview} {toReview === 1 ? "film has" : "films have"} drafts to review
-            </p>
-          )}
+      {query && shown.length === 0 && <p className="empty rounded-lg p-5 text-muted-foreground">No films match “{query}”.</p>}
+      {shown.length > 0 && (
+        <div aria-hidden className={cn("hidden gap-x-4 px-2 pb-2 text-[0.8125rem] text-muted-foreground md:grid", columns)}>
+          <span className="col-span-2">Film</span>
+          <span>Date</span>
+          <span className="text-right">Clips</span>
+          <span className="pl-4">To review</span>
+          {tracking && <span>Players named</span>}
         </div>
       )}
-      {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-muted-foreground">No films match “{query}”.</p>}
-      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <ul>
         {shown.map((f) => {
           const share = named[f.id];
-          const day = new Date(`${f.name.playedOn}T12:00:00Z`);
-          const month = day.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
-          const weekday = day.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+          const day = new Date(`${f.name.playedOn}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
           return (
-            <li key={f.id}>
-              <Link href={`/films/${f.id}`} className="panel panel-link group flex h-full items-stretch gap-4 rounded-xl p-4">
-                <div className="flex w-14 shrink-0 flex-col items-center justify-center rounded-lg border border-border bg-muted py-2 leading-none">
-                  <span className="text-xs font-medium text-muted-foreground">{month}</span>
-                  <span className="tnum mt-1 text-2xl font-semibold">{day.getUTCDate()}</span>
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium leading-snug group-hover:underline">
-                    {f.name.fromTitle ? f.name.kind : f.title}
-                  </p>
-                  <p className="mt-0.5 text-sm text-muted-foreground">
-                    {weekday}
-                    {f.name.fromTitle ? "" : `, ${month} ${day.getUTCDate()}`}
-                    {" · "}
-                    <span className="whitespace-nowrap">
-                      {f.clipCount} {f.clipCount === 1 ? "clip" : "clips"}
-                    </span>
-                  </p>
-                  {unreviewed(f) && (
-                    <p className="mt-0.5 text-xs font-medium text-primary" data-unreviewed>
-                      Not reviewed yet
-                    </p>
-                  )}
+            <li key={f.id} className="border-t border-border last:border-b">
+              <Link
+                href={`/films/${f.id}`}
+                className={cn(
+                  "group grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-4 px-2 py-2 text-[0.8125rem] text-muted-foreground transition-colors hover:bg-muted max-md:py-3",
+                  columns,
+                )}
+              >
+                {/* The film's own YouTube still; a plain tile where YouTube has none. */}
+                <span
+                  aria-hidden
+                  className="aspect-video w-28 rounded-md bg-muted bg-cover bg-center max-md:row-span-4 max-md:self-start"
+                  style={{ backgroundImage: `url(https://i.ytimg.com/vi/${f.youtubeId}/mqdefault.jpg)` }}
+                />
+                <span className="truncate text-sm font-medium text-foreground group-hover:underline">{f.name.fromTitle ? f.name.kind : f.title}</span>
+                <span>{day}</span>
+                <span className="tnum md:text-right">
+                  {f.clipCount} <span className="md:sr-only">{f.clipCount === 1 ? "clip" : "clips"}</span>
+                </span>
+                <span className="font-medium md:pl-4">
                   {f.pendingCount > 0 && (
-                    <p className="mt-0.5 text-xs font-medium text-coaching" data-pending>
+                    <span className="text-coaching" data-pending>
                       {f.pendingCount} {f.pendingCount === 1 ? "draft" : "drafts"} to review
-                    </p>
+                    </span>
                   )}
-                  {tracking && (
-                    <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground" title="Share of tracked player time with a confirmed name">
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                        <div className="h-full rounded-full bg-primary" style={{ width: `${Math.round((share ?? 0) * 100)}%` }} />
-                      </div>
-                      <span className="tnum shrink-0 whitespace-nowrap text-right">
-                        {typeof share === "number" ? `${Math.round(share * 100)}% named` : share === null ? "no tracking" : ""}
+                  {unreviewed(f) && (
+                    <span className="text-foreground" data-unreviewed>
+                      Not reviewed yet
+                    </span>
+                  )}
+                </span>
+                {tracking && (
+                  <span className="flex items-center gap-2 max-md:col-start-2" title="Share of tracked player time with a confirmed name">
+                    {typeof share === "number" && (
+                      <span className="h-1 w-16 overflow-hidden rounded-full bg-foreground/15">
+                        <span className="block h-full rounded-full bg-foreground" style={{ width: `${Math.round(share * 100)}%` }} />
                       </span>
-                    </div>
-                  )}
-                </div>
+                    )}
+                    <span className="tnum whitespace-nowrap">
+                      {typeof share === "number" ? `${Math.round(share * 100)}% named` : share === null ? "Not tracked" : ""}
+                    </span>
+                  </span>
+                )}
               </Link>
             </li>
           );

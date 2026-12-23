@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pause, Repeat, SkipBack, SkipForward } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { filmName } from "@/lib/film-title";
 import { api } from "@/lib/api";
 import { formatRange } from "@/lib/clip-range";
@@ -19,6 +20,8 @@ import { useStoredSetting } from "./stored-setting";
 import { addWatched, watchedClips } from "./watched-clips";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { segmentGroupClass, segmentItemClass } from "@/components/ui/segmented";
+import { PlayIcon } from "@/components/tags";
 
 const NO_STROKES: Stroke[] = [];
 
@@ -41,6 +44,10 @@ interface Props {
   openClipId?: string | null;
   /** An admin looking at the page as the player sees it: playing a clip marks nothing watched in this browser. */
   preview?: boolean;
+  /** The page's own title line, above the video. */
+  heading: ReactNode;
+  /** Their numbers from the tracked films, after the summary. */
+  soFar?: ReactNode;
 }
 
 /** The link that opens a player's page on one clip. */
@@ -48,7 +55,7 @@ export function clipLink(origin: string, path: string, clipId: string): string {
   return `${origin}${path}?clip=${encodeURIComponent(clipId)}`;
 }
 
-export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [], openClipId = null, preview = false }: Props) {
+export function PlayerClient({ player, clips, roster, summary, coach, followClipIds = [], openClipId = null, preview = false, heading, soFar }: Props) {
   const playerRef = useRef<PlayerHandle>(null);
   const speed = useSpeed();
   // A shared link's clip is the page's clip from the first render; it loads into the player once that is ready.
@@ -58,6 +65,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   // Bumped on every play, so the clip's paused-frame drawings pause playback again.
   const [pass, setPass] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
   const { strokes, load: loadStrokes } = useClipStrokes(setError);
   const playSeq = useRef(0);
   // The clip being watched zoomed in on the player (their own boxes, fetched when asked for), if any.
@@ -186,6 +194,11 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
     if (next) play(next);
   };
 
+  const playPause = () => {
+    if (nowPlaying) playerRef.current?.toggle();
+    else if (ordered[0]) play(ordered[0]);
+  };
+
   // A sideways swipe under the video (phones): left for the next clip, right for the previous one. Touches on
   // the video itself go to YouTube's frame and never reach the page.
   const swipeFrom = useRef<{ x: number; y: number } | null>(null);
@@ -213,8 +226,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
       if (key === " ") {
         if (el.closest("button, a")) return;
         e.preventDefault();
-        if (nowPlaying) playerRef.current?.toggle();
-        else if (ordered[0]) play(ordered[0]);
+        playPause();
       } else if (key === "n" || key === "p") {
         step(key === "n" ? 1 : -1);
       } else if (key === "r" && nowPlaying) {
@@ -228,200 +240,216 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
   const first = clips[0];
   if (!first) {
     return (
-      <div className="empty rounded-2xl p-6 text-muted-foreground">
-        {coach
-          ? `No clips for ${player.name} yet. Clips appear here once they are tagged with their name in a film review.`
-          : "No clips for you yet. They appear here once your coach tags you in a film review."}
+      <div className="space-y-4">
+        {heading}
+        {soFar}
+        <div className="empty rounded-lg p-6">
+          {coach
+            ? `No clips for ${player.name} yet. Clips appear here once they are tagged with their name in a film review.`
+            : "No clips for you yet. They appear here once your coach tags you in a film review."}
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:items-start">
-      <div className="min-w-0 space-y-4 lg:order-1">
-        {(coach || summary) && <SummaryPanel player={player} clips={clips} initial={summary} canWrite={coach} onCite={play} />}
-        {counts.size > 1 && (
-          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border p-0.5 text-sm sm:w-fit" role="group" aria-label="Show clips">
-            {([null, ...CLIP_TAGS.filter((t) => counts.has(t))] as (ClipTag | null)[]).map((tag) => (
-              <button
-                key={tag ?? "all"}
-                type="button"
-                aria-pressed={only === tag}
-                onClick={() => {
-                  setOnly(tag);
-                  setQueueAt(null);
-                }}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${only === tag ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                {tag ? TAG_LABELS[tag] : "All"} <span className="tabular-nums opacity-80">{tag ? counts.get(tag) : clips.length}</span>
-              </button>
-            ))}
+    <div data-bay className="flex flex-col gap-4 lg:grid lg:h-full lg:min-h-[35rem] lg:grid-cols-[minmax(0,1fr)_25.5rem] lg:gap-0">
+      {/* On a phone its parts join the page's own column: the video stays in view over the clips, the summary follows them. */}
+      <div className="contents lg:relative lg:block lg:min-h-0 lg:space-y-3 lg:overflow-y-auto lg:px-4 lg:py-3">
+        {heading}
+        <div onTouchStart={swipeStart} onTouchEnd={swipeEnd} className="sticky top-0 z-20 -mx-4 sticky-bar px-4 pb-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0">
+          {following && (
+            <FollowFrame
+              key={following.pass}
+              videoId={following.clip.film.youtubeId}
+              range={{ start: following.clip.startSec, end: following.clip.endSec }}
+              path={following.path}
+              strokes={strokes.get(following.clip.id) ?? NO_STROKES}
+              pass={following.pass}
+            />
+          )}
+          {/* Kept mounted while following, so going back to a normal clip does not rebuild the embed. */}
+          <div className={following ? "hidden" : "lg:mx-auto lg:max-w-[calc((100dvh-20rem)*16/9)]"}>
+            <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId} onReady={playerReady} onTick={(_, isPlaying) => setPlaying(isPlaying)} onClipEnd={clipEnded} rate={speed}>
+              {/* The coach's drawings on the clip, replayed in time with it; read-only here. */}
+              <StrokeLayer player={playerRef} strokes={(nowPlaying && strokes.get(nowPlaying.id)) || NO_STROKES} pass={pass} />
+            </YouTubePlayer>
           </div>
-        )}
-        {clips.length >= CLIP_SEARCH_FROM && (
-          <Input
-            type="search"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setQueueAt(null);
-            }}
-            placeholder="Search clips by note, film or date"
-            aria-label="Search clips"
-            className="w-full"
-          />
-        )}
-        {query && shown.length === 0 && <p className="empty rounded-xl p-5 text-muted-foreground">No clips match “{query}”.</p>}
-        {seen && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-            <span className="flex min-w-32 items-center gap-2" data-watched>
-              <span
-                className="h-1.5 w-20 overflow-hidden rounded-full bg-muted"
-                role="progressbar"
-                aria-label="Clips watched"
-                aria-valuemin={0}
-                aria-valuemax={clips.length}
-                aria-valuenow={clips.length - newCount}
-              >
-                <span className="block h-full bg-primary" style={{ width: `${((clips.length - newCount) / clips.length) * 100}%` }} />
-              </span>
-              <span className="tabular-nums">
-                {clips.length - newCount} of {clips.length} watched
-              </span>
-            </span>
-            {newCount > 0 && (
-              <span data-new-count>
-                {newCount} new {newCount === 1 ? "clip" : "clips"}
+          <div className="mt-2 flex flex-wrap items-center gap-2 lg:mt-3">
+            {!following && (
+              <Button variant="ghost" size="icon" type="button" className="text-foreground" onClick={playPause} aria-label={playing ? "Pause" : "Play"} title="Play or pause (Space)">
+                {playing ? <Pause aria-hidden fill="currentColor" strokeWidth={0} /> : <PlayIcon className="size-4" />}
+              </Button>
+            )}
+            {ordered.length > 1 && !following && queueAt === null && (
+              <div className="flex" role="group" aria-label="Clip by clip">
+                <Button variant="ghost" size="icon" type="button" onClick={() => step(-1)} aria-label="Previous clip" title="Previous clip (P)">
+                  <SkipBack aria-hidden />
+                </Button>
+                <Button variant="ghost" size="icon" type="button" onClick={() => step(1)} aria-label="Next clip" title="Next clip (N)">
+                  <SkipForward aria-hidden />
+                </Button>
+              </div>
+            )}
+            <SpeedControl />
+            <span className="flex-1" />
+            {!following && (
+              <Button variant={loop ? "default" : "outline"} type="button" aria-pressed={loop} onClick={() => setLoop(!loop)} title="Play the clip again from its start each time it ends">
+                <Repeat aria-hidden />
+                Loop clip
+              </Button>
+            )}
+            {ordered.length > 1 && !following && (
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Play all">
+                {queueAt === null ? (
+                  <Button type="button" onClick={() => playAt(0)}>
+                    <PlayIcon />
+                    Play all ({ordered.length})
+                  </Button>
+                ) : (
+                  <>
+                    <Button variant="outline" type="button" disabled={queueAt === 0} onClick={() => playAt(queueAt - 1)}>
+                      Previous
+                    </Button>
+                    <Button variant="outline" type="button" disabled={queueAt >= ordered.length - 1} onClick={() => playAt(queueAt + 1)}>
+                      Next
+                    </Button>
+                    <Button
+                      variant="outline"
+                      type="button"
+                      onClick={() => {
+                        setQueueAt(null);
+                        if (playerRef.current?.isPlaying()) playerRef.current.toggle();
+                      }}
+                    >
+                      Stop
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="mt-2 flex flex-wrap justify-between gap-x-4 gap-y-1 text-[0.8125rem] text-muted-foreground">
+            <p aria-live="polite">
+              {nowPlaying
+                ? `${queueAt !== null ? `Clip ${queueAt + 1} of ${ordered.length}: ` : ""}${nowPlaying.film.title} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`
+                : "Tap a clip to play it here."}
+            </p>
+            <p className="hidden text-xs lg:block" data-keys>
+              <Kbd>Space</Kbd> play or pause, <Kbd>N</Kbd> next clip, <Kbd>P</Kbd> previous, <Kbd>R</Kbd> play again
+            </p>
+          </div>
+          {error && (
+            <p role="alert" className="mt-1 text-sm text-negative">
+              {error}
+            </p>
+          )}
+        </div>
+        <div className="flat space-y-4 max-lg:order-1 lg:pt-3">
+          {(coach || summary) && <SummaryPanel player={player} clips={clips} initial={summary} canWrite={coach} onCite={play} />}
+          {soFar}
+        </div>
+      </div>
+
+      <aside aria-label="Clips" className="min-w-0 lg:relative lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:border-l lg:border-border lg:bg-card lg:px-4 lg:pt-3 lg:pb-6">
+        <div className="space-y-3 pb-3">
+          <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-muted-foreground">
+            <h2 className="mr-auto text-[0.9375rem] font-semibold text-foreground">
+              Clips <span className="tnum font-normal text-muted-foreground">{clips.length}</span>
+            </h2>
+            {seen && (
+              <span className="flex items-center gap-2" data-watched>
+                <span
+                  className="h-1 w-14 overflow-hidden rounded-full bg-foreground/15"
+                  role="progressbar"
+                  aria-label="Clips watched"
+                  aria-valuemin={0}
+                  aria-valuemax={clips.length}
+                  aria-valuenow={clips.length - newCount}
+                >
+                  <span className="block h-full bg-foreground" style={{ width: `${((clips.length - newCount) / clips.length) * 100}%` }} />
+                </span>
+                <span className="tabular-nums">
+                  {clips.length - newCount} of {clips.length} watched
+                </span>
               </span>
             )}
-            {(newCount > 0 || onlyNewIds) && (
-              <button
+          </div>
+          {counts.size > 1 && (
+            <div className={segmentGroupClass} role="group" aria-label="Show clips">
+              {([null, ...CLIP_TAGS.filter((t) => counts.has(t))] as (ClipTag | null)[]).map((tag) => (
+                <button
+                  key={tag ?? "all"}
+                  type="button"
+                  aria-pressed={only === tag}
+                  onClick={() => {
+                    setOnly(tag);
+                    setQueueAt(null);
+                  }}
+                  className={segmentItemClass(only === tag, "px-2 text-[0.8125rem]")}
+                >
+                  {tag ? TAG_LABELS[tag] : "All"} <span className="tnum font-normal text-muted-foreground">{tag ? counts.get(tag) : clips.length}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {seen && (newCount > 0 || onlyNewIds) && (
+            <div className="flex items-center gap-3 text-[0.8125rem] text-muted-foreground">
+              {newCount > 0 && (
+                <span data-new-count>
+                  {newCount} new {newCount === 1 ? "clip" : "clips"}
+                </span>
+              )}
+              <Button
+                variant={onlyNewIds ? "default" : "outline"}
+                size="sm"
                 type="button"
                 aria-pressed={onlyNewIds !== null}
                 onClick={() => {
                   setOnlyNewIds(onlyNewIds ? null : new Set(clips.filter((c) => !seen.has(c.id)).map((c) => c.id)));
                   setQueueAt(null);
                 }}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${onlyNewIds ? "bg-primary text-primary-foreground" : "border border-border text-muted-foreground hover:text-foreground"}`}
               >
                 Only new
-              </button>
-            )}
-          </div>
-        )}
+              </Button>
+            </div>
+          )}
+          {clips.length >= CLIP_SEARCH_FROM && (
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setQueueAt(null);
+              }}
+              placeholder="Search clips by note, film or date"
+              aria-label="Search clips"
+            />
+          )}
+          {query && shown.length === 0 && <p className="empty rounded-lg p-5">No clips match “{query}”.</p>}
+        </div>
         {groups.map(({ film, clips: filmClips }) => (
-          <section key={film.id} aria-label={film.title}>
-            <h2 className="mb-2 text-base font-semibold leading-snug">
-              {filmName(film.title, film.filmedOn).display}
-            </h2>
-            <ul className="space-y-2">
+          <section key={film.id} aria-label={film.title} className="pb-4">
+            <h3 className="pb-2 text-[0.8125rem] font-medium text-muted-foreground">{filmName(film.title, film.filmedOn).display}</h3>
+            <ul className="-mx-4 border-b border-border sm:-mx-6 lg:-mx-4">
               {filmClips.map((clip) => (
-                <div key={clip.id} id={`clip-${clip.id}`}>
-                  <ClipCard
-                    clip={clip}
-                    roster={roster}
-                    active={clip.id === activeId}
-                    hidePlayers
-                    onPlay={() => play(clip)}
-                    onFollow={followClipIds.includes(clip.id) ? () => void follow(clip) : undefined}
-                    followLabel="Follow me"
-                    onCopyLink={copyLink}
-                    isNew={seen !== null && !seen.has(clip.id)}
-                  />
-                </div>
+                <ClipCard
+                  key={clip.id}
+                  clip={clip}
+                  roster={roster}
+                  active={clip.id === activeId}
+                  hidePlayers
+                  onPlay={() => play(clip)}
+                  onFollow={followClipIds.includes(clip.id) ? () => void follow(clip) : undefined}
+                  followLabel="Follow me"
+                  onCopyLink={copyLink}
+                  isNew={seen !== null && !seen.has(clip.id)}
+                />
               ))}
             </ul>
           </section>
         ))}
-      </div>
-
-      <div
-        onTouchStart={swipeStart}
-        onTouchEnd={swipeEnd}
-        className="sticky top-0 z-20 -mx-4 sticky-bar px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:order-2 lg:top-20 lg:mx-0 lg:p-0">
-        {following && (
-          <FollowFrame
-            key={following.pass}
-            videoId={following.clip.film.youtubeId}
-            range={{ start: following.clip.startSec, end: following.clip.endSec }}
-            path={following.path}
-            strokes={strokes.get(following.clip.id) ?? NO_STROKES}
-            pass={following.pass}
-          />
-        )}
-        {/* Kept mounted while following, so going back to a normal clip does not rebuild the embed. */}
-        <div className={following ? "hidden" : undefined}>
-          <YouTubePlayer ref={playerRef} videoId={first.film.youtubeId} onReady={playerReady} onClipEnd={clipEnded} rate={speed}>
-            {/* The coach's drawings on the clip, replayed in time with it; read-only here. */}
-            <StrokeLayer player={playerRef} strokes={(nowPlaying && strokes.get(nowPlaying.id)) || NO_STROKES} pass={pass} />
-          </YouTubePlayer>
-        </div>
-        <p className="mt-2 text-sm text-muted-foreground" aria-live="polite">
-          {nowPlaying
-            ? `${queueAt !== null ? `Clip ${queueAt + 1} of ${ordered.length}: ` : ""}${nowPlaying.film.title} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`
-            : "Tap a clip to play it here."}
-        </p>
-        {ordered.length > 1 && !following && queueAt === null && (
-          <div className="mt-2 flex gap-2 sm:hidden" role="group" aria-label="Clip by clip">
-            <Button variant="outline" type="button" className="flex-1" onClick={() => step(-1)}>
-              Previous clip
-            </Button>
-            <Button variant="outline" type="button" className="flex-1" onClick={() => step(1)}>
-              Next clip
-            </Button>
-          </div>
-        )}
-        {ordered.length > 1 && !following && (
-          <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Play all">
-            {queueAt === null ? (
-              <Button variant="outline" type="button" onClick={() => playAt(0)}>
-                Play all ({ordered.length})
-              </Button>
-            ) : (
-              <>
-                <Button variant="outline" type="button" disabled={queueAt === 0} onClick={() => playAt(queueAt - 1)}>
-                  Previous
-                </Button>
-                <Button variant="outline" type="button" disabled={queueAt >= ordered.length - 1} onClick={() => playAt(queueAt + 1)}>
-                  Next
-                </Button>
-                <Button variant="outline"
-                  type="button"
-                 
-                  onClick={() => {
-                    setQueueAt(null);
-                    if (playerRef.current?.isPlaying()) playerRef.current.toggle();
-                  }}
-                >
-                  Stop
-                </Button>
-              </>
-            )}
-          </div>
-        )}
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <SpeedControl />
-          {!following && (
-            <button
-              type="button"
-              aria-pressed={loop}
-              onClick={() => setLoop(!loop)}
-              title="Play the clip again from its start each time it ends"
-              className={`rounded-lg border px-2.5 py-1 text-sm font-medium transition-colors ${loop ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
-            >
-              Loop clip
-            </button>
-          )}
-        </div>
-        <p className="mt-2 hidden text-xs text-muted-foreground sm:block" data-keys>
-          Keys: <Kbd>Space</Kbd> play or pause, <Kbd>N</Kbd> next clip, <Kbd>P</Kbd> previous, <Kbd>R</Kbd> play again
-        </p>
-        {error && (
-          <p role="alert" className="mt-1 text-sm text-negative">
-            {error}
-          </p>
-        )}
-      </div>
+      </aside>
     </div>
   );
 }
