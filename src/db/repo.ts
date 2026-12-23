@@ -194,6 +194,8 @@ const headerCache = new Map<string, Promise<Record<string, unknown>>>();
 const flightsCache = new Map<string, Promise<TrackingDiscFlight[]>>();
 const shirtsCache = new Map<string, Promise<ShirtGroupInfo[]>>();
 const spansCache = new Map<string, Promise<TrackSpan[]>>();
+/** Spans are small, and the film list asks for every film's. */
+const SPANS_CACHE_SIZE = 100;
 type ChunkWindow = { index: number; startT: number; endT: number };
 const windowsCache = new Map<string, Promise<ChunkWindow[]>>();
 /**
@@ -205,7 +207,7 @@ const partsCache = new Map<string, PackedParts>();
 /** About four hours of film, some 25 MB. */
 const PARTS_CACHE_SIZE = 1500;
 
-function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>, keep = RUN_CACHE_SIZE): Promise<T> {
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
@@ -215,7 +217,7 @@ function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Prom
   const value = load();
   cache.set(key, value);
   value.catch(() => cache.delete(key));
-  while (cache.size > RUN_CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  while (cache.size > keep) cache.delete(cache.keys().next().value!);
   return value;
 }
 
@@ -787,6 +789,12 @@ export function createRepo(db: Db) {
       return row ? toRunInfo(row, row.summary ?? (await fillSummary(row.id))) : null;
     },
 
+    /** Every tracked film's run. */
+    async listTrackingRuns(): Promise<{ filmId: string; run: TrackingRunInfo }[]> {
+      const rows = await db.select({ ...runInfoColumns, filmId: trackingRuns.filmId }).from(trackingRuns);
+      return Promise.all(rows.map(async (row) => ({ filmId: row.filmId, run: toRunInfo(row, row.summary ?? (await fillSummary(row.id))) })));
+    },
+
     /** The worker's header as stored with the run (`tracking_runs.header`). */
     async getTrackingHeader(runId: string): Promise<Record<string, unknown>> {
       return cached(headerCache, runId, async () => {
@@ -818,7 +826,7 @@ export function createRepo(db: Db) {
           .from(trackingRuns)
           .where(eq(trackingRuns.id, runId));
         return row?.spans ?? [];
-      });
+      }, SPANS_CACHE_SIZE);
     },
 
     async getTrackEnds(runId: string): Promise<TrackEnds[]> {
