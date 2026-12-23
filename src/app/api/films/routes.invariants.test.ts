@@ -6,6 +6,8 @@ import { makeAccount, sessionToken } from "@/test/accounts";
 import { syntheticRun, type Box } from "@/test/tracking-run";
 import { goalWindows } from "@/tracking/goals";
 import { prepareRun } from "@/tracking/import";
+import { partsOf } from "@/tracking/workload";
+import { secondsWindow } from "../_lib";
 import { unpackOverlayFrames, type PackedOverlay } from "@/tracking/overlay";
 
 // Invariants that only show through the routes, driven as the page drives them (docs/invariants.md): "Hide area"
@@ -97,26 +99,20 @@ describe("hiding everyone in an area", () => {
     expect(await dragOnFirstFrameOfSecondFlight(3)).toEqual([6]);
   });
 
-  // COUNTEREXAMPLE. File time to YouTube time and back is not exact in floating point, and the route compares
-  // the result with the cuts exactly. Minimal: the cut at 1 s (the tracker puts cuts on frame times) with the
-  // film 3.1 s into the YouTube video. On the first frame of the second flight the page sends 4.1 s; the route
-  // reads 0.9999999999999996 s, takes the flight before as the drag's shot, and also hides the player standing
-  // in that part of the picture there (track 5) as "Not a player", out of every number and name. Over cuts and
-  // offsets on a millisecond grid about 1 in 60 pairs comes back early; the page allows for it (`shotIndexAt`).
-  it.fails("hides only people of the drone flight the coach dragged over, whatever the offset", async () => {
+  // Was a counterexample: file time to YouTube time and back was not exact in floating point, and the route
+  // compares it with the cuts exactly. Minimal: a cut at 1 s with the film 3.1 s into the YouTube video came back
+  // at 0.9999999999999996 s, so the route took the flight before as the drag's shot and also hid the player
+  // standing in that part of the picture there (track 5).
+  it("hides only people of the drone flight the coach dragged over, whatever the offset", async () => {
     expect(await dragOnFirstFrameOfSecondFlight(3.1)).toEqual([6]);
   });
 });
 
 describe("the Goals panel reading the throws", () => {
-  // COUNTEREXAMPLE. The panel cuts the film into windows of at most 300 s (`goalWindows`, starts 285 s apart) and
-  // the route refuses a window longer than 300 s (`secondsWindow`), but in floating point (start + 300) - start
-  // can come out above 300. Minimal: a 900 s tracked film with the sync offset at 0.2 s: the second window is
-  // 285.2 to 585.2 s, 300.00000000000006 s long, and "Find goals" stops with "from and to must be seconds, at most
-  // 300 apart" (the other windows read fine). For a 90 min film, 58% of offsets on a millisecond grid and 58% of
-  // offsets nudged by whole processed frames hit it; a span starting on a whole second (the helper's own YouTube
-  // copy, offset 0) never does.
-  it.fails("reads every window the panel asks for", async () => {
+  // Was a counterexample: in floating point (start + 300) - start can come out above 300, which the route refuses.
+  // Minimal: a 900 s tracked film with the sync offset at 0.2 s asked for 285.2 to 585.2 s, 300.00000000000006 s
+  // long, and "Find goals" stopped there.
+  it("reads every window the panel asks for", async () => {
     const film = await repo.createFilm({ title: "Long game", youtubeId: "longgame001", filmedOn: "2026-10-26" });
     await repo.saveTrackingRun(film.id, await prepareRun(syntheticRun("trk_long_game", () => [{ track_id: 1, box: [0.4, 0.4, 0.05, 0.12] }], { seconds: 900, fps: 1 })));
     const run = (await repo.setTrackingOffset(film.id, 0.2))!;
@@ -130,5 +126,25 @@ describe("the Goals panel reading the throws", () => {
     }
     await repo.deleteFilm(film.id);
     expect(statuses.filter((s) => !s.endsWith(": 200"))).toEqual([]);
+  });
+});
+
+describe("a window of film", () => {
+  const read = (from: number, to: number) => secondsWindow(new Request(`http://localhost/api/x?from=${from}&to=${to}`), 300);
+
+  it("may be exactly as long as the limit from any start, as the panels that read a long shot in parts ask", () => {
+    for (const p of partsOf({ n: 1, start: 285.2, end: 1200 })) expect(read(p.start, p.end)).toEqual({ from: p.start, to: p.end });
+    expect(() => read(0, 300.01)).toThrow(/at most 300/);
+  });
+});
+
+describe("an anchor saved a rounding error before its cut", () => {
+  it("is read back on the cut, in the drone flight it was clicked in", async () => {
+    const film = await repo.createFilm({ title: "Old anchor", youtubeId: "oldanchor01", filmedOn: "2026-10-26" });
+    const run = await repo.saveTrackingRun(film.id, await prepareRun(syntheticRun("trk_old_anchor", () => [], { seconds: 2, sceneCuts: [1] })));
+    const saved = await repo.addFieldAnchor(run.id, { t: 4.1 - 3.1, field: "wfdf", points: [] });
+    expect(4.1 - 3.1).toBeLessThan(1);
+    expect(saved && saved[0]!.t).toBe(1);
+    await repo.deleteFilm(film.id);
   });
 });

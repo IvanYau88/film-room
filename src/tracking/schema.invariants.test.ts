@@ -23,14 +23,10 @@ describe("toFileTime and toYoutubeTime", () => {
     );
   });
 
-  // COUNTEREXAMPLE. The trip is not exact in floating point, and the routes compare file times with cuts exactly.
-  // Minimal: a cut at 1 s with the film 3.1 s into the YouTube video comes back at 0.9999999999999996 s, before
-  // the cut (fast-check's own shrink: a cut at 0.02 s, offset -64.021 s, back at 0.01999999999999602 s). The page
-  // shows a drone flight starting at cut + offset (`shotStarts`) and allows for this itself (`shotIndexAt` adds
-  // 1e-6); the server does not. A drag on the first frame of a flight makes the hide-area route
-  // (`cuts.filter((c) => c <= at)`) read the flight before and hide a player there: `hidden.invariants.test.ts`
-  // shows it through the routes. Over cuts and offsets on a millisecond grid about 1 in 60 pairs comes back early.
-  it.fails("keep a moment on a cut in the shot it starts", () => {
+  // Was a counterexample: the trip was not exact in floating point, and the routes compare file times with cuts
+  // exactly. Minimal: a cut at 1 s with the film 3.1 s into the YouTube video came back at 0.9999999999999996 s,
+  // in the shot before (`routes.invariants.test.ts` shows it through the hide-area route).
+  it("keep a moment on a cut in the shot it starts", () => {
     fc.assert(
       fc.property(fc.uniqueArray(fileT.filter((t) => t > 0), { minLength: 1, maxLength: 5 }), offset, fc.nat(), (raw, o, pick) => {
         const cuts = [...raw].sort((a, b) => a - b);

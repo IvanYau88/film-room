@@ -18,13 +18,14 @@ export type Ctx<P extends string = "id"> = { params: Promise<Record<P, string>> 
 
 /**
  * ?from and ?to of a request in YouTube seconds, at most `maxSec` apart. A missing one is an error rather than
- * 0, so a request cut short never reads the film from its start.
+ * 0, so a request cut short never reads the film from its start. A window of exactly `maxSec` from a fractional
+ * start can come out a rounding error longer, and is let through.
  */
 export function secondsWindow(req: Request, maxSec: number): { from: number; to: number } {
   const url = new URL(req.url);
   const from = Number(url.searchParams.get("from") ?? NaN);
   const to = Number(url.searchParams.get("to") ?? NaN);
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > maxSec) {
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > maxSec + 1e-6) {
     throw new HttpError(400, `from and to must be seconds, at most ${maxSec} apart`);
   }
   return { from, to };

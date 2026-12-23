@@ -55,11 +55,9 @@ describe("goalWindows", () => {
     );
   });
 
-  // COUNTEREXAMPLE. The field throws route refuses a window over 300 s, exactly (`secondsWindow`), and a window
-  // of `size` from a start that is not a whole number can come out longer in floating point. Minimal: the span
-  // 0.2 to 900.2 s gives the window 285.2 to 585.2 s, 300.00000000000006 s long. `routes.invariants.test.ts`
-  // shows "Find goals" failing on it through the route.
-  it.fails("never asks the route for more than 300 s at once", () => {
+  // Was a counterexample: a window of `size` from a start that is not a whole number can come out longer in
+  // floating point. Minimal: the span 0.2 to 900.2 s gave the window 285.2 to 585.2 s, 300.00000000000006 s long.
+  it("never asks the route for more than 300 s at once", () => {
     fc.assert(
       fc.property(span, ([from, to]) => {
         for (const x of goalWindows(from, to)) expect(x.end - x.start).toBeLessThanOrEqual(300);
