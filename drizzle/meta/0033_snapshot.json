@@ -1,5 +1,5 @@
 {
-  "id": "5091ed82-d5c2-44be-9e93-8fd3aa7e383d",
+  "id": "f8cef1dc-d13f-4d1d-83c2-041164ac6ed5",
   "prevId": "d5e09355-b2a6-4c3f-b288-28df1646885e",
   "version": "7",
   "dialect": "postgresql",
@@ -1627,6 +1627,18 @@
           "type": "bytea",
           "primaryKey": false,
           "notNull": true
+        },
+        "motion": {
+          "name": "motion",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "boxes": {
+          "name": "boxes",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -1654,122 +1666,6 @@
           ]
         }
       },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": true
-    },
-    "public.tracking_field_chunks": {
-      "name": "tracking_field_chunks",
-      "schema": "",
-      "columns": {
-        "run_id": {
-          "name": "run_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "idx": {
-          "name": "idx",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "maps": {
-          "name": "maps",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "feet": {
-          "name": "feet",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "tracking_field_chunks_run_id_tracking_runs_id_fk": {
-          "name": "tracking_field_chunks_run_id_tracking_runs_id_fk",
-          "tableFrom": "tracking_field_chunks",
-          "tableTo": "tracking_runs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "tracking_field_chunks_run_id_idx_pk": {
-          "name": "tracking_field_chunks_run_id_idx_pk",
-          "columns": [
-            "run_id",
-            "idx"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": true
-    },
-    "public.tracking_field_runs": {
-      "name": "tracking_field_runs",
-      "schema": "",
-      "columns": {
-        "run_id": {
-          "name": "run_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "timeline": {
-          "name": "timeline",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "off_field_key": {
-          "name": "off_field_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "off_field": {
-          "name": "off_field",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "tracking_field_runs_run_id_tracking_runs_id_fk": {
-          "name": "tracking_field_runs_run_id_tracking_runs_id_fk",
-          "tableFrom": "tracking_field_runs",
-          "tableTo": "tracking_runs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -2059,6 +1955,18 @@
         },
         "summary": {
           "name": "summary",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "off_field_key": {
+          "name": "off_field_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "off_field": {
+          "name": "off_field",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

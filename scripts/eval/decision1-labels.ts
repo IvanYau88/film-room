@@ -11,7 +11,7 @@ import { eq, ilike, inArray, and } from "drizzle-orm";
 import { connectPostgres } from "../../src/db/connect";
 import { createRepo } from "../../src/db/repo";
 import { films, trackingThumbs } from "../../src/db/schema";
-import { carryFieldWindow } from "../../src/tracking/field-load";
+import { loadFieldWindow } from "../../src/tracking/field-load";
 import { anchorField } from "../../src/tracking/field";
 import { inPlayByFrame, offFieldTracks, trackInPlay } from "../../src/tracking/in-play";
 import type { TrackEnds, TrackLabel } from "../../src/tracking/labels";
@@ -123,7 +123,7 @@ const data = await handle.db
       // tags count as hidden. (loadOffField leaves every hidden track out, so it never flags a coach's hide.)
       let fieldOff: Set<number> | null = null;
       if (anchors.some((a) => !a.proposed)) {
-        const window = await carryFieldWindow(repo, run, 0, Number.MAX_SAFE_INTEGER);
+        const window = await loadFieldWindow(repo, run, 0, Number.MAX_SAFE_INTEGER);
         const fields = new Map(window.anchors.map((a) => [a.id, anchorField(a)]));
         const tagged = new Set(tracks.filter((t) => t.offField).map((t) => t.trackId));
         const inPlay = inPlayByFrame(window.frames, window.mappings, (m) => fields.get(m.anchorId) ?? null, {

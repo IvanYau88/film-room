@@ -2,9 +2,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { camMatrix, IDENTITY, invert, mul, apply as applyH, type Mat3 } from "./field";
-import { timelineScan, type RunTimeline } from "./field-cache";
 import type { Box, TrackEnds } from "./labels";
 import { trailingVelocity } from "./links";
+import { packFrames, type PackedChunk } from "./packed-frames";
 import {
   APPEARANCE_METHOD,
   REID_CLIP_METHOD,
@@ -28,7 +28,7 @@ export interface TrackingSource {
   chunk(index: number): Promise<Buffer>;
 }
 
-export interface PreparedChunk {
+export interface PreparedChunk extends PackedChunk {
   index: number;
   startT: number;
   endT: number;
@@ -52,8 +52,6 @@ export interface PreparedRun {
   chunks: PreparedChunk[];
   /** Each track's thumbnail strip (JPEG), when the worker sent them. */
   thumbs: Array<{ trackId: number; data: Buffer }>;
-  /** What the field routes need to know about the frames (`field-cache.ts`), read while every chunk is open. */
-  timeline: RunTimeline;
 }
 
 /**
@@ -89,8 +87,6 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
   const tails = new Map<number, Array<[number, number, number]>>();
   const refTails = new Map<number, Array<[number, number, number]>>();
   const camera = header.pipeline.camera_motion ? newShotChain(header.scene_cuts ?? []) : null;
-  // As the stored run reads it (`cameraMotion` in repo.ts), so the field loaders carry with the options checked here.
-  const timeline = timelineScan({ sceneCuts: header.scene_cuts ?? [], assumeStill: header.pipeline.camera_motion === undefined });
   const chunks: PreparedChunk[] = [];
   for (const item of header.chunks.items) {
     // Errors name the chunk's file, as the coach sees it in the job's result folder.
@@ -119,13 +115,13 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
     }
     if (chunk.index !== item.index) throw new TrackingImportError(`${file} holds chunk ${chunk.index} instead`);
     for (const frame of chunk.frames) noteEnds(ends, tails, frame, team, camera, refTails);
-    timeline.add({ startT: item.start_t, endT: item.end_t, frames: chunk.frames });
     for (const thumb of chunk.thumbs ?? []) thumbs.push({ trackId: thumb.track_id, data: Buffer.from(thumb.jpeg, "base64") });
     chunks.push({
       index: item.index,
       startT: item.start_t,
       endT: item.end_t,
       data: gzipSync(JSON.stringify({ frames: chunk.frames })),
+      ...packFrames(chunk.frames),
     });
   }
   for (const [trackId, tail] of tails) {
@@ -173,7 +169,6 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
     header: rest,
     chunks,
     thumbs,
-    timeline: timeline.done(),
   };
 }
 

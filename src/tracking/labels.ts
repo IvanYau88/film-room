@@ -57,6 +57,9 @@ export interface TrackEnds {
   jersey?: Record<string, number>;
 }
 
+/** When a track starts and ends (file time). */
+export type TrackSpan = Pick<TrackEnds, "trackId" | "firstT" | "lastT">;
+
 export interface TrackLabel {
   id: string;
   trackId: number;

@@ -13,7 +13,7 @@ import { connectPostgres } from "../../src/db/connect";
 import { createRepo } from "../../src/db/repo";
 import { films } from "../../src/db/schema";
 import { anchorField } from "../../src/tracking/field";
-import { carryFieldWindow, windowField } from "../../src/tracking/field-load";
+import { loadFieldWindow, windowField } from "../../src/tracking/field-load";
 import { throwsOnField } from "../../src/tracking/field-map";
 import { caughtIn, depthIn, goalStretches, pullFrom } from "../../src/tracking/goals";
 import { inPlayByFrame, onlyInPlay } from "../../src/tracking/in-play";
@@ -39,7 +39,7 @@ const data = await handle.db
       // One after another: a transaction is one connection, and pg will not queue queries on it.
       const disc = await repo.getDiscFlights(run.id);
       const labels = await repo.listTrackLabels(run.id);
-      const window = await carryFieldWindow(repo, run, 0, Number.MAX_SAFE_INTEGER);
+      const window = await loadFieldWindow(repo, run, 0, Number.MAX_SAFE_INTEGER);
       return { film, run, disc, labels, window };
     },
     { accessMode: "read only" },
