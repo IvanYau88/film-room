@@ -96,6 +96,7 @@ README: "names, 'Not them' answers and the coach's 'Not a player' and opponent m
 29. A name the coach gave is never left on a track the move marks as the other team or hides, unless the coach's own track had that mark.
     Held over 400 swapped re-tracks per run, for both kinds of mark, and checked through the real import in `src/db/repo.invariants.test.ts`.
     When the new tracking swaps two people at a crossing, one new track can hold both: the name stays and the mark goes, unless the name covers under a fifth of the track (two people overlapping for a moment), where the mark stays and the name goes.
+    That is for the coach's own marks: the new tracking's own off-field tag never costs a name, however short, and a track with a name on it is shown (400 swapped re-tracks per run).
 30. A track the tracker tagged as off the field, which the coach restored and named, stays visible after the move.
     Checked through the real import in `src/db/repo.invariants.test.ts`, named or only restored.
 
@@ -122,6 +123,7 @@ Relied on by the break suggestions, "Find all", "Name everyone here" and the nam
 37. What "Accept all" takes (likely and not conflicting) is a set the accept route (`acceptProblem`) lets through.
     Held over 300 films per run.
     A track on screen while the player is named on another box is not listed, even one that starts less than 0.5 s before that name ends: name that one from its own box.
+    It leaves the list only after the conflicts are worked out, so "Accept all" is what it would be with that track listed, less that track, and never gains a less likely one (`find.test.ts`).
 38. The list never holds a named track, holds each track once, scores in 0 to 1, and a conflict points at a listed track.
     Held over 300 films per run.
 39. Any set `acceptProblem` lets through, named whole, leaves the player on one box at a time.
