@@ -4,6 +4,7 @@ import { useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
+import { dropFarWindows, onEnterWindow } from "@/lib/playback-windows";
 import { fieldLines, type Vec2 } from "@/tracking/field";
 import {
   COLOUR_PARTS,
@@ -209,22 +210,21 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
         .then((w) => {
           if (stopped) return;
           got.set(start, w);
-          const far = [...got.keys()].sort((a, b) => Math.abs(a - start) - Math.abs(b - start)).slice(KEEP_WINDOWS);
-          for (const k of far) got.delete(k);
+          dropFarWindows(got, playing, KEEP_WINDOWS);
           setLoaded({ key, windows: new Map(got) });
         })
         .catch(() => !stopped && setFailed(key))
         .finally(() => loading.delete(start));
     };
+    const enter = onEnterWindow(WINDOW_SEC, want);
+    let playing = 0;
 
     const tick = (ms: number) => {
       const p = player.current;
       if (!p) return;
       clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
       const now = clock.timeAt(ms);
-      const start = Math.floor(now / WINDOW_SEC) * WINDOW_SEC;
-      want(start);
-      want(start + WINDOW_SEC);
+      playing = enter(now);
       if (ms - lastDraw >= 1000 / DRAW_HZ && now !== lastT) {
         lastDraw = ms;
         lastT = now;

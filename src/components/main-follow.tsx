@@ -3,6 +3,7 @@
 import { useState, type RefObject } from "react";
 import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { PlaybackClock } from "@/lib/playback-clock";
+import { dropFarWindows, onEnterWindow } from "@/lib/playback-windows";
 import { boxOnPath, cropTransform, EMBED_SCALE, FollowCamera, followPath, followStatus, stageUiScale, type FollowStatus } from "@/tracking/follow";
 import { contentRect } from "@/tracking/overlay";
 import type { OverlayFrame, TrackingRunInfo } from "@/tracking/types";
@@ -61,14 +62,14 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
         .then(({ frames: got }) => {
           if (stopped) return;
           windows.set(start, got);
-          // Keep the windows nearest the one asked for most recently.
-          const far = [...windows.keys()].sort((a, b) => Math.abs(a - start) - Math.abs(b - start)).slice(KEEP_WINDOWS);
-          for (const k of far) windows.delete(k);
+          dropFarWindows(windows, playing, KEEP_WINDOWS);
           rebuild();
         })
         .catch(() => !stopped && setStatus("error"))
         .finally(() => loading.delete(start));
     };
+    const enter = onEnterWindow(WINDOW_SEC, want);
+    let playing = 0;
 
     const el = getStage();
     if (el) {
@@ -82,9 +83,7 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
       const isPlaying = p.isPlaying();
       clock.observe(p.getTime(), isPlaying, p.getPlaybackRate(), ms);
       const t = clock.timeAt(ms);
-      const start = Math.floor(t / WINDOW_SEC) * WINDOW_SEC;
-      want(start);
-      want(start + WINDOW_SEC);
+      playing = enter(t);
       const box = followStatus(frames, playerId, t) === "following" ? boxOnPath(path, t) : null;
       // A seek: go straight to the player instead of sweeping across the field.
       if (Math.abs(t - lastT) > 1.5) camera.reset(box);
@@ -98,7 +97,7 @@ export function MainFollow({ filmId, run, playerId, name, player, getStage, vers
       }
       if (ms - lastStatusAt > 250) {
         lastStatusAt = ms;
-        const loaded = windows.has(start);
+        const loaded = windows.has(playing);
         setStatus((s) => (loaded ? followStatus(frames, playerId, t) : s === "error" ? s : "loading"));
       }
     };
