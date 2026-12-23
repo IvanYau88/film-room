@@ -251,9 +251,10 @@ def test_only_files_inside_the_media_folders_can_be_tracked(rng: np.random.Gener
     parts = [str(p) for p in rng.choice(["..", ".", "a", "media", "media2"], int(rng.integers(0, 6)))]
     path = root.joinpath(*parts, "game.mp4")
     settings = Settings(data_dir=tmp_path, media_roots=(root,))
-    inside = os.path.realpath(path).startswith(os.path.realpath(root) + os.sep)
-    if inside and path.is_file():
-        assert settings.check_media_path(path) == path.resolve()
+    # Resolved first: Linux calls "missing/../game.mp4" absent, though it names a real file.
+    real = Path(os.path.realpath(path))
+    if str(real).startswith(os.path.realpath(root) + os.sep) and real.is_file():
+        assert settings.check_media_path(path) == real
     else:
         with pytest.raises(ConfigError):
             settings.check_media_path(path)
