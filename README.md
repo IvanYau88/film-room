@@ -472,6 +472,7 @@ Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` hold
 A request reads the packed parts of only the chunks it covers, and only the motion of the up to 90 s either side that a field anchor is carried through.
 The JSON is opened only for player outlines and for a chunk that is not packed yet: a run from before is packed the first time each chunk is read.
 Packing copies and works nothing out, so names, anchors and hidden players never make it out of date.
+A warm server keeps the packed parts it has read (`partsCache` in `src/db/repo.ts`), so playing on reads only the next chunk; who may see them is still checked on every request.
 Change `FORMAT` there when the layout changes.
 The one worked-out answer kept is who is off the field for naming (`loadOffField`), stored with the run under a key of its anchors, its hidden tracks and `OFF_FIELD_VERSION`.
 `npx tsx scripts/eval/field-speed.ts` measures what one request to each heavy route costs on a made-up film, with a hash of the answers for comparing two versions of the code.

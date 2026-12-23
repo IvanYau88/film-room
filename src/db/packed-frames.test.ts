@@ -263,8 +263,11 @@ async function stored(film: Film, anchors: FieldAnchor[], hidden: number[] = [])
   return { run, state, store, drop: () => repo.deleteFilm(id) };
 }
 
-const packs = (runId: string) =>
-  handle.db.select({ index: trackingChunks.index, motion: trackingChunks.motion, boxes: trackingChunks.boxes }).from(trackingChunks).where(eq(trackingChunks.runId, runId)).orderBy(trackingChunks.index);
+/** The packed parts as stored, as text: comparing buffers byte by byte takes seconds. */
+const packs = async (runId: string) => {
+  const rows = await handle.db.select().from(trackingChunks).where(eq(trackingChunks.runId, runId)).orderBy(trackingChunks.index);
+  return rows.map(({ index, motion, boxes }) => ({ index, motion: motion && motion.toString("base64"), boxes: boxes && boxes.toString("base64") }));
+};
 
 /** Leave some chunks as a run imported before packed frames has them, and some as code with another layout packed them. */
 async function age(runId: string, old: (index: number) => "packed" | "missing" | "other") {
@@ -392,6 +395,21 @@ describe("packed frames in the database", () => {
     expect(frames).toEqual(f.frames.filter((x) => x.t >= 100 && x.t <= 300).map(kept).map((x) => (near(x.t) ? x : { ...x, dets: [] })));
     expect(await repo.trackingFrames(run.id, 100, 300, null)).toEqual(f.frames.filter((x) => x.t >= 100 && x.t <= 300).map((x) => ({ ...kept(x), dets: [] })));
     expect(await repo.outlinedFrames(run.id, 200, 201)).toEqual(f.frames.filter((x) => x.t >= 200 && x.t <= 201));
+    await drop();
+  });
+
+  it("are read from the database once by a warm server, each part only when a request first needs it", async () => {
+    const f = film();
+    const { run, drop } = await stored(f, []);
+    const read = (from: number, to: number, boxes?: [number, number]) => repo.trackingFrames(run.id, from, to, boxes);
+    const first = await read(100, 300, [200, 215]);
+    const people = await read(200, 260);
+    // From here the stored bytes are gone: only what was read before can answer.
+    await handle.db.update(trackingChunks).set({ data: Buffer.of(), motion: null, boxes: null }).where(eq(trackingChunks.runId, run.id));
+    expect(await read(100, 300, [200, 215])).toEqual(first);
+    expect(await read(200, 260)).toEqual(people);
+    expect(people).toEqual(f.frames.filter((x) => x.t >= 200 && x.t <= 260).map(kept));
+    await expect(read(100, 110)).rejects.toThrow();
     await drop();
   });
 

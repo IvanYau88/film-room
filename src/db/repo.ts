@@ -194,6 +194,16 @@ const headerCache = new Map<string, Promise<Record<string, unknown>>>();
 const flightsCache = new Map<string, Promise<TrackingDiscFlight[]>>();
 const shirtsCache = new Map<string, Promise<ShirtGroupInfo[]>>();
 const spansCache = new Map<string, Promise<TrackSpan[]>>();
+type ChunkWindow = { index: number; startT: number; endT: number };
+const windowsCache = new Map<string, Promise<ChunkWindow[]>>();
+/**
+ * Packed chunks as stored, by run and index: while a film plays, each request reads nearly the same minutes of camera
+ * motion as the one before. A stored chunk never changes, and a new import is a new run.
+ */
+type PackedParts = { motion: Buffer | null; boxes: Buffer | null };
+const partsCache = new Map<string, PackedParts>();
+/** About four hours of film, some 25 MB. */
+const PARTS_CACHE_SIZE = 1500;
 
 function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
@@ -1423,24 +1433,43 @@ export function createRepo(db: Db) {
      * stretch of it (null: none): frames elsewhere come with their time and camera motion alone.
      */
     async trackingFrames(runId: string, fromT: number, toT: number, boxes: readonly [number, number] | null = [fromT, toT]): Promise<TrackingFrame[]> {
-      const wanted = boxes ? chunksBetween(...boxes) : sql`false`;
-      const rows = await db
-        .select({
-          index: trackingChunks.index,
-          motion: trackingChunks.motion,
-          boxes: sql<Buffer | null>`case when ${wanted} then ${trackingChunks.boxes} end`.mapWith(trackingChunks.boxes),
-          wanted: sql<boolean>`${wanted}`,
-        })
-        .from(trackingChunks)
-        .where(and(eq(trackingChunks.runId, runId), chunksBetween(fromT, toT)))
-        .orderBy(asc(trackingChunks.index));
-      const readable = (r: (typeof rows)[number]) => isPacked(r.motion) && (!r.wanted || isPacked(r.boxes));
-      const filled = await packChunks(runId, rows.filter((r) => !readable(r)).map((r) => r.index));
-      return rows
-        .flatMap((r) => {
-          const made = filled.get(r.index);
-          return made ? unpackFrames(made.motion, r.wanted ? made.boxes : null) : isPacked(r.motion) ? unpackFrames(r.motion, r.boxes) : [];
-        })
+      const windows = await cached(windowsCache, runId, () =>
+        db
+          .select({ index: trackingChunks.index, startT: trackingChunks.startT, endT: trackingChunks.endT })
+          .from(trackingChunks)
+          .where(eq(trackingChunks.runId, runId))
+          .orderBy(asc(trackingChunks.index)),
+      );
+      const overlaps = (w: ChunkWindow, from: number, to: number) => w.endT > from && w.startT <= to;
+      const read = windows
+        .filter((w) => overlaps(w, fromT, toT))
+        .map((w) => ({ index: w.index, people: boxes !== null && overlaps(w, ...boxes), parts: partsCache.get(`${runId}:${w.index}`) ?? { motion: null, boxes: null } }));
+      const lacking = (r: (typeof read)[number]) => !isPacked(r.parts.motion) || (r.people && !isPacked(r.parts.boxes));
+
+      const ask = read.filter(lacking);
+      if (ask.length) {
+        const only = (part: typeof trackingChunks.motion | typeof trackingChunks.boxes, of: typeof ask) =>
+          sql<Buffer | null>`case when ${of.length ? inArray(trackingChunks.index, of.map((r) => r.index)) : sql`false`} then ${part} end`.mapWith(part);
+        const rows = await db
+          .select({
+            index: trackingChunks.index,
+            motion: only(trackingChunks.motion, ask.filter((r) => !isPacked(r.parts.motion))),
+            boxes: only(trackingChunks.boxes, ask.filter((r) => r.people && !isPacked(r.parts.boxes))),
+          })
+          .from(trackingChunks)
+          .where(and(eq(trackingChunks.runId, runId), inArray(trackingChunks.index, ask.map((r) => r.index))));
+        const found = new Map(rows.map((r) => [r.index, r]));
+        for (const r of ask) r.parts = { motion: found.get(r.index)?.motion ?? r.parts.motion, boxes: found.get(r.index)?.boxes ?? r.parts.boxes };
+        const packed = await packChunks(runId, ask.filter(lacking).map((r) => r.index));
+        for (const r of ask) {
+          r.parts = packed.get(r.index) ?? r.parts;
+          partsCache.delete(`${runId}:${r.index}`);
+          partsCache.set(`${runId}:${r.index}`, r.parts);
+        }
+        while (partsCache.size > PARTS_CACHE_SIZE) partsCache.delete(partsCache.keys().next().value!);
+      }
+      return read
+        .flatMap(({ people, parts }) => (isPacked(parts.motion) ? unpackFrames(parts.motion, people ? parts.boxes : null) : []))
         .filter((f) => f.t >= fromT && f.t <= toT);
     },
 
