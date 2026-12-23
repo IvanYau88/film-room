@@ -81,6 +81,7 @@ import { saveFile, textDataUrl } from "./save-file";
 import { MicButton, VoicePanel } from "./voice-panel";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -1841,10 +1842,10 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             {tracking?.run && (
               // Follow a player on the main video; in a game, only our team is offered.
               <span className="flex items-center gap-1">
-                <select
+                <NativeSelect
                   aria-label="Follow a player"
                   title="Zoom the video onto one player as it plays; it zooms back out while they are off the field"
-                  className={`${field} w-auto min-w-36 text-sm ${followId ? "border-primary" : ""}`}
+                  className={`w-auto min-w-36 ${followId ? "border-primary" : ""}`}
                   value={followId ?? ""}
                   onChange={(e) => setFollowId(e.target.value || null)}
                 >
@@ -1856,7 +1857,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                         Follow {p.name}
                       </option>
                     ))}
-                </select>
+                </NativeSelect>
                 {followId && (
                   <Button variant="outline" type="button" onClick={() => setFollowId(null)}>
                     Stop following
