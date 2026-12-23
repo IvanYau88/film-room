@@ -92,18 +92,31 @@ export function matchName<P extends RosterEntry>(mention: string, roster: readon
 /**
  * Roster names spoken verbatim in free text, the longest first where one is inside
  * another ("Mary Kate" is not also Mary). Exact only: fuzzy matching every word would
- * turn "bar" into Bart.
+ * turn "bar" into Bart. Compared word by word, as joined letters would turn "is a" into Isa.
  */
 export function findExactMentions<P extends RosterEntry>(text: string, roster: readonly P[]): P[] {
-  const tokens = text.split(/\s+/).map(normalizeName).filter(Boolean);
-  const names = new Set(roster.map((p) => normalizeName(p.name)).filter(Boolean));
-  const longest = Math.max(1, ...roster.map((p) => p.name.trim().split(/[\s-]+/).length));
-  const found = new Set<string>();
+  const spoken = text.split(/\s+/);
+  const tokens = spoken.map(normalizeName);
+  // "Mary-Kate" may be written as one word or as two.
+  const names = roster.flatMap((player) =>
+    [[player.name], player.name.split(/\s+/), player.name.split(/[\s-]+/)]
+      .map((words) => words.map(normalizeName).filter(Boolean))
+      .filter((words) => words.length > 0)
+      .map((words) => ({ player, words })),
+  );
+  const found = new Set<P>();
   for (let i = 0; i < tokens.length; ) {
-    let n = longest;
-    while (n > 0 && !names.has(tokens.slice(i, i + n).join(""))) n--;
-    if (n > 0) found.add(tokens.slice(i, i + n).join(""));
-    i += Math.max(1, n);
+    const here = names.filter(({ words }) =>
+      words.every(
+        (word, j) =>
+          word === tokens[i + j] &&
+          // Punctuation inside the run means two players: "from Mary. Kate was late".
+          (j === words.length - 1 || /[\p{L}\p{M}]$/u.test(spoken[i + j]!)),
+      ),
+    );
+    const longest = Math.max(1, ...here.map((n) => n.words.length));
+    for (const { player, words } of here) if (words.length === longest) found.add(player);
+    i += longest;
   }
-  return roster.filter((p) => found.has(normalizeName(p.name)));
+  return roster.filter((p) => found.has(p));
 }

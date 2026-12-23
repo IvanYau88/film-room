@@ -112,6 +112,15 @@ describe("voice agent graph", () => {
     }
   });
 
+  it("tags only the player named when ordinary words side by side spell another name", async () => {
+    const names = ["Asa", "Isa", "Joel", "Joel Smith"].map((name) => ({ id: name, name }));
+    for (const text of ["Joel is a step late on the swing", "Joel should clear as a handler there"]) {
+      const store = new MemoryClipStore();
+      await runAgentTurn({ llm: llmFor({ mentions: ["Joel"] }), clips: store }, { ...input(text), roster: names });
+      expect(store.clips[0]).toMatchObject({ playerIds: ["Joel"], unresolved: [] });
+    }
+  });
+
   describe("voice commands", () => {
     it("undo removes the latest voice clip and calls no LLM", async () => {
       const store = new MemoryClipStore();

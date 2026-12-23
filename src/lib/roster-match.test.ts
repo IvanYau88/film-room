@@ -83,6 +83,40 @@ describe("findExactMentions", () => {
     expect(ids("Joel was open")).toEqual([]);
   });
 
+  it("does not make a name out of neighbouring words", () => {
+    const names = ["Asa", "Isa", "Joel", "Joel Smith"].map((name) => ({ id: name, name }));
+    const ids = (text: string) => findExactMentions(text, names).map((p) => p.id);
+    expect(ids("Joel is a step late on the swing")).toEqual(["Joel"]);
+    expect(ids("Joel should clear as a handler there")).toEqual(["Joel"]);
+    expect(ids("Isa threw it to Asa")).toEqual(["Asa", "Isa"]);
+  });
+
+  it("does not join two players across punctuation", () => {
+    const names = ["Mary", "Kate", "Mary Kate"].map((name) => ({ id: name, name }));
+    const ids = (text: string) => findExactMentions(text, names).map((p) => p.id);
+    for (const text of [
+      "Great throw from Mary. Kate was late on the swing",
+      "Mary, Kate and the handler were too close",
+      'She yelled "Mary!" Kate was late',
+      "Mary & Kate were too close",
+      "Mary - Kate was late",
+    ]) {
+      expect(ids(text), text).toEqual(["Mary", "Kate"]);
+    }
+    expect(ids("Great throw from Mary Kate. Mary was late")).toEqual(["Mary", "Mary Kate"]);
+  });
+
+  it("finds a hyphenated name with or without its hyphen", () => {
+    const names = ["Chase", "Mary-Kate", "Ann-Marie Lee", "Jo Beth"].map((name) => ({ id: name, name }));
+    const ids = (text: string) => findExactMentions(text, names).map((p) => p.id);
+    expect(ids("Mary-Kate was open")).toEqual(["Mary-Kate"]);
+    expect(ids("Mary Kate was open")).toEqual(["Mary-Kate"]);
+    expect(ids("Ann-Marie Lee was open")).toEqual(["Ann-Marie Lee"]);
+    expect(ids("Ann Marie Lee was open")).toEqual(["Ann-Marie Lee"]);
+    expect(ids("Jo-Beth was open")).toEqual(["Jo Beth"]);
+    expect(ids("a chase-down block")).toEqual([]);
+  });
+
   it("does not fuzzy match ordinary words", () => {
     expect(findExactMentions("Set the bar, own the lane, and run it back", roster)).toEqual([]);
   });
