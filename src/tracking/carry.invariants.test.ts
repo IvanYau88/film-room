@@ -20,6 +20,7 @@ interface Named {
 
 const FPS = 15;
 const NEW_ID = (old: number) => old + 100;
+const NO_MARKS = { hidden: [], tagged: [], opponents: [], newlyHidden: [] };
 
 /**
  * Up to six people, each tracked over a stretch of the film at their own spot (boxes apart, so a box overlaps
@@ -119,12 +120,11 @@ describe("carryNames on a re-track with the very same boxes", () => {
     );
   });
 
-  // COUNTEREXAMPLE. `unmatched` (shown to the coach as "N earlier names had no matching box and were left out,
-  // so check those players") lists every old name but the first of each carried run (`from`), so a name carried
-  // as part of a longer run is reported as lost. Minimal: one track over 10 frames named p1a twice, on [0, 0.267]
-  // and [0.333, 0.6] (planLabel leaves such pieces when a stretch is renamed back), the same boxes re-tracked:
-  // p1a comes back over all 10 boxes, and the second name is reported as left out.
-  it.fails("reports as left out only names that carried to no box", () => {
+  // `unmatched` (shown to the coach as "N earlier names had no matching box and were left out, so check those
+  // players") once listed every old name but the first of each carried run. The example: one track over 10 frames
+  // named p1a twice, on [0, 0.267] and [0.333, 0.6] (planLabel leaves such pieces when a stretch is renamed back),
+  // the same boxes re-tracked: p1a comes back over all 10 boxes, and no name was left out.
+  it("reports as left out only names that carried to no box", () => {
     const minimal = (() => {
       const old: Frame[] = Array.from({ length: 10 }, (_, k) => ({ t: k / FPS, dets: [{ track_id: 1, box: [0.02, 0.4, 0.05, 0.12] }] }));
       const retracked = old.map((f) => ({ t: f.t, dets: [{ track_id: NEW_ID(1), box: [0.02, 0.4, 0.05, 0.12] }] }));
@@ -180,12 +180,11 @@ describe("carryNames on a re-track that swaps two people at a crossing", () => {
       return { old, retracked, labels, marked };
     });
 
-  // COUNTEREXAMPLE. `trackMap` sends each old track to the new track holding most of its boxes, and two old tracks
-  // can have most of their boxes on one new track. `moveCoachWork` (src/db/repo.ts) moves the other-team and
-  // "Not a player" marks along it, so a new track gets one person's mark and another person's name. Minimal: A
+  // `trackMap` sends each old track to the new track holding most of its boxes, and two old tracks can have most of
+  // their boxes on one new track, which once took one person's mark and another person's name. The example: A
   // over frames 0 to 30 marked, B over 15 to 45 named, swapped from frame 24: new track 101 holds 77% of A and
-  // 71% of B, and is both marked and named from 1.6 s. `repo.invariants.test.ts` shows it through the import.
-  it.fails("never gives one new track a coach's name and another person's mark", () => {
+  // 71% of B. `repo.invariants.test.ts` shows it through the import.
+  it("never gives one new track a coach's name and another person's mark", () => {
     const minimal = (() => {
       const old: Frame[] = Array.from({ length: 46 }, (_, f) => ({
         t: f / FPS,
@@ -196,13 +195,34 @@ describe("carryNames on a re-track that swaps two people at a crossing", () => {
     })();
     fc.assert(
       fc.property(swapFilm, ({ old, retracked, labels, marked }) => {
-        const out = carryNames(old, retracked, labels);
-        // The marks as `moveCoachWork` moves them.
-        const movedMarks = new Set(marked.flatMap((id) => out.trackMap.get(id) ?? []));
-        const both = [...new Set(out.labels.map((l) => l.trackId))].filter((id) => movedMarks.has(id));
-        expect(both).toEqual([]);
+        for (const kind of ["hidden", "opponents"] as const) {
+          const out = carryNames(old, retracked, labels, undefined, { ...NO_MARKS, [kind]: marked });
+          const movedMarks = new Set(out[kind]);
+          const both = [...new Set(out.labels.map((l) => l.trackId))].filter((id) => movedMarks.has(id));
+          expect(both).toEqual([]);
+          // Nothing goes missing quietly: a mark stays off only for a name, a name only when it is listed or carried.
+          for (const id of marked) {
+            const to = out.trackMap.get(id);
+            if (to !== undefined && !movedMarks.has(to)) expect(out.labels.some((l) => l.trackId === to)).toBe(true);
+          }
+          for (const l of labels) expect(out.unmatched.includes(l) || out.labels.some((k) => k.playerId === l.playerId)).toBe(true);
+        }
       }),
       { examples: [[minimal]], numRuns: 400 },
     );
+  });
+
+  it("keeps the mark, not the name, where a named player only brushed past the marked one", () => {
+    // B's box is on A's for 4 frames of A's 60: the new tracking gives those frames to A's track.
+    const at = (f: number) => (f >= 30 && f < 34 ? 101 : 102);
+    const old: Frame[] = Array.from({ length: 60 }, (_, f) => ({ t: f / FPS, dets: [{ track_id: 1, box: [0.02, 0.4, 0.05, 0.12] }, { track_id: 2, box: [0.22, 0.4, 0.05, 0.12] }] }));
+    const retracked = old.map((fr, f) => ({
+      t: fr.t,
+      dets: at(f) === 101 ? [{ track_id: 101, box: [0.22, 0.4, 0.05, 0.12] }] : [{ track_id: 101, box: [0.02, 0.4, 0.05, 0.12] }, { track_id: 102, box: [0.22, 0.4, 0.05, 0.12] }],
+    }));
+    const out = carryNames(old, retracked, [{ trackId: 2, playerId: "p2", startT: 0, endT: 59 / FPS }], undefined, { ...NO_MARKS, opponents: [1] });
+    expect(out.opponents).toEqual([101]);
+    expect(out.labels.map((l) => l.trackId)).toEqual([102]);
+    expect(out.unmatched).toEqual([]);
   });
 });

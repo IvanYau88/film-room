@@ -38,14 +38,14 @@ describe("moving the coach's work to another tracking (saveTrackingRun)", () => 
       .filter((t) => t.hidden || t.opponent);
   }
 
-  // COUNTEREXAMPLE. Each old track's marks go to the new track that holds most of its boxes (`trackMap`), and
-  // two old tracks can both have most of their boxes on one new track when the new tracking swaps them at a
-  // crossing, the commonest tracker error. Minimal: person A (old track 1, 0 to 10 s) marked as the other team,
+  // Each old track's marks go to the new track that holds most of its boxes (`trackMap`), and two old tracks can
+  // both have most of their boxes on one new track when the new tracking swaps them at a crossing, the commonest
+  // tracker error. The example: person A (old track 1, 0 to 10 s) marked as the other team,
   // person B (old track 2, 5 to 15 s) named; the new tracking swaps them at 8 s (track 11 is A to 8 s, then B).
-  // Track 11 holds 80% of A and 70% of B, so it takes A's opponent mark and B's name from 8 to 15 s: our
-  // player's 7 s are left out of their names (`notToName`) and counted for the other team in the field numbers
-  // (`trackTeams`: the mark wins over the name). With A hidden as "Not a player" instead, B's 7 s are hidden.
-  it.fails("never leaves a name on a track the move marks as the other team", async () => {
+  // Track 11 holds 80% of A and 70% of B, so it once took A's opponent mark and B's name from 8 to 15 s: our
+  // player's 7 s were left out of their names (`notToName`) and counted for the other team in the field numbers
+  // (`trackTeams`: the mark wins over the name).
+  it("never leaves a name on a track the move marks as the other team", async () => {
     const film = await repo.createFilm({ title: "Swap at a crossing", youtubeId: "swapcross01", filmedOn: "2026-10-26" });
     const old = await repo.saveTrackingRun(
       film.id,
@@ -80,13 +80,10 @@ describe("moving the coach's work to another tracking (saveTrackingRun)", () => 
     expect(await namedButGone(film.id)).toEqual([]);
   });
 
-  // COUNTEREXAMPLE. Only the coach's own "Not a player" marks follow the boxes; a track the tracker tagged as off
-  // the field and the coach restored is not remembered, so when the new tracking tags the same box again, the
-  // name on it is hidden with it. Minimal: person C tagged off the field by both trackings (old track 3, new 13),
-  // restored and named by the coach in between; after the move track 13 is named and hidden, and every number
-  // read from names leaves that player's whole 15 s out. The same tracking delivered again keeps the restore
-  // (`carriedHidden`); another tracking of the same film does not.
-  it.fails("never hides a name the coach gave on a track they restored", async () => {
+  // A track the tracker tagged as off the field and the coach restored stays visible when the new tracking tags the
+  // same box again, or the name on it is hidden with it. The example: person C tagged off the field by both trackings (old track 3, new 13),
+  // restored and named by the coach in between.
+  it("never hides a name the coach gave on a track they restored", async () => {
     const film = await repo.createFilm({ title: "Restored and named", youtubeId: "restored001", filmedOn: "2026-10-26" });
     const old = await repo.saveTrackingRun(film.id, await prepareRun(syntheticRun("trk_tagged", () => [{ track_id: 3, box: AT.c }], { offField: [3] })));
     expect(old.hiddenTracks).toEqual([3]);
@@ -98,5 +95,15 @@ describe("moving the coach's work to another tracking (saveTrackingRun)", () => 
     const run = (await repo.getTrackingRun(film.id))!;
     expect((await repo.listTrackLabels(run.id)).map((l) => l.trackId)).toEqual([13]);
     expect(await namedButGone(film.id)).toEqual([]);
+  });
+
+  it("keeps a restore the coach made without naming anyone, and hides what they left hidden", async () => {
+    const film = await repo.createFilm({ title: "Restored only", youtubeId: "restored002", filmedOn: "2026-10-26" });
+    const both = (c: number, a: number) => () => [{ track_id: c, box: AT.c }, { track_id: a, box: AT.a }];
+    const old = await repo.saveTrackingRun(film.id, await prepareRun(syntheticRun("trk_two", both(3, 4), { offField: [3, 4] })));
+    expect(old.hiddenTracks).toEqual([3, 4]);
+    await repo.setTrackHidden(old.id, 3, false);
+    const run = await repo.saveTrackingRun(film.id, await prepareRun(syntheticRun("trk_two_again", both(13, 14), { offField: [13, 14] })));
+    expect(run.hiddenTracks).toEqual([14]);
   });
 });
