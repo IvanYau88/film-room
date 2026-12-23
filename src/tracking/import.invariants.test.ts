@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { prepareRun, readChunk, type TrackingSource } from "./import";
+import type { TrackingChunk, TrackingHeader } from "./schema";
 
 // Invariants of an imported run (docs/invariants.md). Everything downstream reads a run's frames chunk by chunk
 // in index order and takes them to be in time order: `noteEnds` ("frames arrive in time order"), the binary
@@ -9,10 +10,8 @@ import { prepareRun, readChunk, type TrackingSource } from "./import";
 
 // Header and first chunk of the worker's run on the RX 7800 XT (shared with the tracker's tests).
 const DIR = new URL("../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the fixture is edited freely
-type Json = any;
-const realHeader = (): Json => JSON.parse(readFileSync(new URL("header.json", DIR), "utf8"));
-const realChunk = (): Json => JSON.parse(gunzipSync(readFileSync(new URL("0000.json.gz", DIR))).toString("utf8"));
+const realHeader = (): TrackingHeader => JSON.parse(readFileSync(new URL("header.json", DIR), "utf8"));
+const realChunk = (): TrackingChunk => JSON.parse(gunzipSync(readFileSync(new URL("0000.json.gz", DIR))).toString("utf8"));
 
 /** The real run cut to two chunks: the fixture's 10 s of frames moved to start at `a`, then again at `b`. */
 function twoChunks(a: number, b: number): TrackingSource {
