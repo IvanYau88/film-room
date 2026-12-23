@@ -75,6 +75,9 @@ function rng(seed: number) {
   };
 }
 
+/** Evenly spread numbers. `fc.double` picks among all doubles, most of which are next to 0: every window began at 0 s. */
+const between = (min: number, max: number) => fc.integer({ min: 0, max: 1e6 }).map((v) => min + ((max - min) * v) / 1e6);
+
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
 
@@ -155,12 +158,12 @@ interface AnchorSpec {
 
 const anchorSpec: fc.Arbitrary<AnchorSpec> = fc.record({
   place: fc.oneof(
-    fc.record({ kind: fc.constant("anywhere" as const), at: fc.double({ min: 0, max: 1, noNaN: true }) }),
-    fc.record({ kind: fc.constant("cut" as const), cut: fc.nat(3), by: fc.double({ min: -0.4, max: 0.4, noNaN: true }) }),
+    fc.record({ kind: fc.constant("anywhere" as const), at: between(0, 1) }),
+    fc.record({ kind: fc.constant("cut" as const), cut: fc.nat(3), by: between(-0.4, 0.4) }),
     // An anchor this close to where a request stops reading moves the mapping of the window's first or last frame.
-    { arbitrary: fc.record({ kind: fc.constant("edge" as const), window: fc.nat(5), side: fc.nat(5), by: fc.double({ min: -0.3, max: 0.3, noNaN: true }) }), weight: 3 },
+    { arbitrary: fc.record({ kind: fc.constant("edge" as const), window: fc.nat(5), side: fc.nat(5), by: between(-0.3, 0.3) }), weight: 3 },
   ),
-  wobble: fc.array(fc.double({ min: -1, max: 1, noNaN: true }), { minLength: 8, maxLength: 8 }),
+  wobble: fc.array(between(-1, 1), { minLength: 8, maxLength: 8 }),
   field: fc.constantFrom("wfdf" as const, "wfdf" as const, "usau" as const),
   clicked: fc.boolean(),
   proposed: fc.constantFrom(false, false, false, true),
@@ -169,8 +172,8 @@ const anchorSpec: fc.Arbitrary<AnchorSpec> = fc.record({
 type Window = [number, number];
 
 const windowSpec: fc.Arbitrary<{ at: number; length: number }> = fc.record({
-  at: fc.double({ min: 0, max: 1, noNaN: true }),
-  length: fc.oneof(fc.double({ min: 0.5, max: 12, noNaN: true }), fc.double({ min: 12, max: 60, noNaN: true })),
+  at: between(0, 1),
+  length: fc.oneof(between(0.5, 12), between(12, 60)),
 });
 
 const toWindow = (film: Film, w: { at: number; length: number }): Window => {
@@ -317,7 +320,7 @@ describe("field loaders on packed frames answer as reading the worker's frames d
     fc.record({ kind: fc.constant("add" as const), anchor: anchorSpec }),
     fc.record({ kind: fc.constant("remove" as const), which: fc.nat() }),
     fc.record({ kind: fc.constant("replace" as const), which: fc.nat(), anchor: anchorSpec }),
-    fc.record({ kind: fc.constant("move" as const), which: fc.nat(), wobble: fc.double({ min: -1, max: 1, noNaN: true }) }),
+    fc.record({ kind: fc.constant("move" as const), which: fc.nat(), wobble: between(-1, 1) }),
     fc.record({ kind: fc.constant("accept" as const), which: fc.nat() }),
     fc.record({ kind: fc.constant("hide" as const), which: fc.nat() }),
     fc.record({ kind: fc.constant("unhide" as const), which: fc.nat() }),
@@ -433,8 +436,14 @@ describe("packed frames in the database", () => {
     const elsewhere = { ...store, getOffField: async () => ({ key: row!.offFieldKey, tracks: [12345] }), trackingFrames: async () => Promise.reject(new Error("read the film")) };
     const { loadOffField: fresh } = await freshLoader();
     expect(await fresh(elsewhere, run)).toEqual(new Set([12345]));
-    state.anchors.push(anchorAt(f, 0.7));
-    await expect((await freshLoader()).loadOffField(elsewhere, run)).rejects.toThrow("read the film");
+    const outOfDate = async (now = run) => expect((await freshLoader()).loadOffField(elsewhere, now)).rejects.toThrow("read the film");
+    const [anchor] = state.anchors;
+    // A track hidden, the same anchor moved, an anchor added: each asks for a new answer.
+    await outOfDate({ ...run, hiddenTracks: [3] });
+    state.anchors = [{ ...anchor!, homography: anchor!.homography!.map((v, k) => (k === 2 ? v + 1 : v)) as Mat3 }];
+    await outOfDate();
+    state.anchors = [anchor!, anchorAt(f, 0.7)];
+    await outOfDate();
     await drop();
   });
 
@@ -463,20 +472,29 @@ describe("packed frames in the database", () => {
 
 /** What each version of the stored off-field answer said about the films below. Add a line for a new version, never edit one. */
 const KNOWN: Record<number, string> = {
-  1: "f71404f4cb03f475",
+  1: "e8e9db06f4630ef5",
 };
 
 describe("the version of stored off-field answers", () => {
   it("is bumped when the same films get other mappings, players in play or off-field tracks", async () => {
     const said: unknown[] = [];
-    for (const [seed, fps, cameraMotion, drop] of [[11, 15, true, 0], [12, 7.5, true, 0.001], [13, 5, false, 0.002]] as const) {
+    // How the second anchor of the first shot differs from the first: 6 m off (blended), 12 m off (too far to blend), or
+    // both seeing far past the lines.
+    for (const [seed, fps, cameraMotion, drop, apartM, wide] of [[11, 15, true, 0, 6, false], [12, 7.5, true, 0.001, 12, false], [13, 5, false, 0.002, 1, true]] as const) {
       const film = makeFilm({ seed, fps, durationSec: 420, cuts: [95.2, 260.1], cameraMotion, people: 14, drop });
+      // Everyone is once 7 m past the end line for a second and back.
+      for (const f of film.frames) for (const d of f.dets) if (f.t >= 200 + d.track_id % 14 && f.t < 201 + d.track_id % 14) d.box = [-0.08, 0.46, 0.02, 0.04];
       // A shot with two anchors that disagree, one with a clicked anchor, one with an anchor of the other field size.
       const at = [0.05, 0.16, 0.45, 0.8, 0.95];
-      const anchors = at.map((share, k): FieldAnchor => ({
-        ...makeAnchor(film, [[0, 1]], { place: { kind: "anywhere", at: share }, wobble: Array.from({ length: 8 }, (_, j) => Math.sin(seed + 3 * k + j)), field: k === 3 ? "usau" : "wfdf", clicked: k === 2, proposed: false }),
-        id: `anchor-of-${k}`,
-      }));
+      const anchors = at.map((share, k): FieldAnchor => {
+        const wobble = Array.from({ length: 8 }, (_, j) => Math.sin(seed + 3 * k + j));
+        if (k === 1) wobble[2] = 2 * apartM;
+        if (k < 2 && wide) wobble[0] = wobble[4] = 50;
+        return {
+          ...makeAnchor(film, [[0, 1]], { place: { kind: "anywhere", at: share }, wobble, field: k === 3 ? "usau" : "wfdf", clicked: k === 2, proposed: false }),
+          id: `anchor-of-${k}`,
+        };
+      });
       const { run, store, drop: remove } = await stored(film, anchors, [2, 5]);
       const window = await loadFieldWindow(store, run, 0, Number.MAX_SAFE_INTEGER);
       const mapped = window.mappings.map((m) => m && [m.anchorId, m.homography.map((v) => Number(v.toPrecision(6)))]);
