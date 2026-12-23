@@ -342,26 +342,22 @@ export function solveHomography(from: Vec2[], to: Vec2[]): Mat3 | null {
   const Tt = normalizer(to);
   const f = from.map((p) => apply(Tf, p)!);
   const t = to.map((p) => apply(Tt, p)!);
-  // Rows of the DLT system with h33 = 1, then normal equations (exact for 4 points).
-  const rows: number[][] = [];
-  const rhs: number[] = [];
+  // The DLT system with h33 = 1 as normal equations (exact for 4 points), summed row by row. Each row is given by its
+  // five terms that are not 0: a field request solves this for up to a thousand frames (`blendMappings`).
+  const AtA = Array.from({ length: 8 }, () => new Array<number>(8).fill(0));
+  const Atb = new Array<number>(8).fill(0);
+  const addRow = (at: readonly number[], terms: readonly number[], rhs: number) => {
+    for (let i = 0; i < 5; i++) {
+      const sums = AtA[at[i]!]!;
+      for (let j = 0; j < 5; j++) sums[at[j]!]! += terms[i]! * terms[j]!;
+      Atb[at[i]!]! += terms[i]! * rhs;
+    }
+  };
   for (let k = 0; k < f.length; k++) {
     const [x, y] = f[k]!;
     const [u, v] = t[k]!;
-    rows.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
-    rhs.push(u);
-    rows.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
-    rhs.push(v);
-  }
-  // Plain loops: a field request solves this for up to a thousand frames (`blendMappings`).
-  const AtA = Array.from({ length: 8 }, () => new Array<number>(8).fill(0));
-  const Atb = new Array<number>(8).fill(0);
-  for (let k = 0; k < rows.length; k++) {
-    const row = rows[k]!;
-    for (let i = 0; i < 8; i++) {
-      for (let j = 0; j < 8; j++) AtA[i]![j]! += row[i]! * row[j]!;
-      Atb[i]! += row[i]! * rhs[k]!;
-    }
+    addRow([0, 1, 2, 6, 7], [x, y, 1, -u * x, -u * y], u);
+    addRow([3, 4, 5, 6, 7], [x, y, 1, -v * x, -v * y], v);
   }
   const h = solveLinear(AtA, Atb);
   if (!h || h.some((x) => !Number.isFinite(x))) return null;
