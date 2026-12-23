@@ -105,8 +105,7 @@ describe("playerStats", () => {
 
   it("adds up over two stretches with a long gap between them", () => {
     // A player unmapped for a while (out of the picture, an unmapped stretch) and back: no ground or time is
-    // counted across the gap, so the numbers are those of the two stretches added up. A gap the median
-    // window (2 x MAX_STEP_GAP_SEC) cannot reach across: 1.3 s or more.
+    // counted across the gap, so the numbers are those of the two stretches added up.
     fc.assert(
       fc.property(path, path, fc.integer({ min: 1300, max: 60_000 }), (a, b, gapMs) => {
         fc.pre(a.length > 0 && b.length > 0);
@@ -130,15 +129,10 @@ describe("playerStats", () => {
     );
   });
 
-  // COUNTEREXAMPLE (minor). "Gaps longer than MAX_STEP_GAP_SEC split a path: no distance is counted across them",
-  // but the median of 5 in `smoothPath` reaches 2 x MAX_STEP_GAP_SEC (1.2 s) and so across a gap of 0.6 to 1.2 s.
-  // Where a stretch has only a sample or two near the gap, the far side's position wins the median and turns
-  // into a step under MAX_SPEED_MS that is counted. Minimal: standing at (50, 10) seen at 0.5 s and 1.0 s, then
-  // (gap of 1 s) standing at (50, 15) from 2.0 s: 2.5 m of the 5 m moved unseen is counted, though each stretch
-  // alone reads 0 m. Over 20,000 random pairs the extra reached 6 m and stayed within the straight step across
-  // the gap (to 0.25 m), so it is unseen running counted in part, not running made up; what it breaks is that
-  // the number depends on whether a dropout of 0.6 to 1.2 s happens to leave one or two samples beside it.
-  it.fails("adds up over two stretches with any gap longer than MAX_STEP_GAP_SEC between them", () => {
+  // Was a counterexample: the median of 5 in `smoothPath` reached 1.2 s, across a gap of 0.6 to 1.2 s, and turned
+  // part of the unseen step into counted distance. Minimal: standing at (50, 10) seen at 0.5 s and 1.0 s, then
+  // standing at (50, 15) from 2.0 s: 2.5 m counted, though each stretch alone reads 0 m.
+  it("adds up over two stretches with any gap longer than MAX_STEP_GAP_SEC between them", () => {
     const still = (t: number, y: number): PathPoint => ({ t, p: [50, y] });
     const minimal: [PathPoint[], PathPoint[], number] = [[still(0.5, 10), still(1, 10)], [still(0, 15), still(0.067, 15), still(0.134, 15)], 1000];
     fc.assert(
