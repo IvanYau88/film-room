@@ -4,6 +4,7 @@ What the code takes for granted but no test asserted, each tried against generat
 The tests are the `*.invariants.test.ts` files beside each module, run with the rest by `npx vitest run`.
 A COUNTEREXAMPLE test is marked `it.fails`, with the smallest input that breaks it in a comment above it.
 It keeps the suite green while the code is as it is, and starts failing ("expected to fail" no longer holds) the day the code is fixed; the fix then drops `.fails`.
+"Was a counterexample" marks one that has been fixed: the same test now holds.
 "Proved" means checked exhaustively over the finite domain named.
 "Held" means no counterexample in the stated number of random cases per run (fast-check, a new seed each run).
 Generators lean on the edges: empty lists, single frames, equal timestamps, touching and overlapping ranges, ids that collide, cuts exactly on frame times, huge and impossible log weights.
@@ -17,7 +18,7 @@ Relied on by every field route through `windowInPlay` (Stats tab, Map, Game view
    Held over 150 films per run.
 2. Only people detected in that frame, never a hidden track, never more than `maxOnField` (2, 4, 8 or 14).
    Held over 150 films per run, with and without shirts.
-3. Trimming happens only above the cap; then named players are kept first (as many as fit), and with shirts each team keeps at most half the places.
+3. Trimming happens only above the cap; then, without shirts, named players are kept first (as many as fit), and with shirts each team keeps at most half the places.
    Held over 150 films per run.
    An odd `maxOnField` would let each side keep one more than half; no caller passes one.
 4. The answer does not depend on the order of the detections in a frame.
@@ -30,7 +31,8 @@ Relied on by every field route through `windowInPlay` (Stats tab, Map, Game view
 Relied on by every number read on the field: `loadFieldWindow` maps every frame with `carryAnchors`, and "Hide area" follows the drag with it.
 
 6. A frame is mapped only from an anchor in its own drone flight ("a chain never crosses a scene cut").
-   COUNTEREXAMPLE, see `field.invariants.test.ts`: a stretch takes any anchor within `slack` (at least 0.2 s) of its ends, so an anchor saved on the first frames of a flight also maps the flight before it, and one on the last frames maps the flight after.
+   Held over 300 films per run in `field.invariants.test.ts`, and with "Hide area" in `area-hide.property.test.ts`.
+   Was a counterexample: a stretch took any anchor within `slack` (at least 0.2 s) of its ends, wherever the cut was, so an anchor on the first frames of a flight also mapped the flight before it, and one on the last frames the flight after.
 7. One mapping (or null) per frame, never carried past the carry limit.
    Held over 300 films per run.
 8. In a still shot with one anchor, every frame within the limit has the anchor's own mapping.
@@ -51,11 +53,11 @@ Relied on by the Stats tab (`fieldMetrics`) and the Game view's player cards (`c
     Held over 300 paths per run.
 13. The numbers do not depend on where the field's origin is or which way round it is (anchors clicked from either end or sideline).
     Held over 300 paths per run.
-14. Two stretches with a gap of 1.3 s or more between them read the sum of their numbers, plus one jump when the step across the gap is faster than anyone runs.
+14. Two stretches with a gap of 1.3 s or more between them read the sum of their numbers (distance, seconds, top speed, fast runs), plus one jump when the step across the gap is faster than anyone runs.
     Held over 300 pairs per run.
-15. The same with any gap longer than `MAX_STEP_GAP_SEC` (0.6 s): "no distance is counted across them".
-    COUNTEREXAMPLE (minor), see `field-metrics.invariants.test.ts`: the median of 5 in `smoothPath` reaches 1.2 s, across a gap of 0.6 to 1.2 s, and counts part of the unseen step across it.
-    Over 20,000 random pairs the extra reached 6 m and stayed within the straight step across the gap (to 0.25 m), so no running is made up; the number just depends on how a dropout falls.
+15. The distance is the sum of theirs with any gap longer than `MAX_STEP_GAP_SEC` (0.6 s): "no distance is counted across them".
+    Held over 300 pairs per run, with gaps of 0.601 to 1.3 s.
+    Was a counterexample: the median of 5 in `smoothPath` reached 1.2 s, across a gap of 0.6 to 1.2 s, and counted part of the unseen step across it (up to 6 m over 20,000 random pairs).
 16. Where the ground is too coarse, no speed and no fast run is read, and every counted second is coarse.
     Held over 200 paths per run.
 17. Smoothing keeps every sample's time and a standing player where they stand.
@@ -132,20 +134,23 @@ Relied on by the Throws panel, the stat log and the drafted throw clips.
 40. A throw carries only names the coach gave (a track's name at the release or the catch, or a pick from the roster), never a hidden track, a pick only when it is still a candidate, and the next throw's thrower never as the receiver.
     Held over 500 sets of flights per run.
 41. A drafted throw clip names only the throw's own named players, starts at 0 or later and ends inside the film.
+    A throw the video does not show drafts nothing.
     Held over 300 sets of flights per run.
 42. A drafted throw clip never ends before it starts.
-    COUNTEREXAMPLE, see `throws.invariants.test.ts`: the draft is stored as it is (`draftThrows` calls `createClip`), not through `clampRange`, and a throw outside the YouTube video (a tracked file longer than the upload) gives 68 s to 60 s on a 60 s video.
+    Held over 300 sets of flights per run.
+    Was a counterexample: the draft did not go through `clampRange`, and a throw outside the YouTube video (a tracked file longer than the upload) gave 68 s to 60 s on a 60 s video.
 43. The disc drawn during a flight is on its path, between the flight's points.
     Held over 300 cases per run.
 
 ## Goals (`src/tracking/goals.ts`)
 
-44. The Goals panel's windows cover the tracked span, each at most `size` long, neighbours overlapping by `overlap`, so no throw is cut.
+44. The Goals panel's windows cover the tracked span, each at most `size` long, neighbours overlapping by `overlap`, so no throw shorter than the overlap is cut.
     Proved for whole-second spans starting 0 to 12 s and ending up to 40 s, every size from 1 to 12 and every overlap below it (35,490 cases); held over 2,000 spans of any length with the panel's own sizes.
     A size not above the overlap never ends; the panel always passes 300 and 15.
 45. Every window is one the field throws route accepts (at most 300 s).
-    COUNTEREXAMPLE, see `goals.invariants.test.ts` and, through the route, `src/app/api/films/routes.invariants.test.ts`: from a start that is not a whole second, (start + 300) - start can come out above 300 in floating point, and the route answers 400.
-    With the sync offset at 0.2 s on a 900 s film, "Find goals" stops at the second window; on a 90 minute film 58% of offsets hit it.
+    Held over 2,000 spans per run, and through the route for one film in `src/app/api/films/routes.invariants.test.ts`.
+    Was a counterexample: from a start that is not a whole second, (start + 300) - start can come out above 300 in floating point, and the route answered 400.
+    Windows now end on whole seconds, and the routes (`secondsWindow`) let a rounding error through, as the Workload, Tactics, Cuts and Crossings panels ask for 300 s from any start too.
 46. Goal stretches come in film order, each runs forward, its likely throw is a caught one inside it, a cut stretch ends on a cut, and a mark within `GOAL_MATCH_SEC` answers it.
     Held over 500 games per run.
 47. A prefilled goal never has the scorer assist themselves, and its scorer caught a throw ending within 2 s of the mark.
@@ -163,9 +168,9 @@ Relied on by the Throws panel, the stat log and the drafted throw clips.
 49. File time to YouTube time and back comes back to within a few units of rounding.
     Held over 2,000 cases per run.
 50. A moment on a cut stays in the shot it starts after the trip to the page and back.
-    COUNTEREXAMPLE, see `schema.invariants.test.ts` and, through the routes, `src/app/api/films/routes.invariants.test.ts`: a cut at 1 s with the offset at 3.1 s comes back at 0.9999999999999996 s.
-    The page allows 1e-6 for this (`shotIndexAt`); the hide-area route compares exactly, so a drag on the first frame of a flight also hides a player in the flight before as "Not a player".
-    About 1 in 60 cut and offset pairs on a millisecond grid come back early.
+    Held over 500 cases per run, and through the hide-area route for one film in `src/app/api/films/routes.invariants.test.ts`.
+    Was a counterexample: a cut at 1 s with the offset at 3.1 s came back at 0.9999999999999996 s, so a drag on the first frame of a flight also hid a player in the flight before.
+    `toFileTime` now rounds to the microsecond; anchors saved before that are rounded as they are read (`listFieldAnchors`).
 
 ## Overlay (`src/tracking/overlay.ts`)
 
@@ -178,13 +183,13 @@ Relied on by the Throws panel, the stat log and the drafted throw clips.
 
 ## Clips (`src/lib/clip-range.ts`)
 
-Relied on by the clip routes and the voice drafts, which save every range through `clampRange`; throw drafts do not (42).
+Relied on by the clip routes, the voice drafts and the throw drafts, which save every range through `clampRange`.
 
 54. A saved range starts at 0 or later, never ends before it starts and stays inside the film to the hundredth.
-    Held over 2,000 cases per run, for times of 0 or more (the clip routes take nothing else).
+    Held over 2,000 cases per run, times before 0 included.
 55. It is at least 3 s long when the film is, and saving it again gives the same range.
-    Held over 3,000 cases per run, and proved for a clip marked at one instant on every 1 ms up to 200 s.
-    With both ends negative the end can come back below 0 and 2.99 s long; no route accepts such times.
+    Held over 3,000 cases per run, half of them within 2 ms of 3 s long and starting on a half hundredth, and proved for every start on a 1 ms grid up to 8,000 s, for a clip marked at one instant and one exactly 3 s long.
+    Was a counterexample the first generator never reached: each end was rounded after the length was checked, so 1.515 to 4.515 s came back 2.99 s long.
 
 ## Signing in (`src/auth/session.ts`, `viewer.ts`, `passwords.ts`, `src/tracking/helper-auth.ts`)
 
