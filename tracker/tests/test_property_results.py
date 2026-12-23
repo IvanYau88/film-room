@@ -310,20 +310,28 @@ def test_mask_windows_are_not_joined_across_a_cut(rng: np.random.Generator) -> N
 
 @holds_for(100)
 def test_renaming_boxes_never_puts_a_track_in_two_places(rng: np.random.Generator) -> None:
-    """6068ae0: a claim is applied whole or not at all, and throws follow the boxes to their new names."""
+    """6068ae0: a claim is applied whole or not at all, and throws and swap checks follow the boxes to their
+    new names."""
     raw, _, tracks = shots(rng)
+    times = [f["t"] for f in raw]
     ids = [tr.track_id for tr in tracks]
     start = {tr.track_id: round(tr.first_t, 3) for tr in tracks}
     header = blank_header(tracks)
     flights = random_flights(rng, ids)
     header["disc"] = {"method": "motion", "version": 1, "params": {}, "candidates": 1, "flights": flights}
+    header["swap_checks"] = [
+        {"a": a, "b": b, "start_t": f["t"], "end_t": f["t"] + 0.4, "ratio": n}
+        for n, (f, later) in enumerate(zip(raw, raw[11:], strict=False))
+        for a, b in itertools.combinations([d["track_id"] for d in f["dets"]], 2)
+        if {a, b} <= {d["track_id"] for d in later["dets"]}
+    ]
     frames, history = copy.deepcopy(raw), []
     for _ in range(int(rng.integers(1, 5))):
         some = [int(t) for t in rng.permutation(ids)[: int(rng.integers(1, 4))]]
         claims = dict(
             zip(some, (int(t) for t in rng.permutation([*some, int(rng.choice(ids))])), strict=False)
         )
-        since = {a: float(rng.choice([start[a], rng.uniform(0, 10)])) for a in claims}
+        since = {a: float(rng.choice([start[a], rng.choice(times)])) for a in claims}
         renamed = masks._relabel(frames, claims, since)
         if renamed is not None:
             frames = renamed
@@ -340,6 +348,21 @@ def test_renaming_boxes_never_puts_a_track_in_two_places(rng: np.random.Generato
         named = [c["track_id"] for c in f.get("thrower_candidates", [])]
         assert len(set(named)) == len(named) and (not named or f["thrower_track_id"] == named[0])
         assert {*named, f["thrower_track_id"], f["receiver_track_id"]} - {None} <= left
+    # A check stays, under the new names, exactly when neither player changes id from the crossing until
+    # their looks were read again.
+    expected = []
+    for c in header["swap_checks"]:
+        names: dict[int, set[int]] = {c["a"]: set(), c["b"]: set()}
+        for before, after in zip(raw, frames, strict=True):
+            if before["t"] == c["start_t"] or 0 <= c["end_t"] + 0.3 - before["t"] < STEP / FPS - 0.002:
+                now = {tuple(d["box"]): d["track_id"] for d in after["dets"]}
+                for d in before["dets"]:
+                    if d["track_id"] in names:
+                        names[d["track_id"]].add(now[tuple(d["box"])])
+        if all(len(n) == 1 for n in names.values()):
+            expected.append({**c, "a": min(names[c["a"]]), "b": min(names[c["b"]])})
+    assert rebuilt["swap_checks"] == expected
+    assert all(c["a"] != c["b"] for c in expected)
 
 
 # ------------------------------------------------------------------------- saved detections and resume

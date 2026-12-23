@@ -78,8 +78,10 @@ Relied on by the coach's work, which the app moves to the new result by track id
     Held over 10 results.
 16. No mask window reaches across a cut or is longer than the limit.
     Held over 150 films of one to four shots, and joining windows never crosses a cut over 300 more.
-17. Moving boxes to other ids happens whole or not at all, never puts an id on two boxes of a frame, and throws follow the boxes.
+17. Moving boxes to other ids happens whole or not at all, never puts an id on two boxes of a frame, and throws and swap checks follow the boxes.
     Held over 100 films with up to four rounds of moves.
+    Was broken for swap checks, which went on naming a track that was gone (`test_masks.py`).
+    A check on a crossing where the masks changed who is who is dropped, because they answered it.
 
 ## The disc (`disc.py`, `release.py`)
 
