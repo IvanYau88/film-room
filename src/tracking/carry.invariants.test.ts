@@ -120,8 +120,8 @@ describe("carryNames on a re-track with the very same boxes", () => {
     );
   });
 
-  // `unmatched` (shown to the coach as "N earlier names had no matching box and were left out, so check those
-  // players") once listed every old name but the first of each carried run. The example: one track over 10 frames
+  // `unmatched` (shown to the coach as "N earlier names could not be moved, so check those players")
+  // once listed every old name but the first of each carried run. The example: one track over 10 frames
   // named p1a twice, on [0, 0.267] and [0.333, 0.6] (planLabel leaves such pieces when a stretch is renamed back),
   // the same boxes re-tracked: p1a comes back over all 10 boxes, and no name was left out.
   it("reports as left out only names that carried to no box", () => {
