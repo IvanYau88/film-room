@@ -55,12 +55,11 @@ describe("goalWindows", () => {
     );
   });
 
-  // Was a counterexample: a window of `size` from a start that is not a whole number can come out longer in
-  // floating point. Minimal: the span 0.2 to 900.2 s gave the window 285.2 to 585.2 s, 300.00000000000006 s long.
+  // Compared as the route does (`secondsWindow`): 585.2 - 285.2 is 300.00000000000006, but 285.2 + 300 is 585.2.
   it("never asks the route for more than 300 s at once", () => {
     fc.assert(
       fc.property(span, ([from, to]) => {
-        for (const x of goalWindows(from, to)) expect(x.end - x.start).toBeLessThanOrEqual(300);
+        for (const x of goalWindows(from, to)) expect(x.end).toBeLessThanOrEqual(x.start + 300);
       }),
       { examples: [[[0.2, 900.2]]], numRuns: 2000 },
     );

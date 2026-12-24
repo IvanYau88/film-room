@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import type { Repo } from "@/db/repo";
-import { anchorField, apply, carryAnchors, DEFAULT_MAX_CARRY_SEC, FIELDS, fieldLines, invert, landmarks, type AnchorPoint, type FieldAnchor, type FieldSpec, type FrameMapping, type Vec2 } from "./field";
+import { anchorField, carryAnchors, DEFAULT_MAX_CARRY_SEC, FIELDS, type FieldAnchor, type FieldSpec, type FrameMapping } from "./field";
 import { inPlayByFrame, offFieldTracks, trackInPlay, type InPlayOptions } from "./in-play";
 import type { TrackingFrame } from "./schema";
 import type { TrackingRunInfo } from "./types";
@@ -11,18 +12,19 @@ export interface FieldWindow {
 }
 
 /**
- * Frames with fromT <= t <= toT (file time) and the field mapping of each. Frames up to the carry limit on
- * either side are read too, so an anchor outside the window still reaches into it.
+ * Frames with fromT <= t <= toT (file time) and the field mapping of each. The camera's motion up to the carry
+ * limit on either side is read too, so an anchor outside the window still reaches into it.
  */
 export async function loadFieldWindow(repo: Repo, run: TrackingRunInfo, fromT: number, toT: number): Promise<FieldWindow> {
-  const [allAnchors, padded] = await Promise.all([
-    repo.listFieldAnchors(run.id),
-    repo.trackingFrames(run.id, Math.max(0, fromT - DEFAULT_MAX_CARRY_SEC), toT + DEFAULT_MAX_CARRY_SEC),
-  ]);
   // Proposed anchors (venue matching) count only once the coach accepts them.
-  const anchors = allAnchors.filter((a) => !a.proposed);
+  const anchors = (await repo.listFieldAnchors(run.id)).filter((a) => !a.proposed);
+  if (!anchors.length) {
+    const frames = await repo.trackingFrames(run.id, fromT, toT);
+    return { frames, mappings: frames.map(() => null), anchors };
+  }
+  const padded = await repo.trackingFrames(run.id, Math.max(0, fromT - DEFAULT_MAX_CARRY_SEC), toT + DEFAULT_MAX_CARRY_SEC, [fromT, toT]);
   // Without recorded motion only the frames with boxes are stored, so a hovering drone is the only reading.
-  const all = carryAnchors(padded, anchors, { sceneCuts: run.sceneCuts, assumeStill: !run.cameraMotion });
+  const all = carryAnchors(padded, anchors, { sceneCuts: run.sceneCuts, assumeStill: !run.cameraMotion, wanted: [fromT, toT] });
   const frames: TrackingFrame[] = [];
   const mappings: (FrameMapping | null)[] = [];
   for (const [k, f] of padded.entries()) {
@@ -77,23 +79,39 @@ export async function loadInPlay(
   return out;
 }
 
-/** Each run's off-field tracks, while its anchors and hidden tracks stay the same: reading every frame takes seconds. */
+/**
+ * Part of every stored off-field answer's key (`loadOffField`). Bump it whenever the same film could get another
+ * answer: how anchors are fitted, carried or blended (`field.ts`), who is in play or off the field (`in-play.ts`).
+ * `src/db/packed-frames.test.ts` fails when known answers or any of the limits behind them change without a bump.
+ */
+export const OFF_FIELD_VERSION = 2;
+
+/** Each run's off-field tracks as last asked for, so a warm server does not ask the database again. */
 const offFieldCache = new Map<string, { key: string; tracks: Set<number> }>();
 
 /**
  * Tracks off the field for naming (`offFieldTracks`): mapped long enough and rarely in play, as the bench and
- * the sideline are. Empty when the film has no field anchors. Reads every frame of the run once per set of
- * anchors.
+ * the sideline are. Empty when the film has no field anchors. Worked out from the whole film once for each set of
+ * anchors and hidden tracks, and stored with the run under a key of them.
  */
 export async function loadOffField(repo: Repo, run: TrackingRunInfo): Promise<Set<number>> {
   const anchors = (await repo.listFieldAnchors(run.id)).filter((a) => !a.proposed);
   if (!anchors.length) return new Set();
-  const key = JSON.stringify([anchors.map((a) => a.id).sort(), [...run.hiddenTracks].sort((a, b) => a - b)]);
+  const keyOf = (from: FieldAnchor[]) =>
+    createHash("sha256").update(JSON.stringify([OFF_FIELD_VERSION, from, [...run.hiddenTracks].sort((a, b) => a - b)])).digest("hex");
+  let key = keyOf(anchors);
   const hit = offFieldCache.get(run.id);
   if (hit?.key === key) return hit.tracks;
-  const window = await loadFieldWindow(repo, run, 0, Number.MAX_SAFE_INTEGER);
-  const inPlay = windowInPlay(window, run);
-  const tracks = offFieldTracks(trackInPlay(window.frames, inPlay));
+  const stored = await repo.getOffField(run.id);
+  let tracks: Set<number>;
+  if (stored.key === key && stored.tracks) tracks = new Set(stored.tracks);
+  else {
+    const window = await loadFieldWindow(repo, run, 0, Number.MAX_SAFE_INTEGER);
+    tracks = offFieldTracks(trackInPlay(window.frames, windowInPlay(window, run)));
+    // The coach may have changed the anchors since they were read above: the answer belongs to those it was made with.
+    key = keyOf(window.anchors);
+    await repo.saveOffField(run.id, key, [...tracks]);
+  }
   offFieldCache.set(run.id, { key, tracks });
   return tracks;
 }
@@ -106,54 +124,3 @@ export function windowField(window: FieldWindow): FieldSpec {
   const anchor = window.anchors.find((a) => a.id === top);
   return anchor ? anchorField(anchor) : FIELDS.wfdf;
 }
-
-/** Steps along each field line, so a line that leaves the picture or bends at the horizon is cut cleanly. */
-const LINE_STEPS = 24;
-
-/**
- * The field's lines as they should appear in the frame, normalized, for checking a mapping by eye: if they
- * no longer sit on the painted lines, the drone's motion has drifted and the coach should anchor again.
- */
-export function projectFieldLines(mapping: FrameMapping, field: FieldSpec): [Vec2, Vec2][] {
-  const toImage = invert(mapping.homography);
-  if (!toImage) return [];
-  const out: [Vec2, Vec2][] = [];
-  // A homography's overall sign is arbitrary: the side the picture's centre is on is the side in front.
-  const centre = apply(mapping.homography, [0.5, 0.5]);
-  if (!centre) return [];
-  const front = Math.sign(toImage[6] * centre[0] + toImage[7] * centre[1] + toImage[8]);
-  const inView = ([x, y]: Vec2) => x >= -0.5 && x <= 1.5 && y >= -0.5 && y <= 1.5;
-  for (const [a, b] of fieldLines(field)) {
-    let prev: Vec2 | null = null;
-    for (let s = 0; s <= LINE_STEPS; s++) {
-      const f: Vec2 = [a[0] + ((b[0] - a[0]) * s) / LINE_STEPS, a[1] + ((b[1] - a[1]) * s) / LINE_STEPS];
-      // Points behind the camera project with a flipped sign: drop them rather than draw across the picture.
-      const w = toImage[6] * f[0] + toImage[7] * f[1] + toImage[8];
-      const p = w * front > 0 ? apply(toImage, f) : null;
-      const cur = p && inView(p) ? p : null;
-      if (prev && cur) out.push([round(prev), round(cur)]);
-      prev = cur;
-    }
-  }
-  return out;
-}
-
-/**
- * Where the mapping puts each of the field's marks in the frame (normalized), for the marks in the picture:
- * "Adjust here" starts an anchor with them placed, so the coach drags only the one that is off its cone.
- */
-export function projectLandmarks(mapping: FrameMapping, field: FieldSpec): AnchorPoint[] {
-  const toImage = invert(mapping.homography);
-  const centre = apply(mapping.homography, [0.5, 0.5]);
-  if (!toImage || !centre) return [];
-  const front = Math.sign(toImage[6] * centre[0] + toImage[7] * centre[1] + toImage[8]);
-  const out: AnchorPoint[] = [];
-  for (const l of landmarks(field)) {
-    const w = toImage[6] * l.at[0] + toImage[7] * l.at[1] + toImage[8];
-    const p = w * front > 0 ? apply(toImage, l.at) : null;
-    if (p && p[0] >= 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1) out.push({ landmark: l.id, image: round(p) });
-  }
-  return out;
-}
-
-const round = ([x, y]: Vec2): Vec2 => [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4];

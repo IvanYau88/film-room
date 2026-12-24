@@ -24,7 +24,9 @@ import { MAX_CLIP_STROKES, type Stroke } from "@/pen/strokes";
 import { clipsFingerprint } from "@/summary/fingerprint";
 import { carriedHidden, carryNames, sameTracking } from "@/tracking/carry";
 import { readChunk, type PreparedRun } from "@/tracking/import";
-import { planLabel, type TrackEnds, type TrackLabel } from "@/tracking/labels";
+import { isPacked, packFrames, unpackFrames, type PackedChunk } from "@/tracking/packed-frames";
+import { shirtGroups, type ShirtGroupInfo } from "@/tracking/game-setup";
+import { planLabel, type TrackEnds, type TrackLabel, type TrackSpan } from "@/tracking/labels";
 import { anchorField, checkAnchor, type FieldAnchor, type FieldId, type Mat3, type PitchSize, type VenueMatch } from "@/tracking/field";
 import { toFileTime, type AppearanceLinks, type TrackingDiscFlight, type TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
@@ -117,6 +119,8 @@ function isUniqueViolation(error: unknown): boolean {
 
 /** Chunks are inserted a few at a time: a 60-minute game is about 360 chunks of 30 to 60 kB. */
 const CHUNK_INSERT_BATCH = 20;
+/** The stored chunks that overlap fromT to toT (file time). */
+const chunksBetween = (fromT: number, toT: number) => and(gt(trackingChunks.endT, fromT), lte(trackingChunks.startT, toT))!;
 /** Thumbnails are a few KB each. */
 const THUMB_INSERT_BATCH = 200;
 
@@ -187,8 +191,23 @@ const toRunInfo = (r: RunInfoRow, summary: RunSummary): TrackingRunInfo => ({
 const RUN_CACHE_SIZE = 10;
 const tracksCache = new Map<string, Promise<TrackEnds[]>>();
 const headerCache = new Map<string, Promise<Record<string, unknown>>>();
+const flightsCache = new Map<string, Promise<TrackingDiscFlight[]>>();
+const shirtsCache = new Map<string, Promise<ShirtGroupInfo[]>>();
+const spansCache = new Map<string, Promise<TrackSpan[]>>();
+/** Spans are small, and the film list asks for every film's. */
+const SPANS_CACHE_SIZE = 100;
+type ChunkWindow = { index: number; startT: number; endT: number };
+const windowsCache = new Map<string, Promise<ChunkWindow[]>>();
+/**
+ * Packed chunks as stored, by run and index: while a film plays, each request reads nearly the same minutes of camera
+ * motion as the one before. A stored chunk never changes, and a new import is a new run.
+ */
+type PackedParts = { motion: Buffer | null; boxes: Buffer | null };
+const partsCache = new Map<string, PackedParts>();
+/** About four hours of film, some 25 MB. */
+const PARTS_CACHE_SIZE = 1500;
 
-function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>, keep = RUN_CACHE_SIZE): Promise<T> {
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
@@ -198,7 +217,7 @@ function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Prom
   const value = load();
   cache.set(key, value);
   value.catch(() => cache.delete(key));
-  while (cache.size > RUN_CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  while (cache.size > keep) cache.delete(cache.keys().next().value!);
   return value;
 }
 
@@ -313,6 +332,8 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
         startT: c.startT,
         endT: c.endT,
         data: c.data,
+        motion: c.motion,
+        boxes: c.boxes,
       })),
     );
   }
@@ -455,6 +476,28 @@ const toClip = (r: ClipRow, playerIds: string[]): Clip => ({
 });
 
 export function createRepo(db: Db) {
+  /** Pack and store chunks of a run imported before chunks were packed (or packed by older code), a few at a time. */
+  async function packChunks(runId: string, indexes: number[]): Promise<Map<number, PackedChunk>> {
+    const out = new Map<number, PackedChunk>();
+    for (let i = 0; i < indexes.length; i += CHUNK_INSERT_BATCH) {
+      const rows = await db
+        // The scripts in `scripts/eval/` read the live database in read-only transactions: nothing is stored there.
+        .select({ index: trackingChunks.index, data: trackingChunks.data, readOnly: sql<boolean>`current_setting('transaction_read_only') = 'on'` })
+        .from(trackingChunks)
+        .where(and(eq(trackingChunks.runId, runId), inArray(trackingChunks.index, indexes.slice(i, i + CHUNK_INSERT_BATCH))));
+      if (!rows.length) continue;
+      const packed = rows.map((r) => [r.index, packFrames(readChunk(r.data))] as const);
+      for (const [index, chunk] of packed) out.set(index, chunk);
+      if (rows[0]!.readOnly) continue;
+      const list = packed.map(([index, c]) => sql`(${index}::integer, ${c.motion}::bytea, ${c.boxes}::bytea)`);
+      await db.execute(sql`
+        update ${trackingChunks} set motion = made.motion, boxes = made.boxes
+        from (values ${sql.join(list, sql`, `)}) as made (idx, motion, boxes)
+        where ${trackingChunks.runId} = ${runId} and ${trackingChunks.index} = made.idx`);
+    }
+    return out;
+  }
+
   /** Work out and store the summary of a run imported before `tracking_runs.summary` existed. */
   async function fillSummary(runId: string): Promise<RunSummary> {
     const [row] = await db
@@ -746,12 +789,44 @@ export function createRepo(db: Db) {
       return row ? toRunInfo(row, row.summary ?? (await fillSummary(row.id))) : null;
     },
 
+    /** Every tracked film's run. */
+    async listTrackingRuns(): Promise<{ filmId: string; run: TrackingRunInfo }[]> {
+      const rows = await db.select({ ...runInfoColumns, filmId: trackingRuns.filmId }).from(trackingRuns);
+      return Promise.all(rows.map(async (row) => ({ filmId: row.filmId, run: toRunInfo(row, row.summary ?? (await fillSummary(row.id))) })));
+    },
+
     /** The worker's header as stored with the run (`tracking_runs.header`). */
     async getTrackingHeader(runId: string): Promise<Record<string, unknown>> {
       return cached(headerCache, runId, async () => {
         const [row] = await db.select({ header: trackingRuns.header }).from(trackingRuns).where(eq(trackingRuns.id, runId));
         return row?.header ?? {};
       });
+    },
+
+    /** The two shirt groups (`shirtGroups`), without loading the header, which holds every track's looks. */
+    async getShirtGroups(runId: string): Promise<ShirtGroupInfo[]> {
+      return cached(shirtsCache, runId, async () => {
+        const [row] = await db
+          .select({ teams: sql<unknown[]>`jsonb_path_query_array(${trackingRuns.header}, '$.tracks[*].team')` })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId));
+        return shirtGroups({ tracks: (row?.teams ?? []).map((team) => ({ team })) });
+      });
+    },
+
+    /** Each track's times and shirt, in the order of `getTrackEnds` but without its looks (a megabyte on a 30-minute film). */
+    async getTrackSpans(runId: string): Promise<TrackSpan[]> {
+      return cached(spansCache, runId, async () => {
+        const [row] = await db
+          .select({
+            spans: sql<TrackSpan[] | null>`(
+              select jsonb_agg(jsonb_build_object('trackId', t->'trackId', 'firstT', t->'firstT', 'lastT', t->'lastT', 'team', t->'team') order by n)
+              from jsonb_array_elements(${trackingRuns.tracks}) with ordinality as e(t, n))`,
+          })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId));
+        return row?.spans ?? [];
+      }, SPANS_CACHE_SIZE);
     },
 
     async getTrackEnds(runId: string): Promise<TrackEnds[]> {
@@ -848,17 +923,22 @@ export function createRepo(db: Db) {
       picks: Record<string, number | { playerId: string }>;
       receiverPicks: Record<string, string | null>;
     }> {
-      const [row] = await db
-        .select({
-          header: trackingRuns.header,
-          drafted: trackingRuns.draftedFlights,
-          picks: trackingRuns.throwerPicks,
-          receiverPicks: trackingRuns.receiverPicks,
-        })
-        .from(trackingRuns)
-        .where(eq(trackingRuns.id, runId));
+      // Only the flights are read out of the header, which holds every track's looks too (megabytes on a game).
+      const [flights, [row]] = await Promise.all([
+        cached(flightsCache, runId, async () => {
+          const [found] = await db
+            .select({ flights: sql<TrackingDiscFlight[] | null>`${trackingRuns.header}->'disc'->'flights'` })
+            .from(trackingRuns)
+            .where(eq(trackingRuns.id, runId));
+          return found?.flights ?? [];
+        }),
+        db
+          .select({ drafted: trackingRuns.draftedFlights, picks: trackingRuns.throwerPicks, receiverPicks: trackingRuns.receiverPicks })
+          .from(trackingRuns)
+          .where(eq(trackingRuns.id, runId)),
+      ]);
       return row
-        ? { flights: discFlights(row.header), drafted: row.drafted, picks: row.picks, receiverPicks: row.receiverPicks }
+        ? { flights, drafted: row.drafted, picks: row.picks, receiverPicks: row.receiverPicks }
         : { flights: [], drafted: [], picks: {}, receiverPicks: {} };
     },
 
@@ -1355,14 +1435,70 @@ export function createRepo(db: Db) {
       });
     },
 
-    /** Frames with fromT <= t <= toT (file time), read from only the chunks that overlap. */
-    async trackingFrames(runId: string, fromT: number, toT: number): Promise<TrackingFrame[]> {
+    /**
+     * Frames with fromT <= t <= toT (file time) from the packed chunks that overlap (`packed-frames.ts`), without
+     * outlines (`outlinedFrames` has them). With `boxes`, people are read only for the chunks that overlap that
+     * stretch of it (null: none): frames elsewhere come with their time and camera motion alone.
+     */
+    async trackingFrames(runId: string, fromT: number, toT: number, boxes: readonly [number, number] | null = [fromT, toT]): Promise<TrackingFrame[]> {
+      const windows = await cached(windowsCache, runId, () =>
+        db
+          .select({ index: trackingChunks.index, startT: trackingChunks.startT, endT: trackingChunks.endT })
+          .from(trackingChunks)
+          .where(eq(trackingChunks.runId, runId))
+          .orderBy(asc(trackingChunks.index)),
+      );
+      const overlaps = (w: ChunkWindow, from: number, to: number) => w.endT > from && w.startT <= to;
+      const read = windows
+        .filter((w) => overlaps(w, fromT, toT))
+        .map((w) => ({ index: w.index, people: boxes !== null && overlaps(w, ...boxes), parts: partsCache.get(`${runId}:${w.index}`) ?? { motion: null, boxes: null } }));
+      const lacking = (r: (typeof read)[number]) => !isPacked(r.parts.motion) || (r.people && !isPacked(r.parts.boxes));
+
+      const ask = read.filter(lacking);
+      if (ask.length) {
+        const only = (part: typeof trackingChunks.motion | typeof trackingChunks.boxes, of: typeof ask) =>
+          sql<Buffer | null>`case when ${of.length ? inArray(trackingChunks.index, of.map((r) => r.index)) : sql`false`} then ${part} end`.mapWith(part);
+        const rows = await db
+          .select({
+            index: trackingChunks.index,
+            motion: only(trackingChunks.motion, ask.filter((r) => !isPacked(r.parts.motion))),
+            boxes: only(trackingChunks.boxes, ask.filter((r) => r.people && !isPacked(r.parts.boxes))),
+          })
+          .from(trackingChunks)
+          .where(and(eq(trackingChunks.runId, runId), inArray(trackingChunks.index, ask.map((r) => r.index))));
+        const found = new Map(rows.map((r) => [r.index, r]));
+        for (const r of ask) r.parts = { motion: found.get(r.index)?.motion ?? r.parts.motion, boxes: found.get(r.index)?.boxes ?? r.parts.boxes };
+        const packed = await packChunks(runId, ask.filter(lacking).map((r) => r.index));
+        for (const r of ask) {
+          r.parts = packed.get(r.index) ?? r.parts;
+          partsCache.delete(`${runId}:${r.index}`);
+          partsCache.set(`${runId}:${r.index}`, r.parts);
+        }
+        while (partsCache.size > PARTS_CACHE_SIZE) partsCache.delete(partsCache.keys().next().value!);
+      }
+      return read
+        .flatMap(({ people, parts }) => (isPacked(parts.motion) ? unpackFrames(parts.motion, people ? parts.boxes : null) : []))
+        .filter((f) => f.t >= fromT && f.t <= toT);
+    },
+
+    /** Frames with fromT <= t <= toT (file time) as the worker wrote them, outlines included. */
+    async outlinedFrames(runId: string, fromT: number, toT: number): Promise<TrackingFrame[]> {
       const rows = await db
         .select({ data: trackingChunks.data })
         .from(trackingChunks)
-        .where(and(eq(trackingChunks.runId, runId), gt(trackingChunks.endT, fromT), lte(trackingChunks.startT, toT)))
+        .where(and(eq(trackingChunks.runId, runId), chunksBetween(fromT, toT)))
         .orderBy(asc(trackingChunks.index));
       return rows.flatMap((r) => readChunk(r.data)).filter((f) => f.t >= fromT && f.t <= toT);
+    },
+
+    /** The run's off-field tracks as last worked out, with the key of what they were worked out from (`loadOffField`). */
+    async getOffField(runId: string): Promise<{ key: string | null; tracks: number[] | null }> {
+      const [row] = await db.select({ key: trackingRuns.offFieldKey, tracks: trackingRuns.offField }).from(trackingRuns).where(eq(trackingRuns.id, runId));
+      return row ?? { key: null, tracks: null };
+    },
+
+    async saveOffField(runId: string, key: string, tracks: number[]): Promise<void> {
+      await db.update(trackingRuns).set({ offFieldKey: key, offField: tracks }).where(eq(trackingRuns.id, runId));
     },
 
     async listSections(filmId: string): Promise<Section[]> {

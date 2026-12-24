@@ -470,7 +470,10 @@ export const trackingChunkSchema = z.object({
 
 export type TrackingBox = z.infer<typeof boxSchema>;
 export type TrackingDetection = z.infer<typeof detectionSchema>;
-export type TrackingFrame = z.infer<typeof frameSchema>;
+type WorkerFrame = z.infer<typeof frameSchema>;
+type WorkerDet = WorkerFrame["dets"][number];
+/** A frame as the app reads it: `i`, `conf` and `outline` are only on one read from the worker's own JSON (`packed-frames.ts`). */
+export type TrackingFrame = Omit<WorkerFrame, "i" | "dets"> & { i?: number; dets: (Omit<WorkerDet, "conf"> & { conf?: WorkerDet["conf"] })[] };
 export type TrackingTrack = z.infer<typeof trackSchema>;
 export type TrackingDocument = z.infer<typeof trackingDocumentSchema>;
 export type TrackingHeader = z.infer<typeof trackingHeaderSchema>;
@@ -513,9 +516,9 @@ function formatIssues(error: z.ZodError): string[] {
 }
 
 /** Frame-level invariants zod cannot express: order, known track IDs, boxes inside the frame. */
-function frameIssues(frames: TrackingFrame[], trackIds: Set<number> | null): string[] {
+function frameIssues(frames: WorkerFrame[], trackIds: Set<number> | null): string[] {
   const issues: string[] = [];
-  let prev: TrackingFrame | undefined;
+  let prev: WorkerFrame | undefined;
   for (const [n, frame] of frames.entries()) {
     if (prev && !(frame.t > prev.t && frame.i > prev.i)) {
       issues.push(`frames.${n}: frames must be in strictly increasing order of i and t`);

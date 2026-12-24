@@ -11,7 +11,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const run = await trackedRun(repo, id);
   const offset = run.youtubeOffsetSec;
-  const [tracks, labels] = await Promise.all([repo.getTrackEnds(run.id), repo.listTrackLabels(run.id)]);
+  const [tracks, labels] = await Promise.all([repo.getTrackSpans(run.id), repo.listTrackLabels(run.id)]);
   const { teamShirt, flagged } = wrongShirts(tracks, labels, new Set(run.hiddenTracks));
   return NextResponse.json({
     teamShirt,

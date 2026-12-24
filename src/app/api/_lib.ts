@@ -18,14 +18,14 @@ export type Ctx<P extends string = "id"> = { params: Promise<Record<P, string>> 
 
 /**
  * ?from and ?to of a request in YouTube seconds, at most `maxSec` apart. A missing one is an error rather than
- * 0, so a request cut short never reads the film from its start. A window of exactly `maxSec` from a fractional
- * start can come out a rounding error longer, and is let through.
+ * 0, so a request cut short never reads the film from its start. Compared as `from + maxSec`, the sum the panels
+ * do, because `to - from` can round to just over `maxSec`.
  */
 export function secondsWindow(req: Request, maxSec: number): { from: number; to: number } {
   const url = new URL(req.url);
   const from = Number(url.searchParams.get("from") ?? NaN);
   const to = Number(url.searchParams.get("to") ?? NaN);
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > maxSec + 1e-6) {
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to > from + maxSec) {
     throw new HttpError(400, `from and to must be seconds, at most ${maxSec} apart`);
   }
   return { from, to };
@@ -89,6 +89,8 @@ export function route<A extends unknown[]>(handler: (...args: A) => Promise<Resp
       if (error instanceof LlmConfigError) return NextResponse.json({ error: error.message }, { status: 503 });
       if (isPgError(error, "23505")) return NextResponse.json({ error: "That already exists" }, { status: 409 });
       if (isPgError(error, "23503")) return NextResponse.json({ error: "Refers to something that does not exist" }, { status: 400 });
+      // An id in the address that is not a uuid.
+      if (isPgError(error, "22P02")) return NextResponse.json({ error: "Not found" }, { status: 404 });
       console.error(error);
       return NextResponse.json({ error: "Something went wrong" }, { status: 500 });
     }

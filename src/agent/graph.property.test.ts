@@ -39,8 +39,9 @@ describe("names the coach says", () => {
         const verbatim = roster.filter((p) => text.split(/\s+/).map(normalizeName).includes(normalizeName(p.name)));
         const expected = new Set([...mentions.flatMap((m) => (exactIn(m).length === 1 ? [exactIn(m)[0]!.id] : [])), ...verbatim.map((p) => p.id)]);
         expect(new Set(playerIds)).toEqual(expected);
-        // Every mention that was not applied is surfaced, with why.
-        expect(unresolved.map((u) => u.mention)).toEqual(mentions.filter((m) => exactIn(m).length !== 1));
+        // Every mention that was not applied is surfaced, with why; the same name said again is asked about once.
+        const once = mentions.filter((m, k) => mentions.findIndex((o) => normalizeName(o) === normalizeName(m)) === k);
+        expect(unresolved.map((u) => u.mention)).toEqual(once.filter((m) => exactIn(m).length !== 1));
         for (const u of unresolved) {
           if (u.reason === "near") expect(u.candidateIds).toHaveLength(1);
           if (u.reason === "unknown") expect(u.candidateIds).toEqual([]);

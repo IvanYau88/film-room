@@ -109,7 +109,7 @@ describe("hiding everyone in an area", () => {
 });
 
 describe("the Goals panel reading the throws", () => {
-  // Was a counterexample: in floating point (start + 300) - start can come out above 300, which the route refuses.
+  // Was a counterexample: in floating point (start + 300) - start can come out above 300, which the route refused.
   // Minimal: a 900 s tracked film with the sync offset at 0.2 s asked for 285.2 to 585.2 s, 300.00000000000006 s
   // long, and "Find goals" stopped there.
   it("reads every window the panel asks for", async () => {

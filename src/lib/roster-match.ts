@@ -67,7 +67,9 @@ export function matchName<P extends RosterEntry>(mention: string, roster: readon
   const forms = mentionForms(mention);
   if (forms.length === 0) return { status: "unknown", mention };
 
-  const exact = roster.filter((p) => forms.includes(normalizeName(p.name)));
+  // The whole mention first: "Mary Kate" is not also Mary.
+  const whole = roster.filter((p) => normalizeName(p.name) === normalizeName(mention));
+  const exact = whole.length > 0 ? whole : roster.filter((p) => forms.includes(normalizeName(p.name)));
   if (exact.length === 1) return { status: "resolved", mention, player: exact[0]!, kind: "exact" };
   if (exact.length > 1) return { status: "ambiguous", mention, candidates: exact };
 
@@ -88,10 +90,33 @@ export function matchName<P extends RosterEntry>(mention: string, roster: readon
 }
 
 /**
- * Roster names spoken verbatim in free text. Exact only: fuzzy matching every
- * word would turn "bar" into Bart.
+ * Roster names spoken verbatim in free text, the longest first where one is inside
+ * another ("Mary Kate" is not also Mary). Exact only: fuzzy matching every word would
+ * turn "bar" into Bart. Compared word by word, as joined letters would turn "is a" into Isa.
  */
 export function findExactMentions<P extends RosterEntry>(text: string, roster: readonly P[]): P[] {
-  const tokens = new Set(text.split(/\s+/).map(normalizeName).filter(Boolean));
-  return roster.filter((p) => tokens.has(normalizeName(p.name)));
+  const spoken = text.split(/\s+/);
+  const tokens = spoken.map(normalizeName);
+  // "Mary-Kate" may be written as one word or as two.
+  const names = roster.flatMap((player) =>
+    [[player.name], player.name.split(/\s+/), player.name.split(/[\s-]+/)]
+      .map((words) => words.map(normalizeName).filter(Boolean))
+      .filter((words) => words.length > 0)
+      .map((words) => ({ player, words })),
+  );
+  const found = new Set<P>();
+  for (let i = 0; i < tokens.length; ) {
+    const here = names.filter(({ words }) =>
+      words.every(
+        (word, j) =>
+          word === tokens[i + j] &&
+          // Punctuation inside the run means two players: "from Mary. Kate was late".
+          (j === words.length - 1 || /[\p{L}\p{M}]$/u.test(spoken[i + j]!)),
+      ),
+    );
+    const longest = Math.max(1, ...here.map((n) => n.words.length));
+    for (const { player, words } of here) if (words.length === longest) found.add(player);
+    i += longest;
+  }
+  return roster.filter((p) => found.has(p));
 }

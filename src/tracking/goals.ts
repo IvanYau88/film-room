@@ -154,8 +154,7 @@ export function prefillGoal(throws: readonly Throw[], atSec: number): { scorerId
 export function goalWindows(from: number, to: number, size = 300, overlap = 15): { start: number; end: number }[] {
   const out: { start: number; end: number }[] = [];
   for (let start = from; start < to; ) {
-    // Ends on whole seconds: from a fractional start, start + size can round to just over the route's limit.
-    const end = Math.min(to, Math.floor(start) + size);
+    const end = Math.min(to, start + size);
     out.push({ start, end });
     if (end >= to) break;
     start = end - overlap;

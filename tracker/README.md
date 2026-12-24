@@ -983,6 +983,7 @@ TRACKER_TEST_ML=1 tracker/scripts/uv.sh run pytest -m ml   # ONNX vs PyTorch par
 ```
 
 The tests use a fake, content-driven detector on synthetic videos, so they need neither the GPU nor PyTorch.
+`tests/test_property_*.py` check rules on generated inputs; `docs/tracker-invariants.md` lists the rules, what relies on each and how far it was checked.
 
 ### Several films in one rented session
 

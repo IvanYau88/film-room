@@ -128,7 +128,7 @@ def create_app(service: TrackerService, run_doctor: bool = True) -> FastAPI:
             raise HTTPException(
                 status_code=422, detail=e.errors(include_url=False, include_context=False)
             ) from e
-        safe = _SAFE_NAME.sub("_", Path(filename).name).strip() or "upload.mp4"
+        safe = _SAFE_NAME.sub("_", Path(filename).name).strip(" .") or "upload.mp4"
         job_id = new_job_id()
         dest_dir = service.upload_dir(job_id)
         dest_dir.mkdir(parents=True, exist_ok=True)

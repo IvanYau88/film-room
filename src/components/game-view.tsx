@@ -7,6 +7,7 @@ import { useLoad } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { runningScore, type FilmGoal } from "@/lib/goals";
 import { PlaybackClock } from "@/lib/playback-clock";
+import { dropFarWindows, onEnterWindow } from "@/lib/playback-windows";
 import type { Section } from "@/lib/sections";
 import { filmTeams } from "@/lib/teams";
 import type { Film, Player } from "@/lib/types";
@@ -79,28 +80,21 @@ export function GameRings({ filmId, run, roster, player, throws, version, chosen
         .then(({ runId, overlay, ...live }) => {
           if (ctrl.signal.aborted || runId !== run.id) return;
           got.set(start, { frames: unpackOverlayFrames(overlay), live });
-          for (const k of [...got.keys()].sort((a, b) => Math.abs(a - at) - Math.abs(b - at)).slice(KEEP_WINDOWS)) {
-            got.delete(k);
-            asked.delete(k);
-          }
+          for (const k of dropFarWindows(got, playing, KEEP_WINDOWS)) asked.delete(k);
           setLoaded({ key, windows: new Map(got) });
         })
         // Nothing is drawn for a stretch that did not load; coming back to it asks again.
         .catch(() => asked.delete(start));
     };
-    let at = NaN;
+    const enter = onEnterWindow(WINDOW_SEC, want);
+    let playing = 0;
     return {
       frame: (ms) => {
         const p = player.current;
         if (!p) return;
         clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
         const now = clock.timeAt(ms);
-        const start = Math.floor(now / WINDOW_SEC) * WINDOW_SEC;
-        if (start !== at) {
-          at = start;
-          want(start);
-          want(start + WINDOW_SEC);
-        }
+        playing = enter(now);
         if (ms - lastDraw < 1000 / DRAW_HZ) return;
         lastDraw = ms;
         setT(now);

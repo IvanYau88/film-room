@@ -23,10 +23,18 @@ describe("api", () => {
     await expect(api("/x")).rejects.toMatchObject({ name: "TimeoutError" });
   });
 
+  it("says the site could not be reached in plain words, and keeps an abort an abort", async () => {
+    const failing = (e: unknown) => vi.stubGlobal("fetch", vi.fn(() => Promise.reject(e)));
+    failing(new TypeError("Failed to fetch"));
+    await expect(api("/x")).rejects.toThrow("Could not reach Film Room. Check your connection and try again");
+    failing(new DOMException("The user aborted a request.", "AbortError"));
+    await expect(api("/x")).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("carries the server's message on an error, or a generic one when the body is not JSON", async () => {
     respond(JSON.stringify({ error: "Clip not found" }), 404);
     await expect(api("/x")).rejects.toThrow("Clip not found");
     respond("<html>Bad gateway</html>", 502);
-    await expect(api("/x")).rejects.toThrow("Request failed (502)");
+    await expect(api("/x")).rejects.toThrow(/^Something went wrong$/);
   });
 });
