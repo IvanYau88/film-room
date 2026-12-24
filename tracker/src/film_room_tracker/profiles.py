@@ -6,6 +6,7 @@ height and scale with the real frame height, so one profile covers 1080p and 4K 
 
 from __future__ import annotations
 
+import logging
 import math
 import tomllib
 from pathlib import Path
@@ -13,8 +14,22 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+log = logging.getLogger(__name__)
+
 BUILTIN_PROFILES_DIR = Path(__file__).resolve().parent / "footage_profiles"
-DEFAULT_PROFILE = "drone-night"
+# Not a file: `load_profile` looks at the film and takes the day or the night profile.
+AUTO_PROFILE = "auto"
+DEFAULT_PROFILE = AUTO_PROFILE
+NIGHT_PROFILE = "drone-night"
+DAY_PROFILE = "drone-day"
+# A night film is lit for the field only, so part of the picture (sky, unlit grass) is close to black.
+# Share of pixels darker than DARK_LUMA, median over the sampled frames: 0.23 on the 10-28 night practice,
+# 0.95 on a clip of the 11-9 one, 0.04 on a daylight game (0.06 in its darkest frame). A night film with no
+# dark part in view counts as day, the safer mistake: the night rules hide real players in daylight, the
+# day ones only leave the bench showing.
+DARK_LUMA = 40
+NIGHT_MIN_DARK_SHARE = 0.1
+SAMPLED_FRAMES = 16
 
 
 class _Strict(BaseModel):
@@ -406,8 +421,40 @@ def list_profiles(extra_dir: Path | None = None) -> list[str]:
     return sorted(names)
 
 
-def load_profile(name_or_path: str, extra_dir: Path | None = None) -> FootageProfile:
-    """Load a profile by name (searched in extra_dir, then the built-in folder) or by file path."""
+def day_or_night(video: Path) -> str:
+    """The profile that fits the film's light, from frames spread over the whole film."""
+    import av
+    import numpy as np
+
+    from film_room_tracker.video import iter_windows, probe
+
+    try:
+        info = probe(video)
+        starts = [info.duration_sec * (k + 0.5) / SAMPLED_FRAMES for k in range(SAMPLED_FRAMES)]
+        shares = [
+            float((rgb[::4, ::4].mean(axis=2) < DARK_LUMA).mean())
+            for _, _, rgb in iter_windows(video, [(t, t + 1 / info.fps) for t in starts])
+        ]
+    except (av.error.FFmpegError, ValueError) as e:
+        # Tracking opens the same file next and reports what is wrong with it.
+        log.warning("could not look at %s to tell day from night: %s", video.name, e)
+        shares = []
+    dark = float(np.median(shares)) if shares else 0.0
+    name = NIGHT_PROFILE if dark >= NIGHT_MIN_DARK_SHARE else DAY_PROFILE
+    log.info("%s: %.0f%% of the picture is dark, using the %s profile", video.name, dark * 100, name)
+    return name
+
+
+def load_profile(
+    name_or_path: str, extra_dir: Path | None = None, video: Path | None = None
+) -> FootageProfile:
+    """Load a profile by name (searched in extra_dir, then the built-in folder) or by file path.
+
+    "auto" picks the day or the night profile from `video`; with no one film to look at (training on
+    several) it is the night one. The two differ only in the off-field rules, which only tracking uses.
+    """
+    if name_or_path == AUTO_PROFILE:
+        name_or_path = day_or_night(video) if video else NIGHT_PROFILE
     candidate = Path(name_or_path)
     if candidate.suffix == ".toml" and candidate.is_file():
         path = candidate

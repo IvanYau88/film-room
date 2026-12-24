@@ -114,7 +114,9 @@ class TrackerService:
 
     def submit(self, source: Path, options: SubmitOptions, job_id: str | None = None) -> Job:
         s = self.settings
-        profile = load_profile(options.profile or s.profile, s.profiles_dir).with_overrides(options.overrides)
+        profile = load_profile(options.profile or s.profile, s.profiles_dir, source).with_overrides(
+            options.overrides
+        )
         job_id = job_id or new_job_id()
         spec = PipelineSpec(
             job_id=job_id,
