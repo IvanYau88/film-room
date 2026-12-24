@@ -311,8 +311,11 @@ Measured on the CPU on one sunny 7 v 7 game with white sidelines, two shots, 2 m
 | First shot, with the line rule | 1 of 27 | 6.1% | 0 of 18 |
 | Second shot (82 s), before | 142 of 142 | 100% | 0 of 24 |
 | Second shot, with the line rule | 5 of 142 | 4.3% | 0 of 24 |
+| Another minute of the same game, not looked at before | 10 of 63 | 9.7% | 0 of 48 |
 
-The rule was made while looking at both shots, so neither is a fair test of it, and no other daylight game has been measured.
+The rule was made while looking at the first two shots, so neither is a fair test of it.
+The last row is: the finished rule, run once with the detector on 3:05 to 4:05, then labelled by eye from stills.
+It is still the same field, light and drone, and no other daylight game has been measured.
 Its first version, before the check for lines that meet, gave the same numbers on both shots without any limit having been tuned.
 That check and the 8 s came from cutting the same 2 minutes into short pieces, as if the film were edited: in pieces of 16 to 60 s no player was hidden and 9% to 19% of the off-field time was still shown.
 In pieces of 12 s, 2 of 28 hid the players standing in the end zone, so a film of very short shots can hide a few.
