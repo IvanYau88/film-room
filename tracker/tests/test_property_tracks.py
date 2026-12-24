@@ -16,7 +16,7 @@ import pytest
 
 from film_room_tracker import appearance, field_filter, teams
 from film_room_tracker.appearance import Looks
-from film_room_tracker.crossings import split_swaps
+from film_room_tracker.crossings import split_swaps, undo_swaps
 from film_room_tracker.postprocess import (
     OffField,
     RawTrack,
@@ -245,6 +245,22 @@ def test_both_tracks_are_cut_where_two_players_swapped(rng: np.random.Generator)
                 c[0] for t, c in zip(tr.color_t, tr.colors, strict=True) if abs(t * FPS / STEP - meet) > 4
             ]
             assert len(set(shirts)) == 1
+
+
+@pytest.mark.parametrize("later", [(0, 1), (0, 2), (1, 2)], ids=["same-two", "first-third", "second-third"])
+@holds_for(20)
+def test_different_shirts_that_swap_twice_are_swapped_back_twice(
+    rng: np.random.Generator, later: tuple[int, int]
+) -> None:
+    first = int(rng.integers(50, 70))
+    second = first + int(rng.integers(100, 130))
+    before = crossing_people(rng, [(first, 0, 1, True), (second, *later, True)])
+    after, undone = undo_swaps(copy.deepcopy(before))
+    check_tracks(after)
+    assert boxes_of(after) == boxes_of(before)
+    assert undone == 2
+    for tr in after:
+        assert len({c[0] for c in tr.colors}) == 1
 
 
 @pytest.mark.xfail(

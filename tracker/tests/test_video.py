@@ -128,3 +128,26 @@ def test_rotated_files_decode_upright(
     ys, xs = np.nonzero(frame.rgb.max(axis=2) >= 96)
     found = (xs.min(), ys.min(), xs.max() + 1 - xs.min(), ys.max() + 1 - ys.min())
     assert found == pytest.approx(box, abs=2)
+
+
+def test_a_frame_stamped_before_the_one_before_it_keeps_its_place(tmp_path: Path) -> None:
+    """Regression: YouTube's segmented downloads stamp one frame of every segment with the segment's start,
+    so time ran backwards there and the disc finder divided by zero."""
+    path = tmp_path / "segments.mp4"
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=30)
+        stream.width, stream.height, stream.pix_fmt = 64, 64, "yuv420p"
+        stream.options = {"preset": "ultrafast", "g": "30"}
+        packets = []
+        for k in range(60):
+            packets += stream.encode(
+                av.VideoFrame.from_ndarray(np.full((64, 64, 3), k * 4, np.uint8), "rgb24")
+            )
+        for k, packet in enumerate(packets + stream.encode()):
+            packet.dts = packet.pts - 10 * int(1 / 30 / packet.time_base)
+            if k % 30 == 4:
+                packet.pts -= 4 * int(1 / 30 / packet.time_base)
+            out.mux(packet)
+    want = [k / 30 for k in range(60)]
+    assert [f.t for f in iter_frames(path)] == pytest.approx(want, abs=1e-3)
+    assert [t for _n, t, _rgb in iter_windows(path, [(0.95, 1.31)])] == pytest.approx(want[29:40], abs=1e-3)

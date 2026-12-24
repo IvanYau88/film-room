@@ -1,4 +1,4 @@
-"""Splitting tracks where two players crossed and their identities probably swapped.
+"""Undoing and splitting identity swaps where two players crossed.
 
 When one player passes in front of another the tracker can hand each ID to the other player. A name the
 coach gives before the crossing then carries on to the wrong person. Here every pair of tracks whose boxes
@@ -8,8 +8,13 @@ crossing. A cut track gets a fresh name suggestion in the app, which is far easi
 name silently carried onto the wrong player.
 
 Only appearance samples the tracker already took (`appearance.Looks`) are used, so no video is read again.
-Swapping the two tails back would be the full fix, but appearance at night is too weak to do that unasked;
-cutting is safe either way.
+These looks are too weak to swap the two tails back on, so there the tracks are only cut.
+
+Two players in clearly different shirts are another matter: a cutter and their defender are the pair that
+crosses most, and light against dark cannot be mistaken. Before anything is stitched, `undo_swaps` compares
+the torso colours before and after each crossing, and where they changed places it gives each track the
+other's boxes from then on. Both players must be seen afterwards: with one of them lost, the other's box
+shows both for a while, and going by that one shirt handed tracks to the wrong player.
 """
 
 from __future__ import annotations
@@ -35,6 +40,13 @@ class CrossingParams:
     look_margin_sec: float = 0.3  # left out next to the crossing, where the boxes still overlap
     min_samples: int = 2  # per track per side
     swap_ratio: float = 0.75  # swapped pairing must fit this much better than the kept one
+    # `undo_swaps`, on torso colours (`RawTrack.colors`):
+    shirt_sec: float = 2.0  # torso samples this far before the crossing and after it
+    shirt_min_samples: int = 5  # per track per side
+    shirt_min_dist: float = (
+        25.0  # CIELAB distance that makes two shirts different (as `shirts.MIN_SEPARATION`)
+    )
+    shirt_ratio: float = 3.0  # after a swap a torso is this many times nearer the other's shirt than its own
 
 
 @dataclass(frozen=True)
@@ -138,6 +150,68 @@ def _split(tr: RawTrack, t: float, new_id: int) -> RawTrack | None:
     )
     tr.obs = head
     return rest
+
+
+def _shirt(tr: RawTrack, t0: float, t1: float, min_samples: int) -> np.ndarray | None:
+    picked = [c for t, c in zip(tr.color_t, tr.colors, strict=True) if t0 <= t <= t1]
+    return np.median(np.stack(picked), axis=0) if len(picked) >= min_samples else None
+
+
+def _swap_time(a: RawTrack, b: RawTrack, c: Crossing, p: CrossingParams) -> float | None:
+    """The last time each track still wore its own shirt, when the two changed places at `c`; else None."""
+    before, after = c.start_t - p.shirt_sec, c.end_t + p.shirt_sec
+    a0, b0 = (_shirt(tr, before, c.start_t, p.shirt_min_samples) for tr in (a, b))
+    if a0 is None or b0 is None or float(np.linalg.norm(a0 - b0)) < p.shirt_min_dist:
+        return None
+
+    def lean(shirt: np.ndarray) -> float:
+        """1 is a's shirt, -1 is b's."""
+        to_a, to_b = float(np.linalg.norm(shirt - a0)), float(np.linalg.norm(shirt - b0))
+        return (to_b - to_a) / (to_a + to_b)
+
+    a1, b1 = (_shirt(tr, c.end_t, after, p.shirt_min_samples) for tr in (a, b))
+    sure = (p.shirt_ratio - 1) / (p.shirt_ratio + 1)
+    if a1 is None or b1 is None or lean(a1) > -sure or lean(b1) < sure:
+        return None
+    votes: dict[float, float] = {}
+    for tr, sign in ((a, 1), (b, -1)):
+        for t, shirt in zip(tr.color_t, tr.colors, strict=True):
+            if before <= t <= after:
+                votes[t] = votes.get(t, 0.0) + sign * lean(shirt)
+    times = sorted(t for t in votes if t >= max(a.first_t, b.first_t))
+    return times[int(np.argmax(np.cumsum([votes[t] for t in times])))]
+
+
+def _swap_tails(a: RawTrack, b: RawTrack, t: float) -> None:
+    """Give each track the other's boxes and samples after time t."""
+    tails = _split(a, t, a.track_id), _split(b, t, b.track_id)
+    for head, tail in ((a, tails[1]), (b, tails[0])):
+        if tail is None:
+            continue
+        head.obs = head.obs + tail.obs
+        head.colors = head.colors + tail.colors
+        head.color_t = head.color_t + tail.color_t
+        looks = Looks(list(head.looks.times), list(head.looks.vectors), list(head.looks.crops))
+        looks.extend(tail.looks)
+        head.looks = looks
+
+
+def undo_swaps(tracks: list[RawTrack], p: CrossingParams | None = None) -> tuple[list[RawTrack], int]:
+    """Swap the tails back at every crossing where two different shirts changed places; also the count."""
+    p = p or CrossingParams()
+    out = [copy.copy(tr) for tr in tracks]
+    # Crossings name tracks as the tracker did; after a swap those boxes sit in the other track.
+    holder = {tr.track_id: tr for tr in out}
+    undone = 0
+    for c in sorted(find_crossings(out, p), key=lambda c: c.end_t):
+        a, b = holder[c.a], holder[c.b]
+        t = _swap_time(a, b, c, p)
+        if t is None:
+            continue
+        _swap_tails(a, b, t)
+        holder[c.a], holder[c.b] = b, a
+        undone += 1
+    return out, undone
 
 
 def split_swaps(tracks: list[RawTrack], p: CrossingParams | None = None) -> tuple[list[RawTrack], int]:
