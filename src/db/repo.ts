@@ -216,7 +216,10 @@ function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Prom
   }
   const value = load();
   cache.set(key, value);
-  value.catch(() => cache.delete(key));
+  value.catch(() => {
+    // Dropped and loaded again in the meantime: the newer load stays.
+    if (cache.get(key) === value) cache.delete(key);
+  });
   while (cache.size > keep) cache.delete(cache.keys().next().value!);
   return value;
 }

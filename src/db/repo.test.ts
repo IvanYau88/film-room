@@ -29,6 +29,25 @@ it("starts analytics at the linked time and rejects updates without a matching r
   expect(await repo.getAnalytics(film.id)).toBeNull();
 });
 
+it("keeps a newer load of a run when an older one, already dropped from the cache, fails", async () => {
+  const loads: { resolve: (rows: unknown[]) => void; reject: (e: Error) => void }[] = [];
+  const db = { select: () => ({ from: () => ({ where: () => new Promise((resolve, reject) => loads.push({ resolve, reject })) }) }) };
+  const slow = createRepo(db as unknown as DbHandle["db"]);
+  const id = randomUUID();
+  const older = slow.getTrackEnds(id);
+  // Enough other runs to push the first one out while it is still loading.
+  for (let k = 0; k < 20; k++) void slow.getTrackEnds(randomUUID());
+  const before = loads.length;
+  const newer = slow.getTrackEnds(id);
+  expect(loads).toHaveLength(before + 1);
+  loads[0]!.reject(new Error("connection lost"));
+  await expect(older).rejects.toThrow("connection lost");
+  loads.slice(1).forEach((l) => l.resolve([{ tracks: [] }]));
+  await newer;
+  await slow.getTrackEnds(id);
+  expect(loads).toHaveLength(before + 1);
+});
+
 describe("roster", () => {
   it("is seeded with the 22 team members, once", async () => {
     const list = await repo.listPlayers();
