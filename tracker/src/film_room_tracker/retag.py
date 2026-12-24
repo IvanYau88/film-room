@@ -3,7 +3,7 @@
 The stray and crowd rules only read the boxes already in the result, so a result tracked before they
 existed (or with other settings) can be tagged again in seconds: the tracks, their IDs and every box stay
 exactly as they were, and only each track's `off_field` and the header's `pipeline.field_filter` change.
-Tags from the ground rule are kept as they are, since that rule reads pixels; the people an older tracker
+Tags from the ground and line rules are kept as they are, since those read pixels; the people an older tracker
 left out entirely (listed in `pipeline.field_filter.excluded`) have no boxes in the result and stay out.
 """
 
@@ -55,15 +55,15 @@ def retag_header(
     video = header["video"]
     old = header["pipeline"].get("field_filter")
     tracks = [dict(t) for t in header["tracks"]]
-    ground_tagged = {
+    pixel_tagged = {
         t["track_id"]
         for t in tracks
-        if (t.get("off_field") or {}).get("reason") == field_filter.REASON_GROUND
+        if (t.get("off_field") or {}).get("reason") in field_filter.PIXEL_REASONS
     }
-    shapes = shapes_from_frames(frames, video["width"], video["height"], ground_tagged)
+    shapes = shapes_from_frames(frames, video["width"], video["height"], pixel_tagged)
     tags = field_filter.geometry_tags(shapes, params)
     for t in tracks:
-        if t["track_id"] in ground_tagged:
+        if t["track_id"] in pixel_tagged:
             continue
         tag = tags.get(t["track_id"])
         if tag is None:
@@ -71,7 +71,8 @@ def retag_header(
         else:
             t["off_field"] = {"reason": tag.reason}
 
-    # The ground rule did not run now: its settings (and the tracks it left out) are the original run's.
+    # The ground and line rules did not run now: their settings (and the tracks left out) are the original
+    # run's.
     ground_ran = old is not None and old.get("ground", True)
     doc = field_filter.to_document(
         field_filter.FieldParams(
@@ -80,6 +81,7 @@ def retag_header(
             old["min_reference_tracks"] if old else params.min_reference_tracks,
             old["min_judged_obs"] if old else params.min_judged_obs,
             ground=ground_ran,
+            line=old is not None and old.get("line", False),
             stray=params.stray,
             crowd=params.crowd,
         ),

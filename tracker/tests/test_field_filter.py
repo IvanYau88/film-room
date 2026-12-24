@@ -149,7 +149,7 @@ def test_the_document_counts_the_tags_and_matches_the_schema() -> None:
     tracks = [*players(), bench]
     tag_off_field(tracks, PARAMS)
     doc = to_document(PARAMS, (t.off_field for t in tracks))
-    assert doc["tagged"] == {"ground": 1, "stray": 0, "crowd": 0}
+    assert doc["tagged"] == {"ground": 1, "line": 0, "stray": 0, "crowd": 0}
     assert doc["excluded"] == []  # a reader from before tags still finds the key
     assert doc["ground"] is True and "stray" not in doc and "crowd" not in doc
 
@@ -239,7 +239,7 @@ def test_the_stray_settings_are_written_in_the_document() -> None:
     tag_off_field(tracks, WITH_STRAYS)
     doc = to_document(WITH_STRAYS, (t.off_field for t in tracks))
     assert doc["stray"] == {"max_sec": 0.0, "max_height_ratio": 0.5, "min_gap_heights": 2.0}
-    assert doc["tagged"] == {"ground": 0, "stray": 1, "crowd": 0}
+    assert doc["tagged"] == {"ground": 0, "line": 0, "stray": 1, "crowd": 0}
     result = json.loads((SCHEMA_FIXTURES / "valid" / "with-field-filter.json").read_text())
     result["pipeline"]["field_filter"] = doc
     output.validate("document", result)
@@ -337,7 +337,7 @@ def test_the_crowd_settings_are_written_in_the_document() -> None:
         "far_max_height_ratio": 1.2,
         "core_heights": 0.0,
     }
-    assert doc["tagged"] == {"ground": 0, "stray": 0, "crowd": 1}
+    assert doc["tagged"] == {"ground": 0, "line": 0, "stray": 0, "crowd": 1}
     result = json.loads((SCHEMA_FIXTURES / "valid" / "with-field-filter.json").read_text())
     result["pipeline"]["field_filter"] = doc
     output.validate("document", result)

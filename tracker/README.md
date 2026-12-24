@@ -245,7 +245,7 @@ Any setting can also be overridden per job, for example `--set tracker.algo=byte
   Measured: 23% on the 10-28 night practice, 95% on a clip of the 11-9 one, 4% on a daylight game (three films; dusk and overcast are untested).
   When in doubt it takes day: that leaves the bench showing, while the night rules in daylight hide real players.
   The result's header names the profile used; `--profile` or `TRACKER_PROFILE` picks one by hand.
-- `drone-day`: the night settings without the ground and crowd rules.
+- `drone-day`: the night settings, with the painted sidelines in place of the ground and crowd rules.
 - `drone-night`: measured on the 10-26 practice file (1920x1080), players 25 to 75 px tall.
 - `drone-night-4k`: the original brief, 4K with players 40 to 100 px tall.
 
@@ -263,12 +263,13 @@ On the whole 10-26 practice this finds 10 cuts, each a real change of flight; th
 ### Off-field people
 
 The detector finds every person, so the bench, the bags, a false detection near the car park and the people on a second lit field are tracked like players and show up when the coach names players.
-The `drone-night` profile suspects them and tags their tracks (`[field]` in the profile, `src/film_room_tracker/field_filter.py`).
+The `drone-night` and `drone-day` profiles suspect them and tag their tracks (`[field]` in the profile, `src/film_room_tracker/field_filter.py`).
 **Nothing is removed.**
 A tagged track stays in the result with all its boxes and an `off_field` reason; the app hides it exactly like a coach's "Not a player" mark and lists it under "Show hidden" with the reason and a Restore button (app README, "Not a player").
-A wrong call costs the coach one click, not a new run, and the rules below are tuned on one venue, so they are suggestions.
+A wrong call costs the coach one click, not a new run, and each rule below is tuned on one venue, so they are suggestions.
 
-Three rules, in this order; a track gets the reason of the first that fits.
+Four rules, in this order; a track gets the reason of the first that fits.
+`drone-night` uses ground, stray and crowd; `drone-day` uses line and stray.
 
 **1. Ground (`ground`, night only).**
 A polygon (`--roi`) is drawn on the screen, so it covers different ground whenever the drone moves, which was about 40% of the 10-26 practice, and a file of several flights would need a new one for each.
@@ -283,11 +284,44 @@ Brightness is compared with the other people in the same frame, so the drone's h
 4. After stitching and dropping short tracks, a track is tagged when it was off the field in at least `max_outside_share` of the frames it was judged in, and was judged in at least `min_judged_obs` frames (boxes filled in across a gap are not judged).
    A player who steps into the dark for a few seconds keeps their track, and so does one who starts on the sideline and then plays.
 
+On 2 minutes of the 10-28 practice (116 tracks labelled by eye) the three night rules hid 7 of 105 players (3.1% of player time) and still showed 5 of 11 people off the field.
+Four of the seven were players near the camera, where the grass is darker than under the lights.
+
 Daylight lights all the grass, and the shadow of a tree or a stand would tag real players, so a day profile must set `ground = false`, as `drone-day` does.
 `drone-day` turns the crowd rule off too: on a daylight game it hid players spread across the field.
-The stray rule stays on.
+The line rule takes their place, and the stray rule stays on.
 
-**2. Stray (`stray`): tiny and far from the players.**
+**2. Line (`line`, day only): past a painted sideline.**
+In daylight the people on the sideline are as bright and as tall as the players, and the painted line between them is what tells them apart (`src/film_room_tracker/sidelines.py`).
+
+1. Twice a second, the long, thin, white lines of the picture are found on a 960 px wide copy, and matched to the ones already known, which are carried along by the recorded camera motion.
+2. A line is a sideline when, over the time it was in view (8 s at least), the middle of the picture stayed on one side of it, at least `min_reference_tracks` people stayed on that side, and the people who crossed it are at most a quarter of those who stayed beyond it.
+   Goal lines and the lines of other sports are crossed all the time.
+3. A goal line that nobody has crossed yet looks the same, but it meets the sidelines, and two sidelines never meet.
+   Of two lines that meet, only the one with clearly better evidence counts, and when that is not clear neither does.
+4. A track is tagged when its feet were past a sideline in at least `max_outside_share` of the moments it was judged, so a player who steps out for a throw keeps their track.
+
+Without painted sidelines, or with camera motion turned off (`camera.enabled = false`), the rule tags nobody.
+
+Measured on the CPU on one sunny 7 v 7 game with white sidelines, two shots, 2 minutes, 211 tracks labelled by eye:
+
+| | Off-field tracks still shown | Off-field track time still shown | Players hidden |
+| --- | --- | --- | --- |
+| First shot (38 s), before | 27 of 27 | 100% | 0 of 18 |
+| First shot, with the line rule | 1 of 27 | 6.1% | 0 of 18 |
+| Second shot (82 s), before | 142 of 142 | 100% | 0 of 24 |
+| Second shot, with the line rule | 5 of 142 | 4.3% | 0 of 24 |
+
+The rule was made while looking at both shots, so neither is a fair test of it, and no other daylight game has been measured.
+Its first version, before the check for lines that meet, gave the same numbers on both shots without any limit having been tuned.
+That check and the 8 s came from cutting the same 2 minutes into short pieces, as if the film were edited: in pieces of 16 to 60 s no player was hidden and 9% to 19% of the off-field time was still shown.
+In pieces of 12 s, 2 of 28 hid the players standing in the end zone, so a film of very short shots can hide a few.
+On the 10-28 night practice, which has no white sidelines, the rule hid no player, but it added nothing to the other rules, so `drone-night` leaves it off.
+
+Its known mistakes: a person past the back line of the end zone, or standing on the sideline itself, is still shown, and so is anybody beside a sideline that was in view for under 8 s.
+It costs about 0.08 s of CPU for each picture it reads, about 0.15 s for each second of film.
+
+**3. Stray (`stray`): tiny and far from the players.**
 A false person far down a lit field stands on lit ground, so the ground rule passes it.
 A track is a stray when both hold:
 
@@ -298,7 +332,7 @@ Until this version it also had to be short-lived (3 s at most), so tiny specks t
 `stray_max_sec` still limits it to short tracks when set above 0; the default 0 puts no limit on how long.
 On the 10-26 practice that removed the limit's 54 extra tracks and no player.
 
-**3. Crowd (`crowd`): small, sitting or far from the others.**
+**4. Crowd (`crowd`): small, sitting or far from the others.**
 Everyone on the field is small and near the others; someone off it is small (far away), or sitting (a short box), or stands well away from the crowd.
 In each frame with at least `min_reference_tracks` people, the crowd's height is the median box height of everyone tracked in it, and its core is the median foot position, refined to the median of the 60% of people nearest it.
 For a track, `hr` is its median box height over the crowd's, and `d` its median distance from the core in crowd heights.
@@ -313,9 +347,9 @@ Its known mistakes: a standing spectator at the players' depth passes, and a pla
 That is a player who stays apart from the crowd (the far edge of a spread, or the one who stays deep), or a player more than a player height from the core who looks small (on the far side of an oblique drone shot) or bends down for much of the track.
 The coach puts such a player back with one click on Restore under "Show hidden".
 
-For all the rules, others are only the tracks that were not tagged by the ground rule, so a bench person does not count as company; filled-in boxes are not judged; a frame with too few people to compare is not judged.
+For the stray and crowd rules, others are only the tracks that were not tagged by the ground or line rule, so a bench person does not count as company; filled-in boxes are not judged; a frame with too few people to compare is not judged.
 A tracker run numbers every track, tagged ones included, and estimates the two shirt colours and hands the disc to the tracks that are not tagged.
-The header lists the settings and a count per reason under `pipeline.field_filter` (`tagged`), and each tagged track carries `off_field: {reason}` (the ground rule adds `outside_share`).
+The header lists the settings and a count per reason under `pipeline.field_filter` (`tagged`), and each tagged track carries `off_field: {reason}` (the ground and line rules add `outside_share`).
 Both are optional in schema v1.
 Results written before this version dropped the people the ground and stray rules found and listed them without boxes under `pipeline.field_filter.excluded`; that list is now always empty, and stays in old headers.
 
@@ -323,6 +357,7 @@ Results written before this version dropped the people the ground and stray rule
 | --- | --- | --- |
 | `enabled` | `true` | Off in `drone-night-4k` until measured. `--set field.enabled=false` for one job. |
 | `ground` | `true` | The ground rule. Turn off for daylight. |
+| `line` | `false` | The line rule; `true` in `drone-day`. |
 | `min_ground_ratio` | 0.6 | Ground this much as bright as the median person's or darker means off the field. |
 | `max_outside_share` | 0.8 | Share of judged frames a track must be off the field in to be tagged. |
 | `min_reference_tracks` | 5 | People a frame needs before it is judged. |
@@ -346,7 +381,7 @@ tracker retag RESULT_DIR --set field.crowd.enabled=false -o TAGGED_DIR
 ```
 
 It reads the profile the result was tracked with (`--profile` names another, `--set` changes a setting), clears the tags of the stray and crowd rules, applies them again and rewrites the header and the chunks; tracks, IDs, boxes, looks and thumbnails are unchanged.
-Ground tags already in the result are kept, since that rule needs pixels, and the tracks an older tracker dropped entirely have no boxes to bring back.
+Ground and line tags already in the result are kept, since those rules need the film, and the tracks an older tracker dropped entirely have no boxes to bring back.
 It prints how many tracks were tagged for each reason and how many are new.
 To put the result on the site, upload `TAGGED_DIR` again like any result (app README, "Player tracking"); the coach's names are kept.
 
