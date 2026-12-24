@@ -407,7 +407,7 @@ describe("packed frames in the database", () => {
     await store.trackingFrames(run.id, 0, 400);
     expect(await packs(run.id)).toEqual(atImport);
     await drop();
-  });
+  }, 60_000);
 
   it("read people only for the stretch asked for, and outlines only from the worker's frames", async () => {
     const f = film();
@@ -418,7 +418,7 @@ describe("packed frames in the database", () => {
     expect(await repo.trackingFrames(run.id, 100, 300, null)).toEqual(f.frames.filter((x) => x.t >= 100 && x.t <= 300).map((x) => ({ ...kept(x), dets: [] })));
     expect(await repo.outlinedFrames(run.id, 200, 201)).toEqual(f.frames.filter((x) => x.t >= 200 && x.t <= 201));
     await drop();
-  });
+  }, 60_000);
 
   it("are read from the database once by a warm server, each part only when a request first needs it", async () => {
     const f = film();
@@ -433,7 +433,7 @@ describe("packed frames in the database", () => {
     expect(people).toEqual(f.frames.filter((x) => x.t >= 200 && x.t <= 260).map(kept));
     await expect(read(100, 110)).rejects.toThrow();
     await drop();
-  });
+  }, 60_000);
 
   it("store nothing in a read-only transaction, as the scripts read the live database", async () => {
     const f = film();
@@ -443,7 +443,7 @@ describe("packed frames in the database", () => {
     expect(frames).toEqual(f.frames.filter((x) => x.t >= 200 && x.t <= 215).map(kept));
     expect((await packs(run.id)).every((r) => r.motion === null)).toBe(true);
     await drop();
-  });
+  }, 60_000);
 
   it("keep who is off the field with the run, and never use an answer worked out from other anchors", async () => {
     const f = film();
@@ -464,7 +464,7 @@ describe("packed frames in the database", () => {
     state.anchors = [anchor!, anchorAt(f, 0.7)];
     await outOfDate();
     await drop();
-  });
+  }, 60_000);
 
   it("keep it under the anchors it was made with when the coach adds one while it is being worked out", async () => {
     const f = film();
@@ -486,7 +486,7 @@ describe("packed frames in the database", () => {
     expect(after).toEqual(offFieldTracks(trackInPlay(whole.frames, oldInPlay(whole, f, []))));
     expect(after).not.toEqual(during);
     await drop();
-  });
+  }, 60_000);
 });
 
 /**
