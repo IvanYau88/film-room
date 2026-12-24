@@ -1,5 +1,4 @@
 import { Mic, Play } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { TAG_LABELS, type ClipTag } from "@/lib/types";
 
@@ -9,12 +8,13 @@ export const TAG_STYLES: Record<ClipTag, { text: string; bg: string; bar: string
   coaching: { text: "text-coaching", bg: "bg-coaching-bg", bar: "border-l-coaching", fill: "bg-coaching" },
 };
 
-export function TagBadge({ tag }: { tag: ClipTag }) {
+/** A clip's kind in its colour, with the word beside the dot: never the colour alone. */
+export function TagLabel({ tag }: { tag: ClipTag }) {
   return (
-    <Badge variant={tag} className="font-semibold">
-      <span aria-hidden className={cn("size-1.5 rounded-full", TAG_STYLES[tag].fill)} />
+    <span className={cn("inline-flex items-center gap-1.5 font-medium whitespace-nowrap", TAG_STYLES[tag].text)}>
+      <span aria-hidden className="size-2 rounded-full bg-current" />
       {TAG_LABELS[tag]}
-    </Badge>
+    </span>
   );
 }
 

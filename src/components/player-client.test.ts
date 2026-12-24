@@ -18,7 +18,9 @@ const clip = (id: string, startSec: number): ClipWithFilm => ({
 });
 
 const show = () =>
-  render(createElement(PlayerClient, { player, clips: [clip("a", 10), clip("b", 30)], roster: [player], summary: null, coach: false, followClipIds: ["a"] }));
+  render(createElement(PlayerClient, { player, clips: [clip("a", 10), clip("b", 30)], roster: [player], summary: null, coach: false, followClipIds: ["a"], heading: null }));
+
+const followMe = () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "Follow me" })));
 
 afterEach(() => {
   cleanup();
@@ -38,7 +40,7 @@ describe("PlayerClient", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/follow") ? { path: [] } : { strokes: [] })));
     show();
     expect(screen.getByText("0 of 2 watched")).toBeTruthy();
-    await act(async () => void fireEvent.click(screen.getByText("Follow me")));
+    await followMe();
     await screen.findByText("Following");
     expect(screen.getByText("1 of 2 watched")).toBeTruthy();
   });
@@ -46,7 +48,7 @@ describe("PlayerClient", () => {
   it("leaves a clip new when its follow view could not be loaded", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("/follow") ? Response.json({ error: "Not tracked" }, { status: 404 }) : Response.json({ strokes: [] }))));
     show();
-    await act(async () => void fireEvent.click(screen.getByText("Follow me")));
+    await followMe();
     await screen.findByText(/Could not load your follow view/);
     expect(screen.getByText("0 of 2 watched")).toBeTruthy();
   });

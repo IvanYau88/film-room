@@ -52,7 +52,7 @@ export function TeamGrid({ players, mix }: { players: { id: string; name: string
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Find a player"
             aria-label="Find a player"
-            className="min-w-0 flex-1"
+            className="min-w-48 flex-1"
           />
         )}
         <div className={segmentGroupClass} role="group" aria-label="Order players by">

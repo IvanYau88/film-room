@@ -4,8 +4,8 @@ Ultimate frisbee film review.
 
 Paste a YouTube link, talk through the plays while you watch, and every player gets their own page of clips to watch back.
 
-- **Films.** Each film card shows its clips and any drafts still to review ("1 draft to review"), with a line above the list saying how many films have drafts waiting; from six films there is a search box (title or date, like "nov 9" or "regionals").
-- **Review screen.** Embeds the YouTube video, with a timeline strip showing every clip and a side list to accept, edit, delete and jump to clips.
+- **Films.** Each film in the list shows its clips and any drafts still to review ("1 draft to review"), with a line above the list saying how many films have drafts waiting; from six films there is a search box (title or date, like "nov 9" or "regionals").
+- **Review screen.** Laid out like an editing program: the YouTube video, the clips beside it to accept, edit, delete and jump to, and a timeline of points, clips and throws along the bottom.
 - **Voice tagging.** Your microphone is transcribed while you review, by default by Whisper running inside your browser (free, no account or key), or optionally by Deepgram. A small LangGraph agent turns what you say into draft clips that you confirm in the side list. With two or more drafts whose names are all settled, **Accept all** (or **Accept N ready**) accepts them in one click; a draft with a heard name to check stays for you.
 - **Hotkeys.** `S` marks a start, `E` marks the end and opens a new clip, so everything works without voice.
 - **Pen and highlighter.** Draw over the video on a clip, on a paused frame or while it plays; the drawing replays in time with the clip, for the coach and on the player's page.
@@ -261,7 +261,7 @@ A coach can take another coach off the team, but not themselves.
 The team's first coach is its admin, and every coach from before admins existed became one.
 On **Team**, an admin presses **Make admin** or **Make coach** next to a coach; the last admin cannot stop being one, so the team always has one.
 Only an admin can reset an admin's password or take an admin off the team.
-**View as coach** in the header shows an admin the app as a coach sees it, with a line at the top and **Back to admin view** to return; it lasts on that browser until they go back.
+**View as coach** in the account menu (your name, top right) shows an admin the app as a coach sees it, with a line at the top and **Back to admin view** to return; it lasts on that browser until they go back.
 **View as player** on a player's page shows the admin that page exactly as the player sees it, and playing a clip there marks nothing watched.
 Why a flag on coach accounts rather than a third role: everything a coach may do, an admin may do too, so each check stays "is this a coach" plus one more where it matters (`requireAdmin()`, `adminOnly()`).
 
@@ -621,7 +621,7 @@ In a game each side keeps its own seven places on the field (`sides`, `inPlayByF
 **Names on the other team's shirt** (`src/tracking/shirts.ts`, coach-only `GET .../tracking/shirts`), in the Crossings panel, for games in jerseys: when at least 80% of 10 or more named tracks read as one shirt group (the tracker's lighter "A" or darker "B"), every name on a track of the other group is listed with Check, Clear name (that stretch) and Looks right. Usually a swap onto the other team, sometimes a shirt read wrong in shadow. At a practice in mixed clothes nothing is listed.
 **Check names** (`src/tracking/odd-names.ts`, coach-only `GET .../tracking/odd-names`), now the first part of Name players below: each named stretch (2 s or more, half its track) whose look is at least 1.5 times closer to another player's named tracks on the film than to its own player's other ones, oddest first, at most 60. One at a time, Name players pauses on the stretch, draws the track's box in pink (paused and while the video plays, so the coach can play on until the person is clear) and opens the box in "Who is this?" with the magnifier; Looks right, It's <look-alike>, Not <name> (that stretch) or Show again. A suspect, not a verdict: similar clothes look alike. Answers are kept (`tracking_runs.name_checks`, `POST .../tracking/odd-names` with the track and the player it was confirmed as: Looks right, It's <look-alike>, or a name picked in "Who is this?"), so checking the film again does not ask about them; they move with the coach's other marks on re-import.
 
-**Game view** (the button under the video, or G) fills the screen with the film and puts the tracking over it (`src/components/game-view.tsx`, `src/tracking/game-view.ts`).
+**Game view** (the button above the video, or G) fills the screen with the film and puts the tracking over it (`src/components/game-view.tsx`, `src/tracking/game-view.ts`).
 Everyone in play gets a ring in their shirt colour, lying flat on the grass where the field is mapped (`ringOnGrass`, through `.../field/mappings`) and a plain oval where it is not.
 The live map is the Map tab's drawing with **Field control** on: each player's zone, the ground nearer to them than to anyone else (`zones`), in their team's colour, with each team's share.
 **Field control** can also be switched on for the Map tab under "Show on the map"; distance is all it counts, not how fast anyone is running.

@@ -28,16 +28,14 @@ export default async function Home() {
   const adminTracking = tracking.enabled && viewer.admin;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8">
-      <AddFilmForm canTrack={adminTracking && Boolean(tracking.helperToken)} />
-      <section aria-labelledby="films-heading">
+    <div className="mx-auto max-w-5xl">
+      <div className="mb-6 flex flex-col justify-between gap-x-8 gap-y-3 sm:flex-row">
+        <h1 className="text-xl leading-9 font-semibold">Films</h1>
+        <AddFilmForm canTrack={adminTracking && Boolean(tracking.helperToken)} />
+      </div>
+      <section aria-label="Films">
         {films.length === 0 ? (
-          <>
-            <h2 id="films-heading" className="mb-3 text-lg font-semibold tracking-tight">
-              Films
-            </h2>
-            {steps && <FirstRun steps={steps} />}
-          </>
+          steps && <FirstRun steps={steps} />
         ) : (
           <FilmList
             films={films.map(({ id, title, youtubeId, filmedOn, clipCount, pendingCount }) => ({ id, title, youtubeId, filmedOn, clipCount, pendingCount }))}
