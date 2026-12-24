@@ -14,6 +14,8 @@ export function hiddenReasonText(reason: HiddenTrack["reason"]): string {
       return "Marked Not a player";
     case "ground":
       return "Off the field: on much darker ground";
+    case "line":
+      return "Off the field: past the sideline";
     case "stray":
       return "Off the field: tiny and far from the players";
     case "crowd":

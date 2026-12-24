@@ -184,6 +184,9 @@ class FieldSection(_Strict):
     below 0.6 in at least 99.5% of its frames. Turn it off (`ground = false`) for daylight footage, where all
     grass is lit and a shadow would tag real players; the stray and crowd rules only read boxes and stay.
 
+    Line rule (`line`): a person beyond a painted sideline is off the field (`sidelines.py`).
+    Measured on 2 minutes of one sunny game with white sidelines (README). Its limits are constants there.
+
     The ground rule cannot judge a track that lasts about a second, and a false person far down the lit
     field, or on a second lit field behind the practice, is on lit ground. The stray rule tags those: a
     track is a stray when its boxes are much smaller than the players' in the same frames and it stays far
@@ -196,6 +199,7 @@ class FieldSection(_Strict):
     enabled: bool = False
     ground: bool = True
     min_ground_ratio: float = Field(default=0.6, gt=0, lt=1)
+    line: bool = False
     # A track is tagged when it is off the field in at least this share of the frames it was judged in,
     # so a player who steps out of the light for a moment keeps their track.
     max_outside_share: float = Field(default=0.8, gt=0, le=1)

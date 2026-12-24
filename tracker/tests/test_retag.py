@@ -62,7 +62,7 @@ def test_a_result_without_tags_gets_them_and_keeps_every_box(tmp_path: Path) -> 
     assert all(tags[t] == "stray" for t in STRAYS | FAR_OFF) and all(tags[t] == "crowd" for t in BENCH)
     assert summary["tagged_total"] == len(tags) and summary["newly_tagged"] == len(tags)
     record = new["pipeline"]["field_filter"]
-    assert record["tagged"] == {"ground": 0, "stray": 4, "crowd": 5}
+    assert record["tagged"] == {"ground": 0, "line": 0, "stray": 4, "crowd": 5}
     assert record["ground"] is False  # the result had no ground rule record: it did not run
     assert record["stray"]["max_sec"] == 0 and "crowd" in record
 
@@ -111,6 +111,15 @@ def test_ground_tags_are_kept_and_their_settings_recorded(tmp_path: Path) -> Non
     assert record["tagged"]["ground"] == 2
 
 
+def test_line_tags_are_kept_since_they_need_the_film(tmp_path: Path) -> None:
+    src = write_fixture_result(tmp_path / "src")
+    header = header_of(src)
+    header["tracks"][0]["off_field"] = {"reason": "line", "outside_share": 0.9}
+    (src / "header.json").write_text(json.dumps(header))
+    retag(src, tmp_path / "out")
+    assert header_of(tmp_path / "out")["tracks"][0]["off_field"] == {"reason": "line", "outside_share": 0.9}
+
+
 def test_a_tag_the_rules_no_longer_give_is_removed(tmp_path: Path) -> None:
     src = write_fixture_result(tmp_path / "src")
     header = header_of(src)
@@ -145,5 +154,5 @@ def test_the_command_prints_what_changed(
     )
     assert cmd_retag(args) == 0
     summary = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert summary["tagged"] == {"ground": 0, "stray": 4, "crowd": 0}
+    assert summary["tagged"] == {"ground": 0, "line": 0, "stray": 4, "crowd": 0}
     assert summary["output"] == str(tmp_path / "out")

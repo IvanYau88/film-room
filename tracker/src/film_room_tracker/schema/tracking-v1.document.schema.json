@@ -511,6 +511,10 @@
               "description": "Whether the ground rule ran (a daylight profile turns it off); absent before version 3, when it always did",
               "type": "boolean"
             },
+            "line": {
+              "description": "Whether the line rule ran (people beyond a painted sideline); absent before version 5, when there was none",
+              "type": "boolean"
+            },
             "stray": {
               "description": "Settings of the stray rule, which tags tiny tracks far from the players; absent when it was off",
               "type": "object",
@@ -577,6 +581,11 @@
               "type": "object",
               "properties": {
                 "ground": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "line": {
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
@@ -1107,13 +1116,14 @@
                 "type": "string",
                 "enum": [
                   "ground",
+                  "line",
                   "stray",
                   "crowd"
                 ],
-                "description": "ground: stands on much darker ground than the other people; stray: tiny and far from every other person; crowd: small or sitting, or far from the crowd and not tall"
+                "description": "ground: stands on much darker ground than the other people; line: beyond a painted sideline; stray: tiny and far from every other person; crowd: small or sitting, or far from the crowd and not tall"
               },
               "outside_share": {
-                "description": "ground only: share of the frames it was judged in that it spent off the lit field",
+                "description": "ground and line only: share of the frames it was judged in that it spent off the field",
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1
