@@ -73,8 +73,22 @@ interface Named {
   endT: number;
 }
 
+/** The coach's marks on the old tracks, and the tracker's off-field tags on both trackings. */
+export interface CarryMarks {
+  /** Old tracks hidden: the coach's "Not a player" and the tracker's tags the coach left as they were. */
+  hidden: readonly number[];
+  /** Old tracks the tracker tagged as off the field. */
+  tagged: readonly number[];
+  opponents: readonly number[];
+  /** New tracks the tracker tagged as off the field. */
+  newlyHidden: readonly number[];
+}
+
 export interface CarriedNames {
   labels: Named[];
+  /** New tracks hidden, and marked as the other team. */
+  hidden: number[];
+  opponents: number[];
   /** Old track -> the new track that overlaps it most, for hidden marks and "Not them" answers. */
   trackMap: Map<number, number>;
   /** Old labels that carried to no new track. */
@@ -114,12 +128,19 @@ function frameAt(frames: readonly Frame[], t: number, maxDt: number): Frame | un
  * new track become a name over that stretch, or over the whole new track when they cover most of it. Names
  * that would put two players on one new track at once, or one player on two, are left out and listed, so the
  * coach checks them rather than inherit a wrong name.
+ *
+ * Marks are for a whole track, and at a crossing the new tracking can put a marked person and a named one on one new
+ * track. It then takes the name or the mark, never both (a name on a marked track counts for nobody): the name,
+ * unless it covers so little of the track that the rest is as good as all of it (`wholeShare`), as when two people
+ * overlap for a moment. The new tracking's own off-field tag is no coach mark: it never costs a name, however short,
+ * and does not hide a track the coach named or restored.
  */
 export function carryNames(
   oldFrames: readonly Frame[],
   newFrames: readonly Frame[],
   labels: readonly Named[],
   params: CarryParams = DEFAULT_CARRY,
+  marks: CarryMarks = { hidden: [], tagged: [], opponents: [], newlyHidden: [] },
 ): CarriedNames {
   const byTrack = new Map<number, Named[]>();
   for (const l of labels) byTrack.set(l.trackId, [...(byTrack.get(l.trackId) ?? []), l]);
@@ -134,7 +155,7 @@ export function carryNames(
     }
   }
   // (new track) -> times each player matched there; (old track) -> new track -> frames.
-  const votes = new Map<number, Array<{ t: number; playerId: string; label: Named }>>();
+  const votes = new Map<number, Array<{ t: number; playerId: string; labels: Named[] }>>();
   const overlap = new Map<number, Map<number, number>>();
   const oldCount = new Map<number, number>();
   for (const f of oldFrames) {
@@ -155,18 +176,20 @@ export function carryNames(
       const m = overlap.get(d.track_id) ?? new Map<number, number>();
       m.set(best.track_id, (m.get(best.track_id) ?? 0) + 1);
       overlap.set(d.track_id, m);
-      const label = byTrack.get(d.track_id)?.find((l) => l.startT <= f.t && f.t <= l.endT);
-      if (label) votes.set(best.track_id, [...(votes.get(best.track_id) ?? []), { t: g.t, playerId: label.playerId, label }]);
+      const here = byTrack.get(d.track_id)?.filter((l) => l.startT <= f.t && f.t <= l.endT) ?? [];
+      const playerId = here[0]?.playerId;
+      // Two names of one player can touch on this very frame: it carries both.
+      if (playerId) votes.set(best.track_id, [...(votes.get(best.track_id) ?? []), { t: g.t, playerId, labels: here.filter((l) => l.playerId === playerId) }]);
     }
   }
   // Runs of one player on each new track.
-  const proposed: Array<Named & { frames: number; from: Named }> = [];
+  const proposed: Array<Named & { frames: number; from: Set<Named> }> = [];
   for (const [trackId, list] of votes) {
     list.sort((a, b) => a.t - b.t);
     const span = newSpan.get(trackId)!;
     const players = new Set(list.map((v) => v.playerId));
     if (players.size === 1 && list.length >= params.wholeShare * span.frames) {
-      proposed.push({ trackId, playerId: list[0]!.playerId, startT: span.first, endT: span.last, frames: list.length, from: list[0]!.label });
+      proposed.push({ trackId, playerId: list[0]!.playerId, startT: span.first, endT: span.last, frames: list.length, from: new Set(list.flatMap((v) => v.labels)) });
       continue;
     }
     let start = 0;
@@ -179,7 +202,7 @@ export function carryNames(
           startT: list[start]!.t,
           endT: list[k - 1]!.t,
           frames: k - start,
-          from: list[start]!.label,
+          from: new Set(list.slice(start, k).flatMap((v) => v.labels)),
         });
       }
       start = k;
@@ -197,16 +220,39 @@ export function carryNames(
     );
     if (!clash) kept.push(p);
   }
-  const carriedFrom = new Set(kept.map((k) => k.from));
   const trackMap = new Map<number, number>();
   for (const [oldId, m] of overlap) {
     const [best, n] = [...m].reduce((a, b) => (b[1] > a[1] ? b : a));
     if (n >= params.trackShare * (oldCount.get(oldId) ?? Infinity)) trackMap.set(oldId, best);
   }
+  const moved = (ids: readonly number[]) => new Set(ids.flatMap((id) => trackMap.get(id) ?? []));
+  /** Names on new track `id` from old tracks without the mark: the ones that cannot stand beside it. */
+  const against = (id: number, marked: readonly number[]) => kept.filter((k) => k.trackId === id && [...k.from].some((l) => !marked.includes(l.trackId)));
+  const lost = new Set<(typeof kept)[number]>();
+  const settle = (ids: Iterable<number>, marked: readonly number[]) =>
+    [...new Set(ids)]
+      .filter((id) => {
+        const names = against(id, marked);
+        const frames = names.reduce((n, k) => n + k.frames, 0);
+        if (names.length && frames >= (1 - params.wholeShare) * newSpan.get(id)!.frames) return false;
+        for (const k of names) lost.add(k);
+        return true;
+      })
+      .sort((a, b) => a - b);
+  const coachHidden = settle(moved(marks.hidden.filter((id) => !marks.tagged.includes(id))), marks.hidden);
+  const opponents = settle(moved(marks.opponents), marks.opponents);
+  const stillHidden = moved(marks.hidden);
+  const restored = moved(marks.tagged.filter((id) => !marks.hidden.includes(id)));
+  const tagHidden = marks.newlyHidden.filter((id) => (stillHidden.has(id) || !restored.has(id)) && against(id, marks.hidden).every((k) => lost.has(k)));
+  const hidden = [...new Set([...coachHidden, ...tagHidden])].sort((a, b) => a - b);
+  const named = kept.filter((k) => !lost.has(k));
+  const carriedFrom = new Set(named.flatMap((k) => [...k.from]));
   return {
-    labels: kept
+    labels: named
       .map(({ trackId, playerId, startT, endT }) => ({ trackId, playerId, startT, endT }))
       .sort((a, b) => a.trackId - b.trackId || a.startT - b.startT),
+    hidden,
+    opponents,
     trackMap,
     unmatched: labels.filter((l) => !carriedFrom.has(l)),
   };

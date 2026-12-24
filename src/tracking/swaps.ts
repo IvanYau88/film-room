@@ -31,6 +31,11 @@ export interface LikelySwap {
 /** Seconds after the crossing to check (the boxes apart), and before it to read who each track was. */
 const AFTER_SEC = 0.5;
 const BEFORE_SEC = 0.3;
+/**
+ * The panel swaps names exactly at the check moment, so there one name ends and the next starts, give or take the
+ * rounding of the trip to YouTube time and back: who is named after it is read just past it.
+ */
+const PAST_SEC = 1e-6;
 
 /** The swap checks the names do not already answer, surest first. */
 export function likelySwaps(checks: readonly SwapCheck[], labels: TrackLabel[], hidden: ReadonlySet<number> = new Set()): LikelySwap[] {
@@ -39,7 +44,7 @@ export function likelySwaps(checks: readonly SwapCheck[], labels: TrackLabel[], 
     if (hidden.has(c.a) || hidden.has(c.b)) continue;
     const checkT = c.end_t + AFTER_SEC;
     const was = (t: number) => labelAt(labels, t, c.start_t - BEFORE_SEC)?.playerId ?? null;
-    const now = (t: number) => labelAt(labels, t, checkT)?.playerId ?? null;
+    const now = (t: number) => labelAt(labels, t, checkT + PAST_SEC)?.playerId ?? null;
     const [beforeA, beforeB, afterA, afterB] = [was(c.a), was(c.b), now(c.a), now(c.b)];
     if (!afterA && !afterB) continue; // nothing named to swap
     // A name that changed at the crossing: the coach already fixed it.

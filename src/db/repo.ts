@@ -252,7 +252,7 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
   const carry = old && sameTracking(old, run) ? old : null;
   const labels = carry ? await tx.select().from(trackLabels).where(eq(trackLabels.runId, carry.id)) : [];
   const rejections = carry ? await tx.select().from(trackRejections).where(eq(trackRejections.runId, carry.id)) : [];
-  // Another tracking of the same film: names, "Not them" answers "Not a player" and opponent marks follow the boxes.
+  // Another tracking of the same film: names, "Not them" answers, "Not a player" and opponent marks follow the boxes.
   const moved = old && !carry ? await moveCoachWork(tx, old, run) : null;
   // Field anchors are in file time and map the picture, not the boxes: they stay valid for any tracking of
   // the same video (a new upload of looks, or a re-track with other settings).
@@ -276,8 +276,8 @@ async function insertRun(tx: Tx, filmId: string, run: PreparedRun): Promise<Trac
     : {};
   const hidden = moved
     ? {
-        hiddenTracks: [...new Set([...run.hiddenTracks, ...moved.hidden])].sort((a, b) => a - b),
-        opponentTracks: [...new Set(moved.opponents)].sort((a, b) => a - b),
+        hiddenTracks: moved.hidden,
+        opponentTracks: moved.opponents,
         nameChecks: moved.nameChecks,
         jerseyVotes: moved.jerseyVotes,
       }
@@ -353,10 +353,10 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
     tx.select().from(trackLabels).where(eq(trackLabels.runId, old.id)),
     tx.select().from(trackRejections).where(eq(trackRejections.runId, old.id)),
   ]);
-  const wasTagged = new Set(old.tracks.filter((t) => t.offField).map((t) => t.trackId));
-  const coachHidden = old.hiddenTracks.filter((id) => !wasTagged.has(id));
+  const tagged = old.tracks.filter((t) => t.offField).map((t) => t.trackId);
+  const hiddenAsTagged = tagged.length === old.hiddenTracks.length && tagged.every((id) => old.hiddenTracks.includes(id));
   const votes = Object.entries(old.jerseyVotes ?? {});
-  if (!labels.length && !rejections.length && !coachHidden.length && !old.opponentTracks.length && !old.nameChecks.length && !votes.length)
+  if (!labels.length && !rejections.length && hiddenAsTagged && !old.opponentTracks.length && !old.nameChecks.length && !votes.length)
     return null;
   const chunks = await tx
     .select({ data: trackingChunks.data })
@@ -365,7 +365,7 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
     .orderBy(asc(trackingChunks.index));
   const oldFrames = chunks.flatMap((c) => readChunk(c.data));
   const newFrames = [...run.chunks].sort((a, b) => a.index - b.index).flatMap((c) => readChunk(c.data));
-  const out = carryNames(oldFrames, newFrames, labels);
+  const out = carryNames(oldFrames, newFrames, labels, undefined, { hidden: old.hiddenTracks, tagged, opponents: old.opponentTracks, newlyHidden: run.hiddenTracks });
   const seen = new Set<string>();
   const moved = rejections.flatMap((r) => {
     const trackId = out.trackMap.get(r.trackId);
@@ -373,14 +373,6 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
     if (trackId === undefined || seen.has(key)) return [];
     seen.add(key);
     return [{ trackId, playerId: r.playerId, createdAt: r.createdAt }];
-  });
-  const hidden = coachHidden.flatMap((id) => {
-    const to = out.trackMap.get(id);
-    return to === undefined ? [] : [to];
-  });
-  const opponents = old.opponentTracks.flatMap((id) => {
-    const to = out.trackMap.get(id);
-    return to === undefined ? [] : [to];
   });
   const nameChecks = old.nameChecks.flatMap((c) => {
     const to = out.trackMap.get(c.trackId);
@@ -394,7 +386,7 @@ async function moveCoachWork(tx: Tx, old: typeof trackingRuns.$inferSelect, run:
     const into = (jerseyVotes[String(to)] ??= {});
     for (const [number, n] of Object.entries(reads)) into[number] = (into[number] ?? 0) + n;
   }
-  return { labels: out.labels, rejections: moved, hidden, opponents, nameChecks, jerseyVotes, unmatched: out.unmatched.length };
+  return { labels: out.labels, rejections: moved, hidden: out.hidden, opponents: out.opponents, nameChecks, jerseyVotes, unmatched: out.unmatched.length };
 }
 
 /** Name (or clear) one track over a file-time range, inside the caller's transaction; overlapped labels give way. */
