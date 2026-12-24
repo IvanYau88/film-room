@@ -817,7 +817,8 @@ Off by default: at a practice the two "teams" are whatever people wear, and nigh
 
 Off by default, because the original brief left the disc out as not reliably visible.
 Turn it on per job with `--set disc.enabled=true` (on `submit`, `track` or the job API's `overrides`). The app shows the flights and drafts clips from them (app README, "Player tracking").
-It adds about 35 ms per 1080p frame on the CPU, next to about 300 ms of detection on the GPU, and it looks at 30 frames a second (`disc.fps`), twice as often as players are tracked, in its own pass over the video after tracking: about a minute of CPU per minute of 1080p film.
+It looks at 30 frames a second (`disc.fps`), twice as often as players are tracked, in its own pass over the video after tracking, on the CPU.
+Several frames are looked at side by side (`disc.find_all`), which gives the same result as one at a time: about 30 to 60 seconds per minute of 1080p film on a 6-core Ryzen 5 9600X that was also busy with other work, look back at releases included.
 In the app it is the **Include throws** checkbox on Track this film (the helper turns this on for that request).
 Measured cost of a whole film with it on: not yet measured (to be recorded after the 11-11 practice run).
 
