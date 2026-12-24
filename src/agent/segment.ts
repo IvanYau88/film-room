@@ -1,6 +1,7 @@
 import { parseCommand } from "./commands";
 import { segmentationSchema, type Segmentation } from "./schemas";
 import { SEGMENT_SYSTEM, segmentPrompt } from "./prompts";
+import { endsSentence } from "./turns";
 import type { Segment, TimedWord, VoiceCommand } from "./types";
 import type { LlmClient } from "@/llm";
 
@@ -12,7 +13,7 @@ export function splitSentences(words: TimedWord[]): TimedWord[][] {
   let current: TimedWord[] = [];
   for (const word of words) {
     current.push(word);
-    if (/[.!?]["')\]]*$/.test(word.text)) {
+    if (endsSentence(word)) {
       sentences.push(current);
       current = [];
     }
@@ -24,28 +25,19 @@ export function splitSentences(words: TimedWord[]): TimedWord[][] {
 export const joinWords = (words: TimedWord[]) => words.map((w) => w.text).join(" ");
 
 /**
- * Pull whole-sentence voice commands out of the transcript. What remains,
- * grouped into runs of consecutive sentences, is commentary about plays.
+ * What was said, in order: whole-sentence voice commands, and between them runs of consecutive sentences,
+ * which are commentary about plays.
  */
-export function extractCommands(words: TimedWord[]): { commands: VoiceCommand[]; chunks: TimedWord[][] } {
-  const commands: VoiceCommand[] = [];
-  const chunks: TimedWord[][] = [];
-  let run: TimedWord[] = [];
-  const flush = () => {
-    if (run.length) chunks.push(run);
-    run = [];
-  };
+export function splitSpeech(words: TimedWord[]): Array<VoiceCommand | TimedWord[]> {
+  const parts: Array<VoiceCommand | TimedWord[]> = [];
   for (const sentence of splitSentences(words)) {
     const command = parseCommand(joinWords(sentence));
-    if (command) {
-      commands.push(command);
-      flush();
-    } else {
-      run.push(...sentence);
-    }
+    const last = parts.at(-1);
+    if (command) parts.push(command);
+    else if (Array.isArray(last)) last.push(...sentence);
+    else parts.push(sentence);
   }
-  flush();
-  return { commands, chunks };
+  return parts;
 }
 
 function isValid(seg: Segmentation, wordCount: number): boolean {

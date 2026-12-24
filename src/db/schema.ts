@@ -287,10 +287,19 @@ export const trackingRuns = pgTable("tracking_runs", {
    * (megabytes on a long film). Null on runs imported before it existed: filled on first read.
    */
   summary: jsonb("summary").$type<RunSummary>(),
+  /**
+   * Who is off the field for naming, as last worked out from the whole film (`loadOffField`), and the key of what it
+   * was worked out from: another key asked for means it is out of date. Null until first asked for.
+   */
+  offFieldKey: text("off_field_key"),
+  offField: jsonb("off_field").$type<number[]>(),
   importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 
-/** Frames in fixed windows (10 s from the worker), stored as the worker wrote them: gzipped JSON. */
+/**
+ * Frames in fixed windows (10 s from the worker), stored as the worker wrote them (`data`, gzipped JSON) and packed
+ * for reading (`packed-frames.ts`). The packed parts are null on runs imported before they existed: filled on first read.
+ */
 export const trackingChunks = pgTable(
   "tracking_chunks",
   {
@@ -301,6 +310,8 @@ export const trackingChunks = pgTable(
     startT: doublePrecision("start_t").notNull(),
     endT: doublePrecision("end_t").notNull(),
     data: bytea("data").notNull(),
+    motion: bytea("motion"),
+    boxes: bytea("boxes"),
   },
   (t) => [primaryKey({ columns: [t.runId, t.index] })],
 ).enableRLS();

@@ -14,7 +14,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   const { repo, run } = await openRun((await params).id);
   const [all, frames] = await Promise.all([
     repo.listFieldAnchors(run.id),
-    repo.trackingFrames(run.id, 0, Number.MAX_SAFE_INTEGER),
+    repo.trackingFrames(run.id, 0, Number.MAX_SAFE_INTEGER, null),
   ]);
   const anchors = all.filter((a) => !a.proposed);
   const mappings = carryAnchors(frames, anchors, { sceneCuts: run.sceneCuts, assumeStill: !run.cameraMotion });

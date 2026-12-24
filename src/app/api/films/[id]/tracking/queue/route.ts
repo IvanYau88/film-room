@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
-import { learnLooks } from "@/tracking/look-metric";
 import { oddNames } from "@/tracking/odd-names";
 import { isOurs } from "@/lib/teams";
 import { opponentScores } from "@/tracking/opponent-guess";
 import { GAIN_SHORTLIST, namingGains } from "@/tracking/gain";
 import { namingQueue } from "@/tracking/queue";
 import { openRun, requireAdmin } from "@/tracking/server";
-import { cachedSuggestions } from "@/tracking/suggest-cache";
+import { cachedLinks } from "@/tracking/suggest-cache";
 import { HttpError, route, type Ctx } from "../../../../_lib";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
@@ -43,8 +42,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const hidden = notToName(run);
   const unnamed = new Set(hidden);
   const named = visibleLabels(labels, hidden);
-  const links = linkParamsFor(run.appearanceMethod, run.appearanceLinks);
-  const suggestions = cachedSuggestions({
+  const { suggestions, ctx } = cachedLinks({
     runId: run.id,
     tracks: visibleTracks(tracks, hidden),
     labels: named,
@@ -52,7 +50,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     rejected,
     sceneCuts: run.sceneCuts,
     aspect: run.width / run.height,
-    params: links,
+    params: linkParamsFor(run.appearanceMethod, run.appearanceLinks),
   });
   // Answered tracks: named one of ours, or marked (or named) as the other team.
   const ourPlayers = new Set(players.filter(isOurs).map((p) => p.id));
@@ -60,16 +58,18 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   for (const l of named) if (!ourPlayers.has(l.playerId)) theirs.add(l.trackId);
   const ours = new Set(named.filter((l) => ourPlayers.has(l.playerId) && !theirs.has(l.trackId)).map((l) => l.trackId));
   const shown = tracks.filter((t) => !run.hiddenTracks.includes(t.trackId));
+  const odd = oddNames(tracks, labels, unnamed, confirmed);
+  const opponentScore = opponentScores(shown, ours, theirs);
   const queueOf = (brought?: Map<number, number>) =>
     namingQueue({
       tracks,
       labels: named,
       notToName: unnamed,
       suggestions,
-      odd: oddNames(tracks, labels, unnamed, confirmed),
+      odd,
       after,
       skip: new Set(skip),
-      opponentScore: opponentScores(shown, ours, theirs),
+      opponentScore,
       brought,
     });
   // The first few tracks to name are weighed again by what their names would bring (`gain.ts`).
@@ -79,21 +79,17 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     .slice(0, GAIN_SHORTLIST)
     .map((i) => i.trackId);
   // With the looks as the suggestions learned them (`suggest-cache.ts`).
-  const learned = shortlistIds.length ? learnLooks(visibleTracks(tracks, hidden), named, run.sceneCuts, links) : null;
-  const byId = new Map((learned?.tracks ?? []).map((t) => [t.trackId, t]));
-  const shortlist = shortlistIds.flatMap((id) => byId.get(id) ?? []);
-  const gains = !learned
-    ? []
-    : namingGains(shortlist, {
-        pool: learned.tracks,
-        labels: named,
-        sceneCuts: run.sceneCuts,
-        aspect: run.width / run.height,
-        params: learned.params,
-        rejected,
-        current: suggestions,
-        notToName: unnamed,
-      });
+  const shortlist = shortlistIds.flatMap((id) => ctx.byId.get(id) ?? []);
+  const gains = namingGains(shortlist, {
+    pool: ctx.tracks,
+    labels: named,
+    sceneCuts: run.sceneCuts,
+    aspect: run.width / run.height,
+    params: ctx.params,
+    rejected,
+    current: suggestions,
+    notToName: unnamed,
+  });
   const queue = shortlist.length ? queueOf(new Map(gains.map((g) => [g.trackId, g.brought]))) : first;
   const offset = run.youtubeOffsetSec;
   return NextResponse.json({

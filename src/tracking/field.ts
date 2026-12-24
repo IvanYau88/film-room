@@ -342,19 +342,23 @@ export function solveHomography(from: Vec2[], to: Vec2[]): Mat3 | null {
   const Tt = normalizer(to);
   const f = from.map((p) => apply(Tf, p)!);
   const t = to.map((p) => apply(Tt, p)!);
-  // Rows of the DLT system with h33 = 1, then normal equations (exact for 4 points).
-  const rows: number[][] = [];
-  const rhs: number[] = [];
+  // The DLT system with h33 = 1 as normal equations (exact for 4 points), summed row by row. Each row is given by its
+  // five terms that are not 0: a field request solves this for up to a thousand frames (`blendMappings`).
+  const AtA = Array.from({ length: 8 }, () => new Array<number>(8).fill(0));
+  const Atb = new Array<number>(8).fill(0);
+  const addRow = (at: readonly number[], terms: readonly number[], rhs: number) => {
+    for (let i = 0; i < 5; i++) {
+      const sums = AtA[at[i]!]!;
+      for (let j = 0; j < 5; j++) sums[at[j]!]! += terms[i]! * terms[j]!;
+      Atb[at[i]!]! += terms[i]! * rhs;
+    }
+  };
   for (let k = 0; k < f.length; k++) {
     const [x, y] = f[k]!;
     const [u, v] = t[k]!;
-    rows.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
-    rhs.push(u);
-    rows.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
-    rhs.push(v);
+    addRow([0, 1, 2, 6, 7], [x, y, 1, -u * x, -u * y], u);
+    addRow([3, 4, 5, 6, 7], [x, y, 1, -v * x, -v * y], v);
   }
-  const AtA = Array.from({ length: 8 }, (_, i) => Array.from({ length: 8 }, (_, j) => rows.reduce((s, r) => s + r[i]! * r[j]!, 0)));
-  const Atb = Array.from({ length: 8 }, (_, i) => rows.reduce((s, r, k) => s + r[i]! * rhs[k]!, 0));
   const h = solveLinear(AtA, Atb);
   if (!h || h.some((x) => !Number.isFinite(x))) return null;
   const Hn: Mat3 = [h[0]!, h[1]!, h[2]!, h[3]!, h[4]!, h[5]!, h[6]!, h[7]!, 1];
@@ -574,9 +578,12 @@ export function checkAnchor(field: FieldSpec, points: AnchorPoint[]): AnchorChec
   return { homography: H, maxErrorM: maxErr, problem: null };
 }
 
+/** Which side of the homography's horizon a point is on; 0 on it. */
+const horizonSide = (H: Mat3, [x, y]: Vec2) => Math.sign(H[6] * x + H[7] * y + H[8]);
+
 /** True when the homography keeps the clicked region on one side of its horizon (no fold through infinity). */
 export function sameOrientation(H: Mat3, pts: Vec2[]): boolean {
-  const signs = pts.map(([x, y]) => Math.sign(H[6] * x + H[7] * y + H[8]));
+  const signs = pts.map((p) => horizonSide(H, p));
   return signs.every((s) => s === signs[0] && s !== 0);
 }
 
@@ -598,9 +605,17 @@ export interface CarryOptions {
   assumeStill?: boolean;
   /** Longest the drone's motion is chained from an anchor before the mapping is dropped (drift). */
   maxCarrySec?: number;
+  /**
+   * Only frames between these times are answered, null elsewhere: a request reads minutes either side to carry
+   * anchors through and needs a few seconds of mappings, which are most of the work.
+   */
+  wanted?: readonly [number, number];
 }
 
 export const DEFAULT_MAX_CARRY_SEC = 90;
+
+/** An anchor this far outside a stretch's frames (or one frame, when they are farther apart) still counts for it. */
+export const ANCHOR_SLACK_SEC = 0.2;
 
 /**
  * Two anchors that disagree by more than this (median over the ground in view, metres) are not blended: one of
@@ -612,7 +627,9 @@ export const MAX_BLEND_GAP_M = 8;
 /** Ground points of the picture compared and refitted when blending: a grid over the frame. */
 const BLEND_GRID: Vec2[] = [0.05, 0.275, 0.5, 0.725, 0.95].flatMap((y) => [0.05, 0.275, 0.5, 0.725, 0.95].map((x): Vec2 => [x, y]));
 /** Points mapped farther than this outside the field (metres) are sky, stands or a mapping blown up: left out. */
-const BLEND_REACH_M = 60;
+export const BLEND_REACH_M = 60;
+/** Fewer ground points in view of both mappings than this do not settle a blend. */
+export const MIN_BLEND_POINTS = 6;
 
 /**
  * A frame reached by an anchor before it and one after it: the two mappings mixed, the nearer one weighing more,
@@ -626,13 +643,17 @@ export function blendMappings(early: FrameMapping, late: FrameMapping, field: Fi
   const total = early.carrySec + late.carrySec;
   if (total <= 0) return null;
   const w = early.carrySec / total; // weight of the later anchor
+  // As `sameOrientation` with the middle of the picture.
+  const earlySide = horizonSide(early.homography, [0.5, 0.5]);
+  const lateSide = horizonSide(late.homography, [0.5, 0.5]);
+  if (earlySide === 0 || lateSide === 0) return null;
   const inReach = ([x, y]: Vec2) =>
     x > -BLEND_REACH_M && x < field.length + BLEND_REACH_M && y > -BLEND_REACH_M && y < field.width + BLEND_REACH_M;
   const from: Vec2[] = [];
   const to: Vec2[] = [];
   const gaps: number[] = [];
   for (const p of BLEND_GRID) {
-    if (!sameOrientation(early.homography, [p, [0.5, 0.5]]) || !sameOrientation(late.homography, [p, [0.5, 0.5]])) continue;
+    if (horizonSide(early.homography, p) !== earlySide || horizonSide(late.homography, p) !== lateSide) continue;
     const a = apply(early.homography, p);
     const b = apply(late.homography, p);
     if (!a || !b || !inReach(a) || !inReach(b)) continue;
@@ -640,7 +661,7 @@ export function blendMappings(early: FrameMapping, late: FrameMapping, field: Fi
     to.push([a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]);
     gaps.push(Math.hypot(b[0] - a[0], b[1] - a[1]));
   }
-  if (from.length < 6) return null;
+  if (from.length < MIN_BLEND_POINTS) return null;
   gaps.sort((x, y) => x - y);
   if (gaps[Math.floor(gaps.length / 2)]! > MAX_BLEND_GAP_M) return null;
   const H = solveHomography(from, to);
@@ -654,11 +675,16 @@ export function blendMappings(early: FrameMapping, late: FrameMapping, field: Fi
  */
 export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], options: CarryOptions): (FrameMapping | null)[] {
   const maxCarry = options.maxCarrySec ?? DEFAULT_MAX_CARRY_SEC;
+  const [wantedFrom, wantedTo] = options.wanted ?? [-Infinity, Infinity];
   // Per frame, the nearest anchor at or before it and the nearest one after it.
   const early: (FrameMapping | null)[] = frames.map(() => null);
   const late: (FrameMapping | null)[] = frames.map(() => null);
   const cuts = [...options.sceneCuts].sort((a, b) => a - b);
-  const sceneOf = (t: number) => cuts.filter((c) => c <= t).length;
+  let scene = 0;
+  const scenes = frames.map(({ t }) => {
+    while (scene < cuts.length && cuts[scene]! <= t) scene++;
+    return scene;
+  });
 
   // Stretches: runs of frames in one shot where each frame's motion from the one before is known.
   const stretches: [number, number][] = [];
@@ -666,7 +692,7 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
   for (let k = 1; k <= frames.length; k++) {
     const broken =
       k === frames.length ||
-      sceneOf(frames[k]!.t) !== sceneOf(frames[k - 1]!.t) ||
+      scenes[k] !== scenes[k - 1] ||
       (frames[k]!.cam == null && !options.assumeStill);
     if (broken) {
       stretches.push([start, k - 1]);
@@ -674,9 +700,12 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
     }
   }
 
-  const checked = anchors
-    .map((a) => ({ a, H: a.homography ?? checkAnchor(anchorField(a), a.points).homography }))
-    .filter((x): x is { a: FieldAnchor; H: Mat3 } => x.H !== null);
+  // Fitted when a stretch first uses it: most of a film's anchors are far from the frames asked about.
+  const fitted = new Map<FieldAnchor, Mat3 | null>();
+  const fit = (a: FieldAnchor): Mat3 | null => {
+    if (!fitted.has(a)) fitted.set(a, a.homography ?? checkAnchor(anchorField(a), a.points).homography);
+    return fitted.get(a)!;
+  };
 
   const step = (k: number): Mat3 => {
     const cam = frames[k]!.cam;
@@ -685,38 +714,41 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
 
   for (const [s, e] of stretches) {
     const span = frames[e]!.t - frames[s]!.t;
-    const slack = Math.max(0.2, span / Math.max(1, e - s));
-    for (const { a, H } of checked) {
+    const slack = Math.max(ANCHOR_SLACK_SEC, span / Math.max(1, e - s));
+    for (const a of anchors) {
       if (a.t < frames[s]!.t - slack || a.t > frames[e]!.t + slack) continue;
+      const H = fit(a);
+      if (!H) continue;
       // The anchor's frame: the processed frame nearest its time.
       let ak = s;
       for (let k = s; k <= e; k++) if (Math.abs(frames[k]!.t - a.t) < Math.abs(frames[ak]!.t - a.t)) ak = k;
-      const offer = (k: number, Hk: Mat3) => {
+      const offer = (k: number, mapping: () => Mat3) => {
         const carry = Math.abs(frames[k]!.t - frames[ak]!.t);
         if (carry > maxCarry) return false;
+        if (frames[k]!.t < wantedFrom || frames[k]!.t > wantedTo) return true;
         const side = ak <= k ? early : late;
         const cur = side[k];
-        if (!cur || carry < cur.carrySec) side[k] = { homography: Hk, anchorId: a.id, carrySec: carry };
+        if (!cur || carry < cur.carrySec) side[k] = { homography: mapping(), anchorId: a.id, carrySec: carry };
         return true;
       };
-      offer(ak, H);
+      offer(ak, () => H);
       // Forward: anchor-frame point = inv(C) * point at k, where C chains each frame's motion since the anchor.
       let C: Mat3 = IDENTITY;
-      for (let k = ak + 1; k <= e; k++) {
+      for (let k = ak + 1; k <= e && frames[k]!.t <= wantedTo; k++) {
         C = mul(step(k), C);
         const inv = invert(C);
-        if (!inv || !offer(k, scaleTo1(mul(H, inv)))) break;
+        if (!inv || !offer(k, () => scaleTo1(mul(H, inv)))) break;
       }
       // Backward: a point at k moves to the anchor frame through the motions of the frames after k.
       C = IDENTITY;
-      for (let k = ak - 1; k >= s; k--) {
+      for (let k = ak - 1; k >= s && frames[k]!.t >= wantedFrom; k--) {
         C = mul(C, step(k + 1));
-        if (!offer(k, scaleTo1(mul(H, C)))) break;
+        if (!offer(k, () => scaleTo1(mul(H, C)))) break;
       }
     }
   }
 
-  const fieldOf = new Map(checked.map(({ a }) => [a.id, a]));
+  const fieldOf = new Map(anchors.map((a) => [a.id, a]));
   return frames.map((_, k) => {
     const e = early[k] ?? null;
     const l = late[k] ?? null;
@@ -760,3 +792,56 @@ export function onMapPoint(h: Mat3, xy: Vec2, field: FieldSpec, mirrored: boolea
   if (!at) return null;
   return mirrored ? [at[0], field.width - at[1]] : at;
 }
+
+// ---- drawing a mapping on the picture ----
+
+/** Steps along each field line, so a line that leaves the picture or bends at the horizon is cut cleanly. */
+const LINE_STEPS = 24;
+
+/**
+ * The field's lines as they should appear in the frame, normalized, for checking a mapping by eye: if they
+ * no longer sit on the painted lines, the drone's motion has drifted and the coach should anchor again.
+ */
+export function projectFieldLines(mapping: FrameMapping, field: FieldSpec): [Vec2, Vec2][] {
+  const toImage = invert(mapping.homography);
+  if (!toImage) return [];
+  const out: [Vec2, Vec2][] = [];
+  // A homography's overall sign is arbitrary: the side the picture's centre is on is the side in front.
+  const centre = apply(mapping.homography, [0.5, 0.5]);
+  if (!centre) return [];
+  const front = Math.sign(toImage[6] * centre[0] + toImage[7] * centre[1] + toImage[8]);
+  const inView = ([x, y]: Vec2) => x >= -0.5 && x <= 1.5 && y >= -0.5 && y <= 1.5;
+  for (const [a, b] of fieldLines(field)) {
+    let prev: Vec2 | null = null;
+    for (let s = 0; s <= LINE_STEPS; s++) {
+      const f: Vec2 = [a[0] + ((b[0] - a[0]) * s) / LINE_STEPS, a[1] + ((b[1] - a[1]) * s) / LINE_STEPS];
+      // Points behind the camera project with a flipped sign: drop them rather than draw across the picture.
+      const w = toImage[6] * f[0] + toImage[7] * f[1] + toImage[8];
+      const p = w * front > 0 ? apply(toImage, f) : null;
+      const cur = p && inView(p) ? p : null;
+      if (prev && cur) out.push([round(prev), round(cur)]);
+      prev = cur;
+    }
+  }
+  return out;
+}
+
+/**
+ * Where the mapping puts each of the field's marks in the frame (normalized), for the marks in the picture:
+ * "Adjust here" starts an anchor with them placed, so the coach drags only the one that is off its cone.
+ */
+export function projectLandmarks(mapping: FrameMapping, field: FieldSpec): AnchorPoint[] {
+  const toImage = invert(mapping.homography);
+  const centre = apply(mapping.homography, [0.5, 0.5]);
+  if (!toImage || !centre) return [];
+  const front = Math.sign(toImage[6] * centre[0] + toImage[7] * centre[1] + toImage[8]);
+  const out: AnchorPoint[] = [];
+  for (const l of landmarks(field)) {
+    const w = toImage[6] * l.at[0] + toImage[7] * l.at[1] + toImage[8];
+    const p = w * front > 0 ? apply(toImage, l.at) : null;
+    if (p && p[0] >= 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1) out.push({ landmark: l.id, image: round(p) });
+  }
+  return out;
+}
+
+const round = ([x, y]: Vec2): Vec2 => [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4];

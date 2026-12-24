@@ -4,13 +4,18 @@ import type { Account } from "@/auth/viewer";
 import { makeAccount } from "@/test/accounts";
 import { openDatabase, repo, req, SECRET, signInAs } from "@/test/routes";
 
-/** The stroke routes as the coach's browser calls them (access is covered by `src/app/access.test.ts`). */
+/** The clip and stroke routes as the coach's browser calls them (access is covered by `src/app/access.test.ts`). */
 
 vi.mock("next/headers", () => import("@/test/routes"));
 vi.mock("@/db", () => import("@/test/routes"));
 
 const one = await import("./[id]/strokes/[strokeId]/route");
 const all = await import("./[id]/strokes/route");
+const turn = await import("../agent/turn/route");
+const clipRoute = await import("./[id]/route");
+const filmRoute = await import("../films/[id]/route");
+const filmClips = await import("../films/[id]/clips/route");
+const playerRoute = await import("../players/[id]/route");
 
 let clipId: string;
 let coach: Account;
@@ -32,6 +37,33 @@ beforeEach(() => {
   vi.stubEnv("AUTH_SECRET", SECRET);
   signInAs(coach);
   return () => vi.unstubAllEnvs();
+});
+
+describe("a voice turn", () => {
+  it("takes a typed link, longer than any spoken word", async () => {
+    vi.stubEnv("LLM_PROVIDER", "mock");
+    const film = await repo.createFilm({ title: "Finals", youtubeId: "ddddddddddd", filmedOn: "2026-10-04" });
+    const link = "https://www.youtube.com/watch?v=dddddddddddd&list=PLaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&index=3&t=125s";
+    const words = `Joel should copy this cut ${link}`.split(" ").map((text) => ({ text, start: 5, end: 5 }));
+    const res = await turn.POST(new Request("http://localhost/api/x", { method: "POST", body: JSON.stringify({ filmId: film.id, words }) }));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { clips: Array<{ transcript: string }> }).clips[0]!.transcript).toContain(link);
+  });
+});
+
+describe("an address with a cut-off id", () => {
+  it("is not found rather than a server error", async () => {
+    const send = (method: string, body?: unknown) => new Request("http://localhost/api/x", { method, body: body ? JSON.stringify(body) : undefined });
+    const id = clipId.slice(0, 20);
+    const answers = await Promise.all([
+      clipRoute.PATCH(send("PATCH", { note: "x" }), ctx(id)),
+      clipRoute.DELETE(send("DELETE"), ctx(id)),
+      filmRoute.DELETE(send("DELETE"), ctx(id)),
+      filmClips.GET(send("GET"), ctx(id)),
+      playerRoute.DELETE(send("DELETE"), ctx(id)),
+    ]);
+    expect(answers.map((r) => r.status)).toEqual([404, 404, 404, 404, 404]);
+  });
 });
 
 describe("stroke routes", () => {

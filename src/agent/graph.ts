@@ -1,11 +1,11 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { draftRange, extendRange } from "@/lib/clip-range";
-import { findExactMentions, matchName } from "@/lib/roster-match";
+import { findExactMentions, matchName, normalizeName } from "@/lib/roster-match";
 import type { LlmClient } from "@/llm";
 import type { UnresolvedMention } from "@/lib/types";
 import { clipDraftSchema } from "./schemas";
 import { DRAFT_SYSTEM, draftPrompt } from "./prompts";
-import { MIN_COMMENT_WORDS, extractCommands, segmentChunk } from "./segment";
+import { MIN_COMMENT_WORDS, joinWords, segmentChunk, splitSpeech } from "./segment";
 import type {
   AgentClipStore,
   AgentEvent,
@@ -13,7 +13,6 @@ import type {
   ClipDraft,
   ResolvedSegment,
   Segment,
-  TimedWord,
   VoiceCommand,
 } from "./types";
 import type { RosterEntry } from "@/lib/roster-match";
@@ -23,10 +22,12 @@ export interface AgentDeps {
   clips: AgentClipStore;
 }
 
+/** What was said, in order: a command, or a comment and how many clips it became. */
+type Spoken = VoiceCommand | { type: "comment"; clips: number };
+
 const State = Annotation.Root({
   input: Annotation<AgentInput>(),
-  commands: Annotation<VoiceCommand[]>(),
-  chunks: Annotation<TimedWord[][]>(),
+  spoken: Annotation<Spoken[]>(),
   segments: Annotation<Segment[]>(),
   resolved: Annotation<ResolvedSegment[]>(),
   drafts: Annotation<ClipDraft[]>(),
@@ -45,7 +46,13 @@ export function resolveMentions(
   const unresolved: UnresolvedMention[] = [];
   const fuzzy: ResolvedSegment["fuzzy"] = [];
 
-  for (const mention of mentions) {
+  // Names spoken verbatim count even if the segmenter missed them.
+  const spoken = new Map<string, string>();
+  for (const name of [...mentions, ...findExactMentions(text, roster).map((p) => p.name)]) {
+    const key = normalizeName(name) || name;
+    if (!spoken.has(key)) spoken.set(key, name);
+  }
+  for (const mention of spoken.values()) {
     const match = matchName(mention, roster);
     if (match.status === "resolved" && match.kind === "exact") {
       playerIds.add(match.player.id);
@@ -59,9 +66,6 @@ export function resolveMentions(
       unresolved.push({ mention, reason: "unknown", candidateIds: [] });
     }
   }
-  // Names spoken verbatim count even if the segmenter missed them.
-  for (const player of findExactMentions(text, roster)) playerIds.add(player.id);
-
   return { playerIds: [...playerIds], unresolved, fuzzy };
 }
 
@@ -74,79 +78,29 @@ const ALREADY_ACCEPTED = "The last clip is already accepted, so voice commands l
 export function buildAgentGraph({ llm, clips }: AgentDeps) {
   /** 1. Split the speech into voice commands and per-play thoughts. */
   const segment = async (state: AgentState): Promise<Partial<AgentState>> => {
-    const { commands, chunks } = extractCommands(state.input.words);
-    const events: AgentEvent[] = [];
+    const parts = splitSpeech(state.input.words);
+    const results = await Promise.all(
+      parts.map((part) => (Array.isArray(part) && part.length >= MIN_COMMENT_WORDS ? segmentChunk(llm, part) : null)),
+    );
+    const spoken: Spoken[] = [];
     const segments: Segment[] = [];
-
-    const usable = chunks.filter((c) => {
-      if (c.length >= MIN_COMMENT_WORDS) return true;
-      events.push({ type: "ignored", reason: "too short to be a play comment", text: c.map((w) => w.text).join(" ") });
-      return false;
-    });
-    const results = await Promise.all(usable.map((c) => segmentChunk(llm, c)));
-    for (const r of results) {
-      segments.push(...r.segments);
-      if (r.usedFallback) {
-        events.push({ type: "notice", message: "Could not split that into separate plays, so it was kept as one thought." });
-      }
-    }
-    return { commands, chunks: usable, segments, events };
-  };
-
-  /** 2. Apply undo / longer / mark commands to the most recent clip. */
-  const applyCommands = async (state: AgentState): Promise<Partial<AgentState>> => {
-    const { filmId, durationSec, roster } = state.input;
     const events: AgentEvent[] = [];
-
-    for (const command of state.commands) {
-      if (command.type === "undo") {
-        const target = await clips.latestClip(filmId, { voiceOnly: true });
-        if (!target) {
-          events.push({ type: "notice", message: "Nothing to undo." });
-          continue;
+    for (const [i, part] of parts.entries()) {
+      const result = results[i];
+      if (!Array.isArray(part)) spoken.push(part);
+      else if (!result) events.push({ type: "ignored", reason: "too short to be a play comment", text: joinWords(part) });
+      else {
+        spoken.push({ type: "comment", clips: result.segments.length });
+        segments.push(...result.segments);
+        if (result.usedFallback) {
+          events.push({ type: "notice", message: "Could not split that into separate plays, so it was kept as one thought." });
         }
-        if (!target.pending) {
-          events.push({ type: "notice", message: ALREADY_ACCEPTED });
-          continue;
-        }
-        await clips.deleteClip(target.id);
-        events.push({ type: "undone", clipId: target.id });
-        continue;
       }
-
-      const target = await clips.latestClip(filmId);
-      if (!target) {
-        events.push({ type: "notice", message: "There is no clip yet for that command." });
-        continue;
-      }
-      if (!target.pending) {
-        events.push({ type: "notice", message: ALREADY_ACCEPTED });
-        continue;
-      }
-
-      if (command.type === "longer") {
-        const range = extendRange({ start: target.startSec, end: target.endSec }, durationSec, command.seconds);
-        await clips.updateClip(target.id, { startSec: range.start, endSec: range.end });
-        events.push({ type: "extended", clipId: target.id });
-        continue;
-      }
-
-      const resolution = resolveMentions(command.names, "", roster);
-      const playerIds = [...new Set([...target.playerIds, ...resolution.playerIds])];
-      const known = new Set(target.unresolved.map((u) => u.mention.toLowerCase()));
-      const unresolved = [...target.unresolved, ...resolution.unresolved.filter((u) => !known.has(u.mention.toLowerCase()))];
-      await clips.updateClip(target.id, { playerIds, unresolved });
-      events.push({
-        type: "marked",
-        clipId: target.id,
-        playerIds: resolution.playerIds,
-        unresolved: resolution.unresolved.map((u) => u.mention),
-      });
     }
-    return { events };
+    return { spoken, segments, events };
   };
 
-  /** 3. Resolve spoken names against the roster. */
+  /** 2. Resolve spoken names against the roster. */
   const resolveNames = async (state: AgentState): Promise<Partial<AgentState>> => {
     const resolved = state.segments.map((seg) => ({
       ...seg,
@@ -155,7 +109,7 @@ export function buildAgentGraph({ llm, clips }: AgentDeps) {
     return { resolved };
   };
 
-  /** 4. Draft a clip per thought: computed range, LLM tag and summary. */
+  /** 3. Draft a clip per thought: computed range, LLM tag and summary. */
   const draftClips = async (state: AgentState): Promise<Partial<AgentState>> => {
     const { durationSec, roster } = state.input;
     const events: AgentEvent[] = [];
@@ -171,7 +125,6 @@ export function buildAgentGraph({ llm, clips }: AgentDeps) {
             system: DRAFT_SYSTEM,
             prompt: draftPrompt(seg.text, names),
             schema: clipDraftSchema,
-            maxTokens: 512,
           });
           tag = out.tag;
           note = out.summary.trim() || seg.text;
@@ -192,35 +145,62 @@ export function buildAgentGraph({ llm, clips }: AgentDeps) {
     return { drafts, events };
   };
 
+  /** Undo / longer / mark, on the most recent clip. */
+  const applyCommand = async (command: VoiceCommand, { filmId, durationSec, roster }: AgentInput): Promise<AgentEvent> => {
+    const target = await clips.latestClip(filmId, command.type === "undo" ? { voiceOnly: true } : undefined);
+    if (!target) return { type: "notice", message: command.type === "undo" ? "Nothing to undo." : "There is no clip yet for that command." };
+    if (!target.pending) return { type: "notice", message: ALREADY_ACCEPTED };
+
+    if (command.type === "undo") {
+      await clips.deleteClip(target.id);
+      return { type: "undone", clipId: target.id };
+    }
+    if (command.type === "longer") {
+      const range = extendRange({ start: target.startSec, end: target.endSec }, durationSec, command.seconds);
+      await clips.updateClip(target.id, { startSec: range.start, endSec: range.end });
+      return { type: "extended", clipId: target.id };
+    }
+    const resolution = resolveMentions(command.names, "", roster);
+    const playerIds = [...new Set([...target.playerIds, ...resolution.playerIds])];
+    const known = new Set(target.unresolved.map((u) => u.mention.toLowerCase()));
+    const unresolved = [...target.unresolved, ...resolution.unresolved.filter((u) => !known.has(u.mention.toLowerCase()))];
+    await clips.updateClip(target.id, { playerIds, unresolved });
+    return { type: "marked", clipId: target.id, playerIds: resolution.playerIds, unresolved: resolution.unresolved.map((u) => u.mention) };
+  };
+
   /**
-   * 5. Hold drafts for the reviewer. Nothing is accepted here: drafts are
-   * saved as pending clips, and the graph ends until the reviewer confirms,
-   * edits or dismisses them in the side list.
+   * 4. Save the drafts and run the commands in the order they were spoken, so "undo that" right after a comment
+   * means that comment's clip. Nothing is accepted here: drafts are saved as pending clips, and the graph ends
+   * until the reviewer confirms, edits or dismisses them in the side list.
    */
-  const awaitReview = async (state: AgentState): Promise<Partial<AgentState>> => {
+  const saveInOrder = async (state: AgentState): Promise<Partial<AgentState>> => {
     const events: AgentEvent[] = [];
-    for (const draft of state.drafts) {
-      const clip = await clips.createPending(state.input.filmId, draft);
-      events.push({ type: "drafted", clipId: clip.id, summary: draft.note });
+    let saved = 0;
+    for (const step of state.spoken) {
+      if (step.type !== "comment") {
+        events.push(await applyCommand(step, state.input));
+        continue;
+      }
+      const drafts = state.drafts.slice(saved, saved + step.clips);
+      saved += step.clips;
+      for (const draft of drafts) {
+        const clip = await clips.createPending(state.input.filmId, draft);
+        events.push({ type: "drafted", clipId: clip.id, summary: draft.note });
+      }
     }
     return { events };
   };
 
   return new StateGraph(State)
     .addNode("segment", segment)
-    .addNode("applyCommands", applyCommands)
     .addNode("resolveNames", resolveNames)
     .addNode("draftClips", draftClips)
-    .addNode("awaitReview", awaitReview)
+    .addNode("saveInOrder", saveInOrder)
     .addEdge(START, "segment")
-    .addEdge("segment", "applyCommands")
-    .addConditionalEdges("applyCommands", (s) => (s.segments.length > 0 ? "resolveNames" : END), {
-      resolveNames: "resolveNames",
-      [END]: END,
-    })
+    .addEdge("segment", "resolveNames")
     .addEdge("resolveNames", "draftClips")
-    .addEdge("draftClips", "awaitReview")
-    .addEdge("awaitReview", END)
+    .addEdge("draftClips", "saveInOrder")
+    .addEdge("saveInOrder", END)
     .compile();
 }
 

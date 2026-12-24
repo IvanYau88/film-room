@@ -30,7 +30,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const toT = toFileTime(to, offset);
   const [window, tracks, labels, disc] = await Promise.all([
     loadFieldWindow(repo, run, fromT, toT),
-    repo.getTrackEnds(run.id),
+    repo.getTrackSpans(run.id),
     repo.listTrackLabels(run.id),
     repo.getDiscFlights(run.id),
   ]);

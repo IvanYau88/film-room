@@ -4,6 +4,7 @@ import { useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { api } from "@/lib/api";
 import { PlaybackClock } from "@/lib/playback-clock";
+import { dropFarWindows, onEnterWindow } from "@/lib/playback-windows";
 import { fieldLines, type Vec2 } from "@/tracking/field";
 import {
   COLOUR_PARTS,
@@ -175,7 +176,9 @@ const PART_LABELS: Record<ColourPart, string> = { A: "Team 1", B: "Team 2", disc
  * it plays, read every animation frame like the overlays.
  */
 export function FieldMap({ filmId, run, roster, player, version, game }: Props) {
-  const key = `${filmId}:${run.id}:${run.youtubeOffsetSec}:${version}`;
+  // Counts the coach's "Try again": a window that failed is otherwise asked for only on entering it, never while paused on it.
+  const [attempt, setAttempt] = useState(0);
+  const key = `${filmId}:${run.id}:${run.youtubeOffsetSec}:${version}:${attempt}`;
   // Loaded windows and a failed load belong to one key; a new key starts empty.
   const [loaded, setLoaded] = useState<{ key: string; windows: Map<number, MapResponse> }>({ key: "", windows: new Map() });
   const [failed, setFailed] = useState("");
@@ -209,22 +212,21 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
         .then((w) => {
           if (stopped) return;
           got.set(start, w);
-          const far = [...got.keys()].sort((a, b) => Math.abs(a - start) - Math.abs(b - start)).slice(KEEP_WINDOWS);
-          for (const k of far) got.delete(k);
+          dropFarWindows(got, playing, KEEP_WINDOWS);
           setLoaded({ key, windows: new Map(got) });
         })
         .catch(() => !stopped && setFailed(key))
         .finally(() => loading.delete(start));
     };
+    const enter = onEnterWindow(WINDOW_SEC, want);
+    let playing = 0;
 
     const tick = (ms: number) => {
       const p = player.current;
       if (!p) return;
       clock.observe(p.getTime(), p.isPlaying(), p.getPlaybackRate(), ms);
       const now = clock.timeAt(ms);
-      const start = Math.floor(now / WINDOW_SEC) * WINDOW_SEC;
-      want(start);
-      want(start + WINDOW_SEC);
+      playing = enter(now);
       if (ms - lastDraw >= 1000 / DRAW_HZ && now !== lastT) {
         lastDraw = ms;
         lastT = now;
@@ -259,7 +261,15 @@ export function FieldMap({ filmId, run, roster, player, version, game }: Props) 
   const found = discOnMap(flights, placed, t);
 
   if (!current) {
-    return <p className="text-sm text-muted-foreground">{error ? "Could not load the field map." : "Loading the field map…"}</p>;
+    if (!error) return <p className="text-sm text-muted-foreground">Loading the field map…</p>;
+    return (
+      <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        Could not load the field map.
+        <Button type="button" size="sm" variant="outline" onClick={() => setAttempt(attempt + 1)}>
+          Try again
+        </Button>
+      </p>
+    );
   }
   const { field } = current;
   const { rotation } = mapView;

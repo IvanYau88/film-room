@@ -39,7 +39,7 @@ To use the real services, fill in `.env.local`:
 | `COACH_SETUP_CODE` | A secret of at least 12 characters: an account made with it typed as its invite code becomes a coach. Only needed to set up a coach account. |
 | `OPENROUTER_API_KEY` | The LLM behind the voice agent and player summaries, called through [OpenRouter](https://openrouter.ai). |
 | `LLM_PROVIDER` | `openrouter` (default), `anthropic` or `mock`. |
-| `LLM_MODEL` | Optional model id for the selected provider. Default `openai/gpt-oss-120b:free` on OpenRouter, `claude-opus-5-5` on Anthropic. |
+| `LLM_MODEL` | Optional model id for the selected provider. Default `openai/gpt-oss-120b:free` on OpenRouter, `claude-opus-5-6` on Anthropic, which needs the organization to allow 30-day data retention; with zero data retention set `claude-opus-5-5`. |
 | `ANTHROPIC_API_KEY` | Only with `LLM_PROVIDER=anthropic`. |
 | `LLM_EFFORT` | Optional reasoning effort, Anthropic only, default `low`. |
 | `SPEECH_PROVIDER` | `whisper` (default) or `deepgram`. See [Speech-to-text](#speech-to-text). |
@@ -330,15 +330,14 @@ To send real email:
    | Node | What it does |
    | --- | --- |
    | `segment` | Splits the speech into voice commands and per-play thoughts. The LLM only picks word ranges, so times always come from the transcript. |
-   | `applyCommands` | Runs `undo`, `make that clip longer` and `mark that for <name>` against the most recent clip, only while it is still pending. |
    | `resolveNames` | Matches spoken names to the roster exactly. Close, ambiguous or unknown names are **not guessed**: they are attached to the clip and shown in the side list for you to pick, a close one (heard "Selin", roster has Selene) with that player offered as one click. |
    | `draftClips` | Start is backed up 6 seconds from where you began speaking, end is where you stopped, and the LLM chooses a tag and writes a one-line summary. |
-   | `awaitReview` | Saves the drafts as `pending` clips and ends. Nothing counts until you accept it in the side list. |
+   | `saveInOrder` | Goes through what you said in order: saves each draft as a `pending` clip, and runs `undo`, `make that clip longer` and `mark that for <name>` against the most recent clip, only while it is still pending. Nothing counts until you accept it in the side list. |
 
 The agent only hears you, not the video, and tags from what you say.
 It never describes what happened on the field beyond your words.
 
-Commands in the same burst of speech as a comment are applied before the comment is drafted.
+A command in the same burst of speech as a comment acts on the clip described just before it.
 `undo` only removes clips the voice agent made, and a clip's "longer" adds 3 seconds on each side. Commands never change or remove an accepted clip (it may be on a player's page): accepted clips are edited on their card.
 
 The default provider is OpenRouter, which uses the OpenAI-compatible chat completions API with structured JSON output.
@@ -467,6 +466,15 @@ A run from either source is used the same way:
    Goals are kept per film in YouTube time (`film_goals`), so they survive a new tracking. A coach sees them read-only, and **Goals and assists** in Stats counts them per player with the score, leaving out End zone drill sections.
 
 Results are stored per film in Postgres (`tracking_runs`, `tracking_chunks` holding the worker's gzipped 10-second chunks, `track_labels` mapping a run, track id and time range to a player, `tracking_thumbs` with each track's picture strip, `track_rejections` with the coach's "Not them" answers; disc flights stay in the run's stored header). Importing again replaces the run; the coach's names move with it (below).
+
+**What a request reads.** Beside the worker's JSON each chunk is stored packed (`tracking_chunks.motion` and `.boxes`, `src/tracking/packed-frames.ts`): times and camera motion in one part, people's boxes in the other, every number exactly as in the JSON.
+A request reads the packed parts of only the chunks it covers, and only the motion of the up to 90 s either side that a field anchor is carried through.
+The JSON is opened only for player outlines and for a chunk that is not packed yet: a run from before is packed the first time each chunk is read.
+Packing copies and works nothing out, so names, anchors and hidden players never make it out of date.
+A warm server keeps the packed parts it has read (`partsCache` in `src/db/repo.ts`), so playing on reads only the next chunk; who may see them is still checked on every request.
+Change `FORMAT` there when the layout changes.
+The one worked-out answer kept is who is off the field for naming (`loadOffField`), stored with the run under a key of its anchors, its hidden tracks and `OFF_FIELD_VERSION`.
+`npx tsx scripts/eval/field-speed.ts` measures what one request to each heavy route costs on a made-up film, with a hash of the answers for comparing two versions of the code.
 An upload in progress is staged in `tracking_uploads` and `tracking_upload_chunks` and deleted once finished; one left unfinished is discarded when the film's next upload starts, or after a day when any upload starts.
 Not yet built: the vision hint provider.
 

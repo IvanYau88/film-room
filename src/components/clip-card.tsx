@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/input";
 
 interface Props {
+  /** The list item's id, for a page that scrolls to it. */
+  id?: string;
   clip: Clip;
   roster: Player[];
   active?: boolean;
@@ -87,7 +89,7 @@ function UnresolvedPrompt({
   );
 }
 
-export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onDuplicate, editOnMount = false, onFollow, followLabel = "Follow player", isNew, onCopyLink, selected = false, onToggleSelect }: Props) {
+export function ClipCard({ id, clip, roster, active, busy, hidePlayers, getTime, onPlay, onAccept, onSave, onDelete, onDuplicate, editOnMount = false, onFollow, followLabel = "Follow player", isNew, onCopyLink, selected = false, onToggleSelect }: Props) {
   const [editing, setEditing] = useState(editOnMount);
   const [copied, flashCopied] = useFlash<"yes" | "no">(2000);
   const pending = clip.status === "pending";
@@ -95,7 +97,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
 
   if (editing && onSave) {
     return (
-      <li className="panel rounded-xl p-3">
+      <li id={id} className="panel rounded-xl p-3">
         <ClipEditor
           initial={clip}
           roster={roster}
@@ -113,6 +115,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
 
   return (
     <li
+      id={id}
       className={`panel rounded-xl border-l-4 p-3 ${TAG_STYLES[clip.tag].bar} ${
         active ? "border-primary ring-2 ring-primary/30" : "border-border"
       } ${pending ? "border-dashed" : ""}`}

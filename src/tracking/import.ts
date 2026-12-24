@@ -4,6 +4,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { camMatrix, IDENTITY, invert, mul, apply as applyH, type Mat3 } from "./field";
 import type { Box, TrackEnds } from "./labels";
 import { trailingVelocity } from "./links";
+import { packFrames, type PackedChunk } from "./packed-frames";
 import {
   APPEARANCE_METHOD,
   REID_CLIP_METHOD,
@@ -27,7 +28,7 @@ export interface TrackingSource {
   chunk(index: number): Promise<Buffer>;
 }
 
-export interface PreparedChunk {
+export interface PreparedChunk extends PackedChunk {
   index: number;
   startT: number;
   endT: number;
@@ -120,6 +121,7 @@ export async function prepareRun(source: TrackingSource): Promise<PreparedRun> {
       startT: item.start_t,
       endT: item.end_t,
       data: gzipSync(JSON.stringify({ frames: chunk.frames })),
+      ...packFrames(chunk.frames),
     });
   }
   for (const [trackId, tail] of tails) {

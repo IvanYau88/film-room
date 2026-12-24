@@ -19,8 +19,9 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const url = new URL(req.url);
   const { repo, run } = await openRun(id);
   const offset = run.youtubeOffsetSec;
+  const outlines = url.searchParams.get("outlines") === "1";
   const [frames, labels, tracks, coachRejected] = await Promise.all([
-    repo.trackingFrames(run.id, from - offset, to - offset),
+    outlines ? repo.outlinedFrames(run.id, from - offset, to - offset) : repo.trackingFrames(run.id, from - offset, to - offset),
     repo.listTrackLabels(run.id),
     repo.getTrackEnds(run.id),
     repo.listTrackRejections(run.id),
@@ -47,7 +48,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   return NextResponse.json(
     packOverlayFrames(
       buildOverlayFrames(frames, offset, visibleLabels(labels, hidden), suggestions, tracks, all ? [] : hidden, run.opponentTracks, inPlay ?? undefined),
-      url.searchParams.get("outlines") === "1",
+      outlines,
     ),
   );
 });

@@ -4,7 +4,7 @@
  * progress panel and its "Next to name", which pauses where a shot has the most people still unnamed, or,
  * given each unnamed track's reach (`reach.ts`), where naming the people on screen would name the most film.
  */
-import type { TrackEnds, TrackLabel } from "./labels";
+import type { TrackSpan, TrackLabel } from "./labels";
 
 export interface ShotProgress {
   /** File time. */
@@ -88,7 +88,7 @@ const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, 
 
 /** Shots run from one cut to the next over the tracked span. */
 export function namingProgress(
-  tracks: readonly TrackEnds[],
+  tracks: readonly TrackSpan[],
   labels: readonly TrackLabel[],
   hidden: readonly number[],
   sceneCuts: readonly number[],

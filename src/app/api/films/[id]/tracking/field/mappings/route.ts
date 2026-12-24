@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import type { Mat3 } from "@/tracking/field";
 import { IN_PLAY_CONTEXT_SEC, loadFieldWindow, windowInPlay } from "@/tracking/field-load";
 import type { LiveMappings } from "@/tracking/field-live";
-import { shirtGroups } from "@/tracking/game-setup";
 import { onlyInPlay } from "@/tracking/in-play";
 import { buildOverlayFrames, packOverlayFrames } from "@/tracking/overlay";
 import { sides, trackTeams } from "@/tracking/teams";
@@ -29,10 +28,10 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   if (rings && to - from > 30) throw new HttpError(400, "Rings need a window of at most 30 seconds.");
   const start = toFileTime(from, offset), end = toFileTime(to, offset);
   const pad = rings ? IN_PLAY_CONTEXT_SEC : 0;
-  const [window, header, tracks, labels] = await Promise.all([
+  const [window, groups, tracks, labels] = await Promise.all([
     loadFieldWindow(repo, run, Math.max(0, start - pad), end + pad),
-    repo.getTrackingHeader(run.id),
-    rings ? repo.getTrackEnds(run.id) : [],
+    repo.getShirtGroups(run.id),
+    rings ? repo.getTrackSpans(run.id) : [],
     rings ? repo.listTrackLabels(run.id) : [],
   ]);
   // Reuse the mapping's frames for the rings. Keep the sideline context off the wire and skip name suggestions.
@@ -48,7 +47,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     h: mappings.map((m) => (m ? round(m.homography) : null)),
     a: mappings.map((m) => (m ? (index.get(m.anchorId) ?? -1) : -1)),
     anchors: window.anchors.map(({ id: anchorId, field, size }) => ({ id: anchorId, field, size })),
-    colors: Object.fromEntries(shirtGroups(header).map((g) => [g.label, g.color])),
+    colors: Object.fromEntries(groups.map((g) => [g.label, g.color])),
   };
   if (!rings) return NextResponse.json(body);
   const teams = trackTeams(tracks, labels, run.opponentTracks);

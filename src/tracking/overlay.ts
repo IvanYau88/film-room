@@ -1,5 +1,5 @@
 import { hiddenSet } from "./hidden";
-import { labelAt, type Box, type Suggestion, type TrackEnds, type TrackLabel } from "./labels";
+import { labelAt, type Box, type Suggestion, type TrackSpan, type TrackLabel } from "./labels";
 import type { TrackingFrame } from "./schema";
 import type { OverlayBox, OverlayFrame } from "./types";
 
@@ -9,7 +9,7 @@ export function buildOverlayFrames(
   offsetSec: number,
   labels: TrackLabel[],
   suggestions: Map<number, Suggestion>,
-  tracks: TrackEnds[],
+  tracks: readonly TrackSpan[],
   hidden: readonly number[] = [],
   opponents: readonly number[] = [],
   /** Per frame (file time): who is in play there (`inPlayByFrame`); a frame not in it cannot be judged. */

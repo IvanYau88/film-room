@@ -22,7 +22,8 @@ function load(model: string) {
   });
   asr.catch((e: unknown) => {
     asr = undefined;
-    send({ type: "error", message: `Could not load the speech model: ${e instanceof Error ? e.message : String(e)}` });
+    console.error(e);
+    send({ type: "error", message: "Could not load the speech model. Check your connection and try again, or type your notes." });
   });
 }
 

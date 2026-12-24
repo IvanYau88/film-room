@@ -57,6 +57,9 @@ export interface TrackEnds {
   jersey?: Record<string, number>;
 }
 
+/** When a track starts and ends (file time) and its shirt: all that most routes need, a small part of `TrackEnds`. */
+export type TrackSpan = Pick<TrackEnds, "trackId" | "firstT" | "lastT" | "team">;
+
 export interface TrackLabel {
   id: string;
   trackId: number;

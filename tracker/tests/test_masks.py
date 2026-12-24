@@ -123,6 +123,28 @@ def test_a_clean_crossing_is_left_alone(tracked: tuple[Path, Path], tmp_path: Pa
     assert (tmp_path / "out" / REPORT).is_file()
 
 
+def test_swap_checks_follow_the_masks(tracked: tuple[Path, Path]) -> None:
+    header, frames = _read(tracked[0])
+    a, b, c = (t["track_id"] for t in header["tracks"])
+    check = {"a": b, "b": c, "start_t": 1.4, "end_t": 1.6, "ratio": 0.5}
+    header["swap_checks"] = [check]
+
+    def checks(claims: dict[int, int], since: float) -> list[dict[str, Any]]:
+        renamed = [
+            {**f, "dets": [{**d, "track_id": claims.get(d["track_id"], d["track_id"])} for d in f["dets"]]}
+            if f["t"] >= since
+            else f
+            for f in frames
+        ]
+        return _rebuild_header(header, renamed, [(dict.fromkeys(claims, since), claims)])["swap_checks"]
+
+    whole = {b: a, a: 99}  # b is a from its first box, and no track is called b any more
+    assert checks(whole, 0.0) == [{**check, "a": a}]
+    assert checks({b: 99}, 2.5) == [check]  # renamed long after the crossing
+    assert checks({b: c, c: b}, 1.5) == []  # the masks swapped these two back: nothing left to ask
+    assert checks({c: 99}, 0.0) == []  # a side whose track is gone
+
+
 def test_a_swap_is_renamed_back(tracked: tuple[Path, Path], tmp_path: Path) -> None:
     result, video = tracked
     top, bottom = _lane_ids(result)

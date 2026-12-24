@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { filmId, filmPerTest, params, repo, req } from "@/test/routes";
 import type { Mat3 } from "@/tracking/field";
+import { shirtGroups } from "@/tracking/game-setup";
 
 /** Game film setup: the other team by shirt colour (opponents) and everyone off the mapped field (hidden). */
 
@@ -13,6 +14,16 @@ const hiddenRoute = await import("./[id]/tracking/hidden/route");
 filmPerTest();
 
 const put = (route: typeof hiddenRoute | typeof opponentsRoute, body: unknown) => route.PUT(req("PUT", body), params());
+
+it("reads the shirt groups and each track's times and shirt from the database as they are in the whole header and tracks", async () => {
+  const { id } = (await repo.getTrackingRun(filmId))!;
+  const groups = shirtGroups(await repo.getTrackingHeader(id));
+  expect(groups).toHaveLength(2);
+  expect(await repo.getShirtGroups(id)).toEqual(groups);
+  const spans = (await repo.getTrackEnds(id)).map(({ trackId, firstT, lastT, team }) => ({ trackId, firstT, lastT, team }));
+  expect(spans.length).toBeGreaterThan(20);
+  expect(await repo.getTrackSpans(id)).toEqual(spans);
+});
 
 describe("other team by shirt colour", () => {
   it("lists the two shirt groups and marks one group's confident, unnamed tracks", async () => {
