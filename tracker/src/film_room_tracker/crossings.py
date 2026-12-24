@@ -13,8 +13,8 @@ These looks are too weak to swap the two tails back on, so there the tracks are 
 Two players in clearly different shirts are another matter: a cutter and their defender are the pair that
 crosses most, and light against dark cannot be mistaken. Before anything is stitched, `undo_swaps` compares
 the torso colours before and after each crossing, and where they changed places it gives each track the
-other's boxes from then on. A takeover counts too: one track ends in the crossing and the other goes on
-with its shirt.
+other's boxes from then on. Both players must be seen afterwards: with one of them lost, the other's box
+shows both for a while, and going by that one shirt handed tracks to the wrong player.
 """
 
 from __future__ import annotations
@@ -47,9 +47,6 @@ class CrossingParams:
         25.0  # CIELAB distance that makes two shirts different (as `shirts.MIN_SEPARATION`)
     )
     shirt_ratio: float = 3.0  # after a swap a torso is this many times nearer the other's shirt than its own
-    ended_sec: float = 0.5  # a track that stops this soon after the crossing was lost in it
-    # When one track is lost, one box covers both players for a while and shows whichever shirt is in front.
-    apart_after_loss_sec: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -172,16 +169,9 @@ def _swap_time(a: RawTrack, b: RawTrack, c: Crossing, p: CrossingParams) -> floa
         to_a, to_b = float(np.linalg.norm(shirt - a0)), float(np.linalg.norm(shirt - b0))
         return (to_b - to_a) / (to_a + to_b)
 
-    a_lost, b_lost = (tr.last_t <= c.end_t + p.ended_sec for tr in (a, b))
-    if a_lost and b_lost:
-        return None
-    clear = c.end_t + (p.apart_after_loss_sec if a_lost or b_lost else 0.0)
-    a1, b1 = (_shirt(tr, clear, clear + p.shirt_sec, p.shirt_min_samples) for tr in (a, b))
+    a1, b1 = (_shirt(tr, c.end_t, after, p.shirt_min_samples) for tr in (a, b))
     sure = (p.shirt_ratio - 1) / (p.shirt_ratio + 1)
-    # A lost track has nothing to say; the other one took over its player.
-    a_switched = a_lost or (a1 is not None and lean(a1) <= -sure)
-    b_switched = b_lost or (b1 is not None and lean(b1) >= sure)
-    if not (a_switched and b_switched):
+    if a1 is None or b1 is None or lean(a1) > -sure or lean(b1) < sure:
         return None
     votes: dict[float, float] = {}
     for tr, sign in ((a, 1), (b, -1)):

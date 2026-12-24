@@ -151,7 +151,7 @@ Fails: it finds more fixes than the swap checks but is right less often, and end
 
 Scored on 180 to 300 s of the 10-28 night practice against identities labelled by eye (23.6 player-minutes), on recorded detections, so only the matching changes.
 The tracker matches on box overlap alone, and most of its swaps are between a light and a dark shirt.
-Every row runs with the exchange after tracking in place (README of the tracker, "Crossings"), which alone gives 5.04 tracks per player-minute, 42 changes of track, 23 extra people in mixed tracks (24 with its final 1 s wait after a lost track).
+Every row runs with an earlier form of the exchange after tracking in place (README of the tracker, "Crossings"; it also swapped when one player was lost, see below), which alone gives 5.04 tracks per player-minute, 42 changes of track, 23 extra people in mixed tracks (24 with its final 1 s wait after a lost track).
 
 | Approach | Setup | Tracks per player-minute | Changes of track | Extra people | Why it failed | Rerun with |
 |---|---|---|---|---|---|---|
@@ -160,6 +160,15 @@ Every row runs with the exchange after tracking in place (README of the tracker,
 | The same with a floor | floor 0.2 to 0.7, d 25 or 40, 45 samples | 4.99 to 5.59 | 48 to 90 | 16 to 23 | a break for each mix avoided; no setting beat 42 | the same |
 
 Also tried after tracking: cutting at shirt switches (`split_shirt_switches`) before stitching lowers mixes on the practice (32 to 21 extra people) but adds breaks on the game (19 to 25-27 changes of track).
+
+## Giving a track back when one player was lost in the crossing (2026-12-24)
+
+Two different shirts cross, one track ends there, and the other goes on in what looks like the lost player's shirt: the track was handed to the lost player.
+On the two minutes it was tuned on, and on a daylight game, every one was right by eye.
+On 90 s of the same practice not looked at before (10-28, 600 to 690 s) it made 4 such changes and 2 were wrong: at 650.6 s a player in white kept his own box all along and was handed to the player in orange behind him, and at 646.7 s the same happened in a huddle.
+With both players seen afterwards, all 7 exchanges on 5.5 minutes of practice were right, so only those are made.
+
+Rerun with a shirt reading that ignores whoever is in front, on film the rule was not tuned on.
 
 ## Tactics not in the app (2026-12-15)
 

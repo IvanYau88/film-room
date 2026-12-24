@@ -107,16 +107,7 @@ def test_shirts_that_stay_or_look_alike_are_left_alone() -> None:
     )
 
 
-def test_a_track_that_took_over_the_other_player_gives_him_back() -> None:
-    [white, black], undone = undo_swaps(
-        dressed(passing(swap=True), [[WHITE] * 40, [BLACK] * 40 + [WHITE] * 40])
-    )
-    assert undone == 1
-    assert (len(white.obs), len(black.obs)) == (80, 40)
-    assert all(np.array_equal(c, WHITE) for c in white.colors)
-
-
-def test_a_lost_player_seen_in_the_others_box_for_a_moment_is_no_takeover() -> None:
-    """Practice 10-28, 263.9 s: white was lost in front of black, whose box then showed white for a second."""
-    tracks = dressed(passing(swap=False), [[WHITE] * 40, [BLACK] * 40 + [WHITE] * 8 + [BLACK] * 6])
+def test_nothing_is_swapped_when_one_player_was_lost_in_the_crossing() -> None:
+    """Practice 10-28, 650.6 s: orange was lost behind white, whose own box then read as orange."""
+    tracks = dressed(passing(swap=False), [[WHITE] * 40, [BLACK] * 40 + [WHITE] * 40])
     assert undo_swaps(tracks)[1] == 0
