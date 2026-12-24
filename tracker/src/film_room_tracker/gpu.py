@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -24,6 +26,9 @@ log = logging.getLogger(__name__)
 
 GpuSharing = Literal["exclusive", "shared"]
 MAX_LEASE_SEC = 300.0
+# A program on this PC accepts a connection at once, but Windows takes 2 s to refuse one nobody listens for.
+# Tracking stands still meanwhile, and asks every 5 s: about 40% of the time on a PC without Ollama.
+LOCAL_CONNECT_SEC = 0.1
 
 
 class OllamaClient:
@@ -42,7 +47,10 @@ class OllamaClient:
 
     def loaded_models(self) -> list[str] | None:
         """Names of models resident in memory, or None when Ollama cannot be reached."""
+        url = urllib.parse.urlsplit(self.base_url)
         try:
+            if url.hostname in ("127.0.0.1", "localhost", "::1"):
+                socket.create_connection((url.hostname, url.port or 80), LOCAL_CONNECT_SEC).close()
             data = self._request("GET", "/api/ps")
         except (urllib.error.URLError, OSError, ValueError):
             return None
