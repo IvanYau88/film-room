@@ -765,8 +765,28 @@ carrying names forward. The default tracking and app flows do not apply it autom
 ### Crossings
 
 When one player passes in front of another the tracker can hand each ID to the other player, and a name given before the crossing carries on to the wrong person.
-After stitching, `crossings.py` finds every pair of tracks whose boxes overlapped (30% of the smaller box, 0.2 s or more) and came apart, and compares how each looked over the 3 s before and after (the appearance samples already taken, no second pass over the video). If each looks more like the other's earlier self (the swapped pairing at least 25% closer), both tracks are cut at the end of the crossing, and the app suggests names for the new pieces. Cutting is safe whichever way the truth goes; swapping the tails back is left to the coach (Swap here, and the app's Crossings list).
-`[postprocess] split_crossings = false` turns it off; the header's `stats.crossing_splits` counts the cuts. It needs `[appearance]`.
+`crossings.py` handles this in two steps.
+
+**Different shirts: swapped back.** A cutter and their defender cross most, and they wear different shirts.
+Before stitching, each crossing of two tracks whose torso colours are at least 25 CIELAB units apart is checked: when each torso in the 2 s after is at least 3 times nearer the other's shirt than its own, the two tracks exchange everything after the moment the shirts changed over.
+It also covers a takeover, where one track is lost in the crossing and the other goes on with its player.
+There the torso is read from 1 s after the loss, because until then one box covers both players and shows whichever shirt is in front.
+The log says how many were swapped back.
+
+Tuned on two minutes of the 10-28 night practice, then run on two minutes of a daylight game, both against identities labelled by eye:
+
+| | 10-28 practice (tuned on) | Daylight game |
+|---|---|---|
+| Tracks per player-minute | 5.67 to 5.04 | 2.22 to 2.18 |
+| Times a player changed track | 58 to 42 | 19 to 19 |
+| Median unbroken stretch | 8.2 s to 10.4 s | 16.8 s to 16.8 s |
+| Tracks holding two or more players | 26 to 21 | 7 to 6 |
+| Exchanges, right / wrong by eye | 7 / 0 | 3 / 0 |
+
+It helps where the tracker swaps often; the game had only three such crossings.
+
+**Anything else: cut.** After stitching, the same file finds every pair of tracks whose boxes overlapped (30% of the smaller box, 0.2 s or more) and came apart, and compares how each looked over the 3 s before and after (the appearance samples already taken, no second pass over the video). If each looks more like the other's earlier self (the swapped pairing at least 25% closer), both tracks are cut at the end of the crossing, and the app suggests names for the new pieces. Cutting is safe whichever way the truth goes; these looks are too weak to swap the tails back on, so that is left to the coach (Swap here, and the app's Crossings list).
+`[postprocess] split_crossings = false` turns both off; the header's `stats.crossing_splits` counts the cuts. Swapping back needs `[teams]`, cutting needs `[appearance]`.
 
 ### Masks at crossings (experimental)
 

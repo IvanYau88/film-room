@@ -82,8 +82,9 @@ class PostprocessSection(_Strict):
     stitch_max_overlap_sec: float = Field(default=0.4, ge=0)
     interpolate_max_gap_sec: float = Field(default=1.0, ge=0)
     min_track_sec: float = Field(default=1.0, ge=0)
-    # Cut both tracks where two players crossed and each then looks like the other (`crossings.py`).
-    # Needs [appearance]; off, a swapped identity carries the coach's name onto the wrong player.
+    # Where two players crossed and came out as each other (`crossings.py`): swap the tracks back when their
+    # shirts are clearly different (needs [teams]), else cut both (needs [appearance]).
+    # Off, a swapped identity carries the coach's name onto the wrong player.
     split_crossings: bool = True
     # Cut a track where its shirt switches between the two teams' colours for a second or more on each side
     # (`shirts.py`): one person does not change shirts, so it is two people. For games in team jerseys; off

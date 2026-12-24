@@ -505,6 +505,9 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
     pp = profile.postprocess
     tracks = list(raw.values())
     raw_count = len(tracks)
+    if pp.split_crossings and profile.teams.enabled:
+        tracks, swaps_undone = crossings.undo_swaps(tracks)
+        log.info("crossings: %d where two different shirts changed places, swapped back", swaps_undone)
     tracks, joins = postprocess.stitch(
         tracks,
         postprocess.StitchParams(

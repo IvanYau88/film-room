@@ -5,11 +5,13 @@ from __future__ import annotations
 import numpy as np
 
 from film_room_tracker.appearance import Looks
-from film_room_tracker.crossings import CrossingParams, find_crossings, split_swaps
+from film_room_tracker.crossings import CrossingParams, find_crossings, split_swaps, undo_swaps
 from film_room_tracker.postprocess import Obs, RawTrack
 
 RED = np.array([1.0, 0.0, 0.0])
 BLUE = np.array([0.0, 0.0, 1.0])
+WHITE = [90.0, 0.0, 0.0]
+BLACK = [30.0, 0.0, 0.0]
 FPS = 10
 
 
@@ -71,3 +73,50 @@ def test_without_enough_looks_nothing_is_cut() -> None:
     for tr in tracks:
         tr.looks = Looks.empty()
     assert split_swaps(tracks)[1] == 0
+
+
+def dressed(tracks: list[RawTrack], shirts: list[list[list[float]]]) -> list[RawTrack]:
+    """The tracks with a torso colour on every box, cut to as many boxes as there are colours."""
+    for tr, worn in zip(tracks, shirts, strict=True):
+        tr.obs = tr.obs[: len(worn)]
+        tr.colors = [np.array(c) for c in worn]
+        tr.color_t = [o.t for o in tr.obs]
+    return tracks
+
+
+def test_two_different_shirts_that_changed_places_are_swapped_back() -> None:
+    before = dressed(passing(swap=True), [[WHITE] * 40 + [BLACK] * 40, [BLACK] * 40 + [WHITE] * 40])
+    tracks, undone = undo_swaps(before)
+    assert undone == 1
+    for tr, shirt in zip(tracks, (WHITE, BLACK), strict=True):
+        assert len(tr.obs) == len(tr.colors) == len(tr.color_t) == 80
+        assert all(np.array_equal(c, shirt) for c in tr.colors)
+        assert [o.t for o in tr.obs] == sorted(o.t for o in tr.obs)
+        assert len({tuple(v) for v in tr.looks.vectors}) == 1
+    assert split_swaps(tracks)[1] == 0
+    # The input tracks are untouched.
+    assert np.array_equal(before[0].colors[-1], BLACK)
+
+
+def test_shirts_that_stay_or_look_alike_are_left_alone() -> None:
+    assert undo_swaps(dressed(passing(swap=False), [[WHITE] * 80, [BLACK] * 80]))[1] == 0
+    grey = [75.0, 0.0, 0.0]
+    assert (
+        undo_swaps(dressed(passing(swap=True), [[WHITE] * 40 + [grey] * 40, [grey] * 40 + [WHITE] * 40]))[1]
+        == 0
+    )
+
+
+def test_a_track_that_took_over_the_other_player_gives_him_back() -> None:
+    [white, black], undone = undo_swaps(
+        dressed(passing(swap=True), [[WHITE] * 40, [BLACK] * 40 + [WHITE] * 40])
+    )
+    assert undone == 1
+    assert (len(white.obs), len(black.obs)) == (80, 40)
+    assert all(np.array_equal(c, WHITE) for c in white.colors)
+
+
+def test_a_lost_player_seen_in_the_others_box_for_a_moment_is_no_takeover() -> None:
+    """Practice 10-28, 263.9 s: white was lost in front of black, whose box then showed white for a second."""
+    tracks = dressed(passing(swap=False), [[WHITE] * 40, [BLACK] * 40 + [WHITE] * 8 + [BLACK] * 6])
+    assert undo_swaps(tracks)[1] == 0

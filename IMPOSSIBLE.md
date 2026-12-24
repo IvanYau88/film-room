@@ -147,6 +147,20 @@ Cuts are real camera cuts: no track runs through any of the 169, 162 jump the bo
 
 Fails: it finds more fixes than the swap checks but is right less often, and ending names at swap checks already failed at a higher rate. The bar set before the run was about 50% right, what carrying names across cuts would need. The player's whole-film look does not tell same-shirt teammates apart second by second any better than the crossing check does. Rerun with a look model that separates teammates (held-out right-first well above 74%), or daylight film.
 
+## Shirt colour inside the tracker's matching (2026-12-23)
+
+Scored on 180 to 300 s of the 10-28 night practice against identities labelled by eye (23.6 player-minutes), on recorded detections, so only the matching changes.
+The tracker matches on box overlap alone, and most of its swaps are between a light and a dark shirt.
+Every row runs with the exchange after tracking in place (README of the tracker, "Crossings"), which alone gives 5.04 tracks per player-minute, 42 changes of track, 23 extra people in mixed tracks (24 with its final 1 s wait after a lost track).
+
+| Approach | Setup | Tracks per player-minute | Changes of track | Extra people | Why it failed | Rerun with |
+|---|---|---|---|---|---|---|
+| No match when the torso is too far from the track's median torso | BoT-SORT's overlap set to 0 past 30, 40 or 50 CIELAB, 30 samples | 5.04 to 6.05 | 63 to 149 | 24 to 27 | one player's torso reads that far off from frame to frame (bent over, shadow, an arm or player in front), so tracks break on their own player | a per-box shirt reading that ignores whoever is in front |
+| Overlap scaled down by the distance | times exp(-(d/40 or 60)^2), 30 to 60 samples, only from boxes less than 20% or 30% covered | 4.95 to 5.16 | 51 to 58 | 17 to 23 | fewer mixed tracks, but every bad reading costs a break | the same |
+| The same with a floor | floor 0.2 to 0.7, d 25 or 40, 45 samples | 4.99 to 5.59 | 48 to 90 | 16 to 23 | a break for each mix avoided; no setting beat 42 | the same |
+
+Also tried after tracking: cutting at shirt switches (`split_shirt_switches`) before stitching lowers mixes on the practice (32 to 21 extra people) but adds breaks on the game (19 to 25-27 changes of track).
+
 ## Tactics not in the app (2026-12-15)
 
 Tried on BBQ v Dreadnought with the Tactics panel's possession (`scripts/eval/tactics-unproven.ts`, run by `tactics-survey.ts`). Not failures: nothing shows yet that they are right, or the film cannot say.
