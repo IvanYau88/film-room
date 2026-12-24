@@ -114,16 +114,16 @@ export const trackAppearanceSchema = z.object({
 });
 
 /** Why the tracker suspects a track is someone off the field (`pipeline.field_filter`). */
-export const OFF_FIELD_REASONS = ["ground", "stray", "crowd"] as const;
+export const OFF_FIELD_REASONS = ["ground", "line", "stray", "crowd"] as const;
 export type OffFieldReason = (typeof OFF_FIELD_REASONS)[number];
 
 export const offFieldSchema = z.object({
   reason: z
     .enum(OFF_FIELD_REASONS)
     .describe(
-      "ground: stands on much darker ground than the other people; stray: tiny and far from every other person; crowd: small or sitting, or far from the crowd and not tall",
+      "ground: stands on much darker ground than the other people; line: beyond a painted sideline; stray: tiny and far from every other person; crowd: small or sitting, or far from the crowd and not tall",
     ),
-  outside_share: unit.optional().describe("ground only: share of the frames it was judged in that it spent off the lit field"),
+  outside_share: unit.optional().describe("ground and line only: share of the frames it was judged in that it spent off the field"),
 });
 
 /** Longest list of distinct numbers read on one track. */
@@ -250,6 +250,7 @@ export const pipelineSchema = z.object({
       min_reference_tracks: positiveInt,
       min_judged_obs: positiveInt,
       ground: z.boolean().optional().describe("Whether the ground rule ran (a daylight profile turns it off); absent before version 3, when it always did"),
+      line: z.boolean().optional().describe("Whether the line rule ran (people beyond a painted sideline); absent before version 5, when there was none"),
       stray: z
         .object({
           max_sec: z.number().min(0).describe("Only tracks that lasted at most this long can be strays; 0 means no limit"),
@@ -272,7 +273,7 @@ export const pipelineSchema = z.object({
         .optional()
         .describe("Settings of the crowd rule, which tags small, sitting or far-off people; absent when it was off"),
       tagged: z
-        .object({ ground: nonNegativeInt, stray: nonNegativeInt, crowd: nonNegativeInt })
+        .object({ ground: nonNegativeInt, line: nonNegativeInt.optional(), stray: nonNegativeInt, crowd: nonNegativeInt })
         .optional()
         .describe("How many tracks of this result carry each off_field reason"),
       excluded: z

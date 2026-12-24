@@ -33,6 +33,7 @@ from film_room_tracker import (
     postprocess,
     release,
     shirts,
+    sidelines,
     teams,
     tiling,
     video,
@@ -318,6 +319,14 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
             if field_params is not None and field_params.ground
             else None
         )
+        # Lines are followed by the camera motion, so without it the rule has nothing to go by.
+        if field_params is not None and motion is None:
+            field_params = dataclasses.replace(field_params, line=False)
+        lines = (
+            sidelines.LineRecorder(info.width, info.height)
+            if field_params is not None and field_params.line
+            else None
+        )
         tparams = TrackerParams(
             algo=profile.tracker.algo,
             # The tracker only sees the frames players are detected on.
@@ -413,7 +422,10 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                     if disc_net_finder is not None and not disc_pass:
                         disc_net_finder.reset()
                 if motion is not None:
-                    cams[frame.index] = (frame.t, motion.update(frame.rgb, item.cut))
+                    cam = motion.update(frame.rgb, item.cut)
+                    cams[frame.index] = (frame.t, cam)
+                    if lines is not None:
+                        lines.update(frame.index, frame.t, frame.rgb, cam, detect)
                 if disc_pass:
                     disc_boxes[frame.index] = np.asarray(last_xyxy, dtype=np.float32).reshape(-1, 4)
                 elif disc_finder is not None:
@@ -525,7 +537,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
     tracks, dropped = postprocess.drop_short(tracks, pp.min_track_sec)
     field_doc: dict[str, Any] | None = None
     if field_params is not None:
-        field_filter.tag_off_field(tracks, field_params)
+        field_filter.tag_off_field(tracks, field_params, lines)
         field_doc = field_filter.to_document(field_params, (tr.off_field for tr in tracks))
         log.info("field: tagged %s as off the field", field_doc["tagged"])
     interpolated = postprocess.interpolate(tracks, processed, pp.interpolate_max_gap_sec)
