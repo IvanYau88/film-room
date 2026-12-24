@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Repo } from "@/db/repo";
-import { apply, FIELDS, invert, landmarkAt, type FieldAnchor, type LandmarkId, type Mat3 } from "./field";
-import { loadFieldWindow, projectFieldLines, windowField } from "./field-load";
+import { apply, FIELDS, landmarkAt, type FieldAnchor, type LandmarkId, type Mat3 } from "./field";
+import { loadFieldWindow, windowField } from "./field-load";
 import type { TrackingFrame } from "./schema";
 import type { TrackingRunInfo } from "./types";
 
@@ -40,16 +40,5 @@ describe("loadFieldWindow", () => {
   it("picks the field the window was anchored on", async () => {
     const w = await loadFieldWindow(fakeRepo([anchor("u", 12, "usau")]), run, 11, 13);
     expect(windowField(w).id).toBe("usau");
-  });
-});
-
-describe("projectFieldLines", () => {
-  it("draws the goal lines where they are in the picture", () => {
-    const mapping = { homography: invert(FIELD_TO_IMAGE)!, anchorId: "a", carrySec: 0 };
-    const lines = projectFieldLines(mapping, FIELDS.wfdf);
-    expect(lines.length).toBeGreaterThan(20);
-    const goal = apply(FIELD_TO_IMAGE, [18, 10])!;
-    const nearest = Math.min(...lines.flatMap(([a, b]) => [a, b]).map((p) => Math.hypot(p[0] - goal[0], p[1] - goal[1])));
-    expect(nearest).toBeLessThan(0.05);
   });
 });

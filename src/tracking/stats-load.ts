@@ -1,6 +1,6 @@
 import type { Clip } from "@/lib/types";
 import { notToName, visibleLabels } from "./hidden";
-import type { TrackEnds, TrackLabel } from "./labels";
+import type { TrackSpan, TrackLabel } from "./labels";
 import { namingProgress } from "./progress";
 import type { TrackingDiscFlight } from "./schema";
 import { statsSoFar, type StatsSoFar } from "./stats-so-far";
@@ -10,7 +10,7 @@ import type { TrackingRunInfo } from "./types";
 /** What the numbers from the names so far are read from (the repository). */
 export interface StatsSoFarStore {
   getTrackingRun(filmId: string): Promise<TrackingRunInfo | null>;
-  getTrackEnds(runId: string): Promise<TrackEnds[]>;
+  getTrackSpans(runId: string): Promise<TrackSpan[]>;
   listTrackLabels(runId: string): Promise<TrackLabel[]>;
   getDiscFlights(runId: string): Promise<{
     flights: TrackingDiscFlight[];
@@ -25,7 +25,7 @@ export async function loadStatsSoFar(store: StatsSoFarStore, filmId: string): Pr
   const run = await store.getTrackingRun(filmId);
   if (!run) return null;
   const [tracks, labels, disc, clips] = await Promise.all([
-    store.getTrackEnds(run.id),
+    store.getTrackSpans(run.id),
     store.listTrackLabels(run.id),
     store.getDiscFlights(run.id),
     store.listFilmClips(filmId),

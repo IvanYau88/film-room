@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { buildFieldMap } from "@/tracking/field-map";
 import { loadFieldWindow, windowField, windowInPlay } from "@/tracking/field-load";
-import { shirtGroups } from "@/tracking/game-setup";
 import { namer } from "@/tracking/matchups";
 import { requireCoach, trackedRun } from "@/tracking/server";
 import { sides, trackTeams } from "@/tracking/teams";
@@ -24,12 +23,12 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const run = await trackedRun(repo, id);
   const offset = run.youtubeOffsetSec;
-  const [window, tracks, labels, disc, header] = await Promise.all([
+  const [window, tracks, labels, disc, shirts] = await Promise.all([
     loadFieldWindow(repo, run, toFileTime(from, offset), toFileTime(to, offset)),
-    repo.getTrackEnds(run.id),
+    repo.getTrackSpans(run.id),
     repo.listTrackLabels(run.id),
     repo.getDiscFlights(run.id),
-    repo.getTrackingHeader(run.id),
+    repo.getShirtGroups(run.id),
   ]);
   const hidden = new Set(run.hiddenTracks);
   const teams = trackTeams(tracks, labels, run.opponentTracks);
@@ -49,6 +48,6 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
     offsetSec: offset,
   });
   // The film's team colours: each shirt group's mean shirt colour, as the tracker saw it.
-  const colors = Object.fromEntries(shirtGroups(header).map((g) => [g.label, g.color]));
+  const colors = Object.fromEntries(shirts.map((g) => [g.label, g.color]));
   return NextResponse.json({ ...map, opponentsMarked: run.opponentTracks.length > 0, colors });
 });

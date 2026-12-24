@@ -28,6 +28,7 @@ const hiddenRoute = await import("./[id]/tracking/hidden/route");
 const framesRoute = await import("./[id]/tracking/frames/route");
 const opponentsRoute = await import("./[id]/tracking/opponents/route");
 const progressRoute = await import("./[id]/tracking/progress/route");
+const listProgressRoute = await import("./tracking/progress/route");
 const conflictsRoute = await import("./[id]/tracking/conflicts/route");
 
 const SECRET = "test-secret-test-secret-test-secret-0123";
@@ -151,6 +152,26 @@ describe("tracks marked as the other team", () => {
     const before = await tracked();
     await putOpponents({ trackIds: [2, 5], opponent: true });
     expect(await tracked()).toBeLessThan(before);
+  });
+
+  it("give the film list the same share named as the film's own naming progress, for tracked films only", async () => {
+    const untracked = await repo.createFilm({ title: "not tracked", youtubeId: "CfXeNYzfYZM", filmedOn: "2026-10-27" });
+    const player = (await repo.listPlayers())[0]!;
+    await repo.setTrackLabel(runId, 1, { startT: 0, endT: 5 }, player.id);
+    const share = async () => {
+      const p = (await (await progressRoute.GET(new Request("http://localhost/api/x"), params())).json()) as { namedSec: number; trackedSec: number };
+      return p.namedSec / p.trackedSec;
+    };
+    const list = async () => (await (await listProgressRoute.GET()).json()) as Record<string, number>;
+    const before = await share();
+    expect(before).toBeGreaterThan(0);
+    expect(await list()).toEqual({ [filmId]: before });
+    // A name added and an opponent marked show on the next load.
+    await repo.setTrackLabel(runId, 3, { startT: 0, endT: 5 }, player.id);
+    await putOpponents({ trackIds: [2, 5], opponent: true });
+    expect(await share()).toBeGreaterThan(before);
+    expect(await list()).toEqual({ [filmId]: await share() });
+    await repo.deleteFilm(untracked.id);
   });
 
   it("lose the mark when the coach takes it off, and refuse unknown tracks", async () => {

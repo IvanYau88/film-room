@@ -11,7 +11,7 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
   const { id } = await params;
   const repo = await getRepo();
   const run = await trackedRun(repo, id);
-  const [tracks, labels] = await Promise.all([repo.getTrackEnds(run.id), repo.listTrackLabels(run.id)]);
+  const [tracks, labels] = await Promise.all([repo.getTrackSpans(run.id), repo.listTrackLabels(run.id)]);
   const p = namingProgress(tracks, labels, notToName(run), run.sceneCuts, run.trackedSpan);
   const offset = run.youtubeOffsetSec;
   return NextResponse.json({ ...p, shots: p.shots.map((s) => ({

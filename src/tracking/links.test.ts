@@ -340,6 +340,14 @@ describe("looks", () => {
     expect(suggest([joel, withLook(started(3, 300, 0.7, 0.4), [3.5, 2, 1, 0])], labels).has(3)).toBe(false);
   });
 
+  it("shows the coach the player's closest-looking named track, not their last one", () => {
+    const joel = withLook(ended(1, 10, 0.3, 0.5), JOEL);
+    const last = withLook(track({ trackId: 2, firstT: 12, lastT: 18, first: box(0.5, 0.5), last: box(0.5, 0.5) }), [2, 1, 0, 1]);
+    const back = withLook(started(3, 40, 0.8, 0.2), like(JOEL));
+    const s = suggest([joel, last, back], [label(1, "joel", 0, 10), label(2, "joel", 12, 18)], [20]);
+    expect(s.get(3)).toMatchObject({ playerId: "joel", fromTrackId: 1 });
+  });
+
   it("does not name the one that looks like someone else near where a player vanished", () => {
     // Joel vanishes in a stack and, seconds later, a track starts a step away: motion leans to Joel, the
     // look decides.
