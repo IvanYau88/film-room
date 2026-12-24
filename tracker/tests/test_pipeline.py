@@ -262,6 +262,9 @@ def test_a_person_standing_on_dark_ground_is_tagged_not_removed(
     tagged = [t for t in doc["tracks"] if "off_field" in t]
     assert len(tagged) == 1
     assert tagged[0]["off_field"] == {"reason": "ground", "outside_share": 1.0}
+    # Outlines are for the players only.
+    seen = [d for f in doc["frames"] for d in f["dets"] if not d.get("interp")]
+    assert all(("outline" in d) == (d["track_id"] != tagged[0]["track_id"]) for d in seen)
     bench_boxes = [d for f in doc["frames"] for d in f["dets"] if d["track_id"] == tagged[0]["track_id"]]
     assert bench_boxes and all(d["box"][0] * 320 >= 230 for d in bench_boxes)
     assert tagged[0]["last_t"] > 2.5
