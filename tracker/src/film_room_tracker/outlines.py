@@ -137,6 +137,9 @@ class Outliner(Protocol):
 
     def header(self) -> dict[str, Any]: ...
 
+    def pause(self) -> None:
+        """Give cached device memory back while another program has the GPU."""
+
     def close(self) -> None: ...
 
 
@@ -173,6 +176,9 @@ class FakeOutliner:
 
     def header(self) -> dict[str, Any]:
         return {"model": "fake", "points": POINTS, "format": FORMAT}
+
+    def pause(self) -> None:
+        pass
 
     def close(self) -> None:
         pass
@@ -238,6 +244,12 @@ class RfDetrSegOutliner:
             "format": FORMAT,
             "threshold": self.threshold,
         }
+
+    def pause(self) -> None:
+        if self._device.startswith("cuda"):
+            import torch
+
+            torch.cuda.empty_cache()
 
     def close(self) -> None:
         del self._model

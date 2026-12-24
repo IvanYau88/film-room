@@ -136,7 +136,9 @@ def _add_job_options(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--offset", dest="youtube_offset_sec", type=float, default=0.0, help="youtube_t = t + offset"
     )
-    p.add_argument("--profile", help="footage profile name or .toml path")
+    p.add_argument(
+        "--profile", help="footage profile name or .toml path (default: day or night, from the film)"
+    )
     p.add_argument(
         "--set",
         dest="overrides",
@@ -486,9 +488,9 @@ def cmd_track(args: argparse.Namespace) -> int:
 
     settings = Settings.from_env()
     opts = _job_options(args)
-    profile = load_profile(opts["profile"] or settings.profile, settings.profiles_dir).with_overrides(
-        opts["overrides"]
-    )
+    profile = load_profile(
+        opts["profile"] or settings.profile, settings.profiles_dir, Path(args.file)
+    ).with_overrides(opts["overrides"])
     spec = PipelineSpec(
         job_id=args.job_id or new_job_id(),
         source_path=str(Path(args.file).resolve()),

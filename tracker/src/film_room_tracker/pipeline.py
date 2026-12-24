@@ -10,6 +10,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,6 +34,7 @@ from film_room_tracker import (
     postprocess,
     release,
     shirts,
+    sidelines,
     teams,
     tiling,
     video,
@@ -181,9 +183,82 @@ def run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks | None = None) 
     hooks = hooks or Hooks()
     try:
         return _run_pipeline(spec, out_dir, hooks)
+    except BaseException:
+        hooks.on_gpu(False)
+        raise
     finally:
         if hooks.gate is not None:
             hooks.gate.close()
+
+
+def _outline_players(
+    tracks: list[postprocess.RawTrack],
+    spec: PipelineSpec,
+    stride: int,
+    opened: OpenedDetector,
+    gate: GpuGate | None,
+    hooks: Hooks,
+) -> dict[str, Any] | None:
+    """Outline every detected box of `tracks`; returns what the header says about it, None when skipped.
+
+    A pass of its own after tracking, because only then is it known who is on the field: at a game about half
+    the people in the picture are not, and an outline costs more than everything else done for a person."""
+    profile = spec.profile.outlines
+    t0 = time.monotonic()
+    outliner: outlines.Outliner | None = None
+    try:
+        hooks.on_phase("running", "loading the outline model")
+        outliner = outlines.open_outliner(
+            opened.detector.info.name,
+            opened.choice.kind,
+            profile.variant,
+            Path(spec.models_dir),
+            profile.on_cpu,
+        )
+        if outliner is None:
+            return None
+        boxes: dict[int, list[postprocess.Obs]] = {}
+        for tr in tracks:
+            for o in tr.obs:
+                boxes.setdefault(o.i, []).append(o)
+        hooks.on_phase("running", "outlining the players")
+        frames = video.iter_frames(Path(spec.source_path), stride, spec.start_sec, spec.end_sec)
+        done, last_report = 0, 0.0
+        # One frame is read ahead while the model works on the one before, so reading the film again is free.
+        with ThreadPoolExecutor(1) as reader:
+            ahead = reader.submit(next, frames, None)
+            while done < len(boxes) and (frame := ahead.result()) is not None:
+                ahead = reader.submit(next, frames, None)
+                if frame.index not in boxes:
+                    continue
+                if gate is not None:
+                    gate.enter(pause=outliner.pause, should_cancel=hooks.should_cancel)
+                if hooks.should_cancel():
+                    raise Cancelled
+                seen = boxes[frame.index]
+                shapes = outliner.outline(frame.rgb, np.array([o.box for o in seen]))
+                for o, shape in zip(seen, shapes, strict=True):
+                    o.outline = shape
+                done += 1
+                now = time.monotonic()
+                if now - last_report >= hooks.progress_interval_sec or done == len(boxes):
+                    last_report = now
+                    rate = done / max(now - t0, 1e-6)
+                    hooks.on_progress(
+                        {
+                            "frames_done": done,
+                            "frames_total": len(boxes),
+                            "fps": round(rate, 2),
+                            "eta_sec": round((len(boxes) - done) / rate, 1),
+                            "t": round(frame.t, 2),
+                        }
+                    )
+        wall = time.monotonic() - t0
+        log.info("outlines: %.1fs", wall)
+        return {**outliner.header(), "wall_sec": round(wall, 2)}
+    finally:
+        if outliner is not None:
+            outliner.close()
 
 
 def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineResult:
@@ -253,21 +328,6 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
     hooks.on_device(opened)
     hooks.on_gpu(opened.choice.is_gpu)
     detector = opened.detector
-    outliner: outlines.Outliner | None = None
-    if profile.outlines.enabled and not replay:
-        hooks.on_phase("preparing", "loading the outline model")
-        try:
-            outliner = outlines.open_outliner(
-                detector.info.name,
-                opened.choice.kind,
-                profile.outlines.variant,
-                Path(spec.models_dir),
-                profile.outlines.on_cpu,
-            )
-        except BaseException:
-            detector.close()
-            raise
-    outline_sec = 0.0
     gate = hooks.gate if opened.choice.is_gpu else None
     if not opened.choice.is_gpu and hooks.gate is not None:
         hooks.gate.close()
@@ -316,6 +376,14 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         ground = (
             field_filter.GroundSampler(info.width, info.height)
             if field_params is not None and field_params.ground
+            else None
+        )
+        # Lines are followed by the camera motion, so without it the rule has nothing to go by.
+        if field_params is not None and motion is None:
+            field_params = dataclasses.replace(field_params, line=False)
+        lines = (
+            sidelines.LineRecorder(info.width, info.height)
+            if field_params is not None and field_params.line
             else None
         )
         tparams = TrackerParams(
@@ -413,7 +481,10 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                     if disc_net_finder is not None and not disc_pass:
                         disc_net_finder.reset()
                 if motion is not None:
-                    cams[frame.index] = (frame.t, motion.update(frame.rgb, item.cut))
+                    cam = motion.update(frame.rgb, item.cut)
+                    cams[frame.index] = (frame.t, cam)
+                    if lines is not None:
+                        lines.update(frame.index, frame.t, frame.rgb, cam, detect)
                 if disc_pass:
                     disc_boxes[frame.index] = np.asarray(last_xyxy, dtype=np.float32).reshape(-1, 4)
                 elif disc_finder is not None:
@@ -430,16 +501,6 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                         ground.sample(ground.prepare(frame.rgb), xyxy) if ground is not None else None
                     )
                     rel_heights = appearance.relative_heights(xyxy) if looks_on else None
-                    shapes: list[str | None] = [None] * len(ids)
-                    if outliner is not None:
-                        tracked = [k for k, tid in enumerate(ids) if tid >= 0]
-                        if tracked:
-                            outline_t0 = time.perf_counter()
-                            for k, shape in zip(
-                                tracked, outliner.outline(frame.rgb, xyxy[tracked]), strict=True
-                            ):
-                                shapes[k] = shape
-                            outline_sec += time.perf_counter() - outline_t0
                     for k, (box, c, tid) in enumerate(zip(xyxy, conf, ids, strict=True)):
                         if tid < 0:
                             continue
@@ -452,7 +513,6 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
                                 box=box.copy(),
                                 conf=float(c),
                                 ground=None if ground_luma is None else float(ground_luma[k]),
-                                outline=shapes[k],
                             )
                         )
                         if profile.teams.enabled and box[3] - box[1] >= MIN_COLOR_BOX_PX:
@@ -497,11 +557,7 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         )
     finally:
         detector.close()
-        if outliner is not None:
-            outliner.close()
-        hooks.on_gpu(False)
 
-    hooks.on_phase("finalizing", "cleaning up tracks and writing the result")
     pp = profile.postprocess
     tracks = list(raw.values())
     raw_count = len(tracks)
@@ -525,9 +581,16 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
     tracks, dropped = postprocess.drop_short(tracks, pp.min_track_sec)
     field_doc: dict[str, Any] | None = None
     if field_params is not None:
-        field_filter.tag_off_field(tracks, field_params)
+        field_filter.tag_off_field(tracks, field_params, lines)
         field_doc = field_filter.to_document(field_params, (tr.off_field for tr in tracks))
         log.info("field: tagged %s as off the field", field_doc["tagged"])
+    outline_doc: dict[str, Any] | None = None
+    if profile.outlines.enabled and not replay:
+        outline_doc = _outline_players(
+            [tr for tr in tracks if tr.off_field is None], spec, stride, opened, gate, hooks
+        )
+    hooks.on_gpu(False)
+    hooks.on_phase("finalizing", "cleaning up tracks and writing the result")
     interpolated = postprocess.interpolate(tracks, processed, pp.interpolate_max_gap_sec)
     tracks = postprocess.renumber(tracks)
     # Tagged tracks stay in the result, but the rest of the pipeline reads the people on the field only: the
@@ -717,9 +780,8 @@ def _run_pipeline(spec: PipelineSpec, out_dir: Path, hooks: Hooks) -> PipelineRe
         header["pipeline"]["field_filter"] = field_doc
     if profile.camera.enabled:
         header["pipeline"]["camera_motion"] = camera.header_params()
-    if outliner is not None:
-        header["pipeline"]["outlines"] = {**outliner.header(), "wall_sec": round(outline_sec, 2)}
-        log.info("outlines: %.1fs", outline_sec)
+    if outline_doc is not None:
+        header["pipeline"]["outlines"] = outline_doc
     if disc_doc is not None:
         header["disc"] = disc_doc
     written = output.write_result(

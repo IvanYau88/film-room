@@ -1,9 +1,9 @@
 # Daylight drone footage (first used for the 11-14 scrim). Copied from drone-night, which was measured on the
-# 10-26 practice; only the ground rule differs. Player sizes and tracker settings are untested in daylight.
+# 10-26 practice; only the rules for people off the field differ. Player sizes and tracker settings are untested in daylight.
 # Every pixel size below is at `reference_height_px` and scales with the real frame height,
 # so the same profile works at any resolution with the same framing.
 name = "drone-day"
-description = "Oblique or overhead daylight drone footage, about 14 players (the night settings, ground rule off)."
+description = "Oblique or overhead daylight drone footage, about 14 players (the night settings, sidelines instead of ground light)."
 
 [footage]
 # Player height in source pixels at reference_height_px (smallest and largest seen).
@@ -71,6 +71,9 @@ enabled = true
 # Ground rule: feet on much darker ground than the other people's in at least max_outside_share of their frames.
 # Night only: off here, since in daylight a player's own shadow would tag them.
 ground = false
+# Line rule: beyond a painted sideline in at least max_outside_share of the moments it was judged. It does
+# nothing on a field without painted sidelines.
+line = true
 min_ground_ratio = 0.6
 max_outside_share = 0.8
 # Stray rule: tiny (median box height at most 0.5 of the others') and far from everyone (2 player heights),

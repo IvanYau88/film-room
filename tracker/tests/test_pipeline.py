@@ -1,9 +1,10 @@
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from film_room_tracker import pipeline, video
+from film_room_tracker import camera, pipeline, sidelines, video
 from film_room_tracker.detection import FakeDetector
 from film_room_tracker.devices import DeviceChoice, OpenedDetector
 from film_room_tracker.output import read_document, validate
@@ -261,12 +262,15 @@ def test_a_person_standing_on_dark_ground_is_tagged_not_removed(
     tagged = [t for t in doc["tracks"] if "off_field" in t]
     assert len(tagged) == 1
     assert tagged[0]["off_field"] == {"reason": "ground", "outside_share": 1.0}
+    # Outlines are for the players only.
+    seen = [d for f in doc["frames"] for d in f["dets"] if not d.get("interp")]
+    assert all(("outline" in d) == (d["track_id"] != tagged[0]["track_id"]) for d in seen)
     bench_boxes = [d for f in doc["frames"] for d in f["dets"] if d["track_id"] == tagged[0]["track_id"]]
     assert bench_boxes and all(d["box"][0] * 320 >= 230 for d in bench_boxes)
     assert tagged[0]["last_t"] > 2.5
     record = doc["pipeline"]["field_filter"]
     assert record["method"] == "ground-luma" and record["min_ground_ratio"] == 0.6
-    assert record["tagged"] == {"ground": 1, "stray": 0, "crowd": 0}
+    assert record["tagged"] == {"ground": 1, "line": 0, "stray": 0, "crowd": 0}
     assert record["excluded"] == []
 
 
@@ -279,6 +283,33 @@ def test_the_ground_rule_can_be_turned_off_for_daylight(fake_profile: FootagePro
     validate("document", doc)
     assert not any("off_field" in t for t in doc["tracks"])
     assert doc["pipeline"]["field_filter"]["ground"] is False
+
+
+def test_a_person_beyond_a_sideline_is_tagged_in_daylight(
+    fake_profile: FootageProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The drawn field is too plain to measure motion on, and the fake detector would take a painted line for
+    # people, so both are stood in for: the drone hovers, and a sideline runs down the picture at x = 230.
+    x = 230 * sidelines.WORK_WIDTH / 320
+    line = (np.array([x, 0.0]), np.array([x, 576.0]))
+    monkeypatch.setattr(sidelines, "find_lines", lambda rgb: [line])
+    monkeypatch.setattr(sidelines, "SAMPLE_SEC", 0.1)
+    monkeypatch.setattr(camera.MotionRecorder, "update", lambda self, rgb, cut: [1, 0, 0, 0, 1, 0, 0, 0])
+    settings = {"field.min_reference_tracks": 4, "field.ground": False, "field.crowd.enabled": False}
+    profile = fake_profile.with_overrides({**settings, "field.line": True})
+    result = run_pipeline(_spec(_off_field_video(tmp_path), profile, tmp_path), tmp_path / "out")
+    doc = read_document(result.written.result_path)
+    validate("document", doc)
+    tagged = [t["off_field"] for t in doc["tracks"] if "off_field" in t]
+    assert tagged == [{"reason": "line", "outside_share": 1.0}]
+    assert doc["pipeline"]["field_filter"]["line"] is True
+
+    # Without the camera's motion a line cannot be followed, so the rule does not run.
+    still = profile.with_overrides({"camera.enabled": False})
+    result = run_pipeline(_spec(_off_field_video(tmp_path), still, tmp_path), tmp_path / "still")
+    doc = read_document(result.written.result_path)
+    assert not any("off_field" in t for t in doc["tracks"])
+    assert doc["pipeline"]["field_filter"]["line"] is False
 
 
 def test_the_off_field_filter_can_be_turned_off(fake_profile: FootageProfile, tmp_path: Path) -> None:
