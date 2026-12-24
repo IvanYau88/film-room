@@ -496,6 +496,17 @@ test("player page", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a player follows themselves in a clip", async ({ page }) => {
+  const errors = watchErrors(page);
+  expect((await page.request.post("/api/auth/dev", { data: { as: "player", playerId: seed.playerId } })).ok()).toBe(true);
+  await page.goto(`/players/${seed.playerSlug}`);
+  await page.getByRole("button", { name: "Follow me" }).first().click();
+  // The follow view's own controls, in place of the player.
+  await expect(page.getByRole("button", { name: "Restart" })).toBeVisible();
+  await checkPage(page, "player-follow-me");
+  expect(errors).toEqual([]);
+});
+
 test("a copied clip link opens the player page on that clip", async ({ page, context }) => {
   const errors = watchErrors(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);

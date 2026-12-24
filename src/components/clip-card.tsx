@@ -115,7 +115,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
   }
 
   const range = formatRange({ start: clip.startSec, end: clip.endSec });
-  const menu = !pending && (onSave || onDuplicate || onFollow || onDelete);
+  const menu = !pending && (onSave || onDuplicate || onDelete);
   const from = !pending ? null : clip.source === "voice" ? "Drafted from your voice" : clip.source === "tracking" ? "Drafted from a tracked throw" : "Needs review";
 
   return (

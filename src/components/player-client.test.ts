@@ -20,11 +20,7 @@ const clip = (id: string, startSec: number): ClipWithFilm => ({
 const show = () =>
   render(createElement(PlayerClient, { player, clips: [clip("a", 10), clip("b", 30)], roster: [player], summary: null, coach: false, followClipIds: ["a"], heading: null }));
 
-/** The clip's "Follow me", in its menu. */
-const followMe = async () => {
-  fireEvent.keyDown(screen.getAllByRole("button", { name: /^More for clip/ })[0]!, { key: "Enter" });
-  await act(async () => void fireEvent.click(await screen.findByRole("menuitem", { name: "Follow me" })));
-};
+const followMe = () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "Follow me" })));
 
 afterEach(() => {
   cleanup();

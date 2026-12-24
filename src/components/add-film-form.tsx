@@ -62,7 +62,7 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
           onChange={(e) => setUrl(e.target.value)}
           required
         />
-        <Button type="submit" disabled={busy || !url.trim()}>
+        <Button type="submit" disabled={busy}>
           {busy ? "Adding..." : "Start review"}
         </Button>
       </div>

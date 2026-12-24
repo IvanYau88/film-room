@@ -353,12 +353,14 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       }
     });
 
-  const deleteClip = (clip: Clip) =>
+  const deleteClip = (clip: Clip) => {
+    if (clip.status === "accepted" && !window.confirm("Delete this clip? This cannot be undone.")) return;
     run(async () => {
       await api(`/api/clips/${clip.id}`, { method: "DELETE" });
       setClips((cs) => cs.filter((c) => c.id !== clip.id));
       setActiveId((id) => (id === clip.id ? null : id));
     });
+  };
 
   // A copy of a saved clip, opened in its editor, for a second lesson from the same play. Drawings stay on the original.
   const [copiedId, setCopiedId] = useState<string | null>(null);

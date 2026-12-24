@@ -65,7 +65,7 @@ export function Timeline({ durationSec, nowSec, clips, activeId, markStart, poin
               <span
                 key={p.startSec}
                 className={cn(
-                  "tnum absolute inset-y-1 overflow-hidden rounded-sm border-r-2 border-muted bg-foreground/10 px-2 font-mono text-xs leading-6 whitespace-nowrap text-muted-foreground",
+                  "tnum absolute inset-y-1 overflow-hidden rounded-sm border-r-2 border-muted bg-foreground/10 px-2 text-xs leading-6 whitespace-nowrap text-muted-foreground",
                   nowSec >= p.startSec && nowSec < p.endSec && "bg-foreground/20 text-foreground",
                 )}
                 style={{ left: pct(p.startSec), width: pct(p.endSec - p.startSec) }}
