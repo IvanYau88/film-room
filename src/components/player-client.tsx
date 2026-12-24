@@ -334,7 +334,7 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
           <div className="mt-2 flex flex-wrap justify-between gap-x-4 gap-y-1 text-[0.8125rem] text-muted-foreground">
             <p aria-live="polite">
               {nowPlaying
-                ? `${queueAt !== null ? `Clip ${queueAt + 1} of ${ordered.length}: ` : ""}${nowPlaying.film.title} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`
+                ? `${queueAt !== null ? `Clip ${queueAt + 1} of ${ordered.length}: ` : ""}${filmName(nowPlaying.film.title, nowPlaying.film.filmedOn).display} - ${formatRange({ start: nowPlaying.startSec, end: nowPlaying.endSec })}`
                 : "Tap a clip to play it here."}
             </p>
             <p className="hidden text-xs lg:block" data-keys>
