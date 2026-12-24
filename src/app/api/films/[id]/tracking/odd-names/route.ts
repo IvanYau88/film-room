@@ -1,17 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getRepo } from "@/db";
 import { notToName } from "@/tracking/hidden";
 import { oddNames } from "@/tracking/odd-names";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import { parseBody, route, type Ctx } from "../../../../_lib";
 
 /** Names to check: named tracks that look more like another player (`odd-names.ts`), oddest first, in YouTube time. */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
-  const { id } = await params;
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun((await params).id);
   const offset = run.youtubeOffsetSec;
   const [tracks, labels, confirmed] = await Promise.all([
     repo.getTrackEnds(run.id),
@@ -27,10 +24,8 @@ const confirmSchema = z.object({ trackId: z.int().min(1), playerId: z.uuid() });
 /** The coach confirmed a track's name ("Looks right", or picked who it is): the check does not ask again. */
 export const POST = route(async (req: Request, { params }: Ctx) => {
   await requireAdmin();
-  const { id } = await params;
   const body = await parseBody(req, confirmSchema);
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun((await params).id);
   await repo.addNameCheck(run.id, body);
   return NextResponse.json({ ok: true });
 });

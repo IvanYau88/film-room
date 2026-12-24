@@ -15,4 +15,3 @@ export const clipDraftSchema = z.object({
   tag: z.enum(["positive", "negative", "coaching"]),
   summary: z.string().describe("One short sentence summarising the reviewer's comment"),
 });
-export type ClipDraftOutput = z.infer<typeof clipDraftSchema>;

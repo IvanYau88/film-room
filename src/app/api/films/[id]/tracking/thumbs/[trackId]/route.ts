@@ -1,5 +1,4 @@
-import { getRepo } from "@/db";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
 
 /**
@@ -11,8 +10,7 @@ export const GET = route(async (req: Request, { params }: Ctx<"id" | "trackId">)
   const { id, trackId } = await params;
   const track = Number(trackId);
   if (!Number.isInteger(track) || track < 1) throw new HttpError(404, "No such track");
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun(id);
   const asked = new URL(req.url).searchParams.get("run");
   if (asked && asked !== run.id) throw new HttpError(404, "That tracking run was replaced");
   const data = await repo.getTrackThumb(run.id, track);

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRepo } from "@/db";
 import { notToName, visibleLabels } from "@/tracking/hidden";
 import { hasNumbers, numberSummary, withJersey } from "@/tracking/numbers";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
@@ -59,10 +59,8 @@ export const GET = route(async (_req: Request, { params }: Ctx) => {
  */
 export const PUT = route(async (req: Request, { params }: Ctx) => {
   await requireAdmin();
-  const { id } = await params;
   const body = await parseBody(req, bodySchema);
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun((await params).id);
   const known = new Set((await repo.getTrackEnds(run.id)).map((t) => String(t.trackId)));
   const missing = Object.keys(body.votes).find((t) => !known.has(t));
   if (missing !== undefined) throw new HttpError(404, `Track ${missing} is not in this film's tracking`);

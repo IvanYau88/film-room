@@ -1,13 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { SESSION_COOKIE } from "@/auth/session";
-import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
-import { createRepo, type Repo } from "@/db/repo";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { trackingHelper, trackingRequests } from "@/db/schema";
 import { MAX_UPLOAD_PART_BYTES } from "@/tracking/upload";
-import { makeAccount, sessionToken } from "@/test/accounts";
+import { makeAccount } from "@/test/accounts";
+import { handle, openDatabase, realRun, repo, req, SECRET, signInAs } from "@/test/routes";
 import { throwsMissing, trackingSummary } from "@/components/tracking-summary";
 
 /**
@@ -15,17 +12,8 @@ import { throwsMissing, trackingSummary } from "@/components/tracking-summary";
  * calls them (who may call what is `src/app/access.test.ts`).
  */
 
-const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null }));
-
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (state.jar.has(name) ? { name, value: state.jar.get(name)! } : undefined),
-    set: (name: string, value: string) => void state.jar.set(name, value),
-    delete: (name: string) => void state.jar.delete(name),
-  }),
-  headers: async () => new Headers(),
-}));
-vi.mock("@/db", () => ({ getRepo: () => state.repo }));
+vi.mock("next/headers", () => import("@/test/routes"));
+vi.mock("@/db", () => import("@/test/routes"));
 
 const requestRoute = await import("../films/[id]/tracking/request/route");
 const browserUploadRoute = await import("../films/[id]/tracking/uploads/route");
@@ -37,17 +25,11 @@ const startRoute = await import("./requests/[id]/upload/route");
 const finishRoute = await import("./requests/[id]/upload/[uploadId]/route");
 const chunkRoute = await import("./requests/[id]/upload/[uploadId]/chunks/[index]/route");
 
-const SECRET = "test-secret-test-secret-test-secret-0123";
 const TOKEN = "helper-token-helper-token-helper-token-0123";
-const FIXTURE = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
 
-let handle: DbHandle;
-let repo: Repo;
 let filmId: string;
-const header = JSON.parse(readFileSync(new URL("header.json", FIXTURE), "utf8"));
-header.chunks.items = header.chunks.items.slice(0, 1);
+const { header, chunk } = realRun();
 header.sync.youtube_offset_sec = 12.5;
-const chunk = readFileSync(new URL("0000.json.gz", FIXTURE));
 
 const coachCall = (method: "GET" | "POST" | "DELETE", film = filmId, body?: unknown) =>
   requestRoute[method](
@@ -82,18 +64,7 @@ async function deliver(c: { id: string; claim: string }) {
   return finish(c, uploadId);
 }
 
-beforeAll(async () => {
-  handle = await connectPglite();
-  await migrateAndSeed(handle);
-  repo = createRepo(handle.db);
-  state.repo = Promise.resolve(repo);
-  const coach = await makeAccount(repo, "coach", "admin");
-  state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
-}, 60_000);
-
-afterAll(async () => {
-  await handle.close();
-});
+openDatabase(async () => signInAs(await makeAccount(repo, "coach", "admin")));
 
 beforeEach(async () => {
   vi.stubEnv("AUTH_SECRET", SECRET);
@@ -191,7 +162,7 @@ describe("Track this film", () => {
     expect(trackingSummary(run, state.request, run.id)).toBe(`Ready, ${run.trackCount} tracks, throws not included`);
 
     // Once the coach removes that run, its Ready goes with it, so a run from elsewhere is not blamed on the helper.
-    expect((await runRoute.DELETE(new Request("http://localhost/api/x", { method: "DELETE" }), { params: Promise.resolve({ id: filmId }) })).status).toBe(204);
+    expect((await runRoute.DELETE(req("DELETE"), { params: Promise.resolve({ id: filmId }) })).status).toBe(204);
     expect((await (await coachCall("GET")).json()).request).toBeNull();
   });
 
@@ -280,7 +251,7 @@ describe("Track this film", () => {
 
   it("refuses the coach's browser upload while the helper is working on the film, so neither wipes the other's parts", async () => {
     const browserStart = () =>
-      browserUploadRoute.POST(new Request("http://localhost/api/x", { method: "POST", body: JSON.stringify(header) }), {
+      browserUploadRoute.POST(req("POST", header), {
         params: Promise.resolve({ id: filmId }),
       });
     await coachCall("POST");
@@ -293,7 +264,7 @@ describe("Track this film", () => {
   });
 
   it("refuses to remove the film's tracking while a request is queued or running, so a Track again keeps it", async () => {
-    const removeRun = () => runRoute.DELETE(new Request("http://localhost/api/x", { method: "DELETE" }), { params: Promise.resolve({ id: filmId }) });
+    const removeRun = () => runRoute.DELETE(req("DELETE"), { params: Promise.resolve({ id: filmId }) });
     await coachCall("POST");
     await deliver((await claimNext())!);
     const run = (await repo.getTrackingRun(filmId))!;

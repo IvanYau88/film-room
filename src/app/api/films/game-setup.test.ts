@@ -1,73 +1,17 @@
-import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { SESSION_COOKIE } from "@/auth/session";
-import type { Account } from "@/auth/viewer";
-import { connectPglite, migrateAndSeed, type DbHandle } from "@/db/connect";
-import { createRepo, type Repo } from "@/db/repo";
-import { makeAccount, sessionToken } from "@/test/accounts";
+import { describe, expect, it, vi } from "vitest";
+import { filmId, filmPerTest, params, repo, req } from "@/test/routes";
 import type { Mat3 } from "@/tracking/field";
 import { shirtGroups } from "@/tracking/game-setup";
-import { prepareRun } from "@/tracking/import";
 
 /** Game film setup: the other team by shirt colour (opponents) and everyone off the mapped field (hidden). */
 
-const state = vi.hoisted(() => ({ jar: new Map<string, string>(), repo: null as Promise<unknown> | null }));
-
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (state.jar.has(name) ? { name, value: state.jar.get(name)! } : undefined),
-    set: (name: string, value: string) => void state.jar.set(name, value),
-    delete: (name: string) => void state.jar.delete(name),
-  }),
-  headers: async () => new Headers(),
-}));
-vi.mock("@/db", () => ({ getRepo: () => state.repo }));
+vi.mock("next/headers", () => import("@/test/routes"));
+vi.mock("@/db", () => import("@/test/routes"));
 
 const opponentsRoute = await import("./[id]/tracking/opponents/route");
 const hiddenRoute = await import("./[id]/tracking/hidden/route");
 
-const SECRET = "test-secret-test-secret-test-secret-0123";
-const DIR = new URL("../../../../tracker/tests/fixtures/schema/real-run/", import.meta.url);
-const HEADER = JSON.parse(readFileSync(new URL("header.json", DIR), "utf8"));
-let handle: DbHandle;
-let repo: Repo;
-let coach: Account;
-let filmId: string;
-
-
-const params = () => ({ params: Promise.resolve({ id: filmId }) });
-const req = (method: string, body?: unknown, query = "") =>
-  new Request(`http://localhost/api/x${query}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
-
-beforeAll(async () => {
-  handle = await connectPglite();
-  await migrateAndSeed(handle);
-  repo = createRepo(handle.db);
-  state.repo = Promise.resolve(repo);
-  coach = await makeAccount(repo, "coach", "admin");
-}, 60_000);
-
-afterAll(async () => {
-  await handle.close();
-});
-
-beforeEach(async () => {
-  vi.stubEnv("AUTH_SECRET", SECRET);
-  vi.stubEnv("TRACKING_ENABLED", "true");
-  state.jar.set(SESSION_COOKIE, sessionToken(coach, SECRET));
-  const header = structuredClone(HEADER);
-  header.chunks.items = header.chunks.items.slice(0, 1);
-  const data = readFileSync(new URL("0000.json.gz", DIR));
-  const film = await repo.createFilm({ title: "Game", youtubeId: "n12f7Z8FtZE", filmedOn: "2026-10-26" });
-  await repo.saveTrackingRun(film.id, await prepareRun({ header: async () => header, chunk: async () => data }));
-  filmId = film.id;
-  return async () => {
-    vi.unstubAllEnvs();
-    await repo.deleteFilm(filmId);
-  };
-});
-
-
+filmPerTest();
 
 const put = (route: typeof hiddenRoute | typeof opponentsRoute, body: unknown) => route.PUT(req("PUT", body), params());
 

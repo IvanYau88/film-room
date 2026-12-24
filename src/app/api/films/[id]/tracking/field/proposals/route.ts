@@ -1,21 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getRepo } from "@/db";
 import type { Mat3 } from "@/tracking/field";
 import { venueProposalSchema } from "@/tracking/venue-proposal";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../../_lib";
 
 /** Most proposals one upload may carry: a long game is a few dozen drone flights. */
 const MAX_PROPOSALS = 500;
 
 const onYoutube = <T extends { t: number }>(anchors: T[], offset: number) => anchors.map((a) => ({ ...a, t: a.t + offset }));
-
-async function load(filmId: string) {
-  const repo = await getRepo();
-  const run = await trackedRun(repo, filmId);
-  return { repo, run };
-}
 
 const proposalsSchema = z.object({
   kind: z.literal("film-room-venue-proposals"),
@@ -31,9 +24,8 @@ const proposalsSchema = z.object({
  */
 export const POST = route(async (req: Request, { params }: Ctx) => {
   await requireAdmin();
-  const { id } = await params;
   const body = await parseBody(req, proposalsSchema);
-  const { repo, run } = await load(id);
+  const { repo, run } = await openRun((await params).id);
   const header = await repo.getTrackingHeader(run.id);
   const sha = (header.video as { sha256?: string } | undefined)?.sha256;
   if (sha && sha !== body.video_sha256) {
@@ -61,9 +53,8 @@ const answerSchema = z.object({ ids: z.array(z.uuid()).min(1).max(MAX_PROPOSALS)
 /** Accept proposed anchors (they map the field from now on) or reject them (removed). */
 export const PUT = route(async (req: Request, { params }: Ctx) => {
   await requireAdmin();
-  const { id } = await params;
   const { ids, accept } = await parseBody(req, answerSchema);
-  const { repo, run } = await load(id);
+  const { repo, run } = await openRun((await params).id);
   const anchors = await repo.answerProposedAnchors(run.id, ids, accept);
   return NextResponse.json({ anchors: onYoutube(anchors, run.youtubeOffsetSec) });
 });
