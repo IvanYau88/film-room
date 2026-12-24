@@ -47,6 +47,7 @@ import numpy as np
 
 from film_room_tracker import output, video
 from film_room_tracker.crossings import _overlap_share
+from film_room_tracker.reid import CHECK_MARGIN_SEC
 
 log = logging.getLogger(__name__)
 
@@ -489,7 +490,8 @@ def _look_vectors(header: dict[str, Any]) -> dict[int, np.ndarray] | None:
 
 
 def _rebuild_header(header: dict[str, Any], frames: list[dict[str, Any]], history: History) -> dict[str, Any]:
-    """Track summaries counted again from the frames; a fully claimed track goes; disc flight ids follow."""
+    """Track summaries counted again from the frames; a fully claimed track goes; disc flight
+    and swap check ids follow."""
     stats: dict[int, list[Any]] = {}
     for f in frames:
         for d in f["dets"]:
@@ -540,6 +542,15 @@ def _rebuild_header(header: dict[str, Any], frames: list[dict[str, Any]], histor
                 fl["receiver_track_id"] = tid if tid in known else None
             flights.append(fl)
         new["disc"] = {**disc, "flights": flights}
+    if "swap_checks" in header:
+        checks = []
+        for c in header["swap_checks"]:
+            before = [_id_at(history, c[side], c["start_t"]) for side in ("a", "b")]
+            after = [_id_at(history, c[side], c["end_t"] + CHECK_MARGIN_SEC) for side in ("a", "b")]
+            # An id that changes over the crossing was settled by the masks: asking again would undo it.
+            if before == after and known.issuperset(before):
+                checks.append({**c, "a": before[0], "b": before[1]})
+        new["swap_checks"] = checks
     return new
 
 

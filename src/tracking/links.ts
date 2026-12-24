@@ -549,7 +549,9 @@ export function queryFor(ctx: LinkContext, b: TrackEnds, focus?: string): Query 
       return !o.far || ++far <= params.maxFarOptions;
     });
   if (kept.length === 0) return null;
-  return { track: b, options: kept, elseLogWeight };
+  // Looked for among all of a player's names, so only for the few players kept.
+  const named = kept.map((o) => (o.far ? { ...o, fromTrackId: closestNamedTrack(ctx, o.playerId, b) ?? o.fromTrackId } : o));
+  return { track: b, options: named, elseLogWeight };
 }
 
 /**
@@ -564,7 +566,10 @@ export function shortlist(ctx: LinkContext, b: TrackEnds, n = 3): string[] {
     .map((o) => o.playerId);
 }
 
-/** Every named player `b` might be, unpruned: not rejected for it, not busy elsewhere while it is on screen. */
+/**
+ * Every named player `b` might be, unpruned: not rejected for it, not busy elsewhere while it is on screen. A far
+ * option comes from their last named track here; `queryFor` finds the closest-looking one.
+ */
 function candidates(ctx: LinkContext, b: TrackEnds, elseLike: number): LinkOption[] {
   const { params, aspect } = ctx;
   const options: LinkOption[] = [];
@@ -601,7 +606,7 @@ function candidates(ctx: LinkContext, b: TrackEnds, elseLike: number): LinkOptio
       options.push({
         playerId,
         far: true,
-        fromTrackId: closestNamedTrack(ctx, playerId, b) ?? a?.trackId ?? 0,
+        fromTrackId: a?.trackId ?? 0,
         logWeight: Math.log(recentlyNamed(ctx, playerId, b) ? params.recentPrior : params.farPrior) + elseLike + lookLog,
       });
     }

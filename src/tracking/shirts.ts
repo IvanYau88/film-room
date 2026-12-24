@@ -1,4 +1,4 @@
-import type { TrackEnds, TrackLabel } from "./labels";
+import type { TrackSpan, TrackLabel } from "./labels";
 
 /** A name given to a track whose shirt reads as the other team's: a swap, or a mistake. File time. */
 export interface WrongShirt {
@@ -23,7 +23,7 @@ export const MIN_TEAM_SHARE = 0.8;
  * practice in mixed clothes there is no team shirt and nothing is listed. Hidden tracks are skipped.
  */
 export function wrongShirts(
-  tracks: readonly TrackEnds[],
+  tracks: readonly TrackSpan[],
   labels: readonly TrackLabel[],
   hidden: ReadonlySet<number> = new Set(),
 ): { teamShirt: "A" | "B" | null; flagged: WrongShirt[] } {

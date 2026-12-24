@@ -5,6 +5,7 @@ Secrets (the API token) only ever come from the environment of the tracker proce
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,9 +42,13 @@ def _float(name: str, default: float | None) -> float | None:
     if raw is None or raw == "":
         return default
     try:
-        return float(raw)
+        value = float(raw)
     except ValueError as e:
         raise ConfigError(f"{name} must be a number, got {raw!r}") from e
+    # Nothing is ever over a limit of nan, so a typo there would switch the limit off without a word.
+    if not math.isfinite(value) or value < 0:
+        raise ConfigError(f"{name} must be a number that is not negative, got {raw!r}")
+    return value
 
 
 def _choice(name: str, default: str, allowed: tuple[str, ...]) -> str:

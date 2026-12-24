@@ -27,7 +27,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const offset = run.youtubeOffsetSec;
   const [window, tracks, labels, disc, goals] = await Promise.all([
     loadFieldWindow(repo, run, toFileTime(from, offset), toFileTime(to, offset)),
-    repo.getTrackEnds(run.id),
+    repo.getTrackSpans(run.id),
     repo.listTrackLabels(run.id),
     repo.getDiscFlights(run.id),
     repo.listGoals(id),

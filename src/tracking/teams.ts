@@ -1,5 +1,5 @@
 import type { Team } from "./field-metrics";
-import type { TrackEnds, TrackLabel } from "./labels";
+import type { TrackSpan, TrackLabel } from "./labels";
 
 /**
  * Each track's team for the field numbers. Without opponent marks it is the tracker's shirt-colour estimate.
@@ -7,11 +7,11 @@ import type { TrackEnds, TrackLabel } from "./labels";
  * and the rest keep the colour estimate, with our team being the colour most of our named tracks have.
  */
 export function trackTeams(
-  tracks: readonly TrackEnds[],
+  tracks: readonly TrackSpan[],
   labels: readonly TrackLabel[],
   opponents: readonly number[],
 ): Map<number, Team | null> {
-  const colour = (t: TrackEnds): Team | null => (t.team === "A" || t.team === "B" ? t.team : null);
+  const colour = (t: TrackSpan): Team | null => (t.team === "A" || t.team === "B" ? t.team : null);
   const teams = new Map<number, Team | null>(tracks.map((t) => [t.trackId, colour(t)]));
   if (opponents.length === 0) return teams;
   const named = new Set(labels.map((l) => l.trackId));

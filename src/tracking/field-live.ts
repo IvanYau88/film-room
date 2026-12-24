@@ -1,5 +1,4 @@
-import { anchorField, type FieldAnchor, type Mat3, type Vec2 } from "./field";
-import { projectFieldLines } from "./field-load";
+import { anchorField, projectFieldLines, type FieldAnchor, type Mat3, type Vec2 } from "./field";
 import type { Team } from "./field-metrics";
 
 /**

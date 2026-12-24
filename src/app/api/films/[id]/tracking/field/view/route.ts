@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
-import { loadFieldWindow, projectFieldLines, projectLandmarks } from "@/tracking/field-load";
+import { loadFieldWindow } from "@/tracking/field-load";
 import { requireAdmin, trackedRun } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
-import { anchorField, checkAnchor } from "@/tracking/field";
+import { anchorField, checkAnchor, projectFieldLines, projectLandmarks } from "@/tracking/field";
 import { HttpError, isUuid, route, type Ctx } from "../../../../../_lib";
 
 /** Half the window searched for the processed frame nearest ?at. */

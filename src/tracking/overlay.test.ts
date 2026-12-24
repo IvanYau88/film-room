@@ -17,7 +17,7 @@ describe("buildOverlayFrames", () => {
     const labels = [{ id: "a", trackId: 1, playerId: "joel", startT: 0, endT: 5 }];
     const suggestions = new Map([[2, { playerId: "rory", fromTrackId: 7, confidence: 0.95 }]]);
     const tracks = [
-      { trackId: 1, firstT: 0, lastT: 5, firstBox: [0, 0, 0, 0], lastBox: [0, 0, 0, 0], team: "A" as const },
+      { trackId: 1, firstT: 0, lastT: 5, team: "A" as const },
     ] as Parameters<typeof buildOverlayFrames>[4];
     const [f] = buildOverlayFrames(frames, -4.5, labels, suggestions, tracks);
     expect(f!.t).toBe(-3.5);

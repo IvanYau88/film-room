@@ -8,11 +8,14 @@ export async function api<T = unknown>(path: string, init?: { method?: string; b
     method: init?.method ?? (init?.body !== undefined ? "POST" : "GET"),
     headers: init?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+  }).catch((e: unknown) => {
+    // The browser's own words for no connection are "Failed to fetch"; an abort or a timeout stays what it is.
+    throw e instanceof TypeError ? new Error("Could not reach Film Room. Check your connection and try again") : e;
   });
   if (res.status === 204) return undefined as T;
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(data.error ?? `Request failed (${res.status})`);
+    throw new Error(data.error ?? "Something went wrong");
   }
   return (await res.json()) as T;
 }

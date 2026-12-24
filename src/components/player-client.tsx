@@ -133,12 +133,14 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
       const seq = playSeq.current;
       try {
         const [{ path }] = await Promise.all([api<{ path: PathPoint[] }>(`/api/clips/${clip.id}/follow`), loadStrokes(clip.id)]);
-        if (seq === playSeq.current) setFollowing({ clip, path, pass: Date.now() });
+        if (seq !== playSeq.current) return;
+        markWatched(clip.id);
+        setFollowing({ clip, path, pass: Date.now() });
       } catch (e) {
         if (seq === playSeq.current) setError(`Could not load your follow view: ${e instanceof Error ? e.message : "something went wrong"}.`);
       }
     },
-    [loadStrokes],
+    [loadStrokes, markWatched],
   );
 
   const playAt = (k: number) => {
@@ -316,19 +318,19 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
             </h2>
             <ul className="space-y-2">
               {filmClips.map((clip) => (
-                <div key={clip.id} id={`clip-${clip.id}`}>
-                  <ClipCard
-                    clip={clip}
-                    roster={roster}
-                    active={clip.id === activeId}
-                    hidePlayers
-                    onPlay={() => play(clip)}
-                    onFollow={followClipIds.includes(clip.id) ? () => void follow(clip) : undefined}
-                    followLabel="Follow me"
-                    onCopyLink={copyLink}
-                    isNew={seen !== null && !seen.has(clip.id)}
-                  />
-                </div>
+                <ClipCard
+                  key={clip.id}
+                  id={`clip-${clip.id}`}
+                  clip={clip}
+                  roster={roster}
+                  active={clip.id === activeId}
+                  hidePlayers
+                  onPlay={() => play(clip)}
+                  onFollow={followClipIds.includes(clip.id) ? () => void follow(clip) : undefined}
+                  followLabel="Follow me"
+                  onCopyLink={copyLink}
+                  isNew={seen !== null && !seen.has(clip.id)}
+                />
               ))}
             </ul>
           </section>
