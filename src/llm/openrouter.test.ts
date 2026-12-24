@@ -71,7 +71,7 @@ describe("createLlmClient provider selection", () => {
   });
 
   it("keeps Anthropic and the offline mock as alternatives", () => {
-    expect(createLlmClient({ LLM_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "k" }).model).toBe("claude-opus-5-5");
+    expect(createLlmClient({ LLM_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "k" }).model).toBe("claude-opus-5-6");
     expect(createLlmClient({ LLM_PROVIDER: "mock" }).model).toBe("mock");
   });
 

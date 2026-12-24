@@ -77,7 +77,7 @@ export class WhisperSession {
     this.backlog++;
     if (this.backlog > MAX_BACKLOG && !this.warnedSlow) {
       this.warnedSlow = true;
-      this.options.handlers.onError("Speech recognition is running slower than you talk on this device. Try a smaller model with WHISPER_MODEL.");
+      this.options.handlers.onError("Speech recognition is running slower than you talk on this device. Pause between comments so it can catch up, or type your notes.");
     }
     this.queue = this.queue
       .then(() => this.process(chunk))

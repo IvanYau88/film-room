@@ -4,6 +4,8 @@ import { buildDeepgramUrl, parseDeepgramMessage, toVideoWords } from "./deepgram
 import type { SpeechProvider } from "./provider";
 
 const CLOCK_SAMPLE_MS = 250;
+/** How long stopping waits for Deepgram to answer with its last words, so a dead connection cannot hold them all back. */
+const LAST_WORDS_MS = 5000;
 
 function pickMimeType(): string | undefined {
   const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
@@ -35,17 +37,18 @@ export const deepgramProvider: SpeechProvider = {
       let stopped = false;
       const sample = () => clock.add((performance.now() - t0) / 1000, getVideoTime());
 
-      const close = () => {
+      const stopRecording = () => {
         stopped = true;
         clearInterval(sampler);
         if (recorder.state !== "inactive") recorder.stop();
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "CloseStream" }));
-          ws.close();
-        }
+      };
+      // Once its last audio is out, the stream is ended: Deepgram sends the words it still holds, then closes the socket.
+      recorder.onstop = () => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "CloseStream" }));
       };
       signal.addEventListener("abort", () => {
-        close();
+        stopRecording();
+        ws.close();
         if (!opened) reject(new DOMException("Aborted", "AbortError"));
       });
 
@@ -63,18 +66,28 @@ export const deepgramProvider: SpeechProvider = {
         }, CLOCK_SAMPLE_MS);
         handlers.onListening();
         resolve({
-          stop: async () => {
-            if (!stopped) close();
-          },
+          stop: () =>
+            new Promise<void>((done) => {
+              if (ws.readyState === WebSocket.CLOSED) return done();
+              const giveUp = setTimeout(() => {
+                ws.close();
+                done();
+              }, LAST_WORDS_MS);
+              ws.addEventListener("close", () => {
+                clearTimeout(giveUp);
+                done();
+              });
+              stopRecording();
+            }),
         });
       };
       ws.onmessage = (msg) => {
-        if (stopped || typeof msg.data !== "string") return;
+        if (typeof msg.data !== "string") return;
         const event = parseDeepgramMessage(msg.data);
         if (event.type === "final") {
           handlers.onWords(toVideoWords(event.words, clock));
           handlers.onInterim("");
-        } else if (event.type === "interim") handlers.onInterim(event.transcript);
+        } else if (event.type === "interim" && !stopped) handlers.onInterim(event.transcript);
         else if (event.type === "utteranceEnd") handlers.onUtteranceEnd();
       };
       ws.onerror = () => {
@@ -83,7 +96,7 @@ export const deepgramProvider: SpeechProvider = {
       ws.onclose = () => {
         if (!opened) reject(new Error("Could not connect to speech-to-text."));
         else if (!stopped) {
-          close();
+          stopRecording();
           handlers.onEnded();
         }
       };

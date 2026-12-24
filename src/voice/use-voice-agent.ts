@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { splitTurns } from "@/agent/turns";
 import type { AgentEvent, TimedWord } from "@/agent/types";
 import { api } from "@/lib/api";
 import type { Clip, Player } from "@/lib/types";
@@ -92,16 +93,18 @@ export function useVoiceAgent({ filmId, roster, speech, getVideoTime, onTurn }: 
   const submit = useCallback((words: TimedWord[]) => {
     if (words.length === 0) return;
     setHeard((h) => [...h.slice(-4), words.map((w) => w.text).join(" ")]);
-    setProcessing((n) => n + 1);
-    queue.current = queue.current
-      .then(async () => {
-        const result = await api<TurnResult>("/api/agent/turn", {
-          body: { filmId: optionsRef.current.filmId, words },
-        });
-        optionsRef.current.onTurn(result);
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "The agent could not process that"))
-      .finally(() => setProcessing((n) => n - 1));
+    for (const turn of splitTurns(words)) {
+      setProcessing((n) => n + 1);
+      queue.current = queue.current
+        .then(async () => {
+          const result = await api<TurnResult>("/api/agent/turn", {
+            body: { filmId: optionsRef.current.filmId, words: turn },
+          });
+          optionsRef.current.onTurn(result);
+        })
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : "The agent could not process that"))
+        .finally(() => setProcessing((n) => n - 1));
+    }
   }, []);
 
   /** Ends listening, then submits whatever the provider still delivers while it winds down. */

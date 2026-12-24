@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { coachOnly } from "@/auth/server";
 import { runAgentTurn } from "@/agent/graph";
+import { MAX_TURN_WORDS, MAX_WORD_LENGTH } from "@/agent/turns";
 import { createAgentStore } from "@/db/agent-store";
 import { getRepo } from "@/db";
 import { rosterFor } from "@/lib/teams";
@@ -13,9 +14,9 @@ export const maxDuration = 60;
 const bodySchema = z.object({
   filmId: z.uuid(),
   words: z
-    .array(z.object({ text: z.string().max(80), start: z.number().min(0), end: z.number().min(0) }))
+    .array(z.object({ text: z.string().max(MAX_WORD_LENGTH), start: z.number().min(0), end: z.number().min(0) }))
     .min(1)
-    .max(600),
+    .max(MAX_TURN_WORDS),
 });
 
 /** One burst of the reviewer's speech goes through the agent graph; drafts come back as pending clips. */
