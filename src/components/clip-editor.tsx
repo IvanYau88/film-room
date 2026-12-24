@@ -39,8 +39,9 @@ export function ClipEditor({ initial, roster, getTime, saveLabel = "Save", busy,
   const [coachNote, setCoachNote] = useState(initial.coachNote);
   const [playerIds, setPlayerIds] = useState(initial.playerIds);
 
-  const startSec = parseTime(start);
-  const endSec = parseTime(end);
+  // The boxes show whole seconds: a time left as it was keeps its fraction.
+  const startSec = start === formatTime(initial.startSec) ? initial.startSec : parseTime(start);
+  const endSec = end === formatTime(initial.endSec) ? initial.endSec : parseTime(end);
   const timesValid = startSec !== null && endSec !== null && endSec > startSec;
 
   return (

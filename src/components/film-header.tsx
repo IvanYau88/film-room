@@ -22,6 +22,14 @@ export function FilmHeader({ film, teams = [], onChange, children }: { film: Fil
     setPlaying((p) => (p.includes(team) ? p.filter((t) => t !== team) : [...p, team]));
   const [error, setError] = useState<string | null>(null);
 
+  function cancel() {
+    setTitle(film.title);
+    setDate(film.filmedOn);
+    setPlaying(filmTeams(film));
+    setError(null);
+    setEditing(false);
+  }
+
   async function save() {
     setError(null);
     try {
@@ -75,7 +83,7 @@ export function FilmHeader({ film, teams = [], onChange, children }: { film: Fil
         )}
         <div className="flex gap-2">
           <Button type="submit" disabled={teams.length > 0 && playing.length === 0}>Save</Button>
-          <Button variant="outline" type="button" onClick={() => setEditing(false)}>Cancel</Button>
+          <Button variant="outline" type="button" onClick={cancel}>Cancel</Button>
           <Button variant="destructive" type="button" className="ml-auto" onClick={remove}>Delete film</Button>
         </div>
         {error && <p role="alert" className="text-sm text-negative">{error}</p>}

@@ -141,12 +141,14 @@ export function PlayerClient({ player, clips, roster, summary, coach, followClip
       const seq = playSeq.current;
       try {
         const [{ path }] = await Promise.all([api<{ path: PathPoint[] }>(`/api/clips/${clip.id}/follow`), loadStrokes(clip.id)]);
-        if (seq === playSeq.current) setFollowing({ clip, path, pass: Date.now() });
+        if (seq !== playSeq.current) return;
+        markWatched(clip.id);
+        setFollowing({ clip, path, pass: Date.now() });
       } catch (e) {
         if (seq === playSeq.current) setError(`Could not load your follow view: ${e instanceof Error ? e.message : "something went wrong"}.`);
       }
     },
-    [loadStrokes],
+    [loadStrokes, markWatched],
   );
 
   const playAt = (k: number) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DRAFT_LEAD_SECONDS } from "@/lib/clip-range";
+import { DRAFT_LEAD_SECONDS, EXTEND_SECONDS } from "@/lib/clip-range";
 import { runAgentTurn, resolveMentions } from "./graph";
 import { MemoryClipStore, fakeLlm, words } from "./testing";
 import type { AgentInput } from "./types";
@@ -101,6 +101,26 @@ describe("voice agent graph", () => {
     expect(result.unresolved).toEqual([{ mention: "Tory", reason: "near", candidateIds: ["rory"] }]);
   });
 
+  it("asks which player when two on the roster share the name spoken", async () => {
+    // Our Otis and the other team's, both offered on a game against them.
+    const shared = [...roster, { id: "otis-them", name: "Otis" }];
+    for (const mentions of [["Otis"], []]) {
+      const store = new MemoryClipStore();
+      await runAgentTurn({ llm: llmFor({ mentions }), clips: store }, { ...input("Otis was wide open on the break side"), roster: shared });
+      expect(store.clips[0]!.playerIds).toEqual([]);
+      expect(store.clips[0]!.unresolved).toEqual([{ mention: "Otis", reason: "ambiguous", candidateIds: ["otis", "otis-them"] }]);
+    }
+  });
+
+  it("tags only the player named when ordinary words side by side spell another name", async () => {
+    const names = ["Asa", "Isa", "Joel", "Joel Smith"].map((name) => ({ id: name, name }));
+    for (const text of ["Joel is a step late on the swing", "Joel should clear as a handler there"]) {
+      const store = new MemoryClipStore();
+      await runAgentTurn({ llm: llmFor({ mentions: ["Joel"] }), clips: store }, { ...input(text), roster: names });
+      expect(store.clips[0]).toMatchObject({ playerIds: ["Joel"], unresolved: [] });
+    }
+  });
+
   describe("voice commands", () => {
     it("undo removes the latest voice clip and calls no LLM", async () => {
       const store = new MemoryClipStore();
@@ -161,6 +181,28 @@ describe("voice agent graph", () => {
       );
       expect(events.map((e) => e.type)).toEqual(["extended", "drafted"]);
       expect(store.clips).toHaveLength(2);
+    });
+
+    it("undo right after a comment removes the clip just described, not the one before it", async () => {
+      const store = new MemoryClipStore();
+      store.seed("film1", { id: "earlier", voice: true });
+      const events = await runAgentTurn({ llm: llmFor(), clips: store }, input("Otis made a great cut there. Undo that."));
+      expect(events.map((e) => e.type)).toEqual(["drafted", "undone"]);
+      expect(store.clips.map((c) => c.id)).toEqual(["earlier"]);
+    });
+
+    it("longer and mark right after a comment change the clip just described, not the one before it", async () => {
+      const store = new MemoryClipStore();
+      store.seed("film1", { id: "earlier", startSec: 20, endSec: 30, voice: true });
+      await runAgentTurn(
+        { llm: llmFor(), clips: store },
+        input("Great cut to the break side there. Mark that for Otis. Make that clip longer. Rory was late on the swing."),
+      );
+      const [earlier, cut, swing] = store.clips;
+      expect(earlier).toMatchObject({ startSec: 20, endSec: 30, playerIds: [] });
+      expect(cut!.playerIds).toEqual(["otis"]);
+      expect(cut!.startSec).toBe(100 - DRAFT_LEAD_SECONDS - EXTEND_SECONDS);
+      expect(swing!.playerIds).toEqual(["rory"]);
     });
 
     it("tells the reviewer when a command has no clip to act on", async () => {

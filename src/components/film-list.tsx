@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { useLoad } from "@/hooks/use-load";
-import { api } from "@/lib/api";
+import { useApi } from "@/hooks/use-load";
 import { filmName } from "@/lib/film-title";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -50,36 +49,20 @@ export function unreviewedFirst<F extends { clipCount: number; pendingCount: num
   return [...films].sort((a, b) => Number(unreviewed(b)) - Number(unreviewed(a)));
 }
 
-const NO_SHARES: Record<string, number | null> = {};
+const NO_SHARES: Record<string, number> = {};
 
 type Sort = "date" | "named";
 const SORT_KEY = "film-room:film-sort";
 
 /**
- * The films, newest first or by how much of each is named. The share named comes from each film's naming
- * progress (`.../tracking/progress`), loaded after the page; films without tracking go last.
+ * The films, newest first or by how much of each is named. The share named comes from the films' naming
+ * progress (`/api/films/tracking/progress`), loaded after the page; films without tracking go last.
  */
 export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boolean }) {
   const [sort, setSort] = useState<Sort>("date");
-  // Each film's share named (null where it could not be read), read together so the list can sort by it.
-  const progress = useLoad(
-    tracking ? films.map((f) => f.id).join(",") : null,
-    async () =>
-      Object.fromEntries(
-        await Promise.all(
-          films.map(async (f) => {
-            try {
-              const p = await api<{ namedSec: number; trackedSec: number }>(`/api/films/${f.id}/tracking/progress`);
-              return [f.id, p.trackedSec > 0 ? p.namedSec / p.trackedSec : 0] as const;
-            } catch {
-              return [f.id, null] as const;
-            }
-          }),
-        ),
-      ),
-    { keep: true },
-  );
-  const named: Record<string, number | null> = progress.data ?? NO_SHARES;
+  // Each tracked film's share named, asked again when a film is added or removed.
+  const progress = useApi<Record<string, number>>(tracking ? "/api/films/tracking/progress" : null, { version: films.map((f) => f.id).join(","), keep: true });
+  const named: Record<string, number | undefined> = progress.data ?? NO_SHARES;
   const [query, setQuery] = useState("");
   const [newFirst, setNewFirst] = useState(false);
   const unreviewedCount = films.filter(unreviewed).length;
@@ -213,7 +196,7 @@ export function FilmList({ films, tracking }: { films: FilmCard[]; tracking: boo
                       </span>
                     )}
                     <span className="tnum whitespace-nowrap">
-                      {typeof share === "number" ? `${Math.round(share * 100)}% named` : share === null ? "Not tracked" : ""}
+                      {typeof share === "number" ? `${Math.round(share * 100)}% named` : progress.data ? "Not tracked" : ""}
                     </span>
                   </span>
                 )}

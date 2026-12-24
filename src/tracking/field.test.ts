@@ -10,6 +10,7 @@ import {
   hasLandmark,
   landmarks,
   measurePitch,
+  projectFieldLines,
   invert,
   landmarkAt,
   mul,
@@ -335,5 +336,16 @@ describe("blending the anchors before and after a frame", () => {
     const both = carryAnchors(frames, [start, end], { sceneCuts: [frames[40]!.t] });
     close(at(both, 30), at(fromStart, 30));
     expect(both[30]!.anchorId).toBe("start");
+  });
+});
+
+describe("projectFieldLines", () => {
+  it("draws the goal lines where they are in the picture", () => {
+    const mapping = { homography: invert(FIELD_TO_IMAGE)!, anchorId: "a", carrySec: 0 };
+    const lines = projectFieldLines(mapping, FIELDS.wfdf);
+    expect(lines.length).toBeGreaterThan(20);
+    const goal = apply(FIELD_TO_IMAGE, [18, 10])!;
+    const nearest = Math.min(...lines.flatMap(([a, b]) => [a, b]).map((p) => Math.hypot(p[0] - goal[0], p[1] - goal[1])));
+    expect(nearest).toBeLessThan(0.05);
   });
 });

@@ -172,6 +172,15 @@ def test_upload_runs_and_sanitizes_the_name(client: TestClient, media: Path) -> 
     )
 
 
+@pytest.mark.parametrize("name", ["..", ".", "...", " . "])
+def test_an_upload_named_like_a_folder_gets_a_plain_name(client: TestClient, media: Path, name: str) -> None:
+    """`..` used to open the folder above for writing: a 500, and the coach's upload was lost."""
+    body = (media / "game.mp4").read_bytes()
+    r = client.post("/v1/jobs/upload", params={"filename": name}, content=body, headers=AUTH)
+    assert r.status_code == 202, r.text
+    assert r.json()["source_name"] == "upload.mp4"
+
+
 def test_cancel_a_queued_job(client: TestClient) -> None:
     service = client.service  # type: ignore[attr-defined]
     service.runner.stop()  # keep the job queued
