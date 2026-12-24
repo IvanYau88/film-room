@@ -20,14 +20,22 @@ from __future__ import annotations
 
 import bisect
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
 from film_room_tracker import video
-from film_room_tracker.disc import DiscCandidate, DiscFinder, DiscPoint, Flight, _fill_gaps, _fit_velocity
+from film_room_tracker.disc import (
+    DiscCandidate,
+    DiscFinder,
+    DiscPoint,
+    Flight,
+    _fill_gaps,
+    _fit_velocity,
+    find_all,
+)
 
 _NO_BOXES = np.zeros((0, 4), dtype=np.float32)
 # Points of the flight's own start used to measure its velocity.
@@ -174,17 +182,23 @@ def find_releases(
     seen: list[list[tuple[float, list[DiscCandidate]]]] = [[] for _ in flights]
     last_t = [-1.0] * len(flights)
     tol = 0.25 * period
-    probe: DiscFinder | None = None
-    probe_for = -1
-    for n, t, rgb in video.iter_windows(path, windows):  # windows come in order: one finder at a time
-        if n != probe_for:
-            probe, probe_for = finder.release_finder(), n
-        j = bisect.bisect_left(frame_times, t - tol)
-        if j >= len(frame_times) or abs(frame_times[j] - t) > tol or frame_times[j] == last_t[n]:
-            continue  # a frame the run did not process
-        t = last_t[n] = frame_times[j]
-        assert probe is not None
-        seen[n].append((t, probe.update(rgb, j, t, _NO_BOXES)))
+    looked: list[tuple[int, float]] = []
+
+    def probes() -> Iterator[tuple[DiscFinder, np.ndarray, int, float, np.ndarray]]:
+        probe, probe_for = finder, -1
+        for n, t, rgb in video.iter_windows(path, windows):  # windows come in order: one finder at a time
+            if n != probe_for:
+                probe, probe_for = finder.release_finder(), n
+            j = bisect.bisect_left(frame_times, t - tol)
+            if j >= len(frame_times) or abs(frame_times[j] - t) > tol or frame_times[j] == last_t[n]:
+                continue  # a frame the run did not process
+            t = last_t[n] = frame_times[j]
+            looked.append((n, t))
+            yield probe, rgb, j, t, _NO_BOXES
+
+    found = list(find_all(probes()))
+    for (n, t), cands in zip(looked, found, strict=True):
+        seen[n].append((t, cands))
     gate = s.release_gate_px * finder.k
     for f, frames in zip(flights, seen, strict=True):
         observed = f.observed

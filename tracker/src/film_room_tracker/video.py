@@ -99,6 +99,15 @@ def probe(path: Path) -> VideoInfo:
         )
 
 
+def _in_order(t: float, last: float | None, fps: float) -> float:
+    """A frame's time, or one frame after the last one when the file says it comes before it.
+
+    YouTube's segmented downloads stamp one frame of every 6 s segment with the segment's start; the frames
+    around it are right and leave its place free.
+    """
+    return t if last is None or t > last else last + 1 / fps
+
+
 def iter_frames(
     path: Path,
     stride: int = 1,
@@ -112,14 +121,17 @@ def iter_frames(
         s = container.streams.video[0]
         s.thread_type = "AUTO"
         tb = s.time_base
+        fps = float(s.average_rate or 30)
         first_pts: int | None = None
+        last: float | None = None
         index = -1
         for frame in container.decode(s):
             index += 1
             pts = frame.pts if frame.pts is not None else frame.dts
             if first_pts is None:
                 first_pts = pts if pts is not None else 0
-            t = float((pts - first_pts) * tb) if pts is not None else index / float(s.average_rate or 30)
+            t = float((pts - first_pts) * tb) if pts is not None else index / fps
+            last = t = _in_order(t, last, fps)
             if end_sec is not None and t >= end_sec:
                 break
             if t < start_sec or index % stride:
@@ -155,6 +167,7 @@ def iter_windows(path: Path, windows: list[tuple[float, float]]) -> Iterator[tup
         s = container.streams.video[0]
         s.thread_type = "AUTO"
         tb = s.time_base
+        fps = float(s.average_rate or 30)
 
         def first_time() -> float | None:
             for frame in container.decode(s):
@@ -178,11 +191,12 @@ def iter_windows(path: Path, windows: list[tuple[float, float]]) -> Iterator[tup
                     container.seek(base + int(target / tb), stream=s, backward=True, any_frame=False)
                     break
                 back = SEEK_BACK_SEC if back == 0.0 else back * 2
+            last: float | None = None
             for frame in container.decode(s):
                 pts = frame.pts if frame.pts is not None else frame.dts
                 if pts is None:
                     continue
-                t = float((pts - base) * tb)
+                last = t = _in_order(float((pts - base) * tb), last, fps)
                 if t > end:
                     break
                 if t < start:
