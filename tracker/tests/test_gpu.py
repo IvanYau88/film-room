@@ -80,6 +80,13 @@ def test_ollama_client_reports_unreachable_as_none() -> None:
     assert OllamaClient("http://127.0.0.1:9", timeout_sec=0.2).loaded_models() is None
 
 
+def test_an_absent_ollama_hardly_holds_tracking_up() -> None:
+    """Regression: Windows refuses a local connection only after 2 s, and tracking waited for it every 5 s."""
+    start = time.monotonic()
+    assert OllamaClient("http://127.0.0.1:9").loaded_models() is None
+    assert time.monotonic() - start < 1
+
+
 def _gate(tmp_path: Path, ollama: FakeOllama | None, **kw: object) -> tuple[GpuGate, list[str]]:
     events: list[str] = []
     gate = GpuGate(
