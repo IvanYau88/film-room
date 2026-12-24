@@ -5,6 +5,8 @@ from pydantic import ValidationError
 
 from film_room_tracker.profiles import list_profiles, load_profile
 
+from .conftest import DEFAULT_PLAYERS, write_synthetic_video
+
 
 def test_builtin_profiles_load() -> None:
     assert {"drone-night", "drone-night-4k", "drone-day"} <= set(list_profiles())
@@ -72,3 +74,28 @@ def test_day_profile_turns_off_the_ground_rule() -> None:
     assert not day.field.ground
     assert night.field.ground
     assert day.tracker == night.tracker
+
+
+def test_auto_takes_the_profile_that_fits_the_film(tmp_path: Path) -> None:
+    dark = write_synthetic_video(tmp_path / "dark.mp4", DEFAULT_PLAYERS)
+    bright = write_synthetic_video(tmp_path / "bright.mp4", DEFAULT_PLAYERS, cut=(0.0, DEFAULT_PLAYERS))
+    assert load_profile("auto", video=dark).name == "drone-night"
+    assert load_profile("auto", video=bright).name == "drone-day"
+    # Asked for by name, the film's light does not matter.
+    assert load_profile("drone-night", video=bright).name == "drone-night"
+
+
+def test_auto_judges_the_whole_film_not_one_dark_stretch(tmp_path: Path) -> None:
+    film = write_synthetic_video(tmp_path / "film.mp4", DEFAULT_PLAYERS, cut=(1.0, DEFAULT_PLAYERS))
+    assert load_profile("auto", video=film).name == "drone-day"
+
+
+def test_auto_on_a_real_night_clip() -> None:
+    clip = Path(__file__).parent / "fixtures/disc/real-1505/clip.mp4"
+    assert load_profile("auto", video=clip).name == "drone-night"
+
+
+def test_auto_leaves_an_unreadable_file_to_the_tracking_job(tmp_path: Path) -> None:
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video")
+    assert load_profile("auto", video=broken).name == "drone-day"

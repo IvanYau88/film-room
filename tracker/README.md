@@ -225,7 +225,7 @@ The local backend costs nothing, so its cost is always 0.
 | `TRACKER_DEVICE` | `auto` | `auto` tries `rocm`, `cuda`, `directml`, then `cpu`. `tensorrt`, `openvino` and `openvino-gpu` are opt-in (Devices and speed). A named device that does not work fails the job instead of falling back. |
 | `TRACKER_PRECISION` | `auto` | `auto` is FP16 on a PyTorch GPU and FP32 elsewhere. |
 | `TRACKER_DETECTOR_VARIANT` | `medium` | RF-DETR `nano`, `small`, `medium` or `large`. |
-| `TRACKER_PROFILE`, `TRACKER_PROFILES_DIR` | `drone-night` | Footage profile name, and an extra folder of profiles. |
+| `TRACKER_PROFILE`, `TRACKER_PROFILES_DIR` | `auto` | Footage profile name, and an extra folder of profiles. |
 | `TRACKER_GPU_SHARING` | `exclusive` | `exclusive` or `shared` (see below). |
 | `TRACKER_UNLOAD_OLLAMA` | `false` | In exclusive mode, unload Ollama's models instead of waiting for them. |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where to ask Ollama what is loaded. |
@@ -240,7 +240,13 @@ The local backend costs nothing, so its cost is always 0.
 The assumptions about the footage are a profile, not code: `src/film_room_tracker/footage_profiles/*.toml`, or your own file passed by path or put in `TRACKER_PROFILES_DIR`.
 Any setting can also be overridden per job, for example `--set tracker.algo=bytetrack`.
 
-- `drone-night` (default): measured on the 10-26 practice file (1920x1080), players 25 to 75 px tall.
+- `auto` (default): looks at 16 frames spread over the film and takes `drone-night` or `drone-day`.
+  A night film is lit for the field only, so the sky and the unlit grass are close to black; it is night when a typical frame is at least 10% dark (`NIGHT_MIN_DARK_SHARE` in `profiles.py`).
+  Measured: 23% on the 10-28 night practice, 95% on a clip of the 11-9 one, 4% on a daylight game (three films; dusk and overcast are untested).
+  When in doubt it takes day: that leaves the bench showing, while the night rules in daylight hide real players.
+  The result's header names the profile used; `--profile` or `TRACKER_PROFILE` picks one by hand.
+- `drone-day`: the night settings without the ground and crowd rules.
+- `drone-night`: measured on the 10-26 practice file (1920x1080), players 25 to 75 px tall.
 - `drone-night-4k`: the original brief, 4K with players 40 to 100 px tall.
 
 Pixel sizes are given at a reference frame height and scale with the real frame height, so either profile works at either resolution if the framing matches.
@@ -277,9 +283,9 @@ Brightness is compared with the other people in the same frame, so the drone's h
 4. After stitching and dropping short tracks, a track is tagged when it was off the field in at least `max_outside_share` of the frames it was judged in, and was judged in at least `min_judged_obs` frames (boxes filled in across a gap are not judged).
    A player who steps into the dark for a few seconds keeps their track, and so does one who starts on the sideline and then plays.
 
-Daylight lights all the grass, and the shadow of a tree or a stand would tag real players, so a day profile must set `ground = false`.
-The two rules below read boxes only and stay on.
-No day profile exists yet; the switch is `--set field.ground=false` for one job.
+Daylight lights all the grass, and the shadow of a tree or a stand would tag real players, so a day profile must set `ground = false`, as `drone-day` does.
+`drone-day` turns the crowd rule off too: on a daylight game it hid players spread across the field.
+The stray rule stays on.
 
 **2. Stray (`stray`): tiny and far from the players.**
 A false person far down a lit field stands on lit ground, so the ground rule passes it.
@@ -987,7 +993,7 @@ The tests use a fake, content-driven detector on synthetic videos, so they need 
 
 ### Several films in one rented session
 
-`scripts/batch.sh films.txt` tracks every film listed (`name|source|profile` per line; a source is a path or a Google Drive file id fetched with gdown, which needs the file shared as "Anyone with the link") with the disc on, skips finished ones, carries on past a failed one, and packs each result as `out/NAME.tar.gz`. Use `--profile drone-day` (ground rule off) for daylight footage.
+`scripts/batch.sh films.txt` tracks every film listed (`name|source|profile` per line; a source is a path or a Google Drive file id fetched with gdown, which needs the file shared as "Anyone with the link") with the disc on, skips finished ones, carries on past a failed one, and packs each result as `out/NAME.tar.gz`. Leave the profile out and each film gets the day or the night one.
 
 To compare tracker settings without paying for detection again (`src/film_room_tracker/detcache.py`): run once with `TRACKER_RECORD_DETECTIONS=FILE`, then rerun the same video, `--start`/`--end`, frame rate and tiling with `TRACKER_REPLAY_DETECTIONS=FILE` and any `--set tracker.*` change. A replay that asks for different tiles stops with an error. The file is a pickle: only replay files you recorded yourself.
 A recording made with `tracker.detect_every = 1` also replays with a larger `detect_every` (the frames not detected skip their answer), so record at `--set tracker.process_fps=30` once and both 30 fps and, with `--set tracker.detect_every=2`, 15 fps tracking replay from it on a CPU. `tracker.match_box_scale` (default 1, off) grows every box by that factor about its centre for matching only, as in buffered IoU: a small player who moves most of their width between processed frames still overlaps their track. Try 1.2 to 1.5 against 1, scored by `npm run tracking:score` with the coach's names carried over.
