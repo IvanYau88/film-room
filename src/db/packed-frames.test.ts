@@ -515,6 +515,27 @@ const KNOWN: Record<number, { films: string; limits: Record<string, number> }> =
       STEP_OUT_SEC: 3,
     },
   },
+  // An anchor no longer reaches over a cut into the next shot.
+  2: {
+    films: "e8e9db06f4630ef5",
+    limits: {
+      ANCHOR_SLACK_SEC: 0.2,
+      BLEND_REACH_M: 60,
+      DEEP_M: 3,
+      DEEP_SEC: 1,
+      DEEP_WINDOW_SEC: 20,
+      DEFAULT_MAX_CARRY_SEC: 90,
+      IN_PLAY_MARGIN_M: 2,
+      MAX_ANCHOR_ERROR_M: 3,
+      MAX_BLEND_GAP_M: 8,
+      MAX_EXCURSION_M: 8,
+      MAX_ON_FIELD: 14,
+      MIN_BLEND_POINTS: 6,
+      OFF_FIELD_MIN_FRAMES: 15,
+      OFF_FIELD_SHARE: 0.2,
+      STEP_OUT_SEC: 3,
+    },
+  },
 };
 
 describe("the version of stored off-field answers", () => {

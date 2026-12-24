@@ -654,8 +654,12 @@ export function toYoutubeTime(fileSec: number, offsetSec: number): number {
   return fileSec + offsetSec;
 }
 
+/**
+ * To the microsecond: the trip there and back is a rounding error off in floating point, and a moment on a cut
+ * must not land in the shot before it.
+ */
 export function toFileTime(youtubeSec: number, offsetSec: number): number {
-  return youtubeSec - offsetSec;
+  return Math.round((youtubeSec - offsetSec) * 1e6) / 1e6;
 }
 
 /** JSON Schemas for the worker, generated from the zod schemas above (draft-07, strict objects). */

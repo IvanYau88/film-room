@@ -28,7 +28,7 @@ import { isPacked, packFrames, unpackFrames, type PackedChunk } from "@/tracking
 import { shirtGroups, type ShirtGroupInfo } from "@/tracking/game-setup";
 import { planLabel, type TrackEnds, type TrackLabel, type TrackSpan } from "@/tracking/labels";
 import { anchorField, checkAnchor, type FieldAnchor, type FieldId, type Mat3, type PitchSize, type VenueMatch } from "@/tracking/field";
-import type { AppearanceLinks, TrackingDiscFlight, TrackingFrame } from "@/tracking/schema";
+import { toFileTime, type AppearanceLinks, type TrackingDiscFlight, type TrackingFrame } from "@/tracking/schema";
 import type { ThrowDraft } from "@/tracking/throws";
 import type { SavedLog } from "@/tracking/stat-log";
 import type { RunSummary, TrackingRequestKind } from "@/tracking/types";
@@ -1616,7 +1616,8 @@ export function createRepo(db: Db) {
       const rows = await db.select().from(fieldAnchors).where(eq(fieldAnchors.runId, runId)).orderBy(asc(fieldAnchors.t));
       return rows.map(({ id, t, field, points, size, traces, homography, proposed, match }) => ({
         id,
-        t,
+        // Anchors saved before `toFileTime` rounded can sit a rounding error before the cut they were clicked on.
+        t: toFileTime(t, 0),
         field,
         points,
         size,
