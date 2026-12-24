@@ -178,8 +178,13 @@ class FakeOutliner:
         pass
 
 
+# PyTorch keeps memory for every batch size it has seen. With a game's sidelines in view (18 to 45 people a
+# frame) whole-frame batches held 7.9 GB, which overflowed a 12 GB card; 16 at a time hold 1.6 GB, as fast.
+MAX_BATCH = 16
+
+
 class RfDetrSegOutliner:
-    """RF-DETR Seg on PyTorch (GPU or CPU), one batch of crops per frame."""
+    """RF-DETR Seg on PyTorch (GPU or CPU), at most MAX_BATCH crops at a time."""
 
     def __init__(self, variant: str, models_dir: Path, device: str, threshold: float = 0.3) -> None:
         import os
@@ -215,9 +220,10 @@ class RfDetrSegOutliner:
             cv2.resize(rgb[y : y + side, x : x + side], (self.px, self.px), interpolation=cv2.INTER_LINEAR)
             for x, y, side in crops
         ]
-        res = self._model.predict(images, threshold=self.threshold)
-        if not isinstance(res, list):
-            res = [res]
+        res: list[Any] = []
+        for i in range(0, len(images), MAX_BATCH):
+            got = self._model.predict(images[i : i + MAX_BATCH], threshold=self.threshold)
+            res += got if isinstance(got, list) else [got]
         masks = []
         for r in res:
             people = np.asarray(r.class_id) == 1  # COCO person
