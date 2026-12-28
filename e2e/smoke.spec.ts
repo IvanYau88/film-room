@@ -495,6 +495,55 @@ test("player page", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a coach rings a player, draws an arrow and shades an area, and the player sees them", async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeYouTube(page, 45);
+  await page.goto(`/films/${seed.filmId}`);
+  await settle(page);
+  await page.getByRole("region", { name: "Timeline" }).getByRole("button", { name: "Clip 0:30 to 0:34" }).click();
+  const clipId = (await page.locator("[id^=clip-]", { hasText: "Face the thrower" }).getAttribute("id"))!.slice("clip-".length);
+  await page.getByRole("button", { name: /^Draw/ }).click();
+  const tools = page.getByRole("toolbar", { name: "Drawing tools" });
+  await expect(tools.getByText("Drawing on the clip at")).toBeVisible();
+  await tools.getByRole("button", { name: "Pause", exact: true }).click();
+  const area = page.getByRole("application", { name: /^Drawing area/ });
+  const box = (await area.boundingBox())!;
+  const drag = async (points: [number, number][]) => {
+    const at = ([x, y]: [number, number]) => [box.x + x * box.width, box.y + y * box.height] as const;
+    await page.mouse.move(...at(points[0]!));
+    await page.mouse.down();
+    for (const p of points.slice(1)) await page.mouse.move(...at(p), { steps: 8 });
+    await page.mouse.up();
+  };
+  await tools.getByRole("button", { name: "Ring" }).click();
+  await drag([[0.3, 0.6]]);
+  await drag([[0.45, 0.4], [0.5, 0.4]]);
+  await tools.getByRole("button", { name: "Arrow" }).click();
+  await tools.getByRole("radio", { name: "Blue" }).click();
+  await drag([[0.3, 0.6], [0.4, 0.75], [0.6, 0.7]]);
+  // A tap is no arrow.
+  await drag([[0.8, 0.8]]);
+  await tools.getByRole("button", { name: "Shaded area" }).click();
+  await tools.getByRole("radio", { name: "Red" }).click();
+  await drag([[0.65, 0.3], [0.85, 0.35], [0.8, 0.6], [0.62, 0.55]]);
+  await checkPage(page, "review-drawing");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await checkPage(page, "review-drawing-phone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  expect((await page.request.post("/api/auth/dev", { data: { as: "player", playerId: seed.playerId } })).ok()).toBe(true);
+  const { strokes } = (await (await page.request.get(`/api/clips/${clipId}/strokes`)).json()) as { strokes: { tool: string; frozen: boolean }[] };
+  expect(strokes.map((s) => s.tool)).toEqual(["ring", "ring", "arrow", "area"]);
+  expect(strokes.every((s) => s.frozen)).toBe(true);
+  await page.goto(`/players/${seed.playerSlug}?clip=${clipId}`);
+  await expect(page.getByText("Paused on a drawing")).toBeVisible();
+  await page.screenshot({ path: "test-results/e2e/shots/player-drawing.png" });
+
+  expect((await page.request.post("/api/auth/dev", { data: { as: "admin" } })).ok()).toBe(true);
+  expect((await page.request.delete(`/api/clips/${clipId}/strokes`)).ok()).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test("a player follows themselves in a clip", async ({ page }) => {
   const errors = watchErrors(page);
   expect((await page.request.post("/api/auth/dev", { data: { as: "player", playerId: seed.playerId } })).ok()).toBe(true);

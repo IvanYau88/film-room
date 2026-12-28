@@ -8,7 +8,7 @@ Paste a YouTube link, talk through the plays while you watch, and every player g
 - **Review screen.** Laid out like an editing program: the YouTube video, the clips beside it to accept, edit, delete and jump to, and a timeline of points, clips and throws along the bottom.
 - **Voice tagging.** Your microphone is transcribed while you review, by default by Whisper running inside your browser (free, no account or key), or optionally by Deepgram. A small LangGraph agent turns what you say into draft clips that you confirm in the side list. With two or more drafts whose names are all settled, **Accept all** (or **Accept N ready**) accepts them in one click; a draft with a heard name to check stays for you.
 - **Hotkeys.** `S` marks a start, `E` marks the end and opens a new clip, so everything works without voice.
-- **Pen and highlighter.** Draw over the video on a clip, on a paused frame or while it plays; the drawing replays in time with the clip, for the coach and on the player's page.
+- **Drawing.** Draw over the video with a pen, a highlighter, rings, arrows and shaded areas on a clip, on a paused frame or while it plays; the drawing replays in time with the clip, for the coach and on the player's page.
 - **Team catalog.** Each player's card shows their clip count, the latest film they have one in and a bar of positive, negative and coaching clips; order the cards by name, most clips, or longest without a clip (who has had no feedback lately). Pick a name, see that player's clips grouped by film, and click one to play it in place. **Play all** plays every clip on the page back to back, with Previous, Next and Stop. Buttons above the list show only one kind (Positive, Negative, Coaching point), with how many of each; Play all then plays just those. Clips not yet played on that device are marked **New**, with a count above the list (remembered in the browser, `src/components/watched-clips.ts`).
 - **Player summary.** "Summarize" reads all of a player's clips and writes strengths, recurring issues and coaching points. Each point links to the clips it came from.
 - **Team login.** Players make an account with a username and password and join through the coach's invite link. An email is optional, only for resetting a forgotten password. A player sees only their own page. The coach sees and edits everything, and can add coach notes that players never see.
@@ -416,7 +416,9 @@ On the review screen, **Draw** (or `D`) turns on the pen layer for the clip bein
 Drawing needs a clip being played, so play one first; the toolbar under the video says which clip the drawing goes to.
 A stroke stays with the clip it was started on, even if playback runs past the clip before the pen lifts.
 
-- **Pen or highlighter**, in yellow, red, blue or white.
+- **Pen, highlighter, ring, arrow or shaded area**, in yellow, red, blue or white.
+  Tap a player's feet for a ring, or drag outwards for a bigger one; it stays where it was put and does not follow the player.
+  An arrow follows the line drawn and points where it stops, and an area is shaded inside the line drawn around it.
   Mouse, touch and stylus all draw (pointer events), on a phone too.
 - **While paused**, a drawing is a freeze-frame annotation: when the clip replays, playback pauses on that frame for a few seconds to show it ("Paused on a drawing"), then plays on, and the drawing fades soon after.
 - **While playing**, the line is drawn as the video runs, and replays point by point at the moments it was drawn, then stays two seconds and fades.

@@ -11,7 +11,8 @@
  * show it (`dueFreeze`), and it fades soon after playback moves on.
  */
 
-export const PEN_TOOLS = ["pen", "highlighter"] as const;
+/** A ring is stored as its centre and a point on its edge; an arrow and an area as the line drawn. */
+export const PEN_TOOLS = ["pen", "highlighter", "ring", "arrow", "area"] as const;
 export type PenTool = (typeof PEN_TOOLS)[number];
 
 /** Bright enough to read over grass, sky and both teams' jerseys. */
@@ -142,8 +143,37 @@ export function makePoint(x: number, y: number, dt: number): StrokePoint {
   return [round(clamp01(x), 4), round(clamp01(y), 4), round(Math.max(0, dt), 3)];
 }
 
+/** An arrow or area smaller than this (fraction of the picture width) is a stray tap, not a drawing. */
+const MIN_SHAPE_SIZE = 0.01;
+
+/** Whether a finished stroke shows something: an arrow needs a length and an area an inside. */
+export function isDrawing({ tool, points }: Stroke): boolean {
+  if (!isOneShape(tool)) return true;
+  const first = points[0]!;
+  return points.length >= (tool === "area" ? 3 : 2) && points.some((p) => distance(first, p) >= MIN_SHAPE_SIZE);
+}
+
+/** Between two points, as a fraction of the picture width. */
+const distance = (a: StrokePoint, b: StrokePoint, aspect = 16 / 9) => Math.hypot(b[0] - a[0], (b[1] - a[1]) / aspect);
+
+/** An arrow or area is one shape: carried on as a second stroke, it would get two heads or two halves. */
+const isOneShape = (tool: PenTool) => tool === "arrow" || tool === "area";
+
+/**
+ * Add the pen's latest point to the stroke being drawn. A ring keeps its centre and its edge. An arrow or area
+ * with no room left moves its last point, so it still ends where the pen is.
+ */
+export function addPoint({ tool, points }: Stroke, point: StrokePoint) {
+  if (tool === "ring") points[1] = point;
+  else if (isOneShape(tool) && points.length >= MAX_STROKE_POINTS) points[points.length - 1] = point;
+  else points.push(point);
+}
+
+/** Whether a line is so long that it has to carry on as a new stroke. */
+export const mustSplit = ({ tool, points }: Stroke) => !isOneShape(tool) && points.length >= MAX_STROKE_POINTS;
+
 /** Whether a new point is far enough from the last one to keep. */
 export function farEnough(last: StrokePoint | undefined, x: number, y: number, aspect = 16 / 9): boolean {
   if (!last) return true;
-  return Math.hypot(x - last[0], (y - last[1]) / aspect) >= MIN_POINT_GAP;
+  return distance(last, [x, y, 0], aspect) >= MIN_POINT_GAP;
 }
