@@ -6,6 +6,7 @@ services:
     plan: free
     region: virginia
     branch: dev
+    # Needs Render's GitHub app installed on this repository; without it, merges never reach Render.
     autoDeployTrigger: checksPass
     # The free plan has no pre-deploy step, so migrations run in the build, before the new code is live.
     buildCommand: npm ci --include=dev && npx tsx scripts/seed-dev-site.ts && npm run build
