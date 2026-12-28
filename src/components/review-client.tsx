@@ -1489,6 +1489,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             throws={throws.throws}
             drafted={throws.drafted}
             roster={roster}
+            durationSec={durationSec || undefined}
             busy={busy}
             onGo={goToThrow}
             onPickThrower={pickThrower}

@@ -109,10 +109,17 @@ function median(xs: number[]): number {
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 }
 
-/** Median of 5 to drop single-frame jumps, then a moving average over +-SMOOTH_HALF_SEC. */
+/**
+ * Median of 5 to drop single-frame jumps, then a moving average over +-SMOOTH_HALF_SEC. Neither reaches across a
+ * gap that splits the path (MAX_STEP_GAP_SEC): the far side would pull a sample over ground nobody was seen on.
+ */
 export function smoothPath(path: PathPoint[]): PathPoint[] {
   const med = path.map((pt, k) => {
-    const win = path.slice(Math.max(0, k - 2), k + 3).filter((q) => Math.abs(q.t - pt.t) <= MAX_STEP_GAP_SEC * 2);
+    let from = k;
+    let to = k;
+    while (from > 0 && k - from < 2 && path[from]!.t - path[from - 1]!.t <= MAX_STEP_GAP_SEC) from--;
+    while (to < path.length - 1 && to - k < 2 && path[to + 1]!.t - path[to]!.t <= MAX_STEP_GAP_SEC) to++;
+    const win = path.slice(from, to + 1);
     return { t: pt.t, p: [median(win.map((q) => q.p[0])), median(win.map((q) => q.p[1]))] as Vec2 };
   });
   // Sliding window over time-ordered `med` points for O(n) smoothing.

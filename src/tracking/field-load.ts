@@ -84,7 +84,7 @@ export async function loadInPlay(
  * answer: how anchors are fitted, carried or blended (`field.ts`), who is in play or off the field (`in-play.ts`).
  * `src/db/packed-frames.test.ts` fails when known answers or any of the limits behind them change without a bump.
  */
-export const OFF_FIELD_VERSION = 1;
+export const OFF_FIELD_VERSION = 2;
 
 /** Each run's off-field tracks as last asked for, so a warm server does not ask the database again. */
 const offFieldCache = new Map<string, { key: string; tracks: Set<number> }>();

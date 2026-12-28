@@ -153,9 +153,11 @@ export function prefillGoal(throws: readonly Throw[], atSec: number): { scorerId
 /** Windows of film (YouTube time) to read throws in, each within a route's limit, overlapping so no throw is cut. */
 export function goalWindows(from: number, to: number, size = 300, overlap = 15): { start: number; end: number }[] {
   const out: { start: number; end: number }[] = [];
-  for (let start = from; start < to; start += size - overlap) {
-    out.push({ start, end: Math.min(to, start + size) });
-    if (start + size >= to) break;
+  for (let start = from; start < to; ) {
+    const end = Math.min(to, start + size);
+    out.push({ start, end });
+    if (end >= to) break;
+    start = end - overlap;
   }
   return out;
 }

@@ -570,8 +570,11 @@ export function checkAnchor(field: FieldSpec, points: AnchorPoint[]): AnchorChec
     if (!p) return bad("These clicks do not fit a flat field: check each mark");
     maxErr = Math.max(maxErr, Math.hypot(p[0] - to[k]![0], p[1] - to[k]![1]));
   }
-  // With exactly 4 points the fit is exact; a wrong mark shows up as a fold instead (points in the wrong order).
-  if (!sameOrientation(H, from)) return bad("Some marks are swapped: the field comes out folded");
+  // Exactly 4 points always fit, so a wrong mark shows up as a fold instead (points in the wrong order). A fold
+  // whose horizon runs through the middle of the clicks has no steady solution: it comes out missing its own clicks.
+  if (!sameOrientation(H, from) || (from.length === 4 && maxErr > MIN_CLICK_ERROR_M)) {
+    return bad("Some marks are swapped: the field comes out folded");
+  }
   if (from.length > 4 && maxErr > MAX_ANCHOR_ERROR_M) {
     return { homography: null, maxErrorM: maxErr, problem: `The marks disagree by up to ${maxErr.toFixed(1)} m: check each one` };
   }
@@ -680,6 +683,7 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
   const early: (FrameMapping | null)[] = frames.map(() => null);
   const late: (FrameMapping | null)[] = frames.map(() => null);
   const cuts = [...options.sceneCuts].sort((a, b) => a - b);
+  const shotOf = (t: number) => cuts.filter((c) => c <= t).length;
   let scene = 0;
   const scenes = frames.map(({ t }) => {
     while (scene < cuts.length && cuts[scene]! <= t) scene++;
@@ -714,9 +718,10 @@ export function carryAnchors(frames: TrackingFrame[], anchors: FieldAnchor[], op
 
   for (const [s, e] of stretches) {
     const span = frames[e]!.t - frames[s]!.t;
+    // An anchor may sit between two processed frames, but only of its own shot: the next one is another view.
     const slack = Math.max(ANCHOR_SLACK_SEC, span / Math.max(1, e - s));
     for (const a of anchors) {
-      if (a.t < frames[s]!.t - slack || a.t > frames[e]!.t + slack) continue;
+      if (a.t < frames[s]!.t - slack || a.t > frames[e]!.t + slack || shotOf(a.t) !== scenes[s]) continue;
       const H = fit(a);
       if (!H) continue;
       // The anchor's frame: the processed frame nearest its time.

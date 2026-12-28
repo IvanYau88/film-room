@@ -1,3 +1,4 @@
+import { clampRange } from "@/lib/clip-range";
 import { hiddenSet } from "./hidden";
 import { labelAt, type TrackLabel } from "./labels";
 import type { TrackingDiscFlight } from "./schema";
@@ -161,20 +162,21 @@ export interface ThrowDraft {
   playerIds: string[];
 }
 
+/** Whether none of a throw is in the YouTube video: the tracked file can start before it or run past its end. */
+function outsideVideo(t: Throw, durationSec?: number): boolean {
+  return t.endSec <= 0 || (!!durationSec && t.startSec >= durationSec);
+}
+
 /**
  * The pending clip for a throw between two named players (or by a named thrower, marked incomplete), or null
- * while an end it needs has no name.
+ * while an end it needs has no name, or when the video does not show the throw.
  */
 export function throwDraft(t: Throw, names: Map<string, string>, durationSec?: number): ThrowDraft | null {
   const from = t.thrower.playerId;
   const to = t.receiver.playerId;
-  if (!from || !names.has(from)) return null;
-  const end = t.endSec + THROW_TAIL_SEC;
-  const range = {
-    flightId: t.flightId,
-    startSec: Math.max(0, t.startSec - THROW_LEAD_SEC),
-    endSec: durationSec ? Math.min(durationSec, end) : end,
-  };
+  if (!from || !names.has(from) || outsideVideo(t, durationSec)) return null;
+  const { start, end } = clampRange({ start: t.startSec - THROW_LEAD_SEC, end: t.endSec + THROW_TAIL_SEC }, durationSec);
+  const range = { flightId: t.flightId, startSec: start, endSec: end };
   if (t.incomplete) return { ...range, note: `Throw by ${names.get(from)}, incomplete`, playerIds: [from] };
   if (!to || !names.has(to)) return null;
   return {
@@ -184,11 +186,12 @@ export function throwDraft(t: Throw, names: Map<string, string>, durationSec?: n
   };
 }
 
-export type ThrowStatus = "drafted" | "ready" | "needs-names" | "no-players";
+export type ThrowStatus = "drafted" | "ready" | "needs-names" | "no-players" | "outside";
 
-/** Where a throw stands for the coach: already drafted, ready to draft, or waiting on names. */
-export function throwStatus(t: Throw, names: Map<string, string>, drafted: ReadonlySet<number>): ThrowStatus {
+/** Where a throw stands for the coach: already drafted, ready to draft, waiting on names, or not in the video. */
+export function throwStatus(t: Throw, names: Map<string, string>, drafted: ReadonlySet<number>, durationSec?: number): ThrowStatus {
   if (drafted.has(t.flightId)) return "drafted";
+  if (outsideVideo(t, durationSec)) return "outside";
   if (throwDraft(t, names)) return "ready";
   if (t.thrower.trackId === null && t.receiver.trackId === null && !t.receiverPicked) return "no-players";
   return "needs-names";
