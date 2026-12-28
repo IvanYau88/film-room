@@ -11,7 +11,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## Film Room
 
 Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase in production), a LangGraph voice agent, in-browser Whisper speech-to-text (Deepgram optional).
-`README.md` has setup, env vars, Supabase and Vercel deploy steps; `.env.example` lists every variable.
+`README.md` has setup, env vars, Supabase and Vercel deploy steps, and the dev site (`dev` branch on Render; `main` is production); `.env.example` lists every variable.
 
 - Checks: `npm run lint`, `npm run typecheck`, `npm test` (all must stay clean). Before committing, run the `verify` skill (`.claude/skills/verify`: the checks, `npm run e2e` on the real pages, a look at the screenshots) and the `REVIEW.md` items whose trigger matches the diff.
 - Local dev needs no database or keys: leave `DATABASE_URL` unset (embedded PGlite in `.data/`) and set `LLM_PROVIDER=mock`.
