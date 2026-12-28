@@ -1,0 +1,32 @@
+# The dev site (README "Dev site"): Render builds `dev` after its checks pass. Production is Vercel, from `main`.
+services:
+  - type: web
+    name: film-room-dev
+    runtime: node
+    plan: free
+    region: virginia
+    branch: dev
+    autoDeployTrigger: checksPass
+    # The free plan has no pre-deploy step, so migrations run in the build, before the new code is live.
+    buildCommand: npm ci --include=dev && npx tsx scripts/seed-dev-site.ts && npm run build
+    startCommand: npm start
+    healthCheckPath: /sign-in
+    # Free build minutes are limited: skip merges that cannot change the site.
+    buildFilter:
+      ignoredPaths:
+        - "**/*.md"
+        - docs/**
+        - tracker/**
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL # the dev Supabase project, never production's
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: COACH_SETUP_CODE
+        generateValue: true
+      - key: LLM_PROVIDER # offline stand-in: no key and no cost
+        value: mock
+      - key: TRACKING_ENABLED
+        value: "true"

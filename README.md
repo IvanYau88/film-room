@@ -223,6 +223,31 @@ The team and project ids in the workflow are not secrets.
 Change them there if the project moves.
 To deploy by hand, run the workflow from **Actions, Check and deploy, Run workflow**.
 
+## Dev site
+
+`dev` is the shared branch for trying changes together, and [Render](https://render.com) serves it as the dev site.
+`main` is production, on Vercel.
+
+1. Open a pull request into `dev` and merge it whenever you like.
+   Once `check` passes on `dev`, Render builds it and the dev site updates by itself.
+   A merge that only changes Markdown, `docs/` or `tracker/` does not rebuild it.
+2. Try the change on the dev site.
+3. When what is on `dev` is good, open one pull request from `dev` into `main` and choose **Create a merge commit**.
+   A squash would leave the two branches with different histories, and the next pull request would conflict.
+   Merging it is the only step that reaches Vercel.
+
+`render.yaml` describes the site.
+It has its own Supabase project, its own secrets (Render makes them) and made-up data: `scripts/seed-dev-site.ts` adds eight test players and one tracked film to an empty database.
+Never give it production's `DATABASE_URL` or keys.
+The voice agent answers from the offline stand-in (`LLM_PROVIDER=mock`), so its tags and summaries there mean nothing.
+
+Sign-in works as in production, and the development "sign in as" stays off because Render runs a production build.
+Make an account with the dev site's own `COACH_SETUP_CODE` (Render, **film-room-dev**, **Environment**) to be a coach; a stranger who makes an account sees only the waiting page.
+
+The free plans have limits.
+Render sleeps after 15 quiet minutes and takes about a minute to wake, and it stops building for the rest of the month if the free build minutes run out.
+Supabase pauses the database after a quiet week: press **Restore** in its dashboard.
+
 ## Team login
 
 Everyone has an account with a username and a password, stored in the app's own database.

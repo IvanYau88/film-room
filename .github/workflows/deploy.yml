@@ -1,6 +1,7 @@
-# Checks every pull request and push, and deploys main to Vercel production
+# Checks every pull request and every push to main or dev, and deploys main to Vercel production
 # once the checks pass, using a Vercel API token. The slower, narrower checks live in their own workflows so they
 # only run when they can matter: e2e.yml (web changes) and tracker.yml (tracker/ changes).
+# dev never reaches Vercel: Render deploys it to the dev site once `check` passes (render.yaml).
 #
 # Why: on Vercel's Hobby plan, Git-triggered deployments are blocked unless the
 # commit author is the account owner, so a collaborator's merge never goes live.
@@ -13,7 +14,7 @@ name: Check and deploy
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     # A merge that only changes documentation is not worth a deploy.
     paths-ignore: ["**.md", "docs/**"]
   # Every pull request reports `check`, even one that only changes documentation: main's branch protection requires
