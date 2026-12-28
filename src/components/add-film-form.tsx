@@ -47,27 +47,26 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
   }
 
   return (
-    <form onSubmit={submit} className="panel rounded-2xl p-4 sm:p-5">
-      <label htmlFor="film-url" className="block text-lg font-semibold tracking-tight">
+    <form onSubmit={submit} className="w-full sm:max-w-lg">
+      <label htmlFor="film-url" className="sr-only">
         Paste a YouTube link to review a film
       </label>
-      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+      <div className="flex gap-2">
         <Input
           id="film-url"
-         
           type="url"
           inputMode="url"
           autoComplete="off"
-          placeholder="https://www.youtube.com/watch?v=..."
+          placeholder="Paste a YouTube link"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           required
         />
-        <Button type="submit" className="sm:min-w-36" disabled={busy || !url.trim()}>
+        <Button type="submit" disabled={busy}>
           {busy ? "Adding..." : "Start review"}
         </Button>
       </div>
-      <details className="mt-3 text-sm">
+      <details className="mt-2 text-[0.8125rem]">
         <summary className="cursor-pointer font-medium text-muted-foreground">Title and date (optional)</summary>
         <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_11rem]">
           <Input placeholder="Defaults to the YouTube title" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Film title" maxLength={200} />
@@ -75,7 +74,7 @@ export function AddFilmForm({ canTrack = false }: { canTrack?: boolean }) {
         </div>
       </details>
       {canTrack && (
-        <label className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+        <label className="mt-2 flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
           <input type="checkbox" checked={autoTrack} onChange={(e) => setAutoTrack(e.target.checked)} />
           Track players and throws as soon as a film is added
         </label>

@@ -1,4 +1,5 @@
 import json
+import time
 from fractions import Fraction
 from pathlib import Path
 
@@ -100,6 +101,44 @@ def test_camera_motion_is_compensated() -> None:
     assert all(abs(c[0].x - (150 + 25 * k)) < 2 for k, c in enumerate(with_cmc) if c)
     without = run(False)
     assert sum(len(c) for c in without) > sum(len(c) for c in with_cmc)
+
+
+def test_looking_at_several_frames_at_once_finds_the_same_in_the_same_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _texture()
+    rng = np.random.default_rng(5)
+    frames = []
+    for k in range(40):
+        img = _frame(world, (2 * k, k))
+        _disc_at(img, 60 + 12 * k, 150)
+        if k == 20:  # confetti: more blobs than a frame may have
+            for x, y in rng.integers((10, 10), (W - 10, H - 10), (150, 2)):
+                _disc_at(img, x, y)
+        frames.append(frames[-1] if k % 9 == 8 else img)  # and some repeats
+
+    def feed(finders: list[DiscFinder]):  # type: ignore[no-untyped-def]
+        for k, img in enumerate(frames):
+            finder = finders[k // 25]  # a second finder takes over, as in the look back at releases
+            if k == 12:
+                finder.reset()
+            yield finder, img, k * STEP, k * STEP / FPS, NO_BOXES
+
+    one_by_one, together = [_finder(), _finder()], [_finder(), _finder()]
+    expected = [finder.update(*frame) for finder, *frame in feed(one_by_one)]
+    compare = DiscFinder._compare
+
+    def uneven(self: DiscFinder, i: int, *rest: object):  # type: ignore[no-untyped-def]
+        time.sleep(0.02 if i % (4 * STEP) == 0 else 0)  # later frames finish first
+        return compare(self, i, *rest)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(disc, "WORKERS", 4)
+    monkeypatch.setattr(DiscFinder, "_compare", uneven)
+    assert list(disc.find_all(feed(together))) == expected
+    for a, b in zip(one_by_one, together, strict=True):
+        assert a.candidates == b.candidates != []
+        assert (a.noisy_frames, a.repeated_frames) == (b.noisy_frames, b.repeated_frames)
+    assert one_by_one[0].noisy_frames and one_by_one[0].repeated_frames
 
 
 def test_player_boxes_hide_white_shoes() -> None:

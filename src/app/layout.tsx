@@ -26,9 +26,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
-      <body className="antialiased">
+      <body className="antialiased lg:has-data-bay:flex lg:has-data-bay:h-dvh lg:has-data-bay:flex-col">
         <Header />
-        <main className="mx-auto w-full max-w-7xl px-4 pb-24 pt-4 sm:px-6 sm:pt-6">{children}</main>
+        {/* `data-bay` (the review and player pages): a full-window layout whose columns scroll, not the page. */}
+        <main className="mx-auto w-full max-w-7xl px-4 pb-24 pt-4 sm:px-6 sm:pt-6 lg:has-data-bay:min-h-0 lg:has-data-bay:max-w-none lg:has-data-bay:flex-1 lg:has-data-bay:p-0">{children}</main>
       </body>
     </html>
   );

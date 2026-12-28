@@ -31,7 +31,10 @@ from __future__ import annotations
 import bisect
 import itertools
 import math
-from collections import defaultdict
+import os
+from collections import defaultdict, deque
+from collections.abc import Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -52,6 +55,9 @@ WORK_PLAYER_PX = 48.0
 CMC_MAX_SIDE = 960
 # A thrower candidate with less than this share of the likelihood is not worth showing the coach.
 MIN_CANDIDATE_P = 0.02
+# Frames looked at side by side (`find_all`). OpenCV spreads each one over the cores as well, so more
+# workers than half the logical cores gain almost nothing. At most 8, as each holds some 150 MB at 4K.
+WORKERS = min(8, max(1, (os.cpu_count() or 2) // 2))
 # Points a chain needs before its prediction is trusted enough to claim candidates for itself.
 CONFIRMED = 3
 
@@ -198,6 +204,10 @@ def _in_boxes(x: float, y: float, xyxy: np.ndarray) -> bool:
     return bool(np.any((b[:, 0] <= x) & (x <= b[:, 2]) & (b[:, 1] <= y) & (y <= b[:, 3])))
 
 
+# What `DiscFinder._compare` takes: i, t, grey, player boxes, grown boxes, earlier grey, its grown boxes.
+_Pair = tuple[int, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+
+
 class DiscFinder:
     """Finds disc candidates frame by frame. Feed it every processed frame in order; reset it at a cut."""
 
@@ -282,6 +292,11 @@ class DiscFinder:
 
     def update(self, rgb: np.ndarray, i: int, t: float, player_xyxy: np.ndarray) -> list[DiscCandidate]:
         """Candidates in this frame (also kept in `self.candidates`). Player boxes are xyxy source pixels."""
+        pair = self._take(rgb, i, t, player_xyxy)
+        return self._keep(self._compare(*pair)) if pair else []
+
+    def _take(self, rgb: np.ndarray, i: int, t: float, player_xyxy: np.ndarray) -> _Pair | None:
+        """The part of `update` that needs the frames in order: what to compare this one with, if anything."""
         s = self.section
         grey = self._grey(rgb)
         boxes = _grow(np.asarray(player_xyxy, dtype=np.float32).reshape(-1, 4), s.box_margin)
@@ -289,7 +304,7 @@ class DiscFinder:
             # A repeated frame (a stuttering screen capture repeats most frames): nothing in it is newly
             # bright, so the disc would vanish. Keep comparing with the last frame that changed.
             self.repeated_frames += 1
-            return []
+            return None
         ref = self._reference(t)
         self._history.append((t, grey, boxes))
         # Keep what the next frames may still compare with.
@@ -297,8 +312,30 @@ class DiscFinder:
         while len(self._history) > 2 and self._history[1][0] <= keep_from:
             self._history.pop(0)
         if ref is None:
+            return None
+        return i, t, grey, np.asarray(player_xyxy, dtype=np.float32).reshape(-1, 4), boxes, ref[1], ref[2]
+
+    def _keep(self, found: list[DiscCandidate] | None) -> list[DiscCandidate]:
+        """Count a frame `_compare` gave up on, or keep its candidates."""
+        if found is None:
+            self.noisy_frames += 1
             return []
-        _, prev, prev_boxes = ref
+        self.candidates.extend(found)
+        return found
+
+    def _compare(
+        self,
+        i: int,
+        t: float,
+        grey: np.ndarray,
+        raw: np.ndarray,
+        boxes: np.ndarray,
+        prev: np.ndarray,
+        prev_boxes: np.ndarray,
+    ) -> list[DiscCandidate] | None:
+        """Candidates in a frame against an earlier one, or None when it is too noisy to use. Changes nothing
+        on the finder or in the arrays, because `find_all` runs it for several frames at once."""
+        s = self.section
         w, h = self.work_size
         valid: np.ndarray | None = None
         shift = 0.0
@@ -315,19 +352,21 @@ class DiscFinder:
         # than that between processed frames.
         prev_near = cv2.dilate(prev, self._near) if self._near is not None else prev
         rise = cv2.subtract(grey, prev_near)
-        fresh = (rise >= s.min_rise) & (grey >= s.min_luma)
+        # Whole-number limits and views, not copies, below: the same answer for grey levels, without turning
+        # two million pixels into floats and back for every test.
+        fresh = (rise >= math.ceil(s.min_rise)) & (grey >= math.ceil(s.min_luma))
         if s.min_contrast > 0:
             # Brighter than the ground around it, not just bright: sunlit grass is bright everywhere.
             ground = cv2.blur(grey, (self._contrast_k, self._contrast_k))
-            fresh &= cv2.subtract(grey, ground) >= s.min_contrast
-        changed = cv2.absdiff(grey, prev) >= s.min_rise
+            fresh &= cv2.subtract(grey, ground) >= math.ceil(s.min_contrast)
+        changed = cv2.absdiff(grey, prev) >= math.ceil(s.min_rise)
         if valid is not None:
-            fresh &= valid.astype(bool)
-            changed &= valid.astype(bool)
+            fresh &= valid.view(bool)
+            changed &= valid.view(bool)
         if self._roi_mask is not None:
-            fresh &= self._roi_mask.astype(bool)
+            fresh &= self._roi_mask.view(bool)
 
-        n, labels, stats, centroids = cv2.connectedComponentsWithStats(fresh.astype(np.uint8), connectivity=8)
+        n, labels, stats, centroids = cv2.connectedComponentsWithStats(fresh.view(np.uint8), connectivity=8)
         if n <= 1:
             return []
         area = stats[1:, cv2.CC_STAT_AREA]
@@ -335,7 +374,6 @@ class DiscFinder:
         # Near the drone the disc (and its motion blur) is bigger than the profile's sizes allow: they
         # are set for its typical player. Grow the upper limits with the height of the players at the
         # blob's row, so a near disc counts without letting bigger blobs through on far players.
-        raw = np.asarray(player_xyxy, dtype=np.float32).reshape(-1, 4)
         rows = (raw[:, 1] + raw[:, 3]) / 2 * self.scale
         grow = np.clip((raw[:, 3] - raw[:, 1]) / max(self.typical_player_px, 1e-6), 1.0, s.max_size_growth)
 
@@ -349,12 +387,11 @@ class DiscFinder:
         if len(keep) == 0:
             return []
         if len(keep) > 10 * s.max_candidates_per_frame:  # hopeless; skip the per-blob checks
-            self.noisy_frames += 1
-            return []
+            return None
         # Change inside player boxes (where players are now and where they were) is explained by the
         # players; only unexplained change counts against a blob, so a disc just leaving a thrower's hand
         # or arriving at a receiver is not called crowded.
-        changed_u8 = changed.astype(np.uint8)
+        changed_u8 = changed.view(np.uint8)
         for bx1, by1, bx2, by2 in np.concatenate([boxes, prev_boxes]) * self.scale:
             changed_u8[max(0, int(by1)) : max(0, int(by2) + 1), max(0, int(bx1)) : max(0, int(bx2) + 1)] = 0
         integral = cv2.integral(changed_u8)
@@ -377,10 +414,8 @@ class DiscFinder:
             if _in_boxes(cx, cy, boxes):
                 continue
             found.append(DiscCandidate(i, t, cx, cy, a / (self.scale * self.scale), luma, shift))
-        if len(found) > s.max_candidates_per_frame:
-            self.noisy_frames += 1
-            return []
-        self.candidates.extend(found)
+            if len(found) > s.max_candidates_per_frame:  # noise; the blobs left cannot change that
+                return None
         return found
 
     def link_params(self, process_fps: float, scene_cuts: tuple[float, ...] = ()) -> LinkParams:
@@ -406,6 +441,27 @@ class DiscFinder:
 
     def header_params(self, process_fps: float) -> dict[str, Any]:
         return {**self.section.model_dump(), "work_scale": round(self.scale, 4), "process_fps": process_fps}
+
+
+def find_all(
+    frames: Iterable[tuple[DiscFinder, np.ndarray, int, float, np.ndarray]],
+) -> Iterator[list[DiscCandidate]]:
+    """`finder.update(rgb, i, t, boxes)` for every (finder, rgb, i, t, boxes): the same results in the same
+    order, but several frames at a time, as only choosing what to compare with needs the frame before."""
+    waiting: deque[tuple[DiscFinder, Future[list[DiscCandidate] | None] | None]] = deque()
+
+    def oldest() -> list[DiscCandidate]:
+        finder, job = waiting.popleft()
+        return finder._keep(job.result()) if job else []
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        for finder, rgb, i, t, boxes in frames:
+            pair = finder._take(rgb, i, t, boxes)
+            waiting.append((finder, pool.submit(finder._compare, *pair) if pair else None))
+            if len(waiting) > 2 * WORKERS:  # decoding is faster than looking: do not let frames pile up
+                yield oldest()
+        while waiting:
+            yield oldest()
 
 
 def disc_stride(video_fps: float, section: DiscSection) -> int:
@@ -442,20 +498,25 @@ def scan_video(
     indices = sorted(boxes)
     cuts = sorted(scene_cuts)
     seen: list[float] = []
-    last_t: float | None = None
     motion = finder.section.method != "net"
-    for frame in video.iter_frames(path, stride=stride, start_sec=start_sec, end_sec=end_sec):
-        if last_t is not None and any(last_t < c <= frame.t for c in cuts):
-            finder.reset()
+
+    def frames() -> Iterator[tuple[DiscFinder, np.ndarray, int, float, np.ndarray]]:
+        last_t: float | None = None
+        for frame in video.iter_frames(path, stride=stride, start_sec=start_sec, end_sec=end_sec):
+            if last_t is not None and any(last_t < c <= frame.t for c in cuts):
+                finder.reset()
+                if net is not None:
+                    net.reset()
+            last_t = frame.t
+            players = boxes_between(boxes, indices, frame.index)
             if net is not None:
-                net.reset()
-        last_t = frame.t
-        players = boxes_between(boxes, indices, frame.index)
-        if motion:
-            finder.update(frame.rgb, frame.index, frame.t, players)
-        if net is not None:
-            net.update(frame.rgb, frame.index, frame.t, players)
-        seen.append(frame.t)
+                net.update(frame.rgb, frame.index, frame.t, players)
+            seen.append(frame.t)
+            if motion:
+                yield finder, frame.rgb, frame.index, frame.t, players
+
+    for _ in find_all(frames()):
+        pass  # the finder keeps its candidates
     if net is not None:
         net.finish()
     return seen
