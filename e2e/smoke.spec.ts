@@ -511,6 +511,7 @@ test("a copied clip link opens the player page on that clip", async ({ page, con
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await fakeYouTube(page);
   await page.goto(`/players/${seed.playerSlug}`);
+  await settle(page);
   const card = page.locator("[id^=clip-]", { hasText: "Face the thrower" });
   await card.getByRole("button", { name: "Copy link" }).click();
   await expect(card.getByRole("button", { name: "Link copied" })).toBeVisible();
