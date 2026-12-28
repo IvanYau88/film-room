@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -151,7 +152,7 @@ def create_app(service: TrackerService, run_doctor: bool = True) -> FastAPI:
                 f.write(buffer)
             if written == 0:
                 raise HTTPException(status_code=400, detail="empty upload")
-            job = service.submit(dest, opts.to_submit(), job_id=job_id)
+            job = await run_in_threadpool(service.submit, dest, opts.to_submit(), job_id=job_id)
         except ValueError as e:
             shutil.rmtree(service.runner.job_dir(job_id), ignore_errors=True)
             raise HTTPException(status_code=400, detail=str(e)) from e

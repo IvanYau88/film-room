@@ -2,15 +2,15 @@
  * Width of the review screen's right-hand column (beside the video, theater mode off), in CSS pixels.
  * The coach drags it; the video keeps at least `MIN_VIDEO` so it never shrinks to a stamp.
  */
-export const SIDE_DEFAULT = 400;
+export const SIDE_DEFAULT = 420;
 export const SIDE_MIN = 320;
 export const MIN_VIDEO = 560;
 /** One arrow-key press on the divider. */
 export const SIDE_STEP = 24;
-/** The divider and the gaps either side of it. */
-export const DIVIDER_AND_GAPS = 36;
-/** Window height taken by everything stacked with the video: the app bar, the film's title and the buttons under it. */
-export const VIDEO_CHROME = 270;
+/** The divider, and the space either side of the video. */
+export const DIVIDER_AND_GAPS = 44;
+/** Window height taken by everything stacked with the video: the top bar, the film's title, the buttons and the timeline. */
+export const VIDEO_CHROME = 330;
 
 /** The width to use for `want` in a layout `layoutWidth` wide (video, divider and column together). */
 export function clampSideWidth(want: number, layoutWidth?: number): number {

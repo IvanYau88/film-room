@@ -1,5 +1,6 @@
 import base64
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -88,3 +89,22 @@ def test_tracking_outlines_every_detected_box(
     )
     assert "outlines" not in doc["pipeline"]
     assert not any("outline" in d for f in doc["frames"] for d in f["dets"])
+
+
+def test_a_crowded_frame_is_outlined_in_groups_and_keeps_its_order() -> None:
+    groups: list[int] = []
+
+    def predict(images: list[np.ndarray], threshold: float) -> list[SimpleNamespace]:
+        groups.append(len(images))
+        return [SimpleNamespace(class_id=np.array([1]), mask=(im[None, :, :, 0] > 100)) for im in images]
+
+    outliner = object.__new__(outlines.RfDetrSegOutliner)
+    outliner._model, outliner.px, outliner.threshold = SimpleNamespace(predict=predict), 96, 0.3
+    rgb = np.zeros((200, 2000, 3), np.uint8)
+    boxes = np.array([[20 + 45 * k, 60, 40 + 45 * k, 90 + k] for k in range(40)], float)
+    for x1, y1, x2, y2 in boxes.astype(int):
+        rgb[y1:y2, x1:x2] = 255
+    got = outliner.outline(rgb, boxes)
+    assert groups == [16, 16, 8]
+    assert None not in got
+    assert got == [outliner.outline(rgb, boxes[k : k + 1])[0] for k in range(40)]

@@ -47,7 +47,7 @@ export function SideDivider({
       aria-valuemax={max}
       title="Drag to resize. Double-click to reset."
       tabIndex={0}
-      className="group relative hidden w-3 cursor-col-resize touch-none select-none self-stretch rounded-full outline-offset-0 lg:block"
+      className="group relative hidden w-3 cursor-col-resize touch-none select-none outline-offset-0 lg:col-start-2 lg:row-start-1 lg:block"
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();
@@ -78,15 +78,14 @@ export function SideDivider({
     >
       <span
         aria-hidden
-        className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors ${
-          dragging ? "bg-primary" : "bg-border group-hover:bg-primary group-focus-visible:bg-primary"
+        className={`absolute inset-y-0 right-0 w-px transition-colors ${
+          dragging ? "bg-ring" : "bg-border group-hover:bg-ring group-focus-visible:bg-ring"
         }`}
       />
-      {/* The grip stays in view while the page scrolls. */}
       <span
         aria-hidden
-        className={`sticky top-[50dvh] mx-auto block h-10 w-1.5 rounded-full transition-colors ${
-          dragging ? "bg-primary" : "bg-border group-hover:bg-primary group-focus-visible:bg-primary"
+        className={`absolute top-1/2 right-0.5 h-10 w-1 -translate-y-1/2 rounded-full transition-colors ${
+          dragging ? "bg-ring" : "bg-border group-hover:bg-ring group-focus-visible:bg-ring"
         }`}
       />
     </div>
