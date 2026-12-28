@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronLeft, ChevronRight, Ellipsis, Fullscreen, Pause, RectangleHorizontal } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useApi } from "@/hooks/use-load";
 import type { AgentEvent } from "@/agent/types";
@@ -15,6 +16,7 @@ import { clipsCsv, csvFileName } from "@/lib/clips-csv";
 import { filmName } from "@/lib/film-title";
 import { filmTeams, isOurs, ourTeamOnly, rosterFor } from "@/lib/teams";
 import { clampSideWidth, minSideWidth, parseSideWidth, SIDE_DEFAULT, sideWidthFor } from "@/lib/side-width";
+import { pointSpans } from "@/lib/timeline";
 import { loadOverlayFrames } from "./overlay-frames";
 import { completeMark, formatTime } from "@/lib/clip-range";
 import type { Clip, Film, Player } from "@/lib/types";
@@ -80,7 +82,11 @@ import { SpeedControl, useSpeed } from "./speed-control";
 import { saveFile, textDataUrl } from "./save-file";
 import { MicButton, VoicePanel } from "./voice-panel";
 import { YouTubePlayer, type PlayerHandle } from "./youtube-player";
+import { PlayIcon } from "@/components/tags";
 import { Button } from "@/components/ui/button";
+import { Key } from "@/components/ui/key";
+import { NativeSelect } from "@/components/ui/input";
+import { Menu, MenuItem } from "@/components/ui/menu";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -105,13 +111,16 @@ const NO_THROWS: Throw[] = [];
 const NO_GOALS: FilmGoal[] = [];
 const NO_CHECKS: DetectorCheck[] = [];
 
+/** The column beside the film may be scrolled down its clips when something new opens at its top. */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
 const byStart = (a: Clip, b: Clip) => a.startSec - b.startSec || a.createdAt.localeCompare(b.createdAt);
 
 /** Seconds into a shot to pause at: past the cut, where the drone has settled and tracks have started. */
 const SHOT_SETTLE_SEC = 3;
 
 // Per-browser review settings (`stored-setting.ts`).
-/** Theater: the video spans the window, with every panel below it. Off by default: the video sits beside a panel column, like YouTube. */
+/** Theater: the video spans the window, with every panel below it. Off by default: film, panels and timeline share the window. */
 const theaterSetting = storedSetting<boolean>("film-room:theater", (raw) => raw === "1", (on) => (on ? "1" : "0"));
 /** The tab the coach last opened. */
 const tabSetting = storedSetting<ReviewTab | null>("film-room:review-tab", (raw) => (raw as ReviewTab | null) ?? null, (t) => t);
@@ -133,8 +142,8 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
   const [playing, setPlaying] = useState(false);
   // Nothing is drawn over YouTube's poster image: boxes and lines wait for the video's first frame.
   const [started, setStarted] = useState(false);
-  // Theater off (the default): video and clips on the left, the other panels in a column on the right that the
-  // coach can widen. Theater on: the video spans the window and everything is below it. Remembered per browser.
+  // Theater off (the default): the video, the clips and other panels in a column beside it that the coach can
+  // widen, the timeline under both. Theater on: the video spans the window and everything is below it.
   const [theater] = useStoredSetting(theaterSetting, false);
   const speed = useSpeed();
   const toggleTheater = useCallback(() => theaterSetting.set(!theaterSetting.get()), []);
@@ -344,12 +353,14 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
       }
     });
 
-  const deleteClip = (clip: Clip) =>
+  const deleteClip = (clip: Clip) => {
+    if (clip.status === "accepted" && !window.confirm("Delete this clip? This cannot be undone.")) return;
     run(async () => {
       await api(`/api/clips/${clip.id}`, { method: "DELETE" });
       setClips((cs) => cs.filter((c) => c.id !== clip.id));
       setActiveId((id) => (id === clip.id ? null : id));
     });
+  };
 
   // A copy of a saved clip, opened in its editor, for a second lesson from the same play. Drawings stay on the original.
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -1068,10 +1079,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     return tags;
   }, [book.data, coachRun, admin]);
 
+  const points = useMemo(() => pointSpans(goals, sections, filmTeams(film), durationSec), [goals, sections, film, durationSec]);
+  const throwTimes = useMemo(() => (throws?.throws ?? NO_THROWS).map((t) => t.releaseSec ?? t.startSec), [throws]);
+
   const rangeLabel = (r: { start: number; end: number }) => `${formatTime(r.start)} - ${formatTime(r.end)}`;
 
   const tabList: TabInfo[] = [
-    ...(theater ? [{ key: "clips" as const, label: "Clips", badge: pending.length ? `${pending.length} to review` : String(accepted.length) }] : []),
+    { key: "clips" as const, label: "Clips", badge: pending.length ? String(pending.length) : undefined, badgeTitle: "Drafts waiting for you", due: true },
     ...(tracking && admin ? [{ key: "name" as const, label: "Name" }] : []),
     ...(tracking?.run ? [{
             key: "throws" as const,
@@ -1087,13 +1101,13 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
     ...(tracking?.run && field && admin ? [{ key: "field" as const, label: "Field" }] : []),
     { key: "practice" as const, label: "Practice" },
     ];
-  // The tab the coach chose, while it is offered; else Clips beside a theater-sized video, else naming.
+  // The tab the coach chose, while it is offered; else the clips.
   const tab: ReviewTab = tabList.some((t) => t.key === tabChoice) ? tabChoice! : tabList[0]!.key;
   // Each panel stays folded or open as the coach left it, per browser (`fold.tsx`).
   useFoldMemory(layoutRef);
 
   const composerPane = composer ? (
-    <section aria-label="New clip" className="panel panel-focus rounded-xl p-3">
+    <section ref={intoView} aria-label="New clip" className="panel panel-focus scroll-mt-14 rounded-xl p-3 max-lg:scroll-mt-[55dvh]">
             <h2 className="mb-2 text-base font-semibold">New clip {rangeLabel(composer)}</h2>
             <ClipEditor
               initial={{ startSec: composer.start, endSec: composer.end, tag: "coaching", note: "", coachNote: "", playerIds: [] }}
@@ -1110,30 +1124,82 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           </section>
   ) : null;
 
+  // Rows run to the column's edges; the headings and filters keep its padding.
   const clipsPane = (
     <>
+      {pending.length > 0 && (
+        <section aria-label="Drafts to review">
+          <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 pb-2">
+            <h2 className="text-[0.9375rem] font-semibold">
+              To review <span className="tnum font-normal text-muted-foreground">{pending.length}</span>
+            </h2>
+            {ready.length >= 2 && (
+              <Button
+                variant="outline"
+                size="sm"
+                type="button"
+                disabled={busy}
+                onClick={() => void acceptReady(ready)}
+                title="Accept every draft whose names are all settled; drafts with a name to check stay here"
+              >
+                Accept {ready.length === pending.length ? "all" : `${ready.length} ready`}
+              </Button>
+            )}
+          </div>
+          <ul className="-mx-4">
+            {pending.map((c) => (
+              <ClipCard
+                key={c.id}
+                clip={c}
+                roster={roster}
+                active={c.id === activeId}
+                busy={busy}
+                getTime={getTime}
+                onPlay={playClip}
+                onAccept={acceptClip}
+                onSave={saveClip}
+                onDelete={deleteClip}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
 
-
-        {pending.length > 0 && (
-          <section aria-label="Drafts to review">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-semibold">
-                Review drafts <span className="font-normal text-muted-foreground">({pending.length})</span>
-              </h2>
-              {ready.length >= 2 && (
-                <Button variant="outline"
-                  type="button"
-                 
-                  disabled={busy}
-                  onClick={() => void acceptReady(ready)}
-                  title="Accept every draft whose names are all settled; drafts with a name to check stay here"
-                >
-                  Accept {ready.length === pending.length ? "all" : `${ready.length} ready`}
-                </Button>
-              )}
-            </div>
-            <ul className="space-y-2">
-              {pending.map((c) => (
+      <section aria-label="Saved clips">
+        <div className="flex min-h-9 flex-wrap items-center gap-2 pb-3">
+          <h2 className="mr-auto text-[0.9375rem] font-semibold">
+            Clips{" "}
+            <span className="tnum font-normal text-muted-foreground">
+              {shownSaved.length === accepted.length ? accepted.length : `${shownSaved.length} of ${accepted.length}`}
+            </span>
+          </h2>
+          {accepted.length > 0 && (
+            <SavedClipFilter clips={accepted} roster={roster} value={savedFilter} onChange={setSavedFilter}>
+              <Menu
+                trigger={
+                  <Button variant="ghost" size="icon" type="button" className="-mr-2" aria-label="More for these clips">
+                    <Ellipsis aria-hidden />
+                  </Button>
+                }
+              >
+                {accepted.length > 1 && !selected && <MenuItem onSelect={() => setSelected(new Set())}>Select clips</MenuItem>}
+                <MenuItem onSelect={() => saveFile(csvFileName(filmName(film.title, film.filmedOn).display), textDataUrl(clipsCsv(accepted, roster, film.youtubeId), "text/csv"))}>
+                  Download CSV
+                </MenuItem>
+              </Menu>
+            </SavedClipFilter>
+          )}
+        </div>
+        {selected && <BulkPlayersBar count={selected.size} roster={roster} busy={busy} onApply={bulkPlayer} onDone={() => setSelected(null)} />}
+        {accepted.length === 0 ? (
+          <p className="empty rounded-lg p-4 text-sm">
+            No clips yet. Press S at the start of a play and E at the end, or turn on voice tagging and talk about what you see.
+          </p>
+        ) : (
+          <>
+            {shownSaved.length === 0 && <p className="empty rounded-lg p-4 text-sm">No saved clips match. Clear the filter to see them all.</p>}
+            <ul className="-mx-4 border-b border-border">
+              {shownSaved.map((c) => (
                 <ClipCard
                   key={c.id}
                   clip={c}
@@ -1142,81 +1208,30 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                   busy={busy}
                   getTime={getTime}
                   onPlay={playClip}
-                  onAccept={acceptClip}
                   onSave={saveClip}
                   onDelete={deleteClip}
+                  onDuplicate={duplicateClip}
+                  editOnMount={c.id === copiedId}
+                  selected={selected?.has(c.id)}
+                  onToggleSelect={selected ? toggleSelected : undefined}
+                  onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
                 />
               ))}
             </ul>
-          </section>
+          </>
         )}
-
-        <section aria-label="Saved clips">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">
-              Clips{" "}
-              <span className="font-normal text-muted-foreground">
-                ({shownSaved.length === accepted.length ? accepted.length : `${shownSaved.length} of ${accepted.length}`})
-              </span>
-            </h2>
-            {accepted.length > 1 && !selected && (
-              <button
-                type="button"
-                className="ml-auto min-h-9 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                onClick={() => setSelected(new Set())}
-              >
-                Select
-              </button>
-            )}
-            {accepted.length > 0 && (
-              <button
-                type="button"
-                className="min-h-9 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                onClick={() => saveFile(csvFileName(filmName(film.title, film.filmedOn).display), textDataUrl(clipsCsv(accepted, roster, film.youtubeId), "text/csv"))}
-              >
-                Download CSV
-              </button>
-            )}
-          </div>
-          {selected && <BulkPlayersBar count={selected.size} roster={roster} busy={busy} onApply={bulkPlayer} onDone={() => setSelected(null)} />}
-          {accepted.length === 0 ? (
-            <p className="empty rounded-xl p-4 text-sm text-muted-foreground">
-              No clips yet. Press S at the start of a play and E at the end, or turn on voice tagging and talk about what you see.
-            </p>
-          ) : (
-            <>
-              {accepted.length >= 2 && <SavedClipFilter clips={accepted} roster={roster} value={savedFilter} onChange={setSavedFilter} />}
-              {shownSaved.length === 0 && <p className="empty rounded-xl p-4 text-sm text-muted-foreground">No saved clips match. Clear the filter to see them all.</p>}
-              <ul className="space-y-2">
-                {shownSaved.map((c) => (
-                  <ClipCard
-                    key={c.id}
-                    clip={c}
-                    roster={roster}
-                    active={c.id === activeId}
-                    busy={busy}
-                    getTime={getTime}
-                    onPlay={playClip}
-                    onSave={saveClip}
-                    onDelete={deleteClip}
-                    onDuplicate={duplicateClip}
-                    editOnMount={c.id === copiedId}
-                    selected={selected?.has(c.id)}
-                    onToggleSelect={selected ? toggleSelected : undefined}
-                    onFollow={tracking?.run ? (clip) => setFollowClip(clip) : undefined}
-                  />
-                ))}
-              </ul>
-            </>
-          )}
-          <FilmPlayersSummary clips={clips} roster={roster} />
-        </section>
+        <FilmPlayersSummary clips={clips} roster={roster} />
+      </section>
     </>
   );
 
-  // Naming and the tabs: in the column beside the video, or below it in theater mode and on narrow screens.
+  // Everything about the film: in the column beside the video, or below it in theater mode and on narrow screens.
   const sidePanels = (
     <>
+      {/* Beside the video the column scrolls on its own; the tabs stay at its top. */}
+      <ReviewTabs tabs={tabList} tab={tab} onTab={setTab} className={theater ? "-mx-4 sm:-mx-6" : "-mx-4 sm:-mx-6 lg:sticky lg:top-0 lg:z-20 lg:mx-0 lg:bg-card"} />
+      <div className={cn("flat space-y-4", !theater && "lg:px-4 lg:pb-6")}>
+      {composerPane}
       {notice && (
         <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
           {notice.text}
@@ -1309,14 +1324,12 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         />
       )}
 
-      {/* Beside the video the column scrolls on its own; the tabs stay at its top. */}
-      <ReviewTabs tabs={tabList} tab={tab} onTab={setTab} className={theater ? "" : "lg:sticky lg:top-0 lg:z-10"} />
-      <div hidden={tab !== "clips"} data-tab="clips" role="tabpanel" className="space-y-4">
-        {theater && clipsPane}
+      <div hidden={tab !== "clips"} data-tab="clips" role="tabpanel" className="flat space-y-4">
+        {clipsPane}
       </div>
       {/* Not mounted for a coach: its panels load what only an admin may read, even while the tab is hidden. */}
       {admin && (
-        <div hidden={tab !== "name"} data-tab="name" role="tabpanel" className="space-y-4">
+        <div hidden={tab !== "name"} data-tab="name" role="tabpanel" className="flat space-y-4">
           {tracking?.run && (
             <NamePlayers
               state={queue}
@@ -1449,7 +1462,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           )}
         </div>
       )}
-      <div hidden={tab !== "throws"} data-tab="throws" role="tabpanel" className="space-y-4">
+      <div hidden={tab !== "throws"} data-tab="throws" role="tabpanel" className="flat space-y-4">
         {tracking?.run && (
           <GoalsPanel
             filmId={film.id}
@@ -1507,7 +1520,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           />
         )}
       </div>
-      <div hidden={tab !== "map"} data-tab="map" role="tabpanel" className="space-y-4">
+      <div hidden={tab !== "map"} data-tab="map" role="tabpanel" className="flat space-y-4">
         {/* Mounted only while open: it reads the player every animation frame. */}
         {tracking?.run && field && tab === "map" && (
           <FieldMap
@@ -1519,7 +1532,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           />
         )}
       </div>
-      <div hidden={tab !== "stats"} data-tab="stats" role="tabpanel" className="space-y-4">
+      <div hidden={tab !== "stats"} data-tab="stats" role="tabpanel" className="flat space-y-4">
         {tab === "stats" && coachRun && (
           <div data-analytics>
           {book.error ? <p role="alert">{book.error}</p> : book.data && book.data.runId !== coachRun.id ?
@@ -1558,7 +1571,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
         )}
       </div>
       {admin && (
-        <div hidden={tab !== "field"} data-tab="field" role="tabpanel" className="space-y-4">
+        <div hidden={tab !== "field"} data-tab="field" role="tabpanel" className="flat space-y-4">
           {tracking?.run && field && (
             <FieldPanel
               filmId={film.id}
@@ -1590,7 +1603,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           )}
         </div>
       )}
-      <div hidden={tab !== "practice"} data-tab="practice" role="tabpanel" className="space-y-4">
+      <div hidden={tab !== "practice"} data-tab="practice" role="tabpanel" className="flat space-y-4">
         <SectionsPanel
           sections={sections}
           nowSec={nowSec}
@@ -1626,24 +1639,53 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
           </p>
         </details>
       </div>
+      </div>
     </>
   );
 
   return (
     <div
       ref={layoutRef}
-      className={
-        theater
-          ? "grid gap-4"
-          : // Out of the page's 80rem column to the window's width (less a gutter), so wide screens are used.
-            `grid gap-4 lg:mx-[calc(50%-50vw+1.5rem)] lg:grid-cols-[minmax(0,1fr)_auto_var(--side-width)] lg:items-start lg:gap-x-3${resizing ? " select-none [&_iframe]:pointer-events-none" : ""}`
-      }
+      data-bay={theater ? undefined : ""}
+      className={cn(
+        "flex flex-col gap-4",
+        // The editing layout: film, panels and timeline fill the window, and each column scrolls by itself.
+        !theater && "lg:grid lg:h-full lg:min-h-[35rem] lg:grid-cols-[minmax(0,1fr)_auto_var(--side-width)] lg:grid-rows-[minmax(0,1fr)_auto] lg:gap-0",
+        resizing && "select-none [&_iframe]:pointer-events-none",
+      )}
       style={theater ? undefined : ({ "--side-width": `${sideWidth}px` } as React.CSSProperties)}
     >
-      <div className="min-w-0 space-y-4">
-        <FilmHeader film={film} teams={teams} onChange={setFilm} />
+      {/* Stacked, its parts join the page's own column, so the video stays in view over everything below it. */}
+      <div className={cn("contents", !theater && "lg:relative lg:flex lg:min-h-0 lg:flex-col lg:gap-3 lg:overflow-y-auto lg:py-3 lg:pr-1 lg:pl-4")}>
+        <FilmHeader film={film} teams={teams} onChange={setFilm}>
+          <Button
+            variant={theater ? "default" : "ghost"}
+            type="button"
+            className="max-lg:hidden"
+            aria-pressed={theater}
+            onClick={toggleTheater}
+            title={theater ? "Back to the video with the panels beside it (T)" : "Theater mode: a bigger video, with the panels below it (T)"}
+          >
+            <RectangleHorizontal aria-hidden />
+            Theater
+            <Key on={theater}>T</Key>
+          </Button>
+          {coachRun && (
+            <Button variant="outline" type="button" disabled={!canGame} onClick={openGame} title="Game view: full screen, with rings under the players, a live map and player cards (G)">
+              <Fullscreen aria-hidden />
+              Game view
+              <Key>G</Key>
+            </Button>
+          )}
+        </FilmHeader>
 
-        <div className={cn("sticky top-0 -mx-4 space-y-2 px-4 pb-2 pt-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0", gameView ? "z-50" : "sticky-bar z-20")}>
+        <div
+          className={cn(
+            "sticky top-0 -mx-4 space-y-2 px-4 pb-2 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:p-0",
+            gameView ? "z-50" : "sticky-bar z-20",
+            !theater && "lg:flex lg:min-h-96 lg:flex-1 lg:flex-col lg:gap-3 lg:space-y-0",
+          )}
+        >
           {/* Pinned, the video stays at most half the window tall, so the naming panel and clips below it
               still scroll into view on a short window. */}
           <div
@@ -1656,11 +1698,12 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                 ? "fixed inset-0 z-50 m-0! flex flex-col overflow-y-auto bg-black text-foreground lg:justify-center"
                 : theater
                 ? // Out of the page column to (nearly) the window's width, on black like YouTube's theater mode.
-                  "mx-auto max-w-[calc(50vh*16/9)] lg:mx-[calc(50%-50vw+0.5rem)] lg:max-w-none lg:rounded-xl lg:bg-black"
-                : "mx-auto max-w-[calc(50vh*16/9)] lg:max-w-none"
+                  "mx-auto max-w-[calc(50vh*16/9)] lg:mx-[calc(50%-50vw+0.5rem)] lg:max-w-none lg:rounded-lg lg:bg-black"
+                : // As big as the space left between the title and the buttons, in either direction.
+                  "mx-auto max-w-[calc(50vh*16/9)] lg:mx-0 lg:grid lg:min-h-0 lg:max-w-none lg:flex-1 lg:place-items-center lg:[container-type:size]"
             }
           >
-            <div className={gameView ? "mx-auto w-full shrink-0 lg:max-w-[calc(100dvh*16/9)]" : theater ? "lg:mx-auto lg:max-w-[calc((100dvh-10rem)*16/9)]" : undefined}>
+            <div className={gameView ? "mx-auto w-full shrink-0 lg:max-w-[calc(100dvh*16/9)]" : theater ? "lg:mx-auto lg:max-w-[calc((100dvh-10rem)*16/9)]" : "lg:w-[min(100cqw,177.78cqh)]"}>
             <YouTubePlayer
               ref={playerRef}
               videoId={film.youtubeId}
@@ -1801,73 +1844,42 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             />
           )}
           </div>
-          {/* A map of the clips; YouTube's own bar does the seeking, so it shows only once there is a clip or a start mark. */}
-          {(clips.length > 0 || markStart !== null) && (
-            <Timeline
-              durationSec={durationSec}
-              nowSec={nowSec}
-              clips={clips}
-              activeId={activeId}
-              markStart={markStart}
-              onSeek={(s) => playerRef.current?.seekTo(s)}
-              onPlayClip={playClip}
-            />
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <MicButton
-              status={voice.status}
-              loadPercent={voice.loadPercent}
-              disabled={voice.unsupported !== null}
-              onToggle={toggleVoice}
-              compact
-            />
-            <Button variant="outline" type="button" onClick={markIn} title="Mark start (S)">
-              Mark start
-              <kbd className="hidden h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground sm:inline-flex">S</kbd>
-            </Button>
-            <Button variant={markStart !== null ? "default" : "outline"} type="button" onClick={markOut} title="Mark end and add a clip (E)">
-              Mark end
-              <kbd className={`hidden h-5 min-w-5 items-center justify-center rounded-sm px-1 font-sans text-xs font-medium sm:inline-flex ${markStart !== null ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground"}`}>E</kbd>
-            </Button>
-            <Button variant={drawing ? "default" : "outline"}
-              type="button"
-             
-              aria-pressed={drawing}
-              onClick={toggleDrawing}
-              title="Draw on the clip (D)"
-            >
-              <PenIcon className="size-4" />
-              Draw
-              <kbd className={`hidden h-5 min-w-5 items-center justify-center rounded-sm px-1 font-sans text-xs font-medium sm:inline-flex ${drawing ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground"}`}>D</kbd>
-            </Button>
-            <Button variant={theater ? "default" : "outline"}
-              type="button"
-             
-              aria-pressed={theater}
-              onClick={toggleTheater}
-              title={theater ? "Back to the video with the panels beside it (T)" : "Theater mode: a bigger video, with the panels below it (T)"}
-            >
-              Theater
-              <kbd className="hidden h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground sm:inline-flex">T</kbd>
-            </Button>
-            {coachRun && (
-              <Button variant="outline" type="button" disabled={!canGame} onClick={openGame} title="Game view: full screen, with rings under the players, a live map and player cards (G)">
-                Game view
-                <kbd className="hidden h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground sm:inline-flex">G</kbd>
+          {/* One row that scrolls sideways on a phone, with what is used mid-play first. */}
+          <div className="@container">
+            <div className="flex items-center gap-2 max-lg:-mx-4 max-lg:overflow-x-auto max-lg:px-4 max-lg:[scrollbar-width:none] max-lg:*:shrink-0 lg:flex-wrap">
+              <Button variant="ghost" size="icon" type="button" className="text-foreground max-lg:-order-2" onClick={() => playerRef.current?.toggle()} aria-label={playing ? "Pause" : "Play"} title="Play or pause (Space)">
+                {playing ? <Pause aria-hidden fill="currentColor" strokeWidth={0} /> : <PlayIcon className="size-4" />}
               </Button>
-            )}
-            <SpeedControl />
-            {tracking?.run && (
-              // Follow a player on the main video; in a game, only our team is offered.
-              <span className="flex items-center gap-1">
-                <select
+              <span className="tnum font-mono text-[0.8125rem] whitespace-nowrap text-muted-foreground">
+                <span className="font-medium text-foreground">{formatTime(nowSec)}</span>
+                {durationSec > 0 && ` / ${formatTime(durationSec)}`}
+              </span>
+              {shots.length > 1 && (
+                <span className="flex items-center">
+                  <Button variant="ghost" size="icon" type="button" onClick={() => jumpShot(-1)} title="Previous drone shot ([)" aria-label="Previous shot">
+                    <ChevronLeft aria-hidden />
+                  </Button>
+                  <span className="tnum text-[0.8125rem] whitespace-nowrap text-muted-foreground">
+                    Shot {shotIndexAt(shots, nowSec) + 1}/{shots.length}
+                  </span>
+                  <Button variant="ghost" size="icon" type="button" onClick={() => jumpShot(1)} title="Next drone shot (])" aria-label="Next shot">
+                    <ChevronRight aria-hidden />
+                  </Button>
+                </span>
+              )}
+              <SpeedControl />
+              <span className="flex-1" />
+              {markStart !== null && <span className="tnum font-mono text-[0.8125rem] text-muted-foreground">In at {formatTime(markStart)}</span>}
+              {tracking?.run && (
+                // Follow a player on the main video; in a game, only our team is offered.
+                <NativeSelect
                   aria-label="Follow a player"
                   title="Zoom the video onto one player as it plays; it zooms back out while they are off the field"
-                  className={`${field} w-auto min-w-36 text-sm ${followId ? "border-primary" : ""}`}
+                  className={cn("w-auto max-w-44 text-sm", followId && "border-ring")}
                   value={followId ?? ""}
                   onChange={(e) => setFollowId(e.target.value || null)}
                 >
-                  <option value="">Follow a player…</option>
+                  <option value="">{followId ? "Stop following" : "Follow a player…"}</option>
                   {roster
                     .filter((p) => !ourTeamOnly(film) || isOurs(p))
                     .map((p) => (
@@ -1875,28 +1887,25 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
                         Follow {p.name}
                       </option>
                     ))}
-                </select>
-                {followId && (
-                  <Button variant="outline" type="button" onClick={() => setFollowId(null)}>
-                    Stop following
-                  </Button>
-                )}
+                </NativeSelect>
+              )}
+              <Button variant={drawing ? "default" : "outline"} type="button" aria-pressed={drawing} onClick={toggleDrawing} title="Draw on the clip (D)">
+                <PenIcon className="size-4" />
+                Draw
+                <Key on={drawing}>D</Key>
+              </Button>
+              <Button variant="outline" type="button" onClick={markIn} title="Mark start (S)">
+                Mark start
+                <Key>S</Key>
+              </Button>
+              <Button variant={markStart !== null ? "default" : "outline"} type="button" onClick={markOut} title="Mark end and add a clip (E)">
+                Mark end
+                <Key on={markStart !== null}>E</Key>
+              </Button>
+              <span className="max-lg:-order-1">
+                <MicButton status={voice.status} loadPercent={voice.loadPercent} disabled={voice.unsupported !== null} onToggle={toggleVoice} compact />
               </span>
-            )}
-            {shots.length > 1 && (
-              <span className="flex items-center gap-1">
-                <Button variant="outline" type="button" onClick={() => jumpShot(-1)} title="Previous drone shot ([)" aria-label="Previous shot">
-                  ‹
-                </Button>
-                <span className="tnum text-sm text-muted-foreground">
-                  Shot {shotIndexAt(shots, nowSec) + 1}/{shots.length}
-                </span>
-                <Button variant="outline" type="button" onClick={() => jumpShot(1)} title="Next drone shot (])" aria-label="Next shot">
-                  ›
-                </Button>
-              </span>
-            )}
-            {markStart !== null && <span className="tnum font-mono text-sm text-muted-foreground">In at {formatTime(markStart)}</span>}
+            </div>
           </div>
           {drawing && (
             <PenToolbar
@@ -1942,13 +1951,27 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             {shownError}
           </p>
         )}
-
-        {composer && composerPane}
-
-        {theater ? sidePanels : clipsPane}
       </div>
 
-      {!theater && (
+      <Timeline
+        durationSec={durationSec}
+        nowSec={nowSec}
+        clips={clips}
+        activeId={activeId}
+        markStart={markStart}
+        points={points}
+        throwTimes={throwTimes}
+        onSeek={(s) => playerRef.current?.seekTo(s)}
+        onPlayClip={(clip) => {
+          playClip(clip);
+          document.getElementById(`clip-${clip.id}`)?.scrollIntoView({ block: "nearest" });
+        }}
+        className={cn("-mx-4 border-y border-border sm:-mx-6 lg:mx-0 lg:border-b-0", !theater && "lg:col-span-3 lg:row-start-2")}
+      />
+
+      {theater ? (
+        sidePanels
+      ) : (
         <>
           <SideDivider
             layout={layoutRef}
@@ -1958,10 +1981,7 @@ export function ReviewClient({ film: initialFilm, initialClips, roster, teams = 
             onChange={setSideWidth}
             onDragging={setResizing}
           />
-          <aside
-            aria-label="Review panels"
-            className="min-w-0 space-y-4 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
-          >
+          <aside aria-label="Review panels" className="min-w-0 space-y-4 lg:relative lg:col-start-3 lg:row-start-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:bg-card">
             {sidePanels}
           </aside>
         </>

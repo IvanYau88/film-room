@@ -5,7 +5,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 
 /** Switch this browser between the admin's own view and the app as a coach sees it (`/api/auth/view`). */
-function useViewSwitch(to: "coach" | "admin") {
+export function useViewSwitch(to: "coach" | "admin") {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const go = async () => {
@@ -18,22 +18,6 @@ function useViewSwitch(to: "coach" | "admin") {
     }
   };
   return { busy, go: () => void go() };
-}
-
-/** Header button for an admin: look at the app as a coach sees it. */
-export function ViewAsCoach() {
-  const { busy, go } = useViewSwitch("coach");
-  return (
-    <button
-      type="button"
-      className="nav-link hidden whitespace-nowrap sm:inline-flex"
-      disabled={busy}
-      onClick={go}
-      title="See Film Room as a coach sees it, without the tracking setup"
-    >
-      View as coach
-    </button>
-  );
 }
 
 /** While an admin looks at the coach's view: says so, with the way back. */

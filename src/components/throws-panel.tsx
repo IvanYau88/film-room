@@ -91,7 +91,7 @@ export function ThrowsPanel({ throws, drafted, roster, busy, onGo, onPlay, onDra
                     </Button>
                   )}
                   {status !== "drafted" && canNameBoxes && (
-                    <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <label className="flex basis-full items-center gap-1 text-xs text-muted-foreground">
                       <span>Thrown by</span>
                       <NativeSelect
                         className="w-auto px-2"
