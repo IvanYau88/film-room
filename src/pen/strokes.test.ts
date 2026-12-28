@@ -6,6 +6,7 @@ import {
   FROZEN_HOLD_SEC,
   freezeSeconds,
   freezesOf,
+  isDrawing,
   LIVE_HOLD_SEC,
   makePoint,
   newStrokeId,
@@ -26,6 +27,20 @@ const stroke = (over: Partial<Stroke>): Stroke => ({
     [0.3, 0.3, 1],
   ],
   ...over,
+});
+
+describe("isDrawing", () => {
+  it("drops a stray tap with the arrow or the area, and keeps one with the ring or the pen", () => {
+    const tap = [[0.5, 0.5, 0]] as Stroke["points"];
+    const shake = [...tap, [0.503, 0.5, 0], [0.503, 0.503, 0]] as Stroke["points"];
+    for (const tool of ["arrow", "area"] as const) {
+      expect(isDrawing(stroke({ tool, points: tap }))).toBe(false);
+      expect(isDrawing(stroke({ tool, points: shake }))).toBe(false);
+      expect(isDrawing(stroke({ tool }))).toBe(true);
+    }
+    expect(isDrawing(stroke({ tool: "area", points: [[0.1, 0.1, 0], [0.5, 0.5, 0]] }))).toBe(false);
+    for (const tool of ["pen", "highlighter", "ring"] as const) expect(isDrawing(stroke({ tool, points: tap }))).toBe(true);
+  });
 });
 
 describe("strokeAt", () => {

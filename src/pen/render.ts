@@ -8,6 +8,8 @@ export type PenContext = Pick<
   | "lineTo"
   | "quadraticCurveTo"
   | "arc"
+  | "ellipse"
+  | "closePath"
   | "stroke"
   | "fill"
   | "clearRect"
@@ -63,10 +65,45 @@ function dot(ctx: PenContext, point: StrokePoint, radius: number, w: number, h: 
   ctx.fill();
 }
 
+/** A ring lies on the grass, so the drone sees it flattened. */
+const RING_FLATTEN = 0.4;
+/** A tap's ring, as a fraction of the picture width: about the feet of a player near the drone. */
+const TAP_RING = 0.022;
+
+/** A ring from its centre through the point it was dragged to, or of the usual size for a tap. */
+function traceRing(ctx: PenContext, points: StrokePoint[], w: number, h: number, v: PenView) {
+  const [x, y] = project(points[0]!, v, w, h);
+  const edge = points[1] && project(points[1], v, w, h);
+  const dragged = edge ? Math.hypot(edge[0] - x, (edge[1] - y) / RING_FLATTEN) : 0;
+  const rx = Math.max(dragged, (TAP_RING * w) / v.size);
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, rx * RING_FLATTEN, 0, 0, Math.PI * 2);
+}
+
+/** The two sides of an arrow's head, added to the path of its line. It points the way the line's last stretch goes. */
+function traceArrowHead(ctx: PenContext, points: StrokePoint[], count: number, w: number, h: number, v: PenView) {
+  const size = lineWidths(h).pen * 5;
+  const [x, y] = project(points[count - 1]!, v, w, h);
+  let from = project(points[0]!, v, w, h);
+  for (let i = count - 2; i > 0; i--) {
+    const p = project(points[i]!, v, w, h);
+    if (Math.hypot(x - p[0], y - p[1]) >= size) {
+      from = p;
+      break;
+    }
+  }
+  const angle = Math.atan2(y - from[1], x - from[0]);
+  const side = (turn: number) => [x - size * Math.cos(angle + turn), y - size * Math.sin(angle + turn)] as const;
+  ctx.moveTo(...side(0.5));
+  ctx.lineTo(x, y);
+  ctx.lineTo(...side(-0.5));
+}
+
 /**
  * Draw one stroke on a context whose units are CSS pixels of a `w` x `h` picture. A highlighter is a
  * wide see-through band, stroked as one path so it does not darken where it crosses itself; a pen line
- * gets a thin dark edge so it reads over white jerseys and bright sky.
+ * gets a thin dark edge so it reads over white jerseys and bright sky, and so do a ring, an arrow and the
+ * edge of an area, which is filled see-through.
  */
 export function drawStroke(
   ctx: PenContext,
@@ -90,14 +127,27 @@ export function drawStroke(
           { color: "rgb(0 0 0)", width: widths.outline, alpha: 0.45 },
           { color, width: widths.pen, alpha: 1 },
         ];
+  if (stroke.tool === "area" && count > 2) {
+    ctx.globalAlpha = alpha * 0.3;
+    ctx.fillStyle = color;
+    trace(ctx, stroke.points, count, w, h, view);
+    ctx.closePath();
+    ctx.fill();
+  }
   for (const layer of layers) {
     ctx.globalAlpha = alpha * layer.alpha;
     ctx.strokeStyle = layer.color;
     ctx.fillStyle = layer.color;
-    if (count === 1) dot(ctx, stroke.points[0]!, layer.width / 2, w, h, view);
+    if (stroke.tool === "ring") {
+      ctx.lineWidth = layer.width;
+      traceRing(ctx, stroke.points, w, h, view);
+      ctx.stroke();
+    } else if (count === 1) dot(ctx, stroke.points[0]!, layer.width / 2, w, h, view);
     else {
       ctx.lineWidth = layer.width;
       trace(ctx, stroke.points, count, w, h, view);
+      if (stroke.tool === "arrow") traceArrowHead(ctx, stroke.points, count, w, h, view);
+      if (stroke.tool === "area" && count > 2) ctx.closePath();
       ctx.stroke();
     }
   }

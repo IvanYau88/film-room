@@ -25,6 +25,33 @@ function HighlighterIcon() {
   );
 }
 
+function RingIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className={icon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <circle cx="12" cy="5" r="2" />
+      <path d="M12 9v7" />
+      <path d="M8.5 13.2C5.3 13.8 3 15.1 3 16.7 3 19 7 20.5 12 20.5s9-1.5 9-3.8c0-1.6-2.3-2.9-5.5-3.5" />
+    </svg>
+  );
+}
+
+function ArrowIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className={icon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M4 20C5 12 10 7 19 6" />
+      <path d="M14 2.5L19.5 6 15.5 11" />
+    </svg>
+  );
+}
+
+function AreaIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className={icon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M5 8c3-5 12-5 14 0s1 11-5 11S2 13 5 8z" fill="currentColor" fillOpacity=".35" />
+    </svg>
+  );
+}
+
 function UndoIcon() {
   return (
     <svg viewBox="0 0 24 24" className={icon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -54,6 +81,13 @@ function PlayPauseIcon({ playing }: { playing: boolean }) {
     </svg>
   );
 }
+
+/** How to draw with the tools that are not simply a line. */
+const TOOL_HINTS: Partial<Record<PenTool, string>> = {
+  ring: "Tap a player's feet for a ring, or drag outwards for a bigger one.",
+  arrow: "Drag along the run or the throw. The arrow points where you stop.",
+  area: "Draw around the space to shade it.",
+};
 
 const COLOR_LABELS: Record<PenColor, string> = { yellow: "Yellow", red: "Red", blue: "Blue", white: "White" };
 
@@ -103,6 +137,9 @@ export function PenToolbar({ tool, color, playing, count, status, canDraw, onToo
         <div className="inline-flex rounded-lg border border-border p-px">
           {segment("pen", "Pen", <PenIcon />)}
           {segment("highlighter", "Highlighter", <HighlighterIcon />)}
+          {segment("ring", "Ring", <RingIcon />)}
+          {segment("arrow", "Arrow", <ArrowIcon />)}
+          {segment("area", "Shaded area", <AreaIcon />)}
         </div>
         <div className="inline-flex items-center gap-1" role="radiogroup" aria-label="Colour">
           {PEN_COLOR_NAMES.map((c) => (
@@ -135,6 +172,7 @@ export function PenToolbar({ tool, color, playing, count, status, canDraw, onToo
         </div>
       </div>
       <p className={`px-1 text-sm ${canDraw ? "text-muted-foreground" : "font-medium text-coaching"}`} aria-live="polite">
+        {canDraw && TOOL_HINTS[tool] ? `${TOOL_HINTS[tool]} ` : ""}
         {status}
       </p>
     </div>

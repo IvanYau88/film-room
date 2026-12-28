@@ -8,6 +8,7 @@ import {
   dueFreeze,
   farEnough,
   freezesOf,
+  isDrawing,
   makePoint,
   MAX_STROKE_POINTS,
   newStrokeId,
@@ -60,7 +61,7 @@ export function StrokeLayer({ player, strokes, pen = null, pass, view }: Props) 
   const finish = useCallback(() => {
     const current = live.current;
     live.current = null;
-    if (current) current.onStroke(current.stroke);
+    if (current && isDrawing(current.stroke)) current.onStroke(current.stroke);
   }, []);
 
   // The pen going away (Done, or its clip no longer playing) ends the stroke in progress on its clip.
@@ -123,7 +124,7 @@ export function StrokeLayer({ player, strokes, pen = null, pass, view }: Props) 
 
       const current = live.current?.stroke ?? null;
       const zoom = view?.current ?? WHOLE_PICTURE;
-      const key = `${zoom.x}|${zoom.y}|${zoom.size}|${now}|${all.length}|${all[all.length - 1]?.id}|${current?.points.length ?? -1}|${current?.id}`;
+      const key = `${zoom.x}|${zoom.y}|${zoom.size}|${now}|${all.length}|${all[all.length - 1]?.id}|${current?.points.length ?? -1}|${current?.points.at(-1)}|${current?.id}`;
       if (key === drawn) return;
       drawn = key;
       ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
@@ -168,8 +169,16 @@ export function StrokeLayer({ player, strokes, pen = null, pass, view }: Props) 
       const { x, y } = position(ev);
       if (!farEnough(stroke.points[stroke.points.length - 1], x, y)) continue;
       const dt = stroke.frozen ? 0 : videoNow() - stroke.atSec;
+      if (stroke.tool === "ring") {
+        stroke.points[1] = makePoint(x, y, dt);
+        continue;
+      }
+      const full = () => stroke.points.length >= MAX_STROKE_POINTS;
+      // Carried on as a second stroke, an arrow would get two heads and an area two halves.
+      const oneShape = stroke.tool === "arrow" || stroke.tool === "area";
+      if (oneShape && full()) continue;
       stroke.points.push(makePoint(x, y, dt));
-      if (stroke.points.length >= MAX_STROKE_POINTS) {
+      if (!oneShape && full()) {
         // A very long line carries on as a new stroke from where this one ends.
         const last = stroke.points[stroke.points.length - 1]!;
         finish();

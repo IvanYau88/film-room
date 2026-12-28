@@ -239,6 +239,13 @@
       "when": 1798040037160,
       "tag": "0033_packed_frames",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798493323192,
+      "tag": "0034_shape_tools",
+      "breakpoints": true
     }
   ]
 }

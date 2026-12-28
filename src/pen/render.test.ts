@@ -6,6 +6,8 @@ import type { Stroke } from "./strokes";
 function recorder() {
   const marks: Array<{ op: "stroke" | "fill"; color: string; alpha: number; width: number; points: number }> = [];
   let points = 0;
+  const ellipses: Array<{ x: number; y: number; rx: number; ry: number }> = [];
+  const lines: Array<[number, number]> = [];
   const ctx = {
     globalAlpha: 1,
     strokeStyle: "",
@@ -15,16 +17,18 @@ function recorder() {
     lineJoin: "miter",
     beginPath: () => void (points = 0),
     moveTo: () => void points++,
-    lineTo: () => void points++,
+    lineTo: (x: number, y: number) => void (points++, lines.push([x, y])),
     quadraticCurveTo: () => void points++,
     arc: () => void points++,
+    ellipse: (x: number, y: number, rx: number, ry: number) => void ellipses.push({ x, y, rx, ry }),
+    closePath: () => {},
     stroke: () => void marks.push({ op: "stroke", color: String(ctx.strokeStyle), alpha: ctx.globalAlpha, width: ctx.lineWidth, points }),
     fill: () => void marks.push({ op: "fill", color: String(ctx.fillStyle), alpha: ctx.globalAlpha, width: ctx.lineWidth, points }),
     clearRect: () => void marks.splice(0),
     save: () => {},
     restore: () => {},
   };
-  return { ctx: ctx as unknown as PenContext, marks };
+  return { ctx: ctx as unknown as PenContext, marks, ellipses, lines };
 }
 
 const pen: Stroke = {
@@ -68,6 +72,41 @@ describe("drawScene", () => {
     expect(marks).toMatchObject([{ op: "fill", points: 1 }]);
     drawScene(ctx, [], 0, pen, 640, 360);
     expect(marks.map((m) => m.points)).toEqual([4, 4]);
+  });
+
+  it("draws a ring flat on the grass, its usual size for a tap and through the point it was dragged to", () => {
+    const { ctx, marks, ellipses } = recorder();
+    const tap: Stroke = { ...pen, tool: "ring", frozen: true, points: [[0.5, 0.5, 0]] };
+    drawScene(ctx, [tap], 10, null, 1000, 500);
+    expect(marks.map((m) => [m.op, m.color])).toEqual([["stroke", "rgb(0 0 0)"], ["stroke", "#ff3b30"]]);
+    expect(ellipses[0]).toMatchObject({ x: 500, y: 250 });
+    expect(ellipses[0]!.ry).toBeLessThan(ellipses[0]!.rx);
+    drawScene(ctx, [], 0, { ...tap, points: [[0.5, 0.5, 0], [0.6, 0.5, 0]] }, 1000, 500);
+    expect(ellipses.at(-1)!.rx).toBeCloseTo(100);
+    // Twice as large on screen when the view is zoomed in twice.
+    drawScene(ctx, [tap], 10, null, 1000, 500, { x: 0.25, y: 0.25, size: 0.5 });
+    expect(ellipses.at(-1)!.rx).toBeCloseTo(ellipses[0]!.rx * 2);
+  });
+
+  it("points an arrow the way its line ends", () => {
+    const { ctx, lines } = recorder();
+    // Right along the picture, then up.
+    const bend: Stroke = { ...pen, tool: "arrow", frozen: true, points: [[0.1, 0.8, 0], [0.5, 0.8, 0], [0.5, 0.5, 0], [0.5, 0.2, 0]] };
+    drawScene(ctx, [bend], 10, null, 1000, 1000);
+    const [tip, side] = lines.slice(-2);
+    expect(tip).toEqual([500, 200]);
+    expect(side![1]).toBeGreaterThan(200);
+    expect(Math.abs(side![0] - 500)).toBeLessThan(side![1] - 200);
+  });
+
+  it("fills an area see-through inside its edge", () => {
+    const { ctx, marks } = recorder();
+    drawScene(ctx, [{ ...pen, tool: "area", frozen: true }], 10, null, 640, 360);
+    expect(marks.map((m) => [m.op, m.color, m.alpha])).toEqual([
+      ["fill", "#ff3b30", 0.3],
+      ["stroke", "rgb(0 0 0)", 0.45],
+      ["stroke", "#ff3b30", 1],
+    ]);
   });
 
   it("draws nothing before a stroke or long after it", () => {
