@@ -5,8 +5,13 @@ import { Header } from "./header";
 import { THEME_COLOR, THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
+// Render serves only the dev site (README "Dev site"): its tab says so, and search engines skip it.
+const devSite = Boolean(process.env.RENDER);
+const siteName = devSite ? "Film Room dev" : "Film Room";
+
 export const metadata: Metadata = {
-  title: { default: "Film Room", template: "%s - Film Room" },
+  title: { default: siteName, template: `%s - ${siteName}` },
+  robots: devSite ? { index: false } : undefined,
   description: "Ultimate frisbee film review: tag plays by voice, then watch each player's clips.",
 };
 

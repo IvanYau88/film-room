@@ -236,8 +236,8 @@ To deploy by hand, run the workflow from **Actions, Check and deploy, Run workfl
    A squash would leave the two branches with different histories, and the next pull request would conflict.
    Merging it is the only step that reaches Vercel.
 
-`render.yaml` describes the site.
-It has its own database on Render, its own secrets (Render makes them) and made-up data: `scripts/seed-dev-site.ts` adds eight test players and one tracked film to an empty database.
+`render.yaml` describes the site, and its browser tab says "Film Room dev".
+It has its own database (a free Postgres on [Aiven](https://console.aiven.io)), its own secrets (Render makes them) and made-up data: `scripts/seed-dev-site.ts` adds eight test players and one tracked film to an empty database.
 Never give it production's `DATABASE_URL` or keys.
 The voice agent answers from the offline stand-in (`LLM_PROVIDER=mock`), so its tags and summaries there mean nothing.
 
@@ -246,8 +246,9 @@ Make an account with the dev site's own `COACH_SETUP_CODE` (Render, **film-room-
 
 The free plans have limits.
 Render sleeps after 15 quiet minutes and takes about a minute to wake, and it stops building for the rest of the month if the free build minutes run out.
-Its free database expires 30 days after it is made and is deleted 14 days later, accounts included.
-To replace it, delete **film-room-dev-db** in Render, open the Blueprint and press **Manual sync**, then deploy **film-room-dev** again: the build fills the new database, and everyone makes their account again.
+Aiven turns off a free database that nobody uses, after an email about it; the site then answers with errors and builds fail until someone opens the service in the Aiven console and presses **Power on**.
+`DATABASE_URL` is not in `render.yaml`: it is the service URI from Aiven, set by hand in Render under **film-room-dev**, **Environment**.
+After changing it, choose **Save, rebuild, and deploy**, because the build is what fills a new database.
 
 ## Team login
 

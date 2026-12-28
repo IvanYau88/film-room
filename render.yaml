@@ -20,10 +20,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: DATABASE_URL
-        fromDatabase:
-          name: film-room-dev-db
-          property: connectionString
+      - key: DATABASE_URL # the dev database on Aiven, typed into Render once; never production's
+        sync: false
       - key: AUTH_SECRET
         generateValue: true
       - key: COACH_SETUP_CODE
@@ -32,11 +30,3 @@ services:
         value: mock
       - key: TRACKING_ENABLED
         value: "true"
-
-databases:
-  # Render deletes a free database after about a month; README "Dev site" says how to make the next one.
-  - name: film-room-dev-db
-    plan: free
-    region: virginia
-    postgresMajorVersion: "17"
-    ipAllowList: [] # reachable only from the dev site
