@@ -228,10 +228,11 @@ To deploy by hand, run the workflow from **Actions, Check and deploy, Run workfl
 `dev` is the shared branch for trying changes together, and [Render](https://render.com) serves it as the dev site.
 `main` is production, on Vercel.
 
-1. Open a pull request into `dev` and merge it whenever you like.
-   Render builds it straight away and the dev site updates by itself; if the build fails, the previous version stays up.
-   Wait for `check` on the pull request, because Render does not.
-   A merge that only changes Markdown, `docs/` or `tracker/` does not rebuild it.
+1. Push or merge straight into `dev` whenever you like; only `main` needs a pull request.
+   Render builds it straight away and the dev site updates by itself.
+   Render does not wait for `check`, which runs on `dev` at the same time.
+   A type error or a broken build leaves the previous version up, but a lint or unit test failure still reaches the dev site, and GitHub marks the commit red: fix it with another push.
+   A push that only changes Markdown, `docs/` or `tracker/` does not rebuild it.
    Render hears about merges through its GitHub app, so the app must stay installed on this repository.
 2. Try the change on the dev site.
 3. When what is on `dev` is good, open one pull request from `dev` into `main` and choose **Create a merge commit**.

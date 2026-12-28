@@ -1,4 +1,4 @@
-# The dev site (README "Dev site"): Render builds `dev` on every merge. Production is Vercel, from `main`.
+# The dev site (README "Dev site"): Render builds `dev` on every push. Production is Vercel, from `main`.
 services:
   - type: web
     name: film-room-dev
