@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addPoint,
   dueFreeze,
   FADE_SEC,
   farEnough,
@@ -9,6 +10,8 @@ import {
   isDrawing,
   LIVE_HOLD_SEC,
   makePoint,
+  MAX_STROKE_POINTS,
+  mustSplit,
   newStrokeId,
   rearm,
   strokeAt,
@@ -40,6 +43,34 @@ describe("isDrawing", () => {
     }
     expect(isDrawing(stroke({ tool: "area", points: [[0.1, 0.1, 0], [0.5, 0.5, 0]] }))).toBe(false);
     for (const tool of ["pen", "highlighter", "ring"] as const) expect(isDrawing(stroke({ tool, points: tap }))).toBe(true);
+  });
+});
+
+describe("addPoint", () => {
+  const full = () => Array.from({ length: MAX_STROKE_POINTS }, (): [number, number, number] => [0.1, 0.1, 0]);
+
+  it("ends an arrow or area where the pen is, even when it has no room left", () => {
+    for (const tool of ["arrow", "area"] as const) {
+      const s = stroke({ tool, points: full() });
+      addPoint(s, [0.9, 0.8, 0]);
+      expect(s.points).toHaveLength(MAX_STROKE_POINTS);
+      expect(s.points.at(-1)).toEqual([0.9, 0.8, 0]);
+      expect(mustSplit(s)).toBe(false);
+    }
+  });
+
+  it("carries a full pen line on as a new stroke", () => {
+    const s = stroke({ points: full().slice(1) });
+    expect(mustSplit(s)).toBe(false);
+    addPoint(s, [0.9, 0.8, 0]);
+    expect(mustSplit(s)).toBe(true);
+  });
+
+  it("keeps a ring's centre and its latest edge", () => {
+    const s = stroke({ tool: "ring", points: [[0.5, 0.5, 0]] });
+    addPoint(s, [0.6, 0.5, 0]);
+    addPoint(s, [0.7, 0.5, 0]);
+    expect(s.points).toEqual([[0.5, 0.5, 0], [0.7, 0.5, 0]]);
   });
 });
 

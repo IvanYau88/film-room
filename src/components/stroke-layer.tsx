@@ -5,12 +5,13 @@ import { useAnimationFrameEffect } from "@/hooks/use-animation-frame";
 import { PlaybackClock } from "@/lib/playback-clock";
 import { drawScene, WHOLE_PICTURE, type PenView } from "@/pen/render";
 import {
+  addPoint,
   dueFreeze,
   farEnough,
   freezesOf,
   isDrawing,
   makePoint,
-  MAX_STROKE_POINTS,
+  mustSplit,
   newStrokeId,
   rearm,
   type PenColor,
@@ -169,16 +170,8 @@ export function StrokeLayer({ player, strokes, pen = null, pass, view }: Props) 
       const { x, y } = position(ev);
       if (!farEnough(stroke.points[stroke.points.length - 1], x, y)) continue;
       const dt = stroke.frozen ? 0 : videoNow() - stroke.atSec;
-      if (stroke.tool === "ring") {
-        stroke.points[1] = makePoint(x, y, dt);
-        continue;
-      }
-      const full = () => stroke.points.length >= MAX_STROKE_POINTS;
-      // Carried on as a second stroke, an arrow would get two heads and an area two halves.
-      const oneShape = stroke.tool === "arrow" || stroke.tool === "area";
-      if (oneShape && full()) continue;
-      stroke.points.push(makePoint(x, y, dt));
-      if (!oneShape && full()) {
+      addPoint(stroke, makePoint(x, y, dt));
+      if (mustSplit(stroke)) {
         // A very long line carries on as a new stroke from where this one ends.
         const last = stroke.points[stroke.points.length - 1]!;
         finish();
