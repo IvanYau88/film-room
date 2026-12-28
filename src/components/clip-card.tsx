@@ -1,6 +1,5 @@
 "use client";
 
-import { Ellipsis } from "lucide-react";
 import { useState } from "react";
 import { useFlash } from "@/hooks/use-timeout";
 import { formatRange, formatTime } from "@/lib/clip-range";
@@ -9,7 +8,6 @@ import { ClipEditor, type ClipPatch } from "./clip-editor";
 import { TagLabel } from "@/components/tags";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/input";
-import { Menu, MenuItem } from "@/components/ui/menu";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -54,7 +52,7 @@ function UnresolvedPrompt({
 }) {
   const candidates = roster.filter((p) => mention.candidateIds.includes(p.id));
   return (
-    <div className="rounded-lg bg-coaching-bg p-3 text-[0.8125rem]">
+    <div className="rounded-lg bg-muted p-3 text-[0.8125rem]">
       <p className="font-medium">
         {mention.reason === "ambiguous"
           ? `“${mention.mention}” could be more than one player.`
@@ -115,7 +113,6 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
   }
 
   const range = formatRange({ start: clip.startSec, end: clip.endSec });
-  const menu = !pending && (onSave || onDuplicate || onDelete);
   const from = !pending ? null : clip.source === "voice" ? "Drafted from your voice" : clip.source === "tracking" ? "Drafted from a tracked throw" : "Needs review";
 
   return (
@@ -151,7 +148,7 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           {clip.note && <p className="text-sm leading-5 font-medium text-pretty">{clip.note}</p>}
           <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[0.8125rem] leading-5 text-muted-foreground">
             <TagLabel tag={clip.tag} />
-            {!hidePlayers && (names.length > 0 ? <span>{names.join(", ")}</span> : clip.unresolved.length === 0 && <span>No players yet</span>)}
+            {!hidePlayers && (names.length > 0 ? <span className="text-foreground">{names.join(", ")}</span> : clip.unresolved.length === 0 && <span>No players yet</span>)}
             {from && <span>{from}</span>}
             {isNew && (
               <span data-new className="rounded-sm bg-primary px-1.5 text-xs leading-[1.125rem] font-medium text-primary-foreground">
@@ -207,10 +204,29 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
               )}
             </div>
           )}
-          {!menu && onFollow && (
-            <Button variant="outline" size="sm" type="button" className="relative z-10 mt-2" onClick={() => onFollow(clip)} title="Play this clip zoomed in on a tracked player">
-              {followLabel}
-            </Button>
+          {!pending && (onSave || onDuplicate || onFollow || onDelete) && (
+            <div className="relative z-10 mt-1 -ml-2 flex w-fit flex-wrap">
+              {onSave && (
+                <Button variant="ghost" size="sm" className="px-2" type="button" disabled={busy} onClick={() => setEditing(true)}>
+                  Edit
+                </Button>
+              )}
+              {onDuplicate && (
+                <Button variant="ghost" size="sm" className="px-2" type="button" disabled={busy} onClick={() => onDuplicate(clip)} title="Make a copy of this clip to tag differently">
+                  Duplicate
+                </Button>
+              )}
+              {onFollow && (
+                <Button variant="ghost" size="sm" className="px-2" type="button" onClick={() => onFollow(clip)} title="Play this clip zoomed in on a tracked player">
+                  {followLabel}
+                </Button>
+              )}
+              {onDelete && (
+                <Button variant="ghost" size="sm" className="px-2 hover:text-destructive" type="button" disabled={busy} onClick={() => onDelete(clip)}>
+                  Delete
+                </Button>
+              )}
+            </div>
           )}
         </div>
         {onCopyLink && (
@@ -224,36 +240,6 @@ export function ClipCard({ clip, roster, active, busy, hidePlayers, getTime, onP
           >
             {copied === "yes" ? "Link copied" : copied === "no" ? "Could not copy" : "Copy link"}
           </Button>
-        )}
-        {menu && (
-          <Menu
-            trigger={
-              <Button variant="ghost" size="icon" type="button" className="relative z-10 -my-1 -mr-2" aria-label={`More for clip ${range}`}>
-                <Ellipsis aria-hidden />
-              </Button>
-            }
-          >
-            {onSave && (
-              <MenuItem disabled={busy} onSelect={() => setEditing(true)}>
-                Edit
-              </MenuItem>
-            )}
-            {onDuplicate && (
-              <MenuItem disabled={busy} onSelect={() => onDuplicate(clip)} title="Make a copy of this clip to tag differently">
-                Duplicate
-              </MenuItem>
-            )}
-            {onFollow && (
-              <MenuItem onSelect={() => onFollow(clip)} title="Play this clip zoomed in on a tracked player">
-                {followLabel}
-              </MenuItem>
-            )}
-            {onDelete && (
-              <MenuItem disabled={busy} className="text-destructive" onSelect={() => onDelete(clip)}>
-                Delete
-              </MenuItem>
-            )}
-          </Menu>
         )}
       </div>
     </li>

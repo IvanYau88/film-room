@@ -95,7 +95,6 @@ async function pick(page: Page, menu: Locator, item: string) {
 }
 
 const accountMenu = (page: Page) => page.getByRole("banner").getByRole("button", { name: /^Account menu/ });
-const clipMenu = (clip: Locator) => clip.getByRole("button", { name: /^More for clip/ });
 
 test.beforeEach(async ({ page, context }) => {
   countRequests(page);
@@ -1414,7 +1413,7 @@ test("duplicate a clip and tag the copy differently", async ({ page }) => {
   await settle(page);
   const saved = page.getByRole("region", { name: "Saved clips" });
   const before = await saved.getByRole("listitem").count();
-  await pick(page, clipMenu(saved.getByRole("listitem").filter({ hasText: "Good cut" })), "Duplicate");
+  await saved.getByRole("listitem").filter({ hasText: "Good cut" }).getByRole("button", { name: "Duplicate" }).click();
   await expect(saved.getByRole("listitem")).toHaveCount(before + 1);
   // The copy opens in its editor.
   const note = saved.getByRole("textbox", { name: "Note", exact: true });
@@ -1431,7 +1430,7 @@ test("nudge a clip's start and end a second at a time", async ({ page }) => {
   await page.goto(`/films/${seed.filmId}`);
   await settle(page);
   const card = page.getByRole("region", { name: "Saved clips" }).getByRole("listitem").filter({ hasText: "Face the thrower" });
-  await pick(page, clipMenu(card), "Edit");
+  await card.getByRole("button", { name: "Edit" }).click();
   await card.getByRole("button", { name: "Start 1 second earlier" }).click();
   await card.getByRole("button", { name: "End 1 second later" }).click();
   await card.getByRole("button", { name: "End 1 second later" }).click();

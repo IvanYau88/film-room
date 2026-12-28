@@ -2,17 +2,17 @@ import { Mic, Play } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TAG_LABELS, type ClipTag } from "@/lib/types";
 
-export const TAG_STYLES: Record<ClipTag, { text: string; bg: string; bar: string; fill: string }> = {
-  positive: { text: "text-positive", bg: "bg-positive-bg", bar: "border-l-positive", fill: "bg-positive" },
-  negative: { text: "text-negative", bg: "bg-negative-bg", bar: "border-l-negative", fill: "bg-negative" },
-  coaching: { text: "text-coaching", bg: "bg-coaching-bg", bar: "border-l-coaching", fill: "bg-coaching" },
+export const TAG_STYLES: Record<ClipTag, { text: string; bg: string; fill: string }> = {
+  positive: { text: "text-positive", bg: "bg-positive-bg", fill: "bg-positive" },
+  negative: { text: "text-negative", bg: "bg-negative-bg", fill: "bg-negative" },
+  coaching: { text: "text-coaching", bg: "bg-coaching-bg", fill: "bg-coaching" },
 };
 
-/** A clip's kind in its colour, with the word beside the dot: never the colour alone. */
+/** The clip's kind: its name in the text colour beside a dot in the kind's own, so the notes stay the loudest thing. */
 export function TagLabel({ tag }: { tag: ClipTag }) {
   return (
-    <span className={cn("inline-flex items-center gap-1.5 font-medium whitespace-nowrap", TAG_STYLES[tag].text)}>
-      <span aria-hidden className="size-2 rounded-full bg-current" />
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <span aria-hidden className={cn("size-2 rounded-full", TAG_STYLES[tag].fill)} />
       {TAG_LABELS[tag]}
     </span>
   );
