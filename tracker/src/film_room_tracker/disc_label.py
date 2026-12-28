@@ -206,6 +206,6 @@ def label_video(
             elif ch == "a" or key in _PREV_KEYS or key == _BACKSPACE:
                 st.k = max(0, k - 1)
     finally:
-        cv2.destroyWindow(WINDOW)
+        cv2.destroyAllWindows()  # unlike destroyWindow, fine when the coach already closed it
         save_labels(out, labels)
     return labels
