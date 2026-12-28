@@ -4,6 +4,18 @@ Things that broke before, or rules that are easy to break. Read the diff, then c
 trigger it matches (usually a handful). Each item says where it came from, so it can be dropped when the cause
 goes away. Add an item when a bug gets past the checks; keep each one to a trigger, a check and a source.
 
+## Risk
+
+The highest row that matches sets the risk of the whole pull request.
+
+| Risk | What it touches | Before it is approved |
+|---|---|---|
+| High | Sign-in and access (`src/auth/`, `src/app/api/auth/`), what players can see, the database (`src/db/`, `drizzle/`), secrets, `.github/`, `vercel.json`, new or updated dependencies | `/code-review` and `/security-review`; the approver reads the whole diff |
+| Medium | Everything else that changes how the app or tracker behaves | `/code-review`; the approver tries it on the dev site |
+| Low | Text, styling, docs, tests | `/code-review`; the approver reads the summary |
+
+## Checks
+
 | # | Trigger in the diff | Check | Source |
 |---|---|---|---|
 | 1 | A date, time, number or anything locale- or clock-dependent rendered by a component the server also renders (`toLocale*`, `Intl`, `new Date()`, `Date.now()`, `Math.random()`) | It renders the same on the server (UTC) and in the coach's browser (Chicago): fixed `timeZone`/locale, or `LocalTime` (`src/components/local-time.tsx`). A mismatch is a hydration error, which re-renders `<html>` and drops the theme. `npm run e2e` catches it on pages it visits. | PR #110: the Team page went light |
@@ -20,3 +32,5 @@ goes away. Add an item when a bug gets past the checks; keep each one to a trigg
 | 12 | The helper (`agent.py`) | GPU mode still checks and names the GPU. Only explicit --cpu mode uses the checksum-verified OpenCV detector. Field (`--kinds field`) jobs need no GPU. | AGENTS.md; PR #105 |
 | 13 | Words the coach reads | Coach words, not internal ones: no track numbers, "homography", "anchored", raw ids or HTTP codes. Short labels with numbers and units do not wrap (`whitespace-nowrap`). | PRs #110, #111 |
 | 14 | A new tab or panel | Added to `e2e/smoke.spec.ts` (and `e2e/seed.ts` if it needs data), so the smoke run visits it. A new page fails `src/app/smoke-coverage.test.ts` until it is. | Verification plan (`.claude/skills/verify`) |
+| 15 | A database read that repeats (while a film plays, on a timer, on every render) or loads tracking frames | It reads only the time window and columns it needs, and the same data is not fetched again. Say in the pull request about how much one film review now reads. | PR #265: the review screen read 194 MB for a made-up 10-minute film; Supabase blocked the live site's database for data sent |
+| 16 | `.github/workflows/` | The `check` job still runs lint, typecheck, tests and the generated-files check, and still reports on every pull request into `main`. A pull request runs its own copy of the workflow, so it could weaken the check that is meant to stop it. | `main` merges on `check` alone |

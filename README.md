@@ -253,6 +253,40 @@ Aiven turns off a free database that nobody uses, after an email about it; the s
 `DATABASE_URL` is not in `render.yaml`: it is the service URI from Aiven, set by hand in Render under **film-room-dev**, **Environment**.
 After changing it, choose **Save, rebuild, and deploy**, because the build is what fills a new database.
 
+## Getting a change to main
+
+`main` is the live site, so every change to it is a pull request that somebody else has approved.
+`dev` has no such rules.
+
+1. Try the change on the dev site.
+2. Open the pull request into `main` and fill in the template.
+   Ivan opens the ones from `dev`, because they can hold everyone's commits.
+3. Ask Claude to run `/code-review` against `REVIEW.md`, and `/security-review` too if the risk is High.
+   Fix or answer each finding.
+4. Get the approval.
+   Ivan approves Ryan's and Sam's pull requests; Ryan or Sam approves Ivan's, including those Claude opens from Ivan's account.
+5. Ivan merges.
+
+A new commit cancels the approval.
+For a pull request from `dev` that means any push to `dev`, so hold pushes between the approval and the merge.
+
+GitHub enforces this with two rulesets on `main` (**Settings, Rules, Rulesets**):
+
+- **Protect main**, which nobody can bypass: a pull request, one approval, approvals dismissed on new commits, every review conversation resolved, and `check` passed.
+- **Only Ivan merges**: only a repository admin can update `main`.
+
+GitHub does not let anyone approve their own pull request, so together they give the approvals in step 4.
+Other statuses, such as Vercel's, do not block a merge.
+
+GitHub cannot enforce the rest:
+
+- It looks at who opened the pull request, not at who wrote the commits.
+  If Ryan opens one that holds Ivan's commits, Ivan's approval is enough for GitHub.
+- It cannot tell whether Claude's review was run or the change was tried on the dev site.
+- `check` does not run `next build` or the browser smoke run.
+  The dev site's build covers the first; look at the End-to-end result yourself.
+- Ivan is the admin, so Ivan can switch the rulesets off.
+
 ## Team login
 
 Everyone has an account with a username and a password, stored in the app's own database.
