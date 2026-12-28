@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Track several films in one rented-GPU session (after `scripts/cuda.sh setup`), disc on, one result folder each.
 #   tracker/scripts/batch.sh films.txt [OUT_DIR]
-# films.txt has one film per line, `name|source|profile`; blank lines and # comments are skipped:
+# films.txt has one film per line, `name|source|profile` (no profile: day or night, from the film); blank lines
+# and # comments are skipped:
 #   11-14-scrim|1zu0wBudtAUMy3Xpr9CTL427Q2CooB_Xl|drone-day
 #   10-21-practice|videos/10-21.webm|drone-night
 # A source is a path on this machine or a Google Drive file id. Drive files are fetched with gdown, which only
@@ -22,8 +23,8 @@ while IFS='|' read -r name source profile || [[ -n "${name:-}" ]]; do
   name="$(echo "${name:-}" | xargs)"
   [[ -z "$name" || "$name" == \#* ]] && continue
   source="$(echo "${source:-}" | xargs)"
-  profile="$(echo "${profile:-drone-night}" | xargs)"
-  [[ -z "$profile" ]] && profile=drone-night
+  profile="$(echo "${profile:-auto}" | xargs)"
+  [[ -z "$profile" ]] && profile=auto
 
   if [[ -f "$out/$name.tar.gz" ]]; then
     echo "== $name: done already ($out/$name.tar.gz)"
