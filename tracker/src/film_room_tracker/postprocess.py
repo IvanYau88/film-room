@@ -43,8 +43,8 @@ class Obs:
 class OffField:
     """Why a track is suspected of being someone off the field (`field_filter.py`)."""
 
-    reason: str  # "ground", "stray" or "crowd"
-    outside_share: float = 0.0  # ground rule only: share of judged frames spent off the lit field
+    reason: str  # "ground", "line", "stray" or "crowd"
+    outside_share: float = 0.0  # ground and line rules only: share of judged frames spent off the field
 
 
 @dataclass

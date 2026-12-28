@@ -6,7 +6,7 @@ players and show up when the coach names players. This module suspects them and 
 tagged track exactly as if the coach had pressed "Not a player", lists it under "Show hidden" with the
 reason, and the coach can restore it, so a wrong call costs one click instead of a new run.
 
-Three rules, in this order (a track gets the reason of the first that fits):
+Four rules, in this order (a track gets the reason of the first that fits):
 
 Ground (night practices). A polygon (`--roi`) is drawn on the screen and the drone moves, so it only fits
 footage from a hovering drone. The ground rule needs no polygon and no model of the camera's motion: it asks
@@ -20,7 +20,12 @@ least `max_outside_share` of the frames it was judged in, so a player who steps 
 (or a track that is off the field only while a shot is starting) keeps their track. Frames with fewer than
 `min_reference_tracks` people, and tracks judged in fewer than `min_judged_obs` frames, are never judged.
 Daylight lights all the grass, and a shadow of a tree or a stand would tag real players, so a day profile
-turns this rule off (`ground = false`) and keeps the two geometric rules below.
+turns this rule off (`ground = false`) and uses the line rule instead.
+
+Line (daylight, on a field with painted lines). The sidelines are found in the picture and followed as the
+drone moves (`sidelines.py`). A track is tagged when it is beyond a sideline in at least `max_outside_share`
+of the moments it was judged, so a player who steps out for a moment keeps their track. A field without
+painted sidelines has nothing to judge by, and nobody is tagged.
 
 Strays. A false detection far down a lit field (a speck of a person well away from the play) is on lit
 ground, so the ground rule passes it. A track is a stray when its boxes are much smaller than the players'
@@ -44,9 +49,9 @@ bends down for much of the track can be tagged. Fitted on the 10-26 practice onl
 "Off-field people"), so it is a suggestion the coach undoes with one Restore click: a standing spectator at
 the players' depth passes, and a few players can be tagged.
 
-Others are always the tracks that passed the ground rule, so a bench person does not count as company.
-Frames with too few people to compare, and tracks with no such frame, are never judged. Every error these
-rules can make is a tag the coach can undo.
+Others are always the tracks that passed the ground and line rules, so a bench person does not count as
+company. Frames with too few people to compare, and tracks with no such frame, are never judged. Every error
+these rules can make is a tag the coach can undo.
 """
 
 from __future__ import annotations
@@ -59,13 +64,17 @@ import numpy as np
 
 from film_room_tracker.postprocess import OffField, RawTrack
 from film_room_tracker.profiles import FieldSection
+from film_room_tracker.sidelines import LineRecorder, outside_shares
 
 METHOD = "ground-luma"
-VERSION = 4  # 4: the crowd rule spares small tracks in the middle of the play (core_heights)
+VERSION = 5  # 5: the line rule
 REASON_GROUND = "ground"  # off the lit field for most of its life
+REASON_LINE = "line"  # beyond a painted sideline for most of its life
 REASON_STRAY = "stray"  # tiny and far from the players
 REASON_CROWD = "crowd"  # small, sitting or far from the crowd
-REASONS = (REASON_GROUND, REASON_STRAY, REASON_CROWD)
+REASONS = (REASON_GROUND, REASON_LINE, REASON_STRAY, REASON_CROWD)
+# These rules read the film, so a result alone cannot be judged by them again (`retag.py`).
+PIXEL_REASONS = (REASON_GROUND, REASON_LINE)
 # Ground is read at these offsets from a person's feet, in box heights: left and right of the feet, and
 # below them. Their median is taken, so a shadow or a shoe on a few of the points does not matter.
 GROUND_DX = (-1.0, -0.5, 0.0, 0.5, 1.0)
@@ -100,6 +109,7 @@ class FieldParams:
     min_reference_tracks: int
     min_judged_obs: int
     ground: bool = True  # False: no ground rule (daylight); the geometric rules still apply
+    line: bool = False  # True: the line rule, which needs the lines recorded while tracking
     stray: StrayParams | None = None  # None: no stray rule
     crowd: CrowdParams | None = None  # None: no crowd rule
 
@@ -142,6 +152,7 @@ def params_of(section: FieldSection) -> FieldParams:
         section.min_reference_tracks,
         section.min_judged_obs,
         ground=section.ground,
+        line=section.line,
         stray=StrayParams(
             section.stray_max_sec, section.stray_max_height_ratio, section.stray_min_gap_heights
         )
@@ -185,16 +196,18 @@ def shapes_of(tracks: Iterable[RawTrack]) -> Shapes:
     return out
 
 
-def tag_off_field(tracks: list[RawTrack], params: FieldParams) -> None:
+def tag_off_field(tracks: list[RawTrack], params: FieldParams, lines: LineRecorder | None = None) -> None:
     """Set `off_field` on every track the rules suspect; nothing is removed. Any earlier tag is cleared.
 
     The ground rule needs `Obs.ground` on the boxes the detector found (filled-in boxes have none and are not
-    judged). The geometric rules only read boxes.
+    judged), the line rule the `lines` recorded while tracking. The geometric rules only read boxes.
     """
     for tr in tracks:
         tr.off_field = None
     if params.ground:
         _tag_ground(tracks, params)
+    if params.line and lines is not None:
+        _tag_beyond_line([tr for tr in tracks if tr.off_field is None], params, lines)
     candidates = [tr for tr in tracks if tr.off_field is None]
     tags = geometry_tags(shapes_of(candidates), params)
     for tr in candidates:
@@ -221,8 +234,17 @@ def _tag_ground(tracks: list[RawTrack], params: FieldParams) -> None:
             tr.off_field = OffField(REASON_GROUND, round(share, 3))
 
 
+def _tag_beyond_line(tracks: list[RawTrack], params: FieldParams, lines: LineRecorder) -> None:
+    boxes = ((tr.track_id, o.i, o.box) for tr in tracks for o in tr.obs if not o.interp)
+    shares = outside_shares(lines, boxes, params.min_reference_tracks, params.max_outside_share)
+    for tr in tracks:
+        share = shares.get(tr.track_id, 0.0)
+        if share >= params.max_outside_share:
+            tr.off_field = OffField(REASON_LINE, round(share, 3))
+
+
 def geometry_tags(shapes: Shapes, params: FieldParams) -> dict[int, OffField]:
-    """The stray and crowd rules over `shapes` (the tracks that passed the ground rule); track id -> tag."""
+    """The stray and crowd rules over `shapes` (the tracks the other rules passed); track id -> tag."""
     if (params.stray is None and params.crowd is None) or not shapes:
         return {}
     ids = list(shapes)
@@ -305,6 +327,7 @@ def to_document(params: FieldParams, tags: Iterable[OffField | None]) -> dict[st
         "min_reference_tracks": params.min_reference_tracks,
         "min_judged_obs": params.min_judged_obs,
         "ground": params.ground,
+        "line": params.line,
     }
     if params.stray is not None:
         doc["stray"] = {

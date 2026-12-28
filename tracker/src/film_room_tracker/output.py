@@ -125,7 +125,7 @@ def track_summaries(
             summary["appearance"] = tr.looks.as_dict()
         if tr.off_field is not None:
             summary["off_field"] = {"reason": tr.off_field.reason}
-            if tr.off_field.reason == "ground":
+            if tr.off_field.reason in ("ground", "line"):
                 summary["off_field"]["outside_share"] = tr.off_field.outside_share
         out.append(summary)
     return out

@@ -69,10 +69,10 @@ def test_rejects_bad_player_range(tmp_path: Path) -> None:
         load_profile(str(bad))
 
 
-def test_day_profile_turns_off_the_ground_rule() -> None:
+def test_day_profile_goes_by_the_sidelines_and_not_the_light() -> None:
     day, night = load_profile("drone-day"), load_profile("drone-night")
-    assert not day.field.ground
-    assert night.field.ground
+    assert day.field.line and not day.field.ground
+    assert night.field.ground and not night.field.line
     assert day.tracker == night.tracker
 
 
