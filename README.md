@@ -231,6 +231,7 @@ To deploy by hand, run the workflow from **Actions, Check and deploy, Run workfl
 1. Open a pull request into `dev` and merge it whenever you like.
    Once `check` passes on `dev`, Render builds it and the dev site updates by itself.
    A merge that only changes Markdown, `docs/` or `tracker/` does not rebuild it.
+   Render hears about merges through its GitHub app, so the app must stay installed on this repository.
 2. Try the change on the dev site.
 3. When what is on `dev` is good, open one pull request from `dev` into `main` and choose **Create a merge commit**.
    A squash would leave the two branches with different histories, and the next pull request would conflict.
