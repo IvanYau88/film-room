@@ -550,7 +550,7 @@ python eval_all.py small resnet50 clip
 
 ## Person outlines
 
-With `[outlines]` on (the default), every tracked box also gets the player's outline, which the app draws
+With `[outlines]` on (the default), every detected box of a player also gets their outline, which the app draws
 instead of the box ("Draw players as" in Player tracking; Boxes is still there). `outlines.py` cuts a square
 crop around each box (1.35 times its height), runs RF-DETR Seg (`outlines.variant`, Apache-2.0 sizes only,
 weights `rf-detr-seg-<variant>.pt` beside the detector's) on the batch of crops, and keeps the mask that best
@@ -562,7 +562,9 @@ a smooth curve.
 
 It needs PyTorch on a GPU (ROCm or CUDA). On ONNX devices (DirectML, TensorRT, OpenVINO) and the CPU it is
 skipped and the result has boxes only, unless `--set outlines.on_cpu=true` (slow: one model run per
-player per tracked frame). Interpolated boxes carry no outline; the app borrows the track's nearest one. Films
+player per tracked frame). Interpolated boxes carry no outline; the app borrows the track's nearest one.
+The outlines are a second pass over the film once the people off the field are tagged, and those get none: a
+track the coach brings back is drawn as a box. Films
 tracked before this show boxes until they are tracked again.
 
 ## Devices and speed
