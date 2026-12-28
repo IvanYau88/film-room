@@ -229,7 +229,8 @@ To deploy by hand, run the workflow from **Actions, Check and deploy, Run workfl
 `main` is production, on Vercel.
 
 1. Open a pull request into `dev` and merge it whenever you like.
-   Once `check` passes on `dev`, Render builds it and the dev site updates by itself.
+   Render builds it straight away and the dev site updates by itself; if the build fails, the previous version stays up.
+   Wait for `check` on the pull request, because Render does not.
    A merge that only changes Markdown, `docs/` or `tracker/` does not rebuild it.
    Render hears about merges through its GitHub app, so the app must stay installed on this repository.
 2. Try the change on the dev site.

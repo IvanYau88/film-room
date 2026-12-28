@@ -1,4 +1,4 @@
-# The dev site (README "Dev site"): Render builds `dev` after its checks pass. Production is Vercel, from `main`.
+# The dev site (README "Dev site"): Render builds `dev` on every merge. Production is Vercel, from `main`.
 services:
   - type: web
     name: film-room-dev
@@ -8,7 +8,8 @@ services:
     branch: dev
     # Needs Render's GitHub app on this repository, and the service's Source picked under Git Provider.
     # A service made from the public URL never hears about merges.
-    autoDeployTrigger: checksPass
+    # Not checksPass: it never fired while Vercel marks every commit red. A failed build leaves the old site up.
+    autoDeployTrigger: commit
     # The free plan has no pre-deploy step, so migrations run in the build, before the new code is live.
     buildCommand: npm ci --include=dev && npx tsx scripts/seed-dev-site.ts && npm run build
     startCommand: npm start
