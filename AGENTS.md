@@ -24,7 +24,7 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
   The LLM is only reached through `LlmClient` (`src/llm/`), so tests pass a fake (lint refuses an SDK import elsewhere).
 - Drafted clips are stored as `pending` and only count on player pages once the reviewer accepts them. Names the agent cannot resolve go in `clips.unresolved`; never guess them.
 - Player tracking worker: `tracker/` (Python 3.12, its own uv project; `tracker/README.md`).
-  It runs natively on Windows for the AMD GPU (`tracker/scripts/windows.sh` from WSL), or on Linux with an NVIDIA GPU (`tracker/scripts/cuda.sh`), and is never imported by the app.
+  It runs natively on Windows on an AMD or NVIDIA GPU (`tracker/scripts/tracker.ps1`, or `windows.sh` from WSL; the card picks the `ml` or `cuda` extra), or on Linux with an NVIDIA GPU (`tracker/scripts/cuda.sh`), and is never imported by the app.
   The tracking result schema lives in `src/tracking/schema.ts`; `npm run tracking:schema` regenerates the JSON Schemas in `tracker/src/film_room_tracker/schema/` (CI fails if they are stale).
   Tracker tests use a fake detector on synthetic videos; keep GPU and PyTorch out of the default test run.
   People who are off the field (bench, bags, another field) are tagged, never dropped: `src/film_room_tracker/field_filter.py` (ground brightness for night, plus box-only stray and crowd rules, tuned on one venue) sets an optional `off_field: {reason}` on the track in tracking v1.
@@ -55,7 +55,7 @@ Ultimate frisbee film review: Next.js App Router, Drizzle on Postgres (Supabase 
 - Track this film: the coach's request (`tracking_requests`, `src/app/api/films/[id]/tracking/request`) is worked by the helper `tracker agent` (`tracker/src/film_room_tracker/agent.py`) on the coach's PC, which only calls out to `/api/tracker-helper/*`.
   Those routes are opened by `TRACKER_HELPER_TOKEN` or an admin-made helper key (Team page, `helper_keys`, hash only) (`requireHelper` in `src/tracking/server.ts`), never a session, and open nothing else; new ones must be covered in `src/app/access.test.ts`.
   Results arrive through the same staged, checked path as the browser upload (`src/tracking/staging.ts`), and a request replaces a film's run only when it finishes (`finishTrackingRequest`).
-  The default helper checks the GPU first and names the device in the job. Only explicit --cpu mode runs the verified YOLOX-Tiny detector through OpenCV.
+  The helper never tracks on a CPU: it checks the GPU first and names the device in the job.
   It also works "field" requests (`tracking_requests.kind`, Fill in this film: venue matching on the CPU, proposals to `/api/tracker-helper/requests/[id]/field`), handed only to helpers whose claim lists `kinds`.
 - Pen layer (README "Drawing on clips"): strokes belong to a clip (`clip_strokes`), points are fractions of the 16:9 player box and times are on the video clock.
   Clip lists never carry strokes; a screen loads a clip's strokes when it is played (`GET /api/clips/[id]/strokes`, `src/components/use-clip-strokes.ts`).

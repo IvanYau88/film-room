@@ -25,6 +25,11 @@ log = logging.getLogger(__name__)
 DeviceRequest = Literal["auto", "rocm", "cuda", "tensorrt", "directml", "openvino", "openvino-gpu", "cpu"]
 PrecisionRequest = Literal["auto", "fp16", "fp32"]
 AUTO_ORDER: tuple[DeviceRequest, ...] = ("rocm", "cuda", "directml", "cpu")
+# Not "install the ml extra": on Windows that is AMD's PyTorch, and on Linux the CPU build.
+INSTALL_CUDA = (
+    "Start the tracker with tracker/scripts/tracker.ps1 on Windows (without FILM_ROOM_TRACKER_NO_SYNC=1), "
+    "or run tracker/scripts/cuda.sh setup on Linux"
+)
 
 
 class DeviceUnavailable(RuntimeError):
@@ -74,17 +79,20 @@ def _probe_rocm() -> DeviceChoice:
 
 
 def _probe_cuda() -> DeviceChoice:
-    """An NVIDIA GPU through a CUDA build of PyTorch (Linux GPU servers; see scripts/cuda.sh)."""
+    """An NVIDIA GPU through a CUDA build of PyTorch (scripts/tracker.ps1, or scripts/cuda.sh on Linux)."""
     try:
         import torch
     except ImportError as e:
-        raise DeviceUnavailable("cuda: PyTorch is not installed (install the ml extra)") from e
+        raise DeviceUnavailable(f"cuda: PyTorch is not installed. {INSTALL_CUDA}") from e
     cuda = getattr(torch.version, "cuda", None)
     if not cuda or getattr(torch.version, "hip", None):
-        raise DeviceUnavailable(f"cuda: this PyTorch build ({torch.__version__}) has no CUDA support")
+        raise DeviceUnavailable(
+            f"cuda: this PyTorch build ({torch.__version__}) has no CUDA support. {INSTALL_CUDA}"
+        )
     if not torch.cuda.is_available():
         raise DeviceUnavailable(
-            f"cuda: PyTorch {torch.__version__} sees no usable GPU (check the NVIDIA driver)"
+            f"cuda: PyTorch {torch.__version__} sees no usable GPU. Install NVIDIA driver 570 or newer "
+            "(nvidia.com/drivers), restart the PC and try again"
         )
     name = torch.cuda.get_device_name(0)
     free, total = torch.cuda.mem_get_info(0)
@@ -110,7 +118,7 @@ def _probe_tensorrt() -> DeviceChoice:
     if "TensorrtExecutionProvider" not in providers:
         raise DeviceUnavailable(
             f"tensorrt: ONNX Runtime {ort.__version__} has no TensorRT provider "
-            "(it needs onnxruntime-gpu and TensorRT: tracker/scripts/cuda.sh setup-trt)"
+            "(it needs onnxruntime-gpu and TensorRT, on Linux: tracker/scripts/cuda.sh setup-trt)"
         )
     return DeviceChoice(kind="tensorrt", label="tensorrt:0", details={"onnxruntime": ort.__version__})
 
@@ -281,13 +289,6 @@ def open_detector(
     With `auto`, a device that probes fine but fails to build or run (for example a driver problem)
     is skipped with its reason, and the next device is tried.
     """
-    if detector == "yolox":
-        if requested != "cpu":
-            raise DeviceUnavailable("YOLOX-Tiny is only enabled for explicit CPU jobs")
-        from film_room_tracker.detectors.yolox import YoloX
-
-        cpu = YoloX(models_dir)
-        return OpenedDetector(DeviceChoice(kind="cpu", label="CPU (OpenCV)"), cpu, warm_up(cpu))
     if detector == "fake":
         det = FakeDetector()
         return OpenedDetector(DeviceChoice(kind="fake", label="cpu (fake detector)"), det, warm_up(det))

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# From WSL, run the tracker natively on Windows (where the AMD GPU is usable) through tracker.ps1.
+# From WSL, run the tracker natively on Windows (where the graphics card is usable) through tracker.ps1.
 # Arguments go to the `tracker` command unchanged, so give file paths as Windows paths, for example
 #   tracker/scripts/windows.sh doctor
 #   tracker/scripts/windows.sh agent --site https://film-room.example.com

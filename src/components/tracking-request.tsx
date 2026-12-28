@@ -184,7 +184,7 @@ export function TrackingRequest({ filmId, run, disabled, state, problem, onState
             Include throws
           </label>
           <span className="text-muted-foreground">
-            {includeThrows ? "Also tracks the disc, which adds tracking time. " : ""}The helper uses a temporary YouTube copy on your PC. Start it in CPU mode if you don’t have a GPU.
+            {includeThrows ? "Also tracks the disc, which adds tracking time. " : ""}The helper on your PC downloads the film from YouTube, tracks it on its graphics card and uploads the result.
           </span>
         </div>
       )}
