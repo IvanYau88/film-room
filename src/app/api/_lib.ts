@@ -88,8 +88,11 @@ export function route<A extends unknown[]>(handler: (...args: A) => Promise<Resp
       if (error instanceof LlmConfigError) return NextResponse.json({ error: error.message }, { status: 503 });
       if (isPgError(error, "23505")) return NextResponse.json({ error: "That already exists" }, { status: 409 });
       if (isPgError(error, "23503")) return NextResponse.json({ error: "Refers to something that does not exist" }, { status: 400 });
-      // An id in the address that is not a uuid.
-      if (isPgError(error, "22P02")) return NextResponse.json({ error: "Not found" }, { status: 404 });
+      if (isPgError(error, "22P02")) {
+        // Nearly always an id in the address that is not a uuid, but a broken query says the same: keep it in the log.
+        console.error(error);
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
       console.error(error);
       return NextResponse.json({ error: "Something went wrong" }, { status: 500 });
     }
