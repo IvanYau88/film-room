@@ -15,6 +15,7 @@ import { discAt, type Throw } from "@/tracking/throws";
 import type { Area } from "@/tracking/area-hide";
 import type { OverlayBox, OverlayFrame, TrackingRunInfo } from "@/tracking/types";
 import type { Player } from "@/lib/types";
+import { fitCanvas } from "./fit-canvas";
 import type { PlayerHandle } from "./youtube-player";
 
 /** Frames are fetched in windows of this many seconds; while playing, the next one is fetched ahead. */
@@ -449,17 +450,7 @@ function LiveBoxes({
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
     const clock = new PlaybackClock();
-    let size = { w: 0, h: 0, dpr: 1 };
-    const resize = () => {
-      const r = host.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      size = { w: r.width, h: r.height, dpr };
-      canvas.width = Math.round(r.width * dpr);
-      canvas.height = Math.round(r.height * dpr);
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(host);
+    const { size, stop } = fitCanvas(canvas, host);
 
     const tick = (ms: number) => {
       const p = player.current;
@@ -538,7 +529,7 @@ function LiveBoxes({
         ctx.fill();
       }
     };
-    return { frame: tick, stop: () => observer.disconnect() };
+    return { frame: tick, stop };
   }, [player, rect.x, rect.y, rect.w, rect.h, maxGapSec]);
 
   return (

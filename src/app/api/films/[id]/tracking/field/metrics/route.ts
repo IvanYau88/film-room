@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { getRepo } from "@/db";
 import { detectCuts, possessionFromFlights } from "@/tracking/cuts";
 import { fullyMapped, throwsOnField } from "@/tracking/field-map";
 import { cardRuns } from "@/tracking/game-view";
@@ -7,7 +6,7 @@ import { fieldMetrics } from "@/tracking/field-metrics";
 import { matchups, namer } from "@/tracking/matchups";
 import { loadFieldWindow, windowField, windowInPlay } from "@/tracking/field-load";
 import { onlyInPlay } from "@/tracking/in-play";
-import { requireCoach, trackedRun } from "@/tracking/server";
+import { openRun, requireCoach } from "@/tracking/server";
 import { sides, trackTeams } from "@/tracking/teams";
 import { toFileTime } from "@/tracking/schema";
 import type { TrackLabel } from "@/tracking/labels";
@@ -23,11 +22,9 @@ const MAX_WINDOW_SEC = 300;
  */
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireCoach();
-  const { id } = await params;
   const { from, to } = secondsWindow(req, MAX_WINDOW_SEC);
   const url = new URL(req.url);
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun((await params).id);
   const offset = run.youtubeOffsetSec;
   const fromT = toFileTime(from, offset);
   const toT = toFileTime(to, offset);

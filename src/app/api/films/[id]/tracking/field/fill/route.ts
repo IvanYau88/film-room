@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRepo } from "@/db";
 import { RequestBusyError } from "@/db/repo";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import type { TrackingRequestState } from "@/tracking/types";
 import { HttpError, route, type Ctx } from "../../../../../_lib";
 
@@ -24,8 +24,7 @@ export const POST = route(async (_req: Request, { params }: Ctx) => {
     throw new HttpError(503, config.helperProblem ?? "Set TRACKER_HELPER_TOKEN on the server to use the tracking helper");
   }
   const { id } = await params;
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun(id);
   const anchors = (await repo.listFieldAnchors(run.id)).filter((a) => !a.proposed);
   if (!anchors.length) throw new HttpError(422, "Anchor two or three frames first: the helper matches the rest of the film to them");
   try {

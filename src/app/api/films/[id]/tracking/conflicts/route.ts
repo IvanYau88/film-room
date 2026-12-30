@@ -1,16 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getRepo } from "@/db";
 import { clearSpans, proposeFix, type Span } from "@/tracking/conflict-fix";
 import { conflictKey, nameConflicts } from "@/tracking/conflicts";
 import { notToName } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 async function load(id: string) {
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun(id);
   const [tracks, labels] = await Promise.all([repo.getTrackEnds(run.id), repo.listTrackLabels(run.id)]);
   const hidden = new Set(notToName(run));
   const byId = new Map(tracks.map((t) => [t.trackId, t]));

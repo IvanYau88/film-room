@@ -10,6 +10,7 @@ import { frameIndexAt, linesAt, type LiveMappings } from "@/tracking/field-live"
 import type { AnchorTrace, FeatureId } from "@/tracking/field-fit";
 import { contentRect } from "@/tracking/overlay";
 import type { TrackingRunInfo } from "@/tracking/types";
+import { fitCanvas } from "./fit-canvas";
 import type { PlayerHandle } from "./youtube-player";
 
 export interface AnchorDraft {
@@ -297,20 +298,9 @@ function LiveFieldLines({
     if (!canvas || !host || !ctx) return null;
     const clock = new PlaybackClock();
     const rect = contentRect(run.width, run.height);
-    let size = { w: 0, h: 0, dpr: 1 };
     // The lines of the frame last drawn, so a frame's projection is worked out once.
     let drawn: { m: LiveMappings; k: number; lines: [Vec2, Vec2][] | null } | null = null;
-    const resize = () => {
-      const r = host.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      size = { w: r.width, h: r.height, dpr };
-      canvas.width = Math.round(r.width * dpr);
-      canvas.height = Math.round(r.height * dpr);
-      drawn = null;
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(host);
+    const { size, stop } = fitCanvas(canvas, host, () => (drawn = null));
 
     const tick = (ms: number) => {
       const p = player.current;
@@ -343,7 +333,7 @@ function LiveFieldLines({
       ctx.stroke();
       ctx.restore();
     };
-    return { frame: tick, stop: () => observer.disconnect() };
+    return { frame: tick, stop };
   }, [player, run.width, run.height, maxGapSec, version]);
 
   return (

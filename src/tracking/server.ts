@@ -84,3 +84,9 @@ export async function trackedRun(repo: Repo, filmId: string): Promise<TrackingRu
   if (!run) throw new HttpError(404, "This film has no tracking");
   return run;
 }
+
+/** What a tracking route works on, once its access check has passed: the database and the film's run. */
+export async function openRun(filmId: string): Promise<{ repo: Repo; run: TrackingRunInfo }> {
+  const repo = await getRepo();
+  return { repo, run: await trackedRun(repo, filmId) };
+}

@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getRepo } from "@/db";
-import { requireAdmin, requireCoach, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin, requireCoach } from "@/tracking/server";
 import { resolveThrows, throwDraft, type ThrowDraft } from "@/tracking/throws";
 import { HttpError, parseBody, route, type Ctx } from "../../../../_lib";
 
 async function load(filmId: string) {
-  const repo = await getRepo();
-  const run = await trackedRun(repo, filmId);
+  const { repo, run } = await openRun(filmId);
   const [{ flights, drafted, picks, receiverPicks }, labels] = await Promise.all([
     repo.getDiscFlights(run.id),
     repo.listTrackLabels(run.id),

@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRepo } from "@/db";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import { route, type Ctx } from "../../../../_lib";
 
 /**
@@ -9,9 +8,7 @@ import { route, type Ctx } from "../../../../_lib";
  */
 export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireAdmin();
-  const { id } = await params;
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun((await params).id);
   const hidden = new Set(run.hiddenTracks);
   const best = new Map<string, { trackId: number; sec: number }>();
   for (const l of await repo.listTrackLabels(run.id)) {

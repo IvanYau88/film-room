@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
-import { getRepo } from "@/db";
 import { loadInPlay } from "@/tracking/field-load";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
 import { buildOverlayFrames, packOverlayFrames } from "@/tracking/overlay";
-import { requireCoach, trackedRun } from "@/tracking/server";
+import { openRun, requireCoach } from "@/tracking/server";
 import { cachedSuggestions } from "@/tracking/suggest-cache";
 import { route, type Ctx, secondsWindow } from "../../../../_lib";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
@@ -18,8 +17,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const { from, to } = secondsWindow(req, MAX_WINDOW_SEC);
   const url = new URL(req.url);
-  const repo = await getRepo();
-  const run = await trackedRun(repo, id);
+  const { repo, run } = await openRun(id);
   const offset = run.youtubeOffsetSec;
   const outlines = url.searchParams.get("outlines") === "1";
   const [frames, labels, tracks, coachRejected] = await Promise.all([

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { useApi } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/clip-range";
@@ -38,51 +38,57 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
   const [showConflicts, setShowConflicts] = useState(false);
   const [found, setFound] = useState(0);
 
-  const answer = useCallback(
-    async (accept: number[], reject: number[]) => {
-      setBusy(true);
-      setError(null);
-      try {
-        const next = await api<FindList>(`/api/films/${filmId}/tracking/find`, { body: { playerId, accept, reject } });
-        setList(next);
-        if (accept.length) {
-          setFound((n) => n + accept.length);
-          onNamed();
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not save");
-      } finally {
-        setBusy(false);
+  const save = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const answer = (accept: number[], reject: number[]) =>
+    save(async () => {
+      setList(await api<FindList>(`/api/films/${filmId}/tracking/find`, { body: { playerId, accept, reject } }));
+      if (accept.length) {
+        setFound((n) => n + accept.length);
+        onNamed();
       }
-    },
-    [filmId, playerId, onNamed, setList],
-  );
+    });
 
   /** A row that is somebody else the coach recognises: name its whole track as them, then look again. */
-  const nameElse = useCallback(
-    async (c: FindCandidate, other: string) => {
-      setBusy(true);
-      setError(null);
-      try {
-        await api(`/api/films/${filmId}/tracking/labels`, {
-          method: "PUT",
-          body: { trackId: c.trackId, playerId: other, scope: "track", atSec: c.firstT },
-        });
-        onNamed();
-        setList(await api<FindList>(`/api/films/${filmId}/tracking/find?player=${playerId}`));
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not save");
-      } finally {
-        setBusy(false);
-      }
-    },
-    [filmId, playerId, onNamed, setList],
-  );
+  const nameElse = (c: FindCandidate, other: string) =>
+    save(async () => {
+      await api(`/api/films/${filmId}/tracking/labels`, {
+        method: "PUT",
+        body: { trackId: c.trackId, playerId: other, scope: "track", atSec: c.firstT },
+      });
+      onNamed();
+      setList(await api<FindList>(`/api/films/${filmId}/tracking/find?player=${playerId}`));
+    });
+
   const others = roster.filter((p) => p.id !== playerId);
 
   const likely = list?.candidates.filter((c) => c.likely && c.conflictsWith === null) ?? [];
   const maybe = list?.candidates.filter((c) => !c.likely && c.conflictsWith === null) ?? [];
   const conflicts = list?.candidates.filter((c) => c.conflictsWith !== null) ?? [];
+  const row = (runId: string, c: FindCandidate, upTo?: Pick<ComponentProps<typeof FindRow>, "onUpTo" | "upToCount">) => (
+    <FindRow
+      key={c.trackId}
+      c={c}
+      filmId={filmId}
+      runId={runId}
+      busy={busy}
+      others={others}
+      onShow={onShow}
+      onAnswer={answer}
+      onElse={(other) => void nameElse(c, other)}
+      {...upTo}
+    />
+  );
 
   return (
     <section aria-label={`Find all of ${name}`} className="panel panel-focus rounded-xl p-3">
@@ -128,29 +134,12 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
                 use Yes to here on the last row you checked.
               </p>
               <ul className="@container max-h-[28rem] space-y-1.5 overflow-y-auto pr-1">
-                {likely.map((c, k) => (
-                  <FindRow
-                    key={c.trackId}
-                    c={c}
-                    filmId={filmId}
-                    runId={list.runId}
-                    busy={busy}
-                    others={others}
-                    onShow={onShow}
-                    onAnswer={answer}
-                    onElse={(other) => void nameElse(c, other)}
-                    onUpTo={
-                      k > 0
-                        ? () =>
-                            void answer(
-                              likely.slice(0, k + 1).map((x) => x.trackId),
-                              [],
-                            )
-                        : undefined
-                    }
-                    upToCount={k + 1}
-                  />
-                ))}
+                {likely.map((c, k) =>
+                  row(list.runId, c, {
+                    onUpTo: k > 0 ? () => void answer(likely.slice(0, k + 1).map((x) => x.trackId), []) : undefined,
+                    upToCount: k + 1,
+                  }),
+                )}
               </ul>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Button
@@ -177,19 +166,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
                 Not in Accept all. Each Yes shows the site more of how {name} looks, and the list above is found again.
               </p>
               <ul className="@container max-h-72 space-y-1.5 overflow-y-auto pr-1">
-                {maybe.map((c) => (
-                  <FindRow
-                    key={c.trackId}
-                    c={c}
-                    filmId={filmId}
-                    runId={list.runId}
-                    busy={busy}
-                    others={others}
-                    onShow={onShow}
-                    onAnswer={answer}
-                    onElse={(other) => void nameElse(c, other)}
-                  />
-                ))}
+                {maybe.map((c) => row(list.runId, c))}
               </ul>
             </div>
           )}
@@ -205,19 +182,7 @@ export function FindAll({ filmId, playerId, name, roster, onShow, onNamed, onClo
               </button>
               {showConflicts && (
                 <ul className="@container mt-2 max-h-72 space-y-1.5 overflow-y-auto pr-1">
-                  {conflicts.map((c) => (
-                    <FindRow
-                    key={c.trackId}
-                    c={c}
-                    filmId={filmId}
-                    runId={list.runId}
-                    busy={busy}
-                    others={others}
-                    onShow={onShow}
-                    onAnswer={answer}
-                    onElse={(other) => void nameElse(c, other)}
-                  />
-                  ))}
+                  {conflicts.map((c) => row(list.runId, c))}
                 </ul>
               )}
             </div>

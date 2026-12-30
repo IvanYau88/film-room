@@ -1,17 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getRepo } from "@/db";
 import { checkAnchor, FIELD_IDS, FIELDS, fieldSpec, LANDMARK_IDS, landmarks, measurePitch, PITCH_LIMITS, type PitchFit } from "@/tracking/field";
 import { FEATURE_IDS, features, fitAnchor } from "@/tracking/field-fit";
-import { requireAdmin, requireCoach, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin, requireCoach } from "@/tracking/server";
 import { toFileTime } from "@/tracking/schema";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
-
-async function load(filmId: string) {
-  const repo = await getRepo();
-  const run = await trackedRun(repo, filmId);
-  return { repo, run };
-}
 
 /** Times of anchors, on the YouTube clock. */
 const onYoutube = <T extends { t: number }>(anchors: T[], offset: number) => anchors.map((a) => ({ ...a, t: a.t + offset }));
@@ -20,7 +13,7 @@ const onYoutube = <T extends { t: number }>(anchors: T[], offset: number) => anc
 export const GET = route(async (_req: Request, { params }: Ctx) => {
   await requireCoach();
   const { id } = await params;
-  const { repo, run } = await load(id);
+  const { repo, run } = await openRun(id);
   return NextResponse.json({
     anchors: onYoutube(await repo.listFieldAnchors(run.id), run.youtubeOffsetSec),
     cameraMotion: run.cameraMotion,
@@ -59,9 +52,8 @@ const anchorSchema = z.object({
 /** Anchor a frame: the field marks the coach clicked on it. Refused with the reason when they do not fit a field. */
 export const POST = route(async (req: Request, { params }: Ctx) => {
   await requireAdmin();
-  const { id } = await params;
   const body = await parseBody(req, anchorSchema);
-  const { repo, run } = await load(id);
+  const { repo, run } = await openRun((await params).id);
   const soccer = FIELDS[body.field].kind === "soccer";
   const t = toFileTime(body.t, run.youtubeOffsetSec);
   const traces = body.traces ?? [];
@@ -100,9 +92,8 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
 /** Remove an anchor (?anchor=<id>). */
 export const DELETE = route(async (req: Request, { params }: Ctx) => {
   await requireAdmin();
-  const { id } = await params;
   const anchorId = new URL(req.url).searchParams.get("anchor") ?? "";
-  const { repo, run } = await load(id);
+  const { repo, run } = await openRun((await params).id);
   if (!isUuid(anchorId) || !(await repo.deleteFieldAnchor(run.id, anchorId))) throw new HttpError(404, "No such anchor");
   return NextResponse.json({ anchors: onYoutube(await repo.listFieldAnchors(run.id), run.youtubeOffsetSec) });
 });

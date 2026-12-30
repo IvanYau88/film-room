@@ -1,26 +1,18 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getRepo } from "@/db";
-import type { Repo } from "@/db/repo";
 import { acceptProblem, findPlayer } from "@/tracking/find";
 import { findNumbers, withJersey } from "@/tracking/numbers";
 import { notToName, visibleLabels, visibleTracks } from "@/tracking/hidden";
 import { linkParamsFor } from "@/tracking/links";
 import { learnLooks } from "@/tracking/look-metric";
-import { requireAdmin, trackedRun } from "@/tracking/server";
+import { openRun, requireAdmin } from "@/tracking/server";
 import type { FindList } from "@/tracking/types";
 import { HttpError, isUuid, parseBody, route, type Ctx } from "../../../../_lib";
 import { rejectionsWithLines } from "@/tracking/stat-log-load";
 
-/** The film's run, or 404. */
-async function runOf(repo: Repo, filmId: string) {
-  const run = await trackedRun(repo, filmId);
-  return run;
-}
-
 /** The list for one player, in YouTube time. */
-async function listFor(repo: Repo, filmId: string, playerId: string): Promise<FindList> {
-  const run = await runOf(repo, filmId);
+async function listFor(filmId: string, playerId: string): Promise<FindList> {
+  const { repo, run } = await openRun(filmId);
   const [ends, votes, allLabels, coachRejected, players] = await Promise.all([
     repo.getTrackEnds(run.id),
     repo.getJerseyVotes(run.id),
@@ -67,9 +59,7 @@ const playerParam = (req: Request) => {
 export const GET = route(async (req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
-  const player = playerParam(req);
-  const repo = await getRepo();
-  return NextResponse.json(await listFor(repo, id, player));
+  return NextResponse.json(await listFor(id, playerParam(req)));
 });
 
 const trackIds = z.array(z.int().min(1)).max(500);
@@ -83,8 +73,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   await requireAdmin();
   const { id } = await params;
   const body = await parseBody(req, bodySchema);
-  const repo = await getRepo();
-  const run = await runOf(repo, id);
+  const { repo, run } = await openRun(id);
   const [allTracks, allLabels] = await Promise.all([repo.getTrackEnds(run.id), repo.listTrackLabels(run.id)]);
   const labels = visibleLabels(allLabels, notToName(run));
   const byId = new Map(visibleTracks(allTracks, notToName(run)).map((t) => [t.trackId, t]));
@@ -104,5 +93,5 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
     accept.map((t) => ({ trackId: t.trackId, startT: t.firstT, endT: t.lastT })),
     body.reject,
   );
-  return NextResponse.json(await listFor(repo, id, body.playerId));
+  return NextResponse.json(await listFor(id, body.playerId));
 });
