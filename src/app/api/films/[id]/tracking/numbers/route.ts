@@ -65,7 +65,7 @@ export const PUT = route(async (req: Request, { params }: Ctx) => {
   const run = await trackedRun(repo, id);
   const known = new Set((await repo.getTrackEnds(run.id)).map((t) => String(t.trackId)));
   const missing = Object.keys(body.votes).find((t) => !known.has(t));
-  if (missing !== undefined) throw new HttpError(404, `Track ${missing} is not in this film's tracking`);
+  if (missing !== undefined) throw new HttpError(404, "One of these is no longer in this film's tracking");
   const tracks = await repo.setJerseyVotes(run.id, body.votes, body.replace);
   return NextResponse.json({ tracks });
 });

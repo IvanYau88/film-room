@@ -30,7 +30,7 @@ export const PUT = route(async (req: Request, { params }: Ctx) => {
   const repo = await getRepo();
   const run = await trackedRun(repo, id);
   const track = (await repo.getTrackEnds(run.id)).find((t) => t.trackId === body.trackId);
-  if (!track) throw new HttpError(404, `Track ${body.trackId} is not in this film's tracking`);
+  if (!track) throw new HttpError(404, "This player's box is no longer in this film's tracking");
   const offset = run.youtubeOffsetSec;
   const at = body.atSec - offset;
   const clamped = Math.min(Math.max(at, track.firstT), track.lastT);

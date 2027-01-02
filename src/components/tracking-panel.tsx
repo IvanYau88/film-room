@@ -312,7 +312,7 @@ export function TrackingPanel({ filmId, state, show, onShow, showOffField = fals
             {carried && (
               <p role="status" className="rounded-lg bg-muted p-2">
                 Names moved to the new tracking where the boxes match: {carried.carried} named stretches
-                {carried.unmatched > 0 && `; ${carried.unmatched} earlier names had no matching box and were left out, so check those players`}.
+                {carried.unmatched > 0 && `; ${carried.unmatched} earlier names could not be moved, so check those players`}.
               </p>
             )}
             {!requestActive && (

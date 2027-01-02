@@ -52,8 +52,8 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const labels = visibleLabels(allLabels, notToName(run));
   const byId = new Map(visibleTracks(allTracks, notToName(run)).map((t) => [t.trackId, t]));
   const missing = [...body.accept, ...body.reject].find((t) => !byId.has(t));
-  if (missing !== undefined) throw new HttpError(404, `Track ${missing} is not in this film's tracking, or is marked "Not a player"`);
-  if (body.accept.some((t) => body.reject.includes(t))) throw new HttpError(400, "A track cannot be both accepted and rejected");
+  if (missing !== undefined) throw new HttpError(404, `One of these is no longer in this film's tracking, or is marked "Not a player"`);
+  if (body.accept.some((t) => body.reject.includes(t))) throw new HttpError(400, "The same one cannot be both accepted and rejected");
   const accept = [...new Set(body.accept)].map((t) => byId.get(t)!);
   const problem = acceptProblem(body.playerId, accept, labels);
   if (problem) throw new HttpError(409, problem);
